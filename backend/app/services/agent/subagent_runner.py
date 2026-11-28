@@ -27,8 +27,6 @@
   2026-11-28 - 小欧 - 按参考设计落码：同步委托 + 私有 buffer + 上下文副本 +
     递归三层 fail-closed + 墙钟超时 + 父取消轮询 + 有界收口 + model 分支复用父池 +
     构造失败 _close_quietly（共享池 close 为 no-op）
-  2026-11-28 - OmniAgent -
-
   2026-11-28 - 小欧 - 异步委托落地：run_in_background=True 立即返回 delegate_id 并后台执行，完成后经既有 inbox 注入通知父任务；父取消联动复用 _run_child_guarded 的既有轮询
 2026-11-28 小欧 - 整改：track_task 透传；精确 allow_delegate 真正放行嵌套委托且深度≤2；只读白名单 fail-closed 但不过度误拒 read 工具；provider/api_base 合并进 model: ModelRef；支持可选 api_key；异步委托 usage 合并父账
 2026-11-28 小欧 - 异步路径改调公开的 merge_delegate_usage；
@@ -37,8 +35,12 @@
   （"sub-" 前缀子任务ID在 running_tasks 无登记，原嵌套取消轮询恒 False 为死代码）；
   独立子 client 构造期判空 api_key 给可读错误；只读全集快照改走注册表缓存（注册/注销自动失效）
 2026-11-28 小欧 - 重命名 subagent_runner 后恢复丢失的 api_key 构造期判空
-2026-11-28 小欧 - 修正独立 client 跨端点判据: api_base 经模型决议补齐后恒非空, 原以非空判跨端点致永不复用父池; 改为与父端点比较, 同 provider 同端点复用父 httpx 池
+2026-11-28 小欧 - 修正独立 client 跨端点判据: api_base 经模型决议补齐后恒非空, 原以非空判跨端点致永不复用父池; 改为与父端点比较, 同 provider 同端点复用父 httpx 池（同上行契约，防退化为请求期才炸）
 2026-11-28 小欧 - 跨端点判据提取 _endpoint_differs 去重(_needs_child_client 与 _cross_endpoint 共用), 移除未用的 ModelRef 导入与行尾空白
+2026-11-28 小欧 - 凭据与端点同口径(_resolve_child_env): 跨 provider 取目标 provider 配置的 key, 不再回落父 key(实测 agnes key 打 sensenova 端点 401), 父无 key 时不再误报"独立凭据为空";
+  空白 key 按无鉴权端点不发 Authorization 头(与 is_blank_secret/auth_headers/resolver 同一约定); 复用父池判据收敛为单次计算(仅同 provider 同端点未自带凭据且换 model 才复用)
+2026-11-28 小欧 - 子Agent 快照补齐目标模型参数: 原只解析端点+凭据, 不解析 model_params, 跨 provider 子Agent 把全局 chat_template_kwargs 发给拒收它的上游(实测 opencli/beam-free 400 unsupported_parameter,
+  其摘除声明本就在 config 的 model_params 里); 现与 resolver 会话快照同一解析口径(parse_model_params/_resolve_max_tokens, inherit_missing=False)
 """
 import asyncio
 import contextvars
@@ -260,6 +262,72 @@ def _resolve_subagent_model(model: Optional[Dict[str, Any]], config_model: Optio
     return chosen
 
 
+def _resolve_child_env(config: SubagentConfig, model_ref: Any, provider_differs: bool,
+                       agent: Any, agent_id: str) -> tuple:
+    """子 client 的构造环境：凭据 + 目标模型参数，与端点同口径都按目标 provider+model 从 config 解析。
+
+    凭据：显式 config.api_key > 目标 provider 配置 > 父凭据（仅同 provider 才可沿用）。
+      跨 provider 绝不回落父凭据：父 key 属另一个 provider，发到目标端点必 401（实测 agnes key
+      打 sensenova 端点 403/401）。目标 provider 配置留空 = 不带 Authorization 头，这是本机无鉴权
+      端点（Ollama/vLLM）的既有约定，与 resolver.resolve_session_client、ProviderAdapter.auth_headers、
+      is_blank_secret 三处口径一致。
+    参数：目标 model 的 model_params（窗口 + 摘除声明 + 输出上限）。不解析就会把全局默认键
+      （chat_template_kwargs 等）发给不支持的上游——实测 opencli/beam-free 400 unsupported_parameter，
+      而其摘除声明就在 config 的 model_params 里（摘除契约见 parse_model_params / FUNCTIONS.md）。
+      与 resolver 会话快照同一解析口径（inherit_missing=False：未配回落默认，绝不沿用旧模型）。
+    返回 (快照 kwargs 字典, 错误体或 None) — 小欧 2026-11-28
+    """
+    from app.services.lifecycle.service import _resolve_max_tokens, parse_model_params
+    from app.services.model.resolver import get_ai_config_resolver
+    from app.utils.secret_utils import is_blank_secret
+    try:
+        pcfg = get_ai_config_resolver().get_service_config(model_ref.provider, model_ref.model)
+    except Exception as e:
+        if provider_differs:
+            return {}, {"status": "error",
+                        "summary": f"子Agent {agent_id} 目标 provider {model_ref.provider} 未配置: {e}"}
+        pcfg = {}
+    if config.api_key is not None:
+        api_key = config.api_key
+    elif provider_differs:
+        api_key = "" if is_blank_secret(pcfg.get("api_key")) else str(pcfg["api_key"]).strip()
+        if not api_key:
+            logger.warning(f"[subagent_runner] 子Agent {agent_id} 目标 provider {model_ref.provider} "
+                           f"未配置 api_key，按无鉴权端点处理（不带 Authorization 头）")
+    else:
+        api_key = agent.llm_client.api_key
+    extra_body, context_length, user_max_tokens = parse_model_params(pcfg, model_ref.model)
+    return {
+        "api_key": api_key,
+        "extra_body_params": extra_body,
+        "context_length": context_length,
+        "max_tokens": _resolve_max_tokens(pcfg, model_ref.model, user_max_tokens),
+        "max_retries": pcfg.get("max_retries"),
+        "timeout": pcfg.get("timeout"),
+        "temperature": pcfg.get("temperature"),
+        "top_p": pcfg.get("top_p"),
+        "frequency_penalty": pcfg.get("frequency_penalty"),
+        "presence_penalty": pcfg.get("presence_penalty"),
+        "seed": pcfg.get("seed"),
+    }, None
+
+
+def _child_llm_client(parent_llm, model_ref: Any, env: dict, shared_client: Any):
+    """子 Agent 的 llm_client 构造：优先父 BaseAIService.snapshot()。
+
+    子 Agent 的 llm_call 按 StreamChunk 消费（llm_call.py 直读 chunk.stream_error），裸 LLMClient
+    产原始 SSE 字符串，驱动 Agent 必崩（'str' object has no attribute 'stream_error'）——实测
+    同 provider 换 model 即失败。snapshot 保 StreamChunk 语义、参数继承与 close 三分支（共享池
+    close 为 no-op），与会话模型覆盖(resolver.resolve_session_client)同一路径。
+    父为裸 LLMClient（探针场景）时才退回 create_llm_client — 小欧 2026-11-28
+    """
+    snapshot = getattr(parent_llm, "snapshot", None)
+    if callable(snapshot):
+        return snapshot(model_ref, shared_client=shared_client, inherit_missing=False, **env)
+    from app.llm.client_sdk import create_llm_client
+    return create_llm_client(llm_model=model_ref, api_key=env["api_key"], shared_client=shared_client)
+
+
 async def run_delegate(
     agent,              # 父 Agent 实例（提供 llm_client / task_id）
     subagent_type: str,
@@ -387,31 +455,20 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     _model_ref = _resolve_subagent_model(model, config.model, agent.llm_client.llm_model, agent_id)
     if isinstance(_model_ref, dict):   # 错误体（工具 model 非法）
         return _model_ref
-    # 仅当模型身份(provider/model)与父不同、或端点与父不同、或配置带凭据时建独立 client
     # 注意：同一 provider 从 config 查出的 api_base 与父相同，不能据此误判为自定义端点
     _parent_model = agent.llm_client.llm_model
+    _provider_differs = _model_ref.provider != _parent_model.provider
     _endpoint_differs = bool(_model_ref.api_base and _model_ref.api_base != _parent_model.api_base)
-    _needs_child_client = bool(_model_ref.provider != _parent_model.provider
-                               or _model_ref.model != _parent_model.model
-                               or _endpoint_differs
-                               or config.api_key)
-    if _needs_child_client:
-        # OCP 扩展位：新建 client。同 provider/同端点可复用父池；跨 provider/自定义端点/自定义凭据不传 shared_client，
-        # httpx 池与 base_url/凭据绑定，复用父池会错配到父端点。
-        from app.llm.client_sdk import create_llm_client
-        _cross_endpoint = bool(_model_ref.provider != _parent_model.provider or _endpoint_differs or config.api_key)
+    # 跨 provider / 跨端点 / 自带凭据：httpx 池与 base_url、凭据绑定，复用父池会错配到父端点
+    _cross_endpoint = bool(_provider_differs or _endpoint_differs or config.api_key is not None)
+    # 只有"同 provider + 同端点 + 未自带凭据、仅换 model"这一种情形复用父池
+    if _cross_endpoint or _model_ref.model != _parent_model.model:
+        # OCP 扩展位：新建 client（端点、凭据、模型参数都按目标 provider+model 解析）
+        _env, _env_error = _resolve_child_env(config, _model_ref, _provider_differs, agent, agent_id)
+        if _env_error is not None:
+            return _env_error
         _shared = None if _cross_endpoint else _parent_http_client(agent.llm_client)
-        _api_key = config.api_key if config.api_key is not None else agent.llm_client.api_key
-        # 构造期判空给可读错误：仅在**新建 client**（_shared 为 None）时校验；
-        # 复用父池（_shared 不为 None）时，父池已带 Authorization 头，无需再传 api_key。
-        if _shared is None and not _api_key:
-            return {"status": "error",
-                    "summary": f"子Agent {agent_id} 需要独立凭据但为空：配置未提供 api_key 且父 Agent 无可用凭据"}
-        _sub_client = create_llm_client(
-            llm_model=_model_ref,
-            api_key=_api_key,
-            shared_client=_shared,
-        )
+        _sub_client = _child_llm_client(agent.llm_client, _model_ref, _env, _shared)
         _llm_client = _sub_client
     else:
         _llm_client = agent.llm_client
