@@ -27,7 +27,7 @@
   2026-11-28 - 小欧 - 按参考设计落码：同步委托 + 私有 buffer + 上下文副本 +
     递归三层 fail-closed + 墙钟超时 + 父取消轮询 + 有界收口 + model 分支复用父池 +
     构造失败 _close_quietly（共享池 close 为 no-op）
-  2026-11-28 - OmniAgent - 
+  2026-11-28 - OmniAgent -
 
   2026-11-28 - 小欧 - 异步委托落地：run_in_background=True 立即返回 delegate_id 并后台执行，完成后经既有 inbox 注入通知父任务；父取消联动复用 _run_child_guarded 的既有轮询
 2026-11-28 小欧 - 整改：track_task 透传；精确 allow_delegate 真正放行嵌套委托且深度≤2；只读白名单 fail-closed 但不过度误拒 read 工具；provider/api_base 合并进 model: ModelRef；支持可选 api_key；异步委托 usage 合并父账
@@ -37,7 +37,8 @@
   （"sub-" 前缀子任务ID在 running_tasks 无登记，原嵌套取消轮询恒 False 为死代码）；
   独立子 client 构造期判空 api_key 给可读错误；只读全集快照改走注册表缓存（注册/注销自动失效）
 2026-11-28 小欧 - 重命名 subagent_runner 后恢复丢失的 api_key 构造期判空
- 2026-11-28 小欧 - 修正独立 client 跨端点判据: api_base 经模型决议补齐后恒非空, 原以非空判跨端点致永不复用父池; 改为与父端点比较, 同 provider 同端点复用父 httpx 池（同上行契约，防退化为请求期才炸）
+2026-11-28 小欧 - 修正独立 client 跨端点判据: api_base 经模型决议补齐后恒非空, 原以非空判跨端点致永不复用父池; 改为与父端点比较, 同 provider 同端点复用父 httpx 池
+2026-11-28 小欧 - 跨端点判据提取 _endpoint_differs 去重(_needs_child_client 与 _cross_endpoint 共用), 移除未用的 ModelRef 导入与行尾空白
 """
 import asyncio
 import contextvars
@@ -383,25 +384,22 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     sub_task_id = f"sub-{agent.task_id}-{agent_id}-{uuid.uuid4().hex[:6]}"
     _sub_client = None
     # 模型决议单一函数：优先级 工具 model > config.model > 父模型；ModelRef 是唯一载体（provider+model，端点按 provider 查或回退父端点）— 小欧 2026-11-28
-    from app.db.models.chat_models import ModelRef
     _model_ref = _resolve_subagent_model(model, config.model, agent.llm_client.llm_model, agent_id)
     if isinstance(_model_ref, dict):   # 错误体（工具 model 非法）
         return _model_ref
-    # 仅当模型身份(provider/model)与父不同、或显式 api_base 与父不同、或配置带凭据时建独立 client
+    # 仅当模型身份(provider/model)与父不同、或端点与父不同、或配置带凭据时建独立 client
     # 注意：同一 provider 从 config 查出的 api_base 与父相同，不能据此误判为自定义端点
     _parent_model = agent.llm_client.llm_model
-    _needs_child_client = bool((_model_ref.provider != _parent_model.provider
-                                or _model_ref.model != _parent_model.model
-                                or (_model_ref.api_base and _model_ref.api_base != _parent_model.api_base))
+    _endpoint_differs = bool(_model_ref.api_base and _model_ref.api_base != _parent_model.api_base)
+    _needs_child_client = bool(_model_ref.provider != _parent_model.provider
+                               or _model_ref.model != _parent_model.model
+                               or _endpoint_differs
                                or config.api_key)
     if _needs_child_client:
         # OCP 扩展位：新建 client。同 provider/同端点可复用父池；跨 provider/自定义端点/自定义凭据不传 shared_client，
         # httpx 池与 base_url/凭据绑定，复用父池会错配到父端点。
         from app.llm.client_sdk import create_llm_client
-        _parent_model = agent.llm_client.llm_model
-        _cross_endpoint = bool(_model_ref.provider != _parent_model.provider
-                               or (_model_ref.api_base and _model_ref.api_base != _parent_model.api_base)
-                               or config.api_key)
+        _cross_endpoint = bool(_model_ref.provider != _parent_model.provider or _endpoint_differs or config.api_key)
         _shared = None if _cross_endpoint else _parent_http_client(agent.llm_client)
         _api_key = config.api_key if config.api_key is not None else agent.llm_client.api_key
         # 构造期判空给可读错误：仅在**新建 client**（_shared 为 None）时校验；
