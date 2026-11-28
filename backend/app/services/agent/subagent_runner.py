@@ -36,7 +36,8 @@
   新增委托链根任务ID ContextVar，嵌套场景的取消轮询/入口判定/异步通知统一查根任务
   （"sub-" 前缀子任务ID在 running_tasks 无登记，原嵌套取消轮询恒 False 为死代码）；
   独立子 client 构造期判空 api_key 给可读错误；只读全集快照改走注册表缓存（注册/注销自动失效）
-2026-11-28 小欧 - 重命名 subagent_runner 后恢复丢失的 api_key 构造期判空（同上行契约，防退化为请求期才炸）
+2026-11-28 小欧 - 重命名 subagent_runner 后恢复丢失的 api_key 构造期判空
+ 2026-11-28 小欧 - 修正独立 client 跨端点判据: api_base 经模型决议补齐后恒非空, 原以非空判跨端点致永不复用父池; 改为与父端点比较, 同 provider 同端点复用父 httpx 池（同上行契约，防退化为请求期才炸）
 """
 import asyncio
 import contextvars
@@ -398,7 +399,9 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         # httpx 池与 base_url/凭据绑定，复用父池会错配到父端点。
         from app.llm.client_sdk import create_llm_client
         _parent_model = agent.llm_client.llm_model
-        _cross_endpoint = bool(_model_ref.provider != _parent_model.provider or _model_ref.api_base or config.api_key)
+        _cross_endpoint = bool(_model_ref.provider != _parent_model.provider
+                               or (_model_ref.api_base and _model_ref.api_base != _parent_model.api_base)
+                               or config.api_key)
         _shared = None if _cross_endpoint else _parent_http_client(agent.llm_client)
         _api_key = config.api_key if config.api_key is not None else agent.llm_client.api_key
         # 构造期判空给可读错误：仅在**新建 client**（_shared 为 None）时校验；
