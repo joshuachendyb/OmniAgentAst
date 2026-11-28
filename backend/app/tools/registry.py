@@ -94,6 +94,8 @@ class ToolRegistry:
         self._tools: Dict[str, ToolMetadata] = {}
         self._categories: Dict[ToolCategory, List[str]] = {}
         self._implementations: Dict[str, Callable] = {}
+        # 全量实现快照缓存: get_all_implementations 惰性构建, 注册/注销处失效 — 小欧 2026-11-28
+        self._all_impl_cache: Optional[Dict[str, Callable]] = None
 
     def _check_dependencies(self, dependencies: List[Union[str, Dict[str, Any]]], tool_name: str) -> List[str]:
         """检查并安装工具依赖 — 小健 2026-06-18
@@ -287,6 +289,7 @@ class ToolRegistry:
 
     def _update_category_index(self, category: ToolCategory, name: str) -> None:
         """更新分类索引"""
+        self._all_impl_cache = None  # 注册变更使全量快照失效 — 小欧 2026-11-28
         self._categories.setdefault(category, [])
         if name not in self._categories[category]:
             self._categories[category].append(name)
@@ -395,9 +398,23 @@ class ToolRegistry:
 
         del self._tools[name]
         del self._implementations[name]
+        self._all_impl_cache = None  # 注销使全量快照失效 — 小欧 2026-11-28
 
         logger.info(f"Tool unregistered: {name}")
         return {"status": "success"}
+
+    def get_all_implementations(self) -> Dict[str, Callable]:
+        """全量已注册实现快照(惰性缓存, 注册/注销自动失效) — 小欧 2026-11-28
+
+        供委托只读面计算等需遍历全注册表的场景使用, 避免每次逐分类合并;
+        返回拷贝, 调用方改写不污染缓存。
+        """
+        if self._all_impl_cache is None:
+            merged: Dict[str, Callable] = {}
+            for cat in ToolCategory:
+                merged.update(self.get_implementations_by_category(cat))
+            self._all_impl_cache = merged
+        return dict(self._all_impl_cache)
 
     def get_implementations_by_category(self, category: ToolCategory) -> Dict[str, Callable]:
         """按分类一次遍历获取 {name: implementation}，消除N+1查询 — 小沈 2026-06-08"""

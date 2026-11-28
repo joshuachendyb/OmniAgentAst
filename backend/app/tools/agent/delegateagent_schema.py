@@ -26,5 +26,5 @@ class DelegateAgentInput(BaseModel):
     )
     wait: bool = Field(
         True,
-        description="是否同步等待结果（True=本轮直接返回摘要+用量，P0 已实现；False=立即返回 delegate_id，后台跑完自动回灌，P1）"
+        description="是否同步等待结果（True=本轮直接返回摘要+用量；False=立即返回 delegate_id，后台跑完后结果自动回灌到对话）"
     )

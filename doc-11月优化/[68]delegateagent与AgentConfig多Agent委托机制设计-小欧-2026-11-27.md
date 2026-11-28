@@ -41,6 +41,7 @@
 - v2.24 2026-11-28 12:56:23 小欧 修正 S6 实施中发现的 manifest 隐式强转缺陷：`agent_config.load_from_manifest` 去掉 `int()/float()`，原值交 `__post_init__` 统一校验，非法 manifest 由外层跳过+warning（原 v2.15 与正文"保持不变、解析后仍走严格校验"的口径不成立：强转发生在校验前，会把 `true`/`"8"`/`8.5` 洗白成合法 int/float）；同步订正正文该说明，不改字段语义与默认值
 - v2.25 2026-11-28 14:03:57 小欧 对 P0 逐项对码核查并在对应代码小节标注实施状态与偏差（已实施/未实施/偏差）；先核查 P0，附 P1/P2 对码结果；本次实测 S0+S1+S2 探针 118 passed，S3–S5 静态对码不重跑真实 LLM；偏差含 track_task 硬编码、DELEGATE_ALLOW_TOOLS 白名单、_find_unattended_blocker 跳过 visible_to_llm、allow_delegate 嵌套委托未打通、wait=false 返回体处理、§4.5 别名措辞等
 - v2.26 2026-11-28 14:39:20 小欧 整改最重要差异：wait=false `status=running` 不再返回 error；`allow_delegate` 真正放行精确嵌套委托且深度≤2；`track_task=config.track_task` 透传；usage 合并 `_safe_int` + 非 dict no-op + 异步记账；只读白名单保留 fail-closed 且兼容 read 元数据；`provider/api_base` 不再依赖 model；新增可选 `api_key` 不入插件 manifest；`exclude/tool_names` 已注册名归一；更新对应代码节标注；实测 S0+S1+S2 118 passed、S6.2-S6.4 13 passed、`wait=false`/usage/allow 路径最小核验；未重跑真实 LLM 长链路
+- v2.27 2026-11-28 15:48:45 小欧 同步现行实现细节；委托用量合并函数统一为公开名 merge_delegate_usage，清除旧私有名引用；保留历史版本，不删改旧版本记录
 
 
 ---
@@ -715,7 +716,7 @@ if normalize_tool_name(tool_name) == "delegateagent":
 > - `_find_unattended_blocker`：额外 `if not meta.visible_to_llm: continue`；`meta is None→拦截`；`allow_delegate=True` 时 `delegateagent` 例外；AGENT 下其它工具仍拒。
 > - `_parent_http_client`（取 `client`→`ensure_client_pool()`→`_shared_client`）；生产父 `BaseAIService`；`_close_quietly`；构造失败 `_close_quietly`；`shared_client=agent.llm_client.client` 口径已收敛为父池获取。
 > - `_build_sub_task` 额外**键名截断 100**（`_k[:100]`）。
-> - `wait=false`：`wait=False` 走后台 `_execute_delegate` + `_background_delegates`，完成 `inject_system_notice` → inbox；`delegateagent` `status=running` 成功分支返回 `delegate_id`；异步完成 usage 经 `_merge_delegate_usage` 合并；inbox notice 不依赖记账成功。
+> - `wait=false`：`wait=False` 走后台 `_execute_delegate` + `_background_delegates`，完成 `inject_system_notice` → inbox；`delegateagent` `status=running` 成功分支返回 `delegate_id`；异步完成 usage 经 `merge_delegate_usage` 合并；inbox notice 不依赖记账成功。
 
 > 注入只发生在主 Agent 的每次工具调用期间；子 Agent 作用域内先 `set_current_delegate_callback(None)`；默认子 Agent 不含 `delegateagent`。精确 `allow_delegate=True` 时只放行 `delegateagent`，子 Agent 实际调用时入口层重新注入，仍受深度硬顶≤2。非精确放行的 `delegateagent` 若被 searchtool 动态灌回，仍被 `_excluded` + `_find_unattended_blocker` 拒绝。
 
@@ -776,7 +777,7 @@ from app.tools.context import (
 from app.tools.registry import tool_registry
 from app.tools.tool_types import ToolCategory
 
-MAX_DELEGATE_DEPTH = 1        # P0 只允许 1 层委托；P1 引入 allow_delegate 字段时改配置驱动
+MAX_DELEGATE_DEPTH = 1        # 默认 1 层委托；精确 allow_delegate=True 时放宽到 2 层，仍不超过 2
 _POLL_S = 1.0                 # 取消/超时轮询步长（异步等待，不阻塞事件循环）
 _CANCEL_GRACE_S = 5.0         # 取消后等待子任务真正退出的上限；超时即放弃等待并留错误日志
 
@@ -809,8 +810,8 @@ async def _run_child_guarded(sub_agent, sub_task: str, max_steps: int, scope_ctx
     （宽限期 `_CANCEL_GRACE_S` 内未退出则放弃等待并留错误日志，见 finally）。
     """
     async def _child():
-        # 运行层 fail-closed：子作用域内清空委托回调。即使 searchtool 把 AGENT 分类
-        # 动态灌回子 Agent、或将来配置泄漏，delegateagent 工具也只会拿到 None 而立即失败。
+        # 运行层 fail-closed：子作用域先清空委托回调；若子 Agent 精确放行嵌套委托，
+        # 入口层在子 Agent 实际调用 delegateagent 时重新注入，仍受深度硬顶约束。
         _cb_token = set_current_delegate_callback(None)
         _d_token = _current_delegate_depth.set(_current_delegate_depth.get() + 1)
         try:
@@ -846,7 +847,20 @@ async def _run_child_guarded(sub_agent, sub_task: str, max_steps: int, scope_ctx
                 )
 
 
-def _find_unattended_blocker(sub_agent) -> Optional[str]:
+def _is_delegate_readonly(name: str, meta) -> bool:
+    """子 Agent 只读判定：拒绝分类/拒绝名单/需人工确认先拒；显式只读白名单或 read 元数据放行"""
+    if meta is None or not meta.visible_to_llm:
+        return False
+    if name in DELEGATE_DENY_TOOLS or meta.category in DELEGATE_DENY_CATEGORIES:
+        return False
+    if meta.needs_confirmation or meta.confirm_fn is not None:
+        return False
+    if name in DELEGATE_ALLOW_TOOLS:
+        return True
+    return meta.action_kind == "read"
+
+
+def _find_unattended_blocker(sub_agent, *, allow_delegate: bool = False) -> Optional[str]:
     """剩余工具里出现"需人工确认/交互"者即返回其名 — 子 Agent 没有前端出口，宁可拒绝委托
 
     覆盖面（别高估）：AGENT 分类工具 + 靠 confirm_fn 声明确认的工具（现为 bash、execute_sql，
@@ -861,6 +875,12 @@ def _find_unattended_blocker(sub_agent) -> Optional[str]:
         meta = tool_registry.get_tool(name)
         if meta is None:
             return f"{name}(未注册)"
+        # 对 LLM 不可见的工具（缺依赖/expose=False）不应触发拒绝
+        if not meta.visible_to_llm:
+            continue
+        # 精确多层委托只放行 delegateagent；AGENT 下的 question/schedule 等仍拒
+        if name == "delegateagent" and allow_delegate:
+            continue
         if meta.category is ToolCategory.AGENT or meta.needs_confirmation or meta.confirm_fn is not None:
             return name
     return None
@@ -875,6 +895,17 @@ async def _close_quietly(client) -> None:
         logger.warning(f"[delegateagent_runner] 关闭子 client 失败: {e}")
 
 
+def _parent_http_client(parent_llm):
+    """取父 Agent 底层 httpx 连接池；生产父 BaseAIService 用 ensure_client_pool/_shared_client，裸 LLMClient 用 client"""
+    direct = getattr(parent_llm, "client", None)
+    if direct is not None:
+        return direct
+    ensure = getattr(parent_llm, "ensure_client_pool", None)
+    if callable(ensure):
+        return ensure()
+    return getattr(parent_llm, "_shared_client", None)
+
+
 def _usage_of(sub_agent) -> Dict[str, int]:
     return dict(getattr(sub_agent, "accumulated_usage", {}) or {})
 
@@ -884,16 +915,19 @@ async def run_delegate(
     agent_id: str,
     task: str,
     context: Optional[Dict[str, Any]] = None,
-    wait: bool = True,  # P0 恒 True 同步；P1 False 走后台任务 + inbox 回灌（§3.3）
+    wait: bool = True,  # True 同步等待结果；False P1 后台运行 + inbox 回灌（§3.3）
 ) -> Dict[str, Any]:
     """执行一次子 Agent 委托"""
     from app.services.agent.status_table import AgentStatus
 
-    # 深度硬顶：不看工具可见性，只看当前调用栈深度（P0 上限 1 层）
+    # 深度硬顶：默认 1 层；精确 allow_delegate 的 Agent 放宽到 2 层
+    # 子作用域 allow_delegate 与目标 agent allow_delegate 任一满足即可进入第 2 层，仍不超过 2 层
     depth = _current_delegate_depth.get()
-    if depth >= MAX_DELEGATE_DEPTH:
+    source_allows_delegate = bool(getattr(agent, "_allow_delegate", False))
+    max_depth = 2 if (config.allow_delegate or source_allows_delegate) else MAX_DELEGATE_DEPTH
+    if depth >= max_depth:
         return {"status": "error",
-                "summary": f"委托深度超限(当前 {depth}，上限 {MAX_DELEGATE_DEPTH})，子Agent不可再委托"}
+                "summary": f"委托深度超限(当前 {depth}，上限 {max_depth})，子Agent不可再委托"}
 
     registry = get_agent_registry()
     config = registry.get(agent_id)
@@ -908,33 +942,45 @@ async def run_delegate(
     if is_cancel_requested(agent.task_id):
         return {"status": "error", "summary": "父任务已取消，跳过委托"}
 
-    # P0 只实现同步路径：wait=False 必须显式拒绝，不能静默当同步跑——
-    # 谎报"已后台执行"比直接说"未实现"更坏（LLM 会据此继续推进错误假设）。
-    if not wait:
-        return {"status": "error",
-                "summary": "异步委托(wait=False)属 P1 能力，当前版本未实现；请用 wait=True 同步等待结果"}
-
+    # wait=False P1 异步在当前实现中已落码；同步入口共用 _execute_delegate。
     # 分类层：配置的 categories 再扣一遍拒绝分类（配置可能来自 manifest，不可信）。
     # 显式传集合：空集就是零工具；不可写 `or None` —— 那会回落到
     # UniversalAgent._INITIAL_CATEGORIES（含 AGENT），把刚剔除的分类工具又装回来。
     sub_categories = config.effective_categories()
+    _allow_nested = bool(config.allow_delegate)
+
+    # 只读白名单求差：已注册全集里不是只读者一律拒绝；再并拒绝清单，两层防线都保留。
+    _registered: set = set()
+    for _cat in ToolCategory:
+        _registered.update(tool_registry.get_implementations_by_category(_cat))
+    _readonly_registered = {n for n in _registered if _is_delegate_readonly(n, tool_registry.get_tool(n))}
+    _excluded = DELEGATE_DENY_TOOLS | (_registered - _readonly_registered)
+    # 精确多层委托：只放行 delegateagent；question/schedule 等 AGENT 工具仍被拒绝清单挡住
+    if _allow_nested:
+        sub_categories = set(sub_categories) | {ToolCategory.AGENT}
+        _excluded = _excluded - {"delegateagent"}
 
     # 创建子 Agent（独立 task_id；默认继承父 llm_client，零新建池）
     sub_task_id = f"sub-{agent.task_id}-{agent_id}-{uuid.uuid4().hex[:6]}"
     _sub_client = None
-    if config.model:
-        # OCP 扩展位：指定模型 → 新建 client，但复用父的连接池与凭据（默认零开销继承父）。
-        # P0 限制：只支持"同 provider / 同 api_base 换模型"（ModelRef 沿用父的 provider/api_base）；
-        #          跨 provider 需 AgentConfig 增 provider/api_base 字段（P1），否则共享池 base_url 不对。
+    # 指定模型 / 跨 provider / 自定义端点 / 自定义凭据任一出现，建独立子 client；model 未指定时继承父模型；provider/api_base 不再依赖 model 非空。
+    _needs_child_client = bool(config.model or config.provider or config.api_base or config.api_key)
+    if _needs_child_client:
         from app.db.models.chat_models import ModelRef
         from app.llm.client_sdk import create_llm_client
         _parent_model = agent.llm_client.llm_model
-        _model_ref = ModelRef(provider=_parent_model.provider, model=config.model,
-                              api_base=_parent_model.api_base)
+        _cross_endpoint = bool(config.provider or config.api_base)
+        _model_ref = ModelRef(
+            provider=config.provider or _parent_model.provider,
+            model=config.model or _parent_model.model,
+            api_base=config.api_base if config.api_base is not None else _parent_model.api_base,
+        )
+        _shared = None if (_cross_endpoint or config.api_key) else _parent_http_client(agent.llm_client)
+        _api_key = config.api_key if config.api_key is not None else agent.llm_client.api_key
         _sub_client = create_llm_client(
             llm_model=_model_ref,
-            api_key=agent.llm_client.api_key,        # 只读 property（client_sdk 需补，见 §5.2）
-            shared_client=agent.llm_client.client,   # 复用父 httpx 池，不新建连接池
+            api_key=_api_key,
+            shared_client=_shared,
         )
         _llm_client = _sub_client
     else:
@@ -946,8 +992,9 @@ async def run_delegate(
             task_id=sub_task_id,
             max_steps=config.max_steps,
             initial_categories=sub_categories,
-            excluded_tools=DELEGATE_DENY_TOOLS,   # 只读：写/删/双路径/bash/交互工具不进子 Agent（需 §5.2 改造后生效，见 §4.2）
-            track_task=config.track_task,          # 子过程默认不落 tasks 台账（需 §5.2 改造后生效，见 §2.7.3）
+            excluded_tools=_excluded,   # 只读：拒绝清单 + 已注册非只读；精确 allow_delegate 仅放行 delegateagent
+            tool_names=config.tool_names,  # 名粒度放行：构造前生效；不能扩大只读面
+            track_task=config.track_task,  # 默认 false；仅显式配置才建 tasks 行
         )
     except Exception as e:
         # 构造失败（task_id 非法/依赖缺失等）必须在这里收口：下面的 try/finally 还没开始，
@@ -957,7 +1004,8 @@ async def run_delegate(
         return {"status": "error", "summary": f"子Agent构造失败: {e}"}
 
     # 配置层已扣分类，这里按工具元数据兜底：剩余工具若有需确认/交互者，直接拒绝委托
-    _blocked = _find_unattended_blocker(sub_agent)
+    sub_agent._allow_delegate = _allow_nested
+    _blocked = _find_unattended_blocker(sub_agent, allow_delegate=_allow_nested)
     if _blocked:
         await _close_quietly(_sub_client)
         return {"status": "error",
@@ -1191,14 +1239,14 @@ for _i, _err in _rejected.items():
 
 | 防护层 | 机制 | 是否依赖 LLM/工具可见性 |
 |--------|------|------------------------|
-| **配置层** | `effective_categories()` 扣掉拒绝分类（AGENT/SYSTEM/MEDIA/宿主副作用）；拒绝名单再扣 `delegateagent` | 是最外层，但**单独不成立**（见下） |
-| **运行层（决定性）** | 子作用域内 `set_current_delegate_callback(None)`：工具就算被注入也拿不到回调，`delegateagent` 立即返回"委托通道未注入" | 否（不看可见性） |
-| **深度层** | `_current_delegate_depth` 硬顶，`MAX_DELEGATE_DEPTH=1`（P0）；入口 `run_delegate` 先查 | 否 |
+| **配置层** | `effective_categories()` 扣掉拒绝分类；拒绝名单 + `DELEGATE_ALLOW_TOOLS`/read 元数据只读放行；默认扣 `delegateagent`，精确 `allow_delegate` 时仅放行 `delegateagent` | 是最外层，但**单独不成立**（见下） |
+| **运行层（决定性）** | 子作用域内 `set_current_delegate_callback(None)`；非精确放行 `delegateagent` 被 `_excluded`/`_find_unattended_blocker` 拒；精确 `allow_delegate` 子 Agent 实际调用 `delegateagent` 时入口层重新注入，仍受深度硬顶 | 否（不看可见性） |
+| **深度层** | `_current_delegate_depth` 硬顶，默认 `MAX_DELEGATE_DEPTH=1`；`allow_delegate=True` 时 `max_depth=2`；入口 `run_delegate` 先查 | 否 |
 | **硬顶** | 子 Agent `max_steps` 有界（默认 8）+ `timeout_s` 墙钟兜底 | 否 |
 
 **为什么"配置层 + 实例层"不够（实测路径）**：`tool_executor.auto_inject_from_search` 在工具返回后按 `matches[].category` 调 `agent._tool_loader.load_category(cat)`，把整类工具灌进 `_tools_dict`；而 `ToolRetryEngine` 持有的是**同一个 dict 对象**（`tool_retry_engine.py:275-276`），所以灌进来的 `delegateagent` 立刻可执行。仅靠"初始分类里没有 AGENT"，一条 searchtool 结果就能把防线拆掉。
 
-> 粒度说明：P0 用"整类 + 名单"粗粒度就够（子 Agent 本就不该交互/写入）；P1 引入 `AgentConfig.allow_delegate` 与可配深度时，改为按工具名精确放行（见 §4.2），`MAX_DELEGATE_DEPTH` 从常量换成配置字段。P0 不预留该字段——没人读的开关是假开关。
+> 粒度说明：P0 用"整类 + 名单 + 只读白名单"收窄；`allow_delegate=True` 不打开写工具，只精确放行 `delegateagent`，`MAX_DELEGATE_DEPTH=1→2`；`MAX_DELEGATE_DEPTH` 仍为 runner 常量，不进 `tool_constants`。
 
 #### 2.7.2 安全继承与作用域隔离
 
@@ -1469,17 +1517,17 @@ sub_agent = UniversalAgent(
 ① `tool_loader.py` —— `init_tools`/`load_category` 增 `excluded_tools`，单一权威存 `agent._excluded_tools`：
 
 ```python
-def init_tools(self, initial_categories=None, excluded_tools=None):
-    self.agent._excluded_tools = set(excluded_tools or ())   # 单一权威
+def init_tools(self, initial_categories=None, excluded_tools=None, tool_names=None):
+    self.agent._excluded_tools = normalize_name_set(excluded_tools, "excluded_tools")  # str fail-fast + normalize_name_set
+    self.agent._tool_names = normalize_name_set(tool_names, "tool_names")                # 空集=不收窄；非空=精确放行
     self.agent._tools_dict = {}
-    # ... 原装载循环内加：if name in self.agent._excluded_tools: continue
-    self.agent._loaded_categories = set(initial_categories or ())
-    return self.agent._tools_dict
+    self.agent._loaded_categories = set()
+    # 装载时 normalize_tool_name(name) not in _excluded；白名单 normalize_tool_name(name) in _names 且 not in _excluded；
+    # 空集合=指定空，不回退全部；initial_categories=None 才回退全部
 
 def load_category(self, category: ToolCategory) -> bool:
-    # ... 原动态注入循环内加：
-    # for name in names:
-    #     if name in getattr(self.agent, "_excluded_tools", ()): continue
+    # 动态注入同样：normalize_tool_name(name) not in _excluded；
+    # _names 非空时 normalize_tool_name(name) in _names；_excluded/_names 与装载同源
 ```
 
 ② `universal_agent.py` —— 显式形参 + 删 `**kwargs`：
@@ -1488,11 +1536,13 @@ def load_category(self, category: ToolCategory) -> bool:
 def __init__(self, llm_client, task_id, max_steps=None,
              initial_categories=None,
              excluded_tools=None,      # 新增显式形参
+             tool_names=None,          # 名粒度精确放行白名单
              track_task=True,          # 新增显式形参
              ):                        # 删掉 **kwargs → 漏改即 TypeError
     ...
     self._tool_loader.init_tools(initial_categories=initial_categories,
-                                 excluded_tools=excluded_tools)
+                                 excluded_tools=excluded_tools,
+                                 tool_names=tool_names)
     super().__init__(llm_client=llm_client, task_id=task_id,
                      max_steps=max_steps, track_task=track_task)
 ```
@@ -1502,11 +1552,16 @@ def __init__(self, llm_client, task_id, max_steps=None,
 ```python
 def to_openai_tools(registry, categories=None, tool_names=None,
                     strict=False, exclude: Optional[Set[str]] = None) -> list:
-    _exclude = exclude or set()
+    _exclude = normalize_name_set(exclude, "exclude")   # str fail-fast + alias normalize
+    tool_names_set = normalize_name_set(tool_names, "tool_names")
     ...
     for name, meta in sorted(registry._tools.items(), key=lambda x: x[0]):
-        if name in _exclude:                       # 新增：可见性过滤
+        if normalize_tool_name(name) in _exclude:    # 可见性过滤，与装载/动态注入同源
             continue
+        # tool_names 保留“额外包含”语义；精确白名单由调用方/tool_cache_manager 后过滤
+        if categories is not None and meta.category not in categories:
+            if normalize_tool_name(name) not in tool_names_set:
+                continue
         ...
         "description": meta.resolved_description(),   # 唯一解析点（tool_types.py），不在调用方各写一份
 ```
@@ -1527,8 +1582,12 @@ def to_openai_tools(self, categories=None, tool_names=None,
 ```python
 tools = tool_registry.to_openai_tools(
     categories=agent._loaded_categories,
-    exclude=getattr(agent, "_excluded_tools", None),   # 新增
+    exclude=getattr(agent, "_excluded_tools", None),
 )
+# P1 精确白名单收窄：to_openai_tools(tool_names=) 是“额外包含”，不能用于只留具名工具
+_names = getattr(agent, "_tool_names", None)
+if _names:
+    tools = [t for t in tools if normalize_tool_name(t.get("function", {}).get("name", "")) in _names]
 ```
 
 ⑥ `client_sdk.py` —— `LLMClient` 补只读 `api_key` property（§2.5 model 分支用 `agent.llm_client.api_key`；该类 S0 前仅有 `_api_key`，`client_sdk.py:441`；S0 已加 property）：
@@ -1538,7 +1597,7 @@ tools = tool_registry.to_openai_tools(
 def api_key(self) -> str:
     """公开已清洗的 API Key（只读）— 小欧 2026-11-27
     不提供 setter，避免绕过 __init__ 的 strip 清洗口径。"""
-    return self._api_key
+    return self._api_key or ""
 ```
 
 **P0 是"分类粒度 + 名字级拒绝清单"**：`initial_categories` 一次传到位（`ToolLoader.init_tools` 同时写 `_tools_dict` 与 `_loaded_categories`），拒绝清单在装载/动态注入/可见性三处同源过滤（见上）。
@@ -1553,7 +1612,7 @@ P1 正确做法：过滤发生在 `ToolRetryEngine` 构造之前（把筛完的�
 ### 4.3 usage 合并
 
 > **【核查】实施状态：已实施（P0）。**
-> - `tool_executor._merge_delegate_usage`；`if normalize_tool_name(tool_name)=="delegateagent"`；判据 `data.usage` 存在性非 `is_success`；成功/失败都记；`keys=(prompt,completion,total)`；`_safe_int` 脏数值->0 + `None/空->0` + 数字字符串 + `1e3` + inf/NaN->0；非 dict `data/usage` no-op；四层 `accumulated_usage`+`task_accumulated_tokens`+`session_accumulated_tokens`(基线+task，不叠加)+`chain_accumulated_tokens`；`db.atxn("chat",_write,retry_locked=3)`；`storage.update_task_accumulation`+`update_session_accumulation(sid)`；空 usage no-op；非 delegate 不记；异步 `wait=false` 完成后同样 `_merge_delegate_usage`，记账失败不阻断 inbox。
+> - `tool_executor.merge_delegate_usage`；`if normalize_tool_name(tool_name)=="delegateagent"`；判据 `data.usage` 存在性非 `is_success`；成功/失败都记；`keys=(prompt,completion,total)`；`_safe_int` 脏数值->0 + `None/空->0` + 数字字符串 + `1e3` + inf/NaN->0；非 dict `data/usage` no-op；四层 `accumulated_usage`+`task_accumulated_tokens`+`session_accumulated_tokens`(基线+task，不叠加)+`chain_accumulated_tokens`；`db.atxn("chat",_write,retry_locked=3)`；`storage.update_task_accumulation`+`update_session_accumulation(sid)`；空 usage no-op；非 delegate 不记；异步 `wait=false` 完成后同样 `merge_delegate_usage`，记账失败不阻断 inbox。
 > - 与设计差异：import 为 `from app.db import db`（非 `app.db.database`）；运行器**不自行合并父账**（仅返回 `usage`，由 `tool_executor` 合并）。设计开头"不自动合并"与下文"设计决策合并"自相矛盾，以下文+代码为准。
 
 子 Agent 完成后，`run_delegate` 返回的 `usage` 字典（`accumulated_usage` 快照）由父 Agent 在 observation 中看到；运行器自身**不自行合并父账**，但父 Agent 的 `accumulated_usage` **由 `tool_executor` 自动合并**；异步 `wait=false` 完成后同样合并，父 LLM 可经 inbox 读到完成通知。
@@ -1567,7 +1626,22 @@ P1 正确做法：过滤发生在 `ToolRetryEngine` 构造之前（把筛完的�
 
 ```python
 # tool_executor.py — 小欧 2026-11-28：四层合并 + DB 落账，失败委托同样记账
-async def _merge_delegate_usage(agent, sub_usage: dict) -> None:
+def _safe_int(value) -> int:
+    """脏数值安全归一：None/空串/非数字/NaN/inf -> 0；数字字符串与浮点字符串截断为 int"""
+    try:
+        if value is None:
+            return 0
+        return int(value)
+    except (TypeError, ValueError):
+        try:
+            return int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    except OverflowError:
+        return 0
+
+
+async def merge_delegate_usage(agent, sub_usage: dict) -> None:
     if not sub_usage or not isinstance(sub_usage, dict):
         return
     keys = ("prompt_tokens", "completion_tokens", "total_tokens")
@@ -1593,7 +1667,7 @@ async def _merge_delegate_usage(agent, sub_usage: dict) -> None:
 
 
 if normalize_tool_name(tool_name) == "delegateagent":
-    await _merge_delegate_usage(agent, (result.get("data") or {}).get("usage") or {})
+    await merge_delegate_usage(agent, (result.get("data") or {}).get("usage") or {})
 ```
 
 这样父 Agent 的 `FinalStep` 终态输出里已包含子 Agent 的 token 消耗（失败委托也计入），DB 的 `chat_tasks.task_accumulated_tokens` 也不漏账。
@@ -3037,11 +3111,11 @@ def test_T16_construct_failure_closes_client(parent, spy, parent_client, temp_co
 
 | # | 场景 | 测试设计（输入 → 预期 → 断言） |
 |---|------|-------------------------------|
-| T05 | 成功合并 | `_merge_delegate_usage(parent, usage)` 后 `accumulated_usage` 与 `task_accumulated_tokens` 增量均等于 usage；session/chain 仍等于各自基线 + `task_accumulated_tokens`（不重复加基线） |
+| T05 | 成功合并 | `merge_delegate_usage(parent, usage)` 后 `accumulated_usage` 与 `task_accumulated_tokens` 增量均等于 usage；session/chain 仍等于各自基线 + `task_accumulated_tokens`（不重复加基线） |
 | T06 | 失败也记账 | 失败形状返回体（`exec_code=="error"` 但 `data.usage` 非空）：判据是 usage 存在性而非 `is_success`，合并仍发生；真实失败路径由 T07 覆盖 |
 | T06b | 无 usage 不记账 | 空 usage → 四层内存态逐键不变 |
 | T06c | 非 delegate 不记账 | 探针工具返回含 usage 的成功体 → `execute_tool` 不改父 usage |
-| T06d | 脏数值安全 | `None`/字符串数值经 `int(v or 0)` 归一，不抛异常 |
+| T06d | 脏数值安全 | `None`/空->0、数字字符串经 `_safe_int` 归一、非数字/NaN/inf->0、非 dict no-op，不因 usage 记账抛出 |
 | T07 | 真实失败委托 | 临时 config `max_steps=1` + 强指令先 read 临时文件 → `status failed` 且 `usage.total_tokens>0`；父增量等于返回 usage；若模型直接回答则调整 prompt，不放宽断言 |
 | T08a | 终态记账 | `emit_completed_final(step=1, response="x")[0]` 的 `accumulated_usage`/`task_accumulated_tokens` 等于父内存态且含子 usage |
 | T08b | DB 落账契约 | `storage` 累计函数 spy 记录入参并调原函数：合并后 task 写 1 次、`llm_call_count_token` 等于子 usage、task_id 正确；`_start_meta.session_id` 非空时 session 写 1 次；无真实行时 rowcount-0 warning 可接受，真实终值由 E2E 覆盖 |
@@ -3063,7 +3137,7 @@ E2E-P0-03b 必须 PASSED；按本阶段改动符号（`agent_register` / `tool_e
 | R1 | T01、T01b、T02、T02b、T02c | 先落 `build_delegate_tool_description()` 骨架与四张表 + `tool_methods` 注册（把 ImportError 转成断言红），描述改 callable |
 | R2 | T03、T03b、T03c | `execute_tool` 入口按归一名注入回调，`finally` 按 `_delegate_token is not None` 守卫 reset |
 | R3 | T04、T04b、T04c、T04e | `TOOL_NAME_ALIASES` 加 4 条（不收 `subagent`）；别名用例走 `_build_call_list → execute_tools` 真实链路 |
-| R4 | T05、T06、T06b、T06c、T06d | `_merge_delegate_usage` 四层合并 + 脏数值归一 + DB 落账，判据用 usage 存在性 |
+| R4 | T05、T06、T06b、T06c、T06d | `merge_delegate_usage` 四层合并 + 脏数值归一 + DB 落账，判据用 usage 存在性 |
 | R5 | T07 | 真实失败委托（不 mock、不放宽断言），确认失败分支同样带 usage 且父侧记账 |
 | R6 | T08a、T08b | 终态注入与 storage spy 验证，确认 session/chain 未被重复累加 |
 | R7 | T03d | 真实主 Agent 一轮：prompt 强指令调 delegateagent，验证 action/observation 与回调复位 |
@@ -3328,7 +3402,7 @@ def test_T05_success_merge(parent):
     before_t = copy.deepcopy(parent.task_accumulated_tokens)
     parent._session_acc_base = {k: 100 for k in _K}
     parent._chain_acc_base = {k: 200 for k in _K}
-    asyncio.run(tool_executor._merge_delegate_usage(parent, usage))
+    asyncio.run(tool_executor.merge_delegate_usage(parent, usage))
     assert {k: parent.accumulated_usage[k] - before_u[k] for k in _K} == usage
     assert {k: parent.task_accumulated_tokens[k] - before_t[k] for k in _K} == usage
     assert parent.session_accumulated_tokens == {k: 100 + parent.task_accumulated_tokens[k] for k in _K}
@@ -3341,14 +3415,14 @@ def test_T06_error_usage_still_counted(parent):
         llm_data={"status": {"exec_code": "error", "message": "失败"}})
     assert not is_success(err)
     before = copy.deepcopy(parent.accumulated_usage)
-    asyncio.run(tool_executor._merge_delegate_usage(parent, err["data"]["usage"]))
+    asyncio.run(tool_executor.merge_delegate_usage(parent, err["data"]["usage"]))
     assert {k: parent.accumulated_usage[k] - before[k] for k in _K} == err["data"]["usage"]
 
 
 def test_T06b_empty_usage_noop(parent):
     before = (copy.deepcopy(parent.accumulated_usage),
               copy.deepcopy(parent.task_accumulated_tokens))
-    asyncio.run(tool_executor._merge_delegate_usage(parent, {}))
+    asyncio.run(tool_executor.merge_delegate_usage(parent, {}))
     assert (parent.accumulated_usage, parent.task_accumulated_tokens) == before
 
 
@@ -3367,7 +3441,7 @@ def test_T06c_non_delegate_no_merge(parent, probe_tools):
 def test_T06d_dirty_numbers_safe(parent):
     dirty = {"prompt_tokens": None, "completion_tokens": "7", "total_tokens": "18"}
     before = copy.deepcopy(parent.accumulated_usage)
-    asyncio.run(tool_executor._merge_delegate_usage(parent, dirty))
+    asyncio.run(tool_executor.merge_delegate_usage(parent, dirty))
     assert parent.accumulated_usage["prompt_tokens"] == before["prompt_tokens"]
     assert parent.accumulated_usage["completion_tokens"] - before["completion_tokens"] == 7
     assert parent.accumulated_usage["total_tokens"] - before["total_tokens"] == 18
@@ -3389,7 +3463,7 @@ def test_T07_real_failed_delegate(parent, temp_config, tmp_path):
 
 def test_T08a_final_step_has_child_usage(parent):
     usage = {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}
-    asyncio.run(tool_executor._merge_delegate_usage(parent, usage))
+    asyncio.run(tool_executor.merge_delegate_usage(parent, usage))
     final = parent._step_emitter.emit_completed_final(step=1, response="x")[0]
     assert final.accumulated_usage == parent.accumulated_usage
     assert final.task_accumulated_tokens == parent.task_accumulated_tokens
@@ -3399,7 +3473,7 @@ def test_T08a_final_step_has_child_usage(parent):
 def test_T08b_db_write_contract(parent, storage_spy):
     usage = {"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42}
     parent._start_meta = {"session_id": "s4-probe-session"}
-    asyncio.run(tool_executor._merge_delegate_usage(parent, usage))
+    asyncio.run(tool_executor.merge_delegate_usage(parent, usage))
     assert len(storage_spy["task"]) == 1
     assert storage_spy["task"][0][0] == parent.task_id
     assert storage_spy["task"][0][1] == usage

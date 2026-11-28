@@ -12,6 +12,8 @@
 #   显式传 level="WARNING", 控制台默认 WARNING 档即可见步骤 — 小欧-2026-11-03
 # 2026-11-28 小欧 - 单轮委托并行上限: 计数前归一并写回委托主名, 超出部分结构化拒绝;
 #   三分支改读活跃调用集, 取号与结果回填统一按原始下标映射, 防文件落盘串号
+# 2026-11-28 小欧 - 超限拒绝帧补 action 字段(tool/tool_zh/params): 与既有 build_error 契约一致,
+#   观察帧格式化/前端步骤流不再读到空工具名
 import asyncio
 import time
 from typing import Any, Dict, List
@@ -79,6 +81,8 @@ async def execute_tools(agent, all_calls: List[Dict], is_parallel: bool,
             for _i in _over:
                 _rejected[_i] = build_error(llm_data={
                     "summary": f"delegateagent，失败：单轮并行子Agent上限 {MAX_PARALLEL_SUB_AGENTS}",
+                    "action": {"tool": "delegateagent", "tool_zh": "委托子Agent",
+                               "params": {"agent_id": (_cp(all_calls[_i]) or {}).get("agent_id", "")}},
                     "status": {"exec_code": "error", "message": "失败",
                                "detail": f"本轮共 {len(_delegate_idx)} 个委托，超出部分未执行",
                                "hint": "请分批委托：本轮先处理这些，下一轮再发其余"},

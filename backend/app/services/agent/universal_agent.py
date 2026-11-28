@@ -18,6 +18,8 @@ Updated: 小健 - 2026-06-18 删除 _categories_config_cache（DRY原则）
      若仅靠 searchtool 动态注入, LLM 不主动搜就永远看不到, 工具等于没上线 — 商量-2026-11-18
    2026-11-27 小欧 - 增 excluded_tools(子Agent只读拒绝清单, 透传 ToolLoader) / track_task(透传 BaseAgent,
      子Agent不建独立任务记录), 并删 **kwargs: 显式形参替代静默吞参, 漏改即构造报 TypeError
+   2026-11-28 小欧 - 增 allow_delegate / system_prompt_prefix 显式形参: 替代委托运行器的实例猴子补丁
+     (sub_agent._allow_delegate=... / 覆盖 _get_system_prompt), 控制位与提示词前缀走构造期契约
 """
 from typing import Any, Optional, Set
 
@@ -58,6 +60,8 @@ class UniversalAgent(BaseAgent):
         excluded_tools=None,
         tool_names=None,
         track_task: bool = True,
+        allow_delegate: bool = False,
+        system_prompt_prefix: str = "",
     ):
         if not task_id:
             raise ValueError("task_id is required for operation tracking")
@@ -72,6 +76,11 @@ class UniversalAgent(BaseAgent):
             max_steps=max_steps,
             track_task=track_task,
         )
+
+        # 2026-11-28 小欧 - 委托许可与提示词前缀改显式形参(替代实例猴子补丁): allow_delegate 供委托
+        #   运行器读取判定嵌套放行; system_prompt_prefix 由 _get_system_prompt 统一拼接, 不再覆盖方法
+        self.allow_delegate = allow_delegate
+        self._system_prompt_prefix = system_prompt_prefix
 
         # 工具加载(A6, 方案4.6.3步骤3): 从 BaseAgent.__init__ 移入本类, 抽象基类不依赖工具注册表
         self._tool_loader = ToolLoader(self)
@@ -93,7 +102,10 @@ class UniversalAgent(BaseAgent):
     def _get_system_prompt(self) -> str:
         if not hasattr(self, 'prompts') or not self.prompts:
             return "System: 通用助手"
-        return self.prompts.build_full_system_prompt()
+        _full = self.prompts.build_full_system_prompt()
+        # 子 Agent 委托场景的前缀(角色/输出约束)在构造期注入, 此处统一拼接 — 小欧 2026-11-28
+        _prefix = getattr(self, "_system_prompt_prefix", "")
+        return f"{_prefix}\n\n{_full}" if _prefix else _full
 
 
     def _patch_search_desc(self):

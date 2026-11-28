@@ -243,3 +243,20 @@ def reset_current_delegate_callback(token) -> None:
 
 def get_delegate_depth() -> int:
     return _current_delegate_depth.get()
+
+
+# 2026-11-28 小欧 - 委托链根任务ID: 首层(深度0)委托入口写入真实主任务ID, 嵌套层沿克隆上下文继承;
+# 嵌套委托的父任务取消轮询必须查根任务(running_tasks 只登记主任务行, "sub-" 前缀的子任务ID查不到)
+_current_delegate_root_task: ContextVar[Optional[str]] = ContextVar(
+    "current_delegate_root_task", default=None
+)
+
+def get_delegate_root_task() -> Optional[str]:
+    return _current_delegate_root_task.get()
+
+def set_delegate_root_task(task_id: str):
+    """返回 token 供 reset 恢复上一作用域值（与回调/深度同模式）"""
+    return _current_delegate_root_task.set(task_id)
+
+def reset_delegate_root_task(token) -> None:
+    _current_delegate_root_task.reset(token)

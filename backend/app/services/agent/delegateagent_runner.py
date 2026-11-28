@@ -26,11 +26,16 @@
 编辑历史:
   2026-11-28 - 小欧 - 按参考设计落码：同步委托 + 私有 buffer + 上下文副本 +
     递归三层 fail-closed + 墙钟超时 + 父取消轮询 + 有界收口 + model 分支复用父池 +
-    构造失败 _close_quietly；T16 用 spy 记录 close() 验证（共享池 close 为 no-op）
+    构造失败 _close_quietly（共享池 close 为 no-op）
   2026-11-28 - OmniAgent - 三堂会审整改：清除注释中的文档章节号与阶段号引用，
     纯注释改动零行为变更
   2026-11-28 - 小欧 - 异步委托落地：wait=False 立即返回 delegate_id 并后台执行，完成后经既有 inbox 注入通知父任务；父取消联动复用 _run_child_guarded 的既有轮询
 2026-11-28 小欧 - 整改：track_task 透传；精确 allow_delegate 真正放行嵌套委托且深度≤2；只读白名单 fail-closed 但不过度误拒 read 工具；provider/api_base 不再依赖 model；支持可选 api_key；异步委托 usage 合并父账
+2026-11-28 小欧 - 三堂会审整改：注释清除用例/缺陷序号；异步路径改调公开的 merge_delegate_usage；
+  allow_delegate 与 system_prompt 前缀改走 UniversalAgent 显式形参（消除实例猴子补丁）；
+  新增委托链根任务ID ContextVar，嵌套场景的取消轮询/入口判定/异步通知统一查根任务
+  （"sub-" 前缀子任务ID在 running_tasks 无登记，原嵌套取消轮询恒 False 为死代码）；
+  独立子 client 构造期判空 api_key 给可读错误；只读全集快照改走注册表缓存（注册/注销自动失效）
 """
 import asyncio
 import contextvars
@@ -56,8 +61,11 @@ from app.tools.agent.agent_config import (
 )
 from app.tools.context import (
     _current_delegate_depth,
+    get_delegate_root_task,
     reset_current_delegate_callback,
+    reset_delegate_root_task,
     set_current_delegate_callback,
+    set_delegate_root_task,
 )
 from app.tools.registry import tool_registry
 from app.tools.tool_types import ToolCategory
@@ -170,7 +178,7 @@ def _find_unattended_blocker(sub_agent, *, allow_delegate: bool = False) -> Opti
         meta = tool_registry.get_tool(name)
         if meta is None:
             return f"{name}(未注册)"
-        # 小欧 2026-11-28 BUG-5 整改：对 LLM 不可见的工具（缺依赖/expose=False）不应触发拒绝
+        # 小欧 2026-11-28：对 LLM 不可见的工具（缺依赖/expose=False）不应触发拒绝
         if not meta.visible_to_llm:
             continue
         # 精确多层委托只放行 delegateagent；AGENT 下的 question/schedule 等仍拒
@@ -232,61 +240,76 @@ async def run_delegate(
     # 深度硬顶：默认 1 层；精确 allow_delegate 的 Agent 放宽到 2 层
     # 子作用域 allow_delegate 与目标 agent allow_delegate 任一满足即可进入第 2 层，仍不超过 2 层
     depth = _current_delegate_depth.get()
-    source_allows_delegate = bool(getattr(agent, "_allow_delegate", False))
+    source_allows_delegate = bool(getattr(agent, "allow_delegate", False))
     max_depth = 2 if (config.allow_delegate or source_allows_delegate) else MAX_DELEGATE_DEPTH
     if depth >= max_depth:
         return {"status": "error",
                 "summary": f"委托深度超限(当前 {depth}，上限 {max_depth})，子Agent不可再委托"}
 
-    # 父任务已取消 → 不启动子 Agent（运行中的子 Agent 由 _run_child_guarded 轮询联动）
-    if is_cancel_requested(agent.task_id):
-        return {"status": "error", "summary": "父任务已取消，跳过委托"}
-
-    if wait:
-        return await _execute_delegate(agent, config, task, context, AgentStatus)
-
-    # 异步：后台句柄表持引用；父任务取消由 _run_child_guarded 的既有轮询联动终止子 Agent
-    delegate_id = "d-" + uuid.uuid4().hex[:12]
-    parent_task_id = agent.task_id
-    session_id = await get_task_field(parent_task_id, "session_id")
-
-    async def _background():
-        outcome = ""
-        try:
-            result = await _execute_delegate(agent, config, task, context, AgentStatus)
-            outcome = f"异步委托 {delegate_id} 完成: {str(result.get('summary', ''))[:300]}"
-            # 异步委托完成后同样记父账；记账失败不阻断 inbox 通知
-            try:
-                from app.services.agent.tool_executor import _merge_delegate_usage
-
-                await _merge_delegate_usage(agent, result.get("usage") or {})
-            except Exception as merge_error:
-                logger.warning(f"[delegateagent_runner] 异步委托 {delegate_id} usage 合并失败: {merge_error}")
-        except asyncio.CancelledError:
-            outcome = f"异步委托 {delegate_id} 因父任务取消而终止"
-            raise
-        except Exception as e:
-            outcome = f"异步委托 {delegate_id} 失败: {e}"
-        finally:
-            _background_delegates.pop(delegate_id, None)
-            if session_id:
-                await inject_system_notice(parent_task_id, outcome, session_id)
-            else:
-                logger.warning(
-                    f"[delegateagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
-                )
-
-    _background_delegates[delegate_id] = asyncio.create_task(
-        _background(), name=f"delegate-bg:{delegate_id}"
+    # 根任务ID：首层委托记录主任务行ID，嵌套层沿克隆上下文继承；
+    # 取消轮询/入口取消判定必须查根任务（running_tasks 只登记主任务行，"sub-" 子任务ID查不到）
+    _root_token = (
+        set_delegate_root_task(agent.task_id)
+        if depth == 0 and get_delegate_root_task() is None
+        else None
     )
-    return {
-        "status": "running", "delegate_id": delegate_id,
-        "summary": "异步委托已启动，完成后经 inbox 通知父 Agent",
-    }
+    try:
+        root_task_id = get_delegate_root_task() or agent.task_id
+        # 父任务已取消 → 不启动子 Agent（运行中的子 Agent 由 _run_child_guarded 轮询联动）
+        if is_cancel_requested(root_task_id):
+            return {"status": "error", "summary": "父任务已取消，跳过委托"}
+
+        if wait:
+            return await _execute_delegate(agent, config, task, context, AgentStatus,
+                                           root_task_id=root_task_id)
+
+        # 异步：后台句柄表持引用；父任务取消由 _run_child_guarded 的既有轮询联动终止子 Agent
+        delegate_id = "d-" + uuid.uuid4().hex[:12]
+        parent_task_id = root_task_id
+        session_id = await get_task_field(parent_task_id, "session_id")
+
+        async def _background():
+            outcome = ""
+            try:
+                result = await _execute_delegate(agent, config, task, context, AgentStatus,
+                                                 root_task_id=parent_task_id)
+                outcome = f"异步委托 {delegate_id} 完成: {str(result.get('summary', ''))[:300]}"
+                # 异步委托完成后同样记父账；记账失败不阻断 inbox 通知
+                try:
+                    from app.services.agent.tool_executor import merge_delegate_usage
+
+                    await merge_delegate_usage(agent, result.get("usage") or {})
+                except Exception as merge_error:
+                    logger.warning(f"[delegateagent_runner] 异步委托 {delegate_id} usage 合并失败: {merge_error}")
+            except asyncio.CancelledError:
+                outcome = f"异步委托 {delegate_id} 因父任务取消而终止"
+                raise
+            except Exception as e:
+                outcome = f"异步委托 {delegate_id} 失败: {e}"
+            finally:
+                _background_delegates.pop(delegate_id, None)
+                if session_id:
+                    await inject_system_notice(parent_task_id, outcome, session_id)
+                else:
+                    logger.warning(
+                        f"[delegateagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
+                    )
+
+        _background_delegates[delegate_id] = asyncio.create_task(
+            _background(), name=f"delegate-bg:{delegate_id}"
+        )
+        return {
+            "status": "running", "delegate_id": delegate_id,
+            "summary": "异步委托已启动，完成后经 inbox 通知父 Agent",
+        }
+    finally:
+        if _root_token is not None:
+            reset_delegate_root_task(_root_token)
 
 
 async def _execute_delegate(agent, config: AgentConfig, task: str,
-                            context: Optional[Dict[str, Any]], AgentStatus) -> Dict[str, Any]:
+                            context: Optional[Dict[str, Any]], AgentStatus,
+                            *, root_task_id: str) -> Dict[str, Any]:
     """同步执行体（原 run_delegate 主体），同步/异步两条入口共用，零逻辑分叉"""
     agent_id = config.agent_id       # 日志与 sub_task_id 的单一取名源，与注册表键同源
 
@@ -298,9 +321,8 @@ async def _execute_delegate(agent, config: AgentConfig, task: str,
 
     # 只读白名单求差：已注册全集里不是只读者一律拒绝；再并拒绝清单，两层防线都保留。
     # 显式 allowlist + read 元数据均可放行，未知/写/需人工确认仍 fail-closed。
-    _registered: set = set()
-    for _cat in ToolCategory:
-        _registered.update(tool_registry.get_implementations_by_category(_cat))
+    # 全集快照走注册表缓存（注册/注销自动失效），不再每次委托逐分类合并 — 小欧 2026-11-28
+    _registered: set = set(tool_registry.get_all_implementations())
     _readonly_registered = {
         _name
         for _name in _registered
@@ -351,6 +373,8 @@ async def _execute_delegate(agent, config: AgentConfig, task: str,
             excluded_tools=_excluded,   # 只读：名单拒绝 ∪ (已注册全集 - 只读放行)，未知/写工具默认拒绝
             tool_names=config.tool_names,  # 名粒度放行：从 AgentConfig 透传，构造前生效；不能扩大只读面
             track_task=config.track_task,   # 与设计一致：子过程默认不落 tasks 台账；仅显式配置才建行
+            allow_delegate=_allow_nested,   # 嵌套委托许可走构造期显式形参，运行器按 agent.allow_delegate 读取
+            system_prompt_prefix=config.system_prompt or "",  # 提示词前缀由 _get_system_prompt 统一拼接
         )
     except Exception as e:
         # 构造失败（task_id 非法/依赖缺失等）必须在这里收口：下面的 try/finally 还没开始，
@@ -360,20 +384,12 @@ async def _execute_delegate(agent, config: AgentConfig, task: str,
         return {"status": "error", "summary": f"子Agent构造失败: {e}"}
 
     # 配置层已扣分类，这里按工具元数据兜底：剩余工具若有需确认/交互者，直接拒绝委托
-    sub_agent._allow_delegate = _allow_nested
     _blocked = _find_unattended_blocker(sub_agent, allow_delegate=_allow_nested)
     if _blocked:
         await _close_quietly(_sub_client)
         return {"status": "error",
                 "summary": f"agent_id={agent_id} 的工具集含需人工确认/交互工具 {_blocked}，"
                            f"子Agent无交互出口，已拒绝委托"}
-
-    # system_prompt 注入：initialize_run_state 每轮以 _get_system_prompt() 重写 _sys_prompt，
-    # 故必须在实例上覆盖该方法，直接设 _sys_prompt 会被下一轮覆盖。
-    if config.system_prompt:
-        sub_agent._get_system_prompt = lambda: (
-            config.system_prompt + "\n\n" + sub_agent.prompts.build_full_system_prompt()
-        )
 
     sub_task = _build_sub_task(config, task, context)
 
@@ -384,7 +400,7 @@ async def _execute_delegate(agent, config: AgentConfig, task: str,
         async with _delegate_scope(sub_task_id) as scope_ctx:
             await _run_child_guarded(
                 sub_agent, sub_task, config.max_steps, scope_ctx,
-                parent_task_id=agent.task_id, timeout_s=config.timeout_s,
+                parent_task_id=root_task_id, timeout_s=config.timeout_s,
             )
     except asyncio.TimeoutError as e:
         logger.warning(f"[delegateagent_runner] 子Agent {agent_id} 超时: {e}")
@@ -430,7 +446,7 @@ def _build_sub_task(config: AgentConfig, task: str, context: Optional[Dict[str, 
         lines = []
         for k, v in items[:20]:                            # 键数上限，防塞满
             _k = str(k)
-            if len(_k) > 100:                              # 小欧 2026-11-28 BUG-4 整改：键名也须有界
+            if len(_k) > 100:                              # 小欧 2026-11-28：键名也须有界
                 logger.warning(f"[delegateagent_runner] context 键名超长已截断: {len(_k)}→100 字")
                 _k = _k[:100]
             _v = str(v)

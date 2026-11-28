@@ -45,6 +45,8 @@ tool_executor — 工具执行逻辑
 # 2026-11-28 小欧 - 委托回调注入：按归一名仅在 delegateagent 调用期注入，finally 按 token 守卫 reset；
 #   同一 finally 内还要把子 Agent 用量并入父账（成功失败都记）。
 # 2026-11-28 小欧 - usage 合并容错：子用量非 dict 直接 no-op，脏数值安全归一为 0，不因记账击穿委托结果。
+# 2026-11-28 小欧 - 委托用量合并函数转公开 merge_delegate_usage：异步后台路径(委托运行器)跨模块调用，
+#   私有名下划线不再被外部 import，封装边界与调用关系一致。
 
 import asyncio
 import time
@@ -217,7 +219,7 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
         # 小欧 2026-11-28 - data 可能非 dict；不能让记账逻辑击穿工具返回
         data = result.get("data") if isinstance(result, dict) else None
         sub_usage = data.get("usage") if isinstance(data, dict) else {}
-        await _merge_delegate_usage(agent, sub_usage or {})
+        await merge_delegate_usage(agent, sub_usage or {})
     return result
 
 
@@ -236,12 +238,13 @@ def _safe_int(value) -> int:
         return 0
 
 
-async def _merge_delegate_usage(agent, sub_usage: dict) -> None:
+async def merge_delegate_usage(agent, sub_usage: dict) -> None:
     """子 Agent 用量并入父账 — 四层合并 + DB 落账（小欧 2026-11-28）
 
     成功与失败委托同样记账：子 Agent 已消耗的 token 是真实花费。
     判据 usage 存在性，不用 is_success（后者读工具执行状态，与是否产生 token 是两件事）。
     子用量非 dict 直接 no-op；脏数值经 _safe_int 归一，不抛。
+    公开接口：同步路径由本模块 execute_tool 调用，异步后台路径由委托运行器调用。
     """
     if not sub_usage or not isinstance(sub_usage, dict):
         return
