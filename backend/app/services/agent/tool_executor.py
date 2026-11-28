@@ -170,8 +170,8 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
     # 2026-11-28 小欧 - 委托回调注入：只给 delegateagent 注入，按归一名判据（直调别名也覆盖）。
     #   其它工具零开销；run_delegate 惰性 import，避免非委托调用提前加载运行器。
     _delegate_token = None
-    if normalize_tool_name(tool_name) == "delegateagent":
-        from app.services.agent.delegateagent_runner import run_delegate
+    if normalize_tool_name(tool_name) == "subagent":
+        from app.services.agent.subagent_runner import run_delegate
 
         async def _delegate_cb(**kwargs):
             return await run_delegate(agent=agent, **kwargs)
@@ -215,7 +215,7 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
     if tool_name == "searchtool":
         auto_inject_from_search(agent, result)
     # 2026-11-28 小欧 - 委托用量并入父账：按归一名判据，成功失败都记（有 usage 即记）
-    if normalize_tool_name(tool_name) == "delegateagent":
+    if normalize_tool_name(tool_name) == "subagent":
         # 小欧 2026-11-28 - data 可能非 dict；不能让记账逻辑击穿工具返回
         data = result.get("data") if isinstance(result, dict) else None
         sub_usage = data.get("usage") if isinstance(data, dict) else {}

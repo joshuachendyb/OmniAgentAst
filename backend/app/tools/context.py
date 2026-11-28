@@ -34,6 +34,8 @@
 # 2026-11-28 小欧 - 新增委托回调与委托深度两个 ContextVar:
 #   回调提供 get/set/reset，深度只提供 get；深度 set/reset 由使用方直接操作 ContextVar（与运行器同款），
 #   不新增包装函数；工具层零越层，未注入返回 None 由工具降级
+# 2026-11-28 小欧 - 新增委托链根任务ID ContextVar: 首层委托写入真实主任务ID，嵌套层沿克隆上下文继承，
+#   供取消轮询/入口判定/异步通知统一查根任务（"sub-"前缀子任务ID无登记）
 """
 
 tools/context — 工具层运行上下文
@@ -221,8 +223,8 @@ def reset_current_precheck_info(token) -> None:
 
 
 # 2026-11-27 小欧 - 新增 _current_delegate_callback ContextVar
-# 签名: async (agent_id, task, context, wait) -> Dict
-# 入口层(tool_executor)持 agent + AgentRegistry 注入; 工具层零越层, 未注入返回 None 自行降级
+# 签名: async (subagent_type, prompt, context, run_in_background, model) -> Dict
+# 入口层(tool_executor)持 agent + SubagentRegistry 注入; 工具层零越层, 未注入返回 None 自行降级
 _current_delegate_callback: ContextVar[Optional[object]] = ContextVar(
     "current_delegate_callback", default=None
 )

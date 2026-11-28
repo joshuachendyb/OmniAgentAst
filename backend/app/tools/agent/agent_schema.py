@@ -6,12 +6,18 @@
 # 2026-11-19 小欧 - ScheduleInput 增 plan_stage 必填参数(enum init/update/finish), LLM 主动阶段决策
 # 2026-11-19 小欧 - QuestionInput 约束按 schedule 模式前置: 描述改引用 QUESTION_ITEMS_PARAM_DESC(单一真源),
 #   json_schema_extra 内联 QUESTION_ITEM_SCHEMA + maxItems; 实测无 $ref/$defs — 小欧-2026-11-19
+
+
+# 2026-11-28 小欧 - DelegateAgentInput 参数对齐业界(Claude Code): agent_id→subagent_type、task→prompt、
+#   wait→run_in_background(bool 反转, 默认 false)、新增 description(必填,1-100字)/model(多 provider 结构 provider+model（端点/凭据按 provider 从 config 查）,
+#   扁平内联 schema 无 $ref；类 docstring 点明 subagent 入参，context 说明结构与有界；
+#   厂商示例仅中国厂商；required=[subagent_type, description, prompt]
 """
-agent_schema — 智能体交互工具参数模型(question / schedule)
+agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
 
 本仓契约: _validate_params 只做顶层校验, 嵌套字段的语义校验在工具函数内手工完成。
 """
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -53,4 +59,44 @@ class ScheduleInput(BaseModel):
     )
 
 
-__all__ = ["QuestionInput", "ScheduleInput"]
+class DelegateAgentInput(BaseModel):
+    """subagent 工具入参：把只读子任务交给隔离上下文中的子Agent执行；子Agent不继承父对话历史，仅能使用只读工具（不能写文件、执行命令或向用户提问）。"""
+    subagent_type: str = Field(
+        ...,
+        description="目标子Agent类型（取自运行时注册表：内置 general/researcher/reviewer/kb_analyst，另可通过插件扩展更多；未注册的值会报错并回传可用列表）"
+    )
+    description: str = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="任务本身的描述（做什么，简短说明，必填）；会作为「任务描述」段落拼入子Agent任务"
+    )
+    prompt: str = Field(
+        ...,
+        min_length=1,
+        max_length=500,
+        description="任务的执行规范要求（怎么做：步骤、方法、约束、期望输出）；子Agent不继承父对话历史，必须自包含，≤500字"
+    )
+    context: Optional[Dict[str, Any]] = Field(
+        None,
+        description="附加上下文，键值对字典；会作为「附加上下文」段落拼入子Agent任务（子Agent不继承父对话历史）。适合放文件路径、数据片段、范围约束等补充信息（示例：{\"file\":\"src/a.py\",\"time_range\":\"2026\"}），按需传入可省略；键≤20个、键名≤100字、值≤200字，超出会截断。"
+    )
+    run_in_background: bool = Field(
+        False,
+        description="是否在后台异步运行：false（默认）=同步，本轮阻塞等子Agent完成并返回摘要+用量；true=立即返回 delegate_id（本次委托标识），子Agent后台执行、结果经 inbox 在后续轮次回灌，本轮拿不到结果不要基于它作答。当后续步骤依赖子Agent结果时用 false，不依赖结果、希望本轮继续做别的事时用 true。注：本轮为混合并行（subagent 与普通工具同轮）时，无论传 true/false 均强制前台同步执行，以保证时序确定。"
+    )
+    model: Optional[Dict[str, Any]] = Field(
+        None,
+        description="本次委托使用的模型（可选）：{provider: 供应商, model: 模型ID}，两个字段必填；不传则沿用子Agent配置或父Agent的会话/全局模型。端点与凭据按 provider 从配置查，勿在入参填；模型不在白名单会回落并告警。",
+        json_schema_extra={
+            "properties": {
+                "provider": {"type": "string", "description": "模型供应商（如 deepseek / qiniu / moonshot / zhipuai）"},
+                "model": {"type": "string", "description": "模型 ID（如 deepseek-chat / kimi-k2.6 / glm-4.5）"},
+            },
+            "required": ["provider", "model"],
+            "additionalProperties": False,
+        },
+    )
+
+
+__all__ = ["QuestionInput", "ScheduleInput", "DelegateAgentInput"]

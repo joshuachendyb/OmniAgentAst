@@ -3,7 +3,7 @@
 #   用法: python -m app.services.chat.backfill_tool_paths [--db PATH] [--apply]
 #     默认 dry-run(只统计不写); --apply 实际写入。
 #   数据源: chat_task_steps.step_json 的 action.tools[].params.path(后端持久化, 可靠);
-#   数据目录默认经 resolve_db_dir() 解析(唯一解析点, 不硬编码), --db 可显式指向任意库。
+#   数据目录默认经 resolve_data_dir() 解析(唯一解析点, 不硬编码), --db 可显式指向任意库。
 #   只写 chat_tasks.tool_paths_json; 幂等(重跑一致), 不触碰其他列(尤其不碰 ref_ledger_json)。
 # 2026-11-18 - 小欧 - [46b] 会审整改: ①读写共用单连接(原两个连接同开一库, 读连接持共享锁与
 #   写连接抢锁); ②改游标流式遍历, 每次只驻留一个任务的 steps(原全表收进 dict, 大库内存爆);

@@ -81,7 +81,7 @@ from fastapi import UploadFile
 from app.attachments import contract, extract
 from app.attachments.observability import metric
 from app.db import db
-from app.db.database import resolve_db_dir
+from app.db.database import resolve_data_dir
 from app.file_browse import browse_service as browse
 from app.file_browse.errors import (
     ATTACHMENT_IN_USE,
@@ -490,7 +490,7 @@ def list_attachments(session_id: str | None = None, *, scope: str = "session",
 
 def assets_dir() -> Path:
     """全局资产目录: {data_dir}/assets/{YYYYMM}（不能放会话工作区, 会话删除会带走）。"""
-    folder = resolve_db_dir() / _ASSETS_SUBDIR / get_local_iso_timestamp()[:7].replace("-", "")
+    folder = resolve_data_dir() / _ASSETS_SUBDIR / get_local_iso_timestamp()[:7].replace("-", "")
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as e:

@@ -29,6 +29,7 @@
 #   get_conn 经 ensure_db_layout() 惰性做一次性迁移(copy-校验-删旧, 幂等; 同目录 -wal/-shm 一并搬);
 #   迁移在循环内首连接前完成, 任何不经 lifespan 的上下文(单测/裸脚本/worker)同样拿到新布局。
 #   测试注入仍走 _db_overrides, 不触发迁移。
+# 2026-11-28 - 小欧 - resolve_db_dir 改名 resolve_data_dir: 该函数返回的是数据根目录(db/assets/recycle_bin/plugins 均从它派生), 旧名以 db 命名名不副实; 全仓 16 文件引用同步, 无旧名壳(禁 backward 兼容)。
 """DB SDK - 统一数据库操作接口
 
 管理3个SQLite数据库:
@@ -176,7 +177,7 @@ _DB_READY_TABLE = {
 }
 
 
-def resolve_db_dir() -> Path:
+def resolve_data_dir() -> Path:
     """数据目录唯一解析点: OMNI_DATA_DIR 优先, 否则 ~/.omniagent — 小欧 2026-09-30
 
     病根: 路径原在 __init__ 硬编码 Path.home()/".omniagent" 且 db=DatabaseManager() 在导入期构造,
@@ -193,7 +194,7 @@ def resolve_db_dir() -> Path:
 
 def db_dir() -> Path:
     """库目录: {数据根}/db — 小欧-2026-11-21"""
-    return resolve_db_dir() / _DB_SUBDIR
+    return resolve_data_dir() / _DB_SUBDIR
 
 
 def db_file_path(db_name: str) -> Path:
@@ -267,10 +268,10 @@ def _migrate_flat_db_files(data_dir: Path) -> None:
 def ensure_db_layout() -> None:
     """确保库目录布局就绪(幂等, 每数据目录只迁移一次) — 小欧-2026-11-21
 
-    在 get_conn 内惰性调用: 与 resolve_db_dir 同款惰性口径, 不吃导入顺序;
+    在 get_conn 内惰性调用: 与 resolve_data_dir 同款惰性口径, 不吃导入顺序;
     OMNI_DATA_DIR 指向不同目录时各迁移各的(测试隔离不共享状态)。
     """
-    data_dir = resolve_db_dir()
+    data_dir = resolve_data_dir()
     key = str(data_dir)
     if key in _migrated_data_dirs:
         return
@@ -286,7 +287,7 @@ class DatabaseManager:
 
     def __init__(self):
         """初始化数据库管理器"""
-        d = resolve_db_dir()
+        d = resolve_data_dir()
         d.mkdir(parents=True, exist_ok=True)
         # 测试注入用覆盖口: {"chat": 任意路径} 优先于 _DB_FILES 解析, 并可注册 _DB_FILES 之外的
         # 库名(纯单测需要, 如 test_db_atxn 用 "test")。生产路径不读它, 故不构成第二套解析逻辑 — 小欧 2026-09-30
@@ -322,7 +323,7 @@ class DatabaseManager:
                 f"Supported: {list(_DB_FILES.keys())}"
             )
 
-        # 惰性解析(见 resolve_db_dir docstring) — 小欧 2026-09-30
+        # 惰性解析(见 resolve_data_dir docstring) — 小欧 2026-09-30
         if _override is not None:
             db_path = Path(_override)
         else:

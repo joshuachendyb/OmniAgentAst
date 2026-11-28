@@ -38,6 +38,9 @@
 #   新增 PARAM_DROP question.title(整次调用的标题, 本工具无此槽位, 实证 LLM 反复附带致每轮判非法)
 # 2026-11-28 - OmniAgent - 抽 normalize_name_set(): 工具名集合"归一 + str fail-fast"在 tool_loader.init_tools
 #   与 tool_description.to_openai_tools 三处重复, 收口本模块单一实现(DRY); 调用方传 param_name 复用同一报错文案
+# 2026-11-28 小欧 - 多Agent委托生态名归一到主名 subagent(Task/Agent/spawn_agent/delegateagent 等);
+#   PARAM_ALIASES["subagent"] 补业界参数变体(agent_type/agent_name/name→subagent_type, message/task→prompt),
+#   删失效的 prompt→task 反向别名; 正式名优先于别名。
 """
 参数名别名映射 - 解决LLM返回参数名不匹配问题
 
@@ -57,8 +60,15 @@ from typing import Any, Dict, Set, Tuple
 from app.logger import logger
 
 PARAM_ALIASES = {
-    "delegateagent": {
-        "prompt": "task",   # 小欧 2026-11-28 - 委托参数别名：LLM 常把 task 写成 prompt
+    # 2026-11-28 小欧 - subagent 入参改名(task→prompt)后删原 prompt→task 别名：prompt 已是正式名，保留会把正确参数错误归一成不存在的 task
+    # subagent 参数对齐业界后补变体归一（Claude Code/Codex/LangChain 的字段名→我们的参数名）：
+    "subagent": {
+        "type": "subagent_type",
+        "agent_type": "subagent_type",      # OpenAI Codex
+        "agent_name": "subagent_type",      # LangChain
+        "name": "subagent_type",            # OpenCode/通用
+        "message": "prompt",                # OpenAI Codex spawn_agent
+        "task": "prompt",                   # LangChain 旧式 task 入参（prompt 为正式名，这里把 task 归一过来）
     },
     # 路径参数统一为path后,旧规范名(file_path/dir_path/search_dir)降级为别名 — 小欧 2026-07-11
     "read": {
@@ -426,16 +436,24 @@ TOOL_NAME_ALIASES = {
     "todo_write": "schedule",
     "todoWrite": "schedule",
     "TodoWrite": "schedule",
-    # 2026-11-28 小欧 - 多 Agent 委托生态名归一到主名；subagent 刻意不收，保留其禁用语义
-    "delegate_task": "delegateagent",
-    "delegate_to_agent": "delegateagent",
-    "call_agent": "delegateagent",
-    "invoke_agent": "delegateagent",
+    # 2026-11-28 小欧 - 多 Agent 委托生态名归一到主名 subagent（tool 名已由 delegateagent 改为 subagent）
+    "delegate_task": "subagent",
+    "delegate_to_agent": "subagent",
+    "call_agent": "subagent",
+    "invoke_agent": "subagent",
+    # 2026-11-28 小欧 - 对照业界子Agent工具名补全变体：Claude Code=Task/Agent、Codex=spawn_agent、LangChain=task
+    "task": "subagent",          # LangChain task / 生态常见名
+    "agent": "subagent",         # Claude Code 新版 Agent tool
+    "Task": "subagent",          # Claude Code Task tool(PascalCase)
+    "Agent": "subagent",
+    "spawn_agent": "subagent",   # OpenAI Codex spawn_agent
+    # 旧主名 delegateagent → 新主名 subagent（改名不留向后兼容，仅作生态变体归一）
+    "delegateagent": "subagent",
 }
 
 # 官方13件套中禁用工具的回落名单: 无诚实对应能力不收编, 命中即反馈"禁止使用"并点明全组, 防弱模型逐个试错 — 小欧-2026-11-10
-# 2026-11-18 商量 - question 已实现并注册, 从名单移除(真值源 config.yaml tuning.agent.disabled_tools 同步移除); 余 4 件套维持禁用
-UNAVAILABLE_OFFICIAL_TOOLS = ("skill", "subagent", "patch", "execute")
+# 2026-11-18 商量 - question 已实现并注册, 从名单移除; 2026-11-28 小欧 - subagent 已实现并注册为主工具名, 同步移除(真值源 config.yaml tuning.agent.disabled_tools 已是 skill,patch,execute); 余 skill/patch/execute 维持禁用
+UNAVAILABLE_OFFICIAL_TOOLS = ("skill", "patch", "execute")
 
 
 def get_disabled_official_tools() -> tuple:
