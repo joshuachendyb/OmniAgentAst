@@ -16,6 +16,8 @@
 #   2026-11-12 小欧 - 提示信息重新设计: 阶段化输出, 技术用词准确, 操作反馈清晰。
 #   2026-11-22 opencode - 默认部署目标由 G: 改为 E:, 与 deploy_spa.bat 的 TARGET 一致;
 #     常规部署统一从 bat 传 --target, 此处默认值仅直接命令行调用时兜底
+#   2026-11-29 小欧 - 部署自检加子Agent边界文件 SubagentTools.md 存在性核对
+#     (_internal 随全目录复制天然带出, 此行只把缺失暴露在部署报告里)
 # ============================================================================
 import argparse
 import shutil
@@ -123,6 +125,7 @@ def _report(target: Path, dist: Path) -> None:
     ver = internal / 'version.txt'
     if ver.exists():
         print(f'  版本标识:  {ver.read_text(encoding="utf-8").splitlines()[0]}')
+    print(f'  子Agent边界: {"存在" if (internal / "SubagentTools.md").exists() else "缺失"}')
     print(f'  使用说明:  {"存在" if (target / "OmniAgent使用说明.md").exists() else "缺失"}')
     print(f'  配置文件:  {"存在 (升级时应保留)" if (target / "config" / "config.yaml").exists() else "缺失"}')
     src_exe_size = (dist / EXE_NAME).stat().st_size

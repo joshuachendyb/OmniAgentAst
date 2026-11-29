@@ -2,7 +2,7 @@
 REM ============================================================================
 REM deploy_spa.bat - 同源SPA 一键部署(按文档"同源SPA打包与部署说明"3.4节)
 REM 创建: 2026-11-06 小欧
-REM 依据: doc-打包与E2E\同源SPA打包与部署说明-小杨-2026-10-27.md 3.4节 升级部署方式
+REM 依据: doc-打包规范\同源SPA打包与部署说明-小杨-2026-10-27.md 3.4节 升级部署方式
 REM   本机实际部署目录: G:\OmniAgent-SPA (2026-10-30 小欧补记)
 REM   只替换 exe + OmniAgent使用说明.md + _internal/, config/files/logs/version.txt 一律不动
 REM 用法: deploy_spa.bat [目标目录]

@@ -3,7 +3,7 @@
 # OmniAgentAst 后端 exe 打包 spec(onedir, 无控制台) — 小欧 2026-10-24
 # 构建: cd backend; E:\Appsw\python31311\Scripts\pyinstaller.exe OmniAgentBackend.spec
 # 产物: backend/dist/OmniAgentBackend/OmniAgentBackend.exe + _internal/(onedir 绿色目录, 拷走即用)
-#   说明: version.txt/config.yaml.example/OmniAgent.md 经 datas "." 目标进 _internal/ 根部,
+#   说明: version.txt/config.yaml.example/OmniAgent.md/SubagentTools.md 经 datas "." 目标进 _internal/ 根部,
 #   exe 启动时 _deploy_resources() 自动复制到 exe 同级; 拷走前无需手动补任何根文件 — 小欧 2026-11-04(删多余收尾说明)
 # 注意: playwright浏览器需用户机另装(playwright install chromium);
 #   tesseract/pycorrector模型等外部依赖行为与源码运行一致, 不随包走。
@@ -25,6 +25,11 @@
 #   2026-11-23 opencode - 排除构建机环境自带 ML 包(datasets/torch/transformers/spacy 及其链):
 #     app/ 生产代码零引用, contrib hooks 只要发现环境装了就整包收进产物(~480MB 死重量);
 #     显式 excludes 后即使构建机装了也不进包
+#   2026-11-29 小欧 - 子Agent授权边界文件 SubagentTools.md 纳入 datas: 运行期
+#     subagent_baseline 从代码根读取该文件, 缺失则回授权空清单、system 前缀/输出模板为空,
+#     打包版子 Agent 的授权边界与提示词静默降级, 故与 OmniAgent.md 同机制落 _internal 再部署。
+#   2026-11-29 小欧 - 修正使用说明源目录 doc-打包与E2E → doc-打包规范: 原目录不存在,
+#     打包后处理恒告警且产物里始终没有 OmniAgent使用说明.md。
 # ============================================================================
 import sys
 from pathlib import Path
@@ -127,6 +132,7 @@ a = Analysis(
         (str(REPO / "version.txt"), "."),
         (str(BACKEND / "config.yaml.example"), "."),
         (str(REPO / "OmniAgent.md"), "."),  # 项目规则文件 — 小欧 2026-10-24
+        (str(REPO / "SubagentTools.md"), "."),  # 子Agent授权边界配置(运行期从代码根读取) — 小欧 2026-11-29
     ] + _frontend_datas + _datas,
     hiddenimports=[
         "aiosqlite",
@@ -200,11 +206,11 @@ coll = COLLECT(
 )
 
 # 打包后处理: 用户使用说明放到 exe 同级, 包内固定名 OmniAgent使用说明.md — 小欧-2026-11-04
-# 源文档 doc-打包与E2E/OmniAgent智能助手(SPA版)使用说明-<签名>-<日期>.md, 取最新一份, 改名固定不带日期:
+# 源文档 doc-打包规范/OmniAgent智能助手(SPA版)使用说明-<签名>-<日期>.md, 取最新一份, 改名固定不带日期:
 #   升级覆盖同名文件, 部署目录不积累历史版本; 文档缺失只告警不阻断打包。
 import shutil as _shutil
 
-_doc_dir = REPO / "doc-打包与E2E"
+_doc_dir = REPO / "doc-打包规范"
 _docs = sorted(_doc_dir.glob("OmniAgent智能助手(SPA版)使用说明*.md"), key=lambda p: p.stat().st_mtime)
 if _docs:
     _doc_dst = Path(DISTPATH) / "OmniAgentBackend" / "OmniAgent使用说明.md"

@@ -36,6 +36,7 @@ $distDir  = Join-Path $backend "dist\OmniAgentBackend"
 $distExe  = Join-Path $distDir "OmniAgentBackend.exe"
 $distWeb  = Join-Path $distDir "_internal\web\index.html"
 $distVer  = Join-Path $distDir "_internal\version.txt"
+$distSubagentTools = Join-Path $distDir "_internal\SubagentTools.md"
 $buildCommitFile = Join-Path $backend "build\.build_commit"
 
 $scriptStart = Get-Date
@@ -165,7 +166,7 @@ function Get-ChangeClassification {
             $hasFrontendSrcChange = $true
             continue
         }
-        if ($f -match '^(version\.txt|backend/config\.yaml\.example|OmniAgent\.md)') {
+        if ($f -match '^(version\.txt|backend/config\.yaml\.example|OmniAgent\.md|SubagentTools\.md)') {
             $hasConfigChange = $true
             continue
         }
@@ -242,7 +243,8 @@ function Sync-ConfigFiles {
     $files = @(
         @{ src = (Join-Path $root "version.txt"); dst = (Join-Path $distDir "_internal\version.txt") },
         @{ src = (Join-Path $backend "config.yaml.example"); dst = (Join-Path $distDir "_internal\config.yaml.example") },
-        @{ src = (Join-Path $root "OmniAgent.md"); dst = (Join-Path $distDir "_internal\OmniAgent.md") }
+        @{ src = (Join-Path $root "OmniAgent.md"); dst = (Join-Path $distDir "_internal\OmniAgent.md") },
+        @{ src = (Join-Path $root "SubagentTools.md"); dst = (Join-Path $distDir "_internal\SubagentTools.md") }
     )
     foreach ($pair in $files) {
         if (Test-Path $pair.src) {
@@ -255,7 +257,7 @@ function Sync-ConfigFiles {
 
 # ── 同步使用说明到 exe 同级 ──
 function Sync-UserDoc {
-    $docDir = Join-Path $root "doc-打包与E2E"
+    $docDir = Join-Path $root "doc-打包规范"
     $docs = Get-ChildItem $docDir -Filter "OmniAgent智能助手(SPA版)使用说明*.md" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime
     if ($docs) {
         $docDst = Join-Path $distDir "OmniAgent使用说明.md"
@@ -437,6 +439,10 @@ if (Test-Path $distVer) {
     $ver = Get-Content $distVer -TotalCount 1
     Write-OK "版本标识: $ver"
 } else { Write-Err "版本标识缺失: _internal/version.txt"; exit 1 }
+
+if (Test-Path $distSubagentTools) {
+    Write-OK "子Agent授权边界: _internal/SubagentTools.md (已嵌入)"
+} else { Write-Err "子Agent授权边界缺失: _internal/SubagentTools.md"; exit 1 }
 
 $useDoc = Join-Path $distDir "OmniAgent使用说明.md"
 if (Test-Path $useDoc) { Write-OK "使用说明: OmniAgent使用说明.md (已放入 exe 同级)" }
