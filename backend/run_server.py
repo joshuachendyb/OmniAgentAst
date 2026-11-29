@@ -76,6 +76,8 @@
 #   2026-11-29 小欧 - _deploy_resources 增部署 SubagentTools.md: 运行期 subagent_baseline
 #     从代码根读取该文件, 打包态缺它则子 Agent 授权清单回空、system 前缀/输出模板为空,
 #     授权边界与提示词静默降级; 与 OmniAgent.md 同按 mtime 刷新, 保留用户改过的更新版本。
+#   2026-11-29 小欧 - _deploy_resources 增部署 CloseOmniAgent.bat: 停服兜底脚本随包进 _internal/,
+#     启动期部署到 exe 同级供双击一键停服; 与 OmniAgent.md 同按 mtime 刷新, 保留用户改过的端口配置。
 # ============================================================================
 import argparse
 import shutil
@@ -203,7 +205,7 @@ def _deploy_resources(base: Path) -> None:
     PyInstaller onedir 模式下 datas 只落到 _internal/，但程序运行时期望这些文件在 exe 同级。
     本函数在启动时自动完成部署，无需手动收尾拷贝。
 
-    刷新判据: 源 mtime 新于目标则覆盖(见 _deploy_one), 四份文件同一判据。
+    刷新判据: 源 mtime 新于目标则覆盖(见 _deploy_one), 五份文件同一判据。
     config.yaml.example 刷新无害 —— _ensure_config 仅在 config/config.yaml 缺失时
     才从 example 复制, 用户已生成的 config.yaml 不受影响。
     SubagentTools.md 为用户可编辑的授权边界/提示词真源, 同样按 mtime 判定:
@@ -223,6 +225,8 @@ def _deploy_resources(base: Path) -> None:
     _deploy_one(src_base / "OmniAgent.md", base / "OmniAgent.md", "OmniAgent.md")
     # SubagentTools.md — 子Agent授权边界与提示词真源; 缺失时回退空清单 → 授权边界退化
     _deploy_one(src_base / "SubagentTools.md", base / "SubagentTools.md", "SubagentTools.md")
+    # CloseOmniAgent.bat — 一键停服兜底脚本; 用户可能改过端口, 按 mtime 刷新保留其改动
+    _deploy_one(src_base / "CloseOmniAgent.bat", base / "CloseOmniAgent.bat", "CloseOmniAgent.bat")
 
 
 def _config_target(base: Path) -> Path:

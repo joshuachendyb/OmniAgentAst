@@ -21,6 +21,8 @@
 #   2026-11-22 opencode - 部署入口统一到 deploy_spa.bat: 此前 build 里硬编码目标路径且直接调
 #     deploy_spa.py(未传 --target, 实际走 py 的旧默认值), 与用户改过的 bat 目标不一致; 改为调用 bat,
 #     目标路径只由 bat 的 TARGET 定义, 改一处即可
+#   2026-11-29 小欧 - 同步 CloseOmniAgent.bat 随包分发: 与 SubagentTools.md 同机制进 _internal/,
+#     运行期由 _deploy_resources() 部署到 exe 同级; 补齐产物验证项 — 小欧-2026-11-29
 # 用法: powershell -ExecutionPolicy Bypass -File build_spa.ps1          # 交互选择模式
 #       powershell -ExecutionPolicy Bypass -File build_spa.ps1 -Full     # 跳过菜单, 直接全编译
 #       或双击 build_spa.bat                                             # 交互选择模式
@@ -37,6 +39,7 @@ $distExe  = Join-Path $distDir "OmniAgentBackend.exe"
 $distWeb  = Join-Path $distDir "_internal\web\index.html"
 $distVer  = Join-Path $distDir "_internal\version.txt"
 $distSubagentTools = Join-Path $distDir "_internal\SubagentTools.md"
+$distCloseScript = Join-Path $distDir "_internal\CloseOmniAgent.bat"
 $buildCommitFile = Join-Path $backend "build\.build_commit"
 
 $scriptStart = Get-Date
@@ -244,7 +247,8 @@ function Sync-ConfigFiles {
         @{ src = (Join-Path $root "version.txt"); dst = (Join-Path $distDir "_internal\version.txt") },
         @{ src = (Join-Path $backend "config.yaml.example"); dst = (Join-Path $distDir "_internal\config.yaml.example") },
         @{ src = (Join-Path $root "OmniAgent.md"); dst = (Join-Path $distDir "_internal\OmniAgent.md") },
-        @{ src = (Join-Path $root "SubagentTools.md"); dst = (Join-Path $distDir "_internal\SubagentTools.md") }
+        @{ src = (Join-Path $root "SubagentTools.md"); dst = (Join-Path $distDir "_internal\SubagentTools.md") },
+        @{ src = (Join-Path $root "CloseOmniAgent.bat"); dst = (Join-Path $distDir "_internal\CloseOmniAgent.bat") }
     )
     foreach ($pair in $files) {
         if (Test-Path $pair.src) {
@@ -443,6 +447,10 @@ if (Test-Path $distVer) {
 if (Test-Path $distSubagentTools) {
     Write-OK "子Agent授权边界: _internal/SubagentTools.md (已嵌入)"
 } else { Write-Err "子Agent授权边界缺失: _internal/SubagentTools.md"; exit 1 }
+
+if (Test-Path $distCloseScript) {
+    Write-OK "停服脚本: _internal/CloseOmniAgent.bat (已嵌入)"
+} else { Write-Err "停服脚本缺失: _internal/CloseOmniAgent.bat"; exit 1 }
 
 $useDoc = Join-Path $distDir "OmniAgent使用说明.md"
 if (Test-Path $useDoc) { Write-OK "使用说明: OmniAgent使用说明.md (已放入 exe 同级)" }

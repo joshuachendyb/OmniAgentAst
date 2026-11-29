@@ -18,6 +18,8 @@
 #     常规部署统一从 bat 传 --target, 此处默认值仅直接命令行调用时兜底
 #   2026-11-29 小欧 - 部署自检加子Agent边界文件 SubagentTools.md 存在性核对
 #     (_internal 随全目录复制天然带出, 此行只把缺失暴露在部署报告里)
+#   2026-11-29 小欧 - 停服脚本 CloseOmniAgent.bat 随包分发: 从 _internal 复制到目标 exe 同级,
+#     部署完立即可用(无需等启动触发 _deploy_resources); 自检加存在性核对。
 # ============================================================================
 import argparse
 import shutil
@@ -110,6 +112,11 @@ def _deploy(target: Path, dist: Path) -> None:
     for doc in dist.glob('OmniAgent使用说明*.md'):
         shutil.copy2(doc, target / doc.name)
 
+    print('  同步停服脚本...')
+    _bat = dist / '_internal' / 'CloseOmniAgent.bat'
+    if _bat.is_file():
+        shutil.copy2(_bat, target / _bat.name)
+
 
 def _report(target: Path, dist: Path) -> None:
     """部署后自检: 验证产物完整性 — 小欧 2026-11-04"""
@@ -127,6 +134,7 @@ def _report(target: Path, dist: Path) -> None:
         print(f'  版本标识:  {ver.read_text(encoding="utf-8").splitlines()[0]}')
     print(f'  子Agent边界: {"存在" if (internal / "SubagentTools.md").exists() else "缺失"}')
     print(f'  使用说明:  {"存在" if (target / "OmniAgent使用说明.md").exists() else "缺失"}')
+    print(f'  停服脚本:  {"存在" if (target / "CloseOmniAgent.bat").exists() else "缺失"}')
     print(f'  配置文件:  {"存在 (升级时应保留)" if (target / "config" / "config.yaml").exists() else "缺失"}')
     src_exe_size = (dist / EXE_NAME).stat().st_size
     print(f'  exe 一致性: {"一致" if exe.stat().st_size == src_exe_size else "不一致"}')

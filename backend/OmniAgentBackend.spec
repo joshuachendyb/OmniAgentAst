@@ -3,7 +3,7 @@
 # OmniAgentAst 后端 exe 打包 spec(onedir, 无控制台) — 小欧 2026-10-24
 # 构建: cd backend; E:\Appsw\python31311\Scripts\pyinstaller.exe OmniAgentBackend.spec
 # 产物: backend/dist/OmniAgentBackend/OmniAgentBackend.exe + _internal/(onedir 绿色目录, 拷走即用)
-#   说明: version.txt/config.yaml.example/OmniAgent.md/SubagentTools.md 经 datas "." 目标进 _internal/ 根部,
+#   说明: version.txt/config.yaml.example/OmniAgent.md/SubagentTools.md/CloseOmniAgent.bat 经 datas "." 目标进 _internal/ 根部,
 #   exe 启动时 _deploy_resources() 自动复制到 exe 同级; 拷走前无需手动补任何根文件 — 小欧 2026-11-04(删多余收尾说明)
 # 注意: playwright浏览器需用户机另装(playwright install chromium);
 #   tesseract/pycorrector模型等外部依赖行为与源码运行一致, 不随包走。
@@ -32,6 +32,8 @@
 #     打包后处理恒告警且产物里始终没有 OmniAgent使用说明.md。
 #   2026-11-29 小欧 - 移除 aiosqlite 死依赖: 全仓无 import(外部库仅用 SQLAlchemy 同步引擎),
 #     同步删 hiddenimports 两行与 requirements 声明 — 小欧-2026-11-29
+#   2026-11-29 小欧 - CloseOmniAgent.bat 纳入 datas: 与 SubagentTools.md 同机制落 _internal/,
+#     启动期 _deploy_resources() 部署到 exe 同级, 供端口/Mutex 冲突时一键停服 — 小欧-2026-11-29
 # ============================================================================
 import sys
 from pathlib import Path
@@ -135,6 +137,7 @@ a = Analysis(
         (str(BACKEND / "config.yaml.example"), "."),
         (str(REPO / "OmniAgent.md"), "."),  # 项目规则文件 — 小欧 2026-10-24
         (str(REPO / "SubagentTools.md"), "."),  # 子Agent授权边界配置(运行期从代码根读取) — 小欧 2026-11-29
+        (str(REPO / "CloseOmniAgent.bat"), "."),  # 停服兜底脚本(启动期部署到 exe 同级) — 小欧 2026-11-29
     ] + _frontend_datas + _datas,
     # aiosqlite / sqlalchemy.dialects.sqlite.aiosqlite 不显式声明 — 小欧 2026-11-29:
     #   本系统 DB 全同步(原生 sqlite3 + 同步 create_engine), 无 create_async_engine / sqlite+aiosqlite 路径;
