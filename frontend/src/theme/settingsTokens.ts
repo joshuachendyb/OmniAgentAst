@@ -18,6 +18,9 @@
 //   本文件只留页面级宽度与布局派生量, 消除控件规格双份记账 — 小欧-2026-11-12
 // 2026-11-18 opencode - searchWidth 260→180: 设置页顶栏搜索框过长(北京老陈指正),
 //   收敛到 inputWidth(180) 同宽族; 该令牌仅设置页全局 SearchBox 使用, 无跨域连带 — opencode-2026-11-18
+// 2026-11-29 商量 - 删除 SETTINGS_SWITCH 令牌: 开关瘦扁规格(40x18/钮14)原仅本令牌声明、由设置页内联 CSS 模板拼装;
+//   现瘦扁样式收口为共享样式 theme/thinSwitch.css(.thin-switch 作用域, 设置页/弹窗/通知面板共用), 规格数值以该
+//   CSS 为唯一真源, 令牌已无引用即死代码, 依 YAGNI 删除, 消除"令牌数值 vs CSS 数值"双份记账 — 商量-2026-11-29
 import {
   Spacing,
   Radius,
@@ -46,14 +49,9 @@ export const settingsRadius = { ...Radius } as const;
  */
 
 /**
- * 开关 40x18 —— 2026-10-10 23:05 小欧（北京老陈指令："开关要瘦点扁一些"）
- *
- * 现状 44x22 + 1px 边框，放在 28px 的行里显得敦实，带边框更显"有框"。
- * 改为轨 40x18、钮 14、无边框：
- *   长宽比 44:22=2.0（近正方，显笨重） → 40:18=2.22（更扁长，显利落）；
- *   钮 14 与轨 18 留 2px 内边距，滑动行程 22px 仍可点可控。
+ * 开关 40x18(轨 40x18 / 钮 14 / 无边框)规格已迁至 theme/thinSwitch.css(.thin-switch 作用域),
+ * 与设置页/弹窗/通知面板共用; 该处为唯一真源。
  */
-export const SETTINGS_SWITCH = { width: 40, height: 18, knob: 14 } as const;
 
 export const settingsControl = {
   inputWidth: 180,

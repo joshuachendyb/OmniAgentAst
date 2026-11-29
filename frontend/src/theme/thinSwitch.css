@@ -1,0 +1,53 @@
+/* 瘦扁开关(轨道 40x18 / 钮 14 / 无边框) —— 全站唯一真源。
+   来源: 原 pages/Settings2/index.tsx 内联 switchCss(2026-10-10 北京老陈指令"开关要瘦点扁")。
+   2026-11-29 商量 - 抽出为共享样式: 设置页/设置弹窗/通知设置 Popover(PushToggleButton)共用同一规格,
+     以 .thin-switch 作用域类承载(页面内联用包裹 div、弹窗用 Modal rootClassName、Popover 用面板 div),
+     避免裸 .ant-switch 全局污染其它开关。
+
+   为什么必须用 CSS 而非 antd token: antd 的 Switch 组件 token 不暴露轨道 width/height/圆钮直径,
+   controlHeight 只影响部分派生值, 无法稳定得到 40x18 + 14 钮。
+   规格推导(北京老陈指令"开关要瘦点扁一些"): 原状 44x22 + 1px 边框, 放在 28px 行里显敦实、带边框更"有框";
+   改轨 40x18、钮 14、无边框 —— 长宽比 44:22=2.0(近正方, 显笨重) → 40:18=2.22(更扁长, 显利落),
+   钮 14 与轨 18 留 2px 内边距, 滑动行程 22px 仍可点可控。 */
+
+.thin-switch .ant-switch {
+  width: 40px;
+  height: 18px;
+  min-width: 40px;
+  padding: 0;
+  background: #d9d9d9;
+  border: none;
+  /* 防浮: 设置行第二列是纵向布局, 开关作为 flex 项不居中会显浮; 对齐控件中线。
+     通知面板内开关所在行为横向 flex(align-items:center), 此值对其无副作用。 */
+  align-self: center;
+}
+.thin-switch .ant-switch.ant-switch-checked {
+  background: #1677ff;
+}
+/* 开关圆钮: 白底 + 正圆。
+   ⚠ 踩坑记录(2026-10-10 23:25 小欧实测): antd v5 的 handle 白底与圆形是从 token 派生的,
+   一旦在 ConfigProvider 改了全局 borderRadius, 派生链重算会把 handle 的 background 洗成
+   rgba(0,0,0,0)、borderRadius 洗成 0 → 蓝轨上"看不见钮"。故显式给死颜色与形状。 */
+.thin-switch .ant-switch .ant-switch-handle {
+  width: 14px;
+  height: 14px;
+  inset-inline-start: 2px;
+  top: 2px;
+  background: #ffffff;
+  border: none;
+  border-radius: 50%;
+  box-shadow: none;
+}
+/* 选中: 钮靠右留 2px(40 - 14 - 2 = 24) */
+.thin-switch .ant-switch.ant-switch-checked .ant-switch-handle {
+  inset-inline-start: calc(40px - 14px - 2px);
+  background: #ffffff;
+}
+/* 关掉内圈阴影: antd 原生钮内有一圈 ::before 阴影, 配 14px 钮会显脏 */
+.thin-switch .ant-switch .ant-switch-handle::before {
+  content: none;
+}
+/* loading 图标同步收小 */
+.thin-switch .ant-switch .ant-switch-loading-icon {
+  font-size: 10px;
+}

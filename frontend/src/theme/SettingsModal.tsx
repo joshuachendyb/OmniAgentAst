@@ -12,6 +12,8 @@
 // 编辑历史: 2026-10-11 00:55:20 小欧 - dangerConfirm 内容可传具体变更(opts 扩展, 调用方传变更列表与后果, 不再只笼统提示) — 小欧-2026-10-11
 // 编辑历史: 2026-10-11 01:24:25 小欧 - 后果按变更分组 + 定宽标签 + 组间距 8px: 每条变更自成一组(标签定宽「：」与值对齐, 后果挂各自变更下方; N 项即 N 个独立可读组) — 小欧-2026-10-11
 // 编辑历史: 2026-10-11 01:44:36 小欧 - 后果块缩进值列成组, 说明行加下边框分层(说明行与变更组同左边距同灰度会糊成一块) — 小欧-2026-10-11
+// 编辑历史: 2026-11-29 商量 - 弹窗根挂 thin-switch 类: 开关瘦扁规格按作用域类承载后, portal 内 switch 不再被后代选择器覆盖,
+//   故把类挂到 Modal rootClassName, 弹窗内开关与设置页/通知面板保持同一规格 — 商量-2026-11-29
 import type { CSSProperties, ReactNode } from 'react';
 import { Modal } from 'antd';
 import type { ButtonProps } from 'antd';
@@ -254,6 +256,9 @@ export function SettingsModal({
       }}
       {...(cancelButtonProps ? { cancelButtonProps } : {})}
       styles={{ body: bodyOverflowStyle }}
+      // antd Modal 渲染在 body portal, 需把 thin-switch 作用域类挂到模态根,
+      //   否则弹窗内的 switch 落在 .thin-switch 后代作用域之外, 退回 antd 默认尺寸。
+      rootClassName="thin-switch"
     >
       {description && (
         <div
