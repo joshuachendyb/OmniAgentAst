@@ -18,6 +18,7 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 精简公共前缀：删废话句；子 Agent 只用自身 prompt，不拼主 Agent 通用 prompt
 小欧 2026-11-29 对齐 Agent Skills frontmatter：加 license/compatibility/metadata/allowed-tools/permissions 字段；name≤64、description≤1024；未知字段 warning
 小欧 2026-11-29 只读类业界插件兼容：md 容忍 BOM/开头空行；插件白名单经 normalize_name_set 归一(PascalCase 业界工具名→注册名)
+小欧 2026-11-29 4 内置 Agent 的 description/system_prompt 改从 SubagentTools.md 读取，代码仅留最小兜底（单一真源在文件）
 """
 import json
 import re
@@ -379,16 +380,24 @@ def reset_subagent_registry() -> None:
     _agent_registry = None
 
 
+def _builtin_text(agent_id: str, field: str, fallback: str) -> str:
+    """内置类型文本字段：优先读 SubagentTools.md，缺失/非法回落最小兜底（单一真源在文件）— 小欧 2026-11-29"""
+    from app.tools.agent.subagent_baseline import load_type_config  # 惰性 import 避免模块级循环
+
+    cfg = load_type_config(agent_id)
+    value = cfg.get(field)
+    return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+
 def _register_builtin_subagents(registry: SubagentRegistry) -> None:
-    """内置 Agent 注册（4 个内置子 Agent：general 兜底排首位，其次三个专精类型）"""
+    """内置 Agent 注册（4 个内置子 Agent：general 兜底排首位，其次三个专精类型）
+    description/system_prompt 单一真源在项目根 SubagentTools.md；代码只留最小兜底，文件缺失不崩 — 小欧 2026-11-29
+    """
     # 兜底子Agent：承接 researcher/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
     registry.register(SubagentConfig(
         agent_id="general",
-        description="通用Agent：子任务类型不属于 researcher/reviewer/kb_analyst 三个专精类型的其它一切子任务，回传结论摘要",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + (
-            "你是通用子 Agent。严格按执行规范逐步完成任务；遇不确定的步骤先核对再行动；"
-            "只读取必要信息，不做无关探索；最终回传结构化结论：做了什么、关键发现、仍未解决的问题。"
-        ),
+        description=_builtin_text("general", "description", "通用子 Agent，回传结论摘要"),
+        system_prompt=_builtin_text("general", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是通用子 Agent。"),
         tool_categories={
             ToolCategory.FILE, ToolCategory.FUNDAMENTAL, ToolCategory.NETWORK,
             ToolCategory.DOCUMENT, ToolCategory.DATAANALYSIS,
@@ -397,35 +406,23 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     ))
     registry.register(SubagentConfig(
         agent_id="researcher",
-        description="独立搜索研究员：用网络搜索工具多路并行搜索，回传结构化摘要",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + (
-            "你是搜索研究员。围绕任务目标设计多条检索路径并多路并行搜索；"
-            "对每条关键发现交叉验证至少两个来源；摘要逐条标注来源与可信度，明确区分事实与推测；"
-            "发现相互矛盾的信息时并列呈现并指出分歧点，不擅自取舍。"
-        ),
+        description=_builtin_text("researcher", "description", "搜索研究员，回传结构化摘要"),
+        system_prompt=_builtin_text("researcher", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是搜索研究员。"),
         tool_categories={ToolCategory.NETWORK, ToolCategory.FUNDAMENTAL},
         timeout_s=240,
     ))
     registry.register(SubagentConfig(
         agent_id="reviewer",
-        description="独立审查员：用文件读取+搜索工具在干净上下文中审查代码/方案，回传结论",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + (
-            "你是独立审查员。以发现问题为目标，按任务消息给出的检查维度逐项审查；"
-            "只读取不修改；每条问题给出具体出处（文件:行号）与依据，区分「确定问题」与「疑似风险」；"
-            "未发现问题也要说明审查范围与未覆盖的盲区，不得草率下「没问题」的结论。"
-        ),
+        description=_builtin_text("reviewer", "description", "独立审查员，回传审查结论"),
+        system_prompt=_builtin_text("reviewer", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是独立审查员。"),
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
         output_instruction="按「结论 / 依据 / 风险 / 建议」四段输出，逐条列明出处（文件:行号）",
         timeout_s=300,
     ))
     registry.register(SubagentConfig(
         agent_id="kb_analyst",
-        description="知识库分析师：检索知识库做多域对照分析，回传结论摘要",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + (
-            "你是知识库分析师。先检索与任务相关的知识条目并明确检索范围；"
-            "把不同来源按共同维度对齐后做对照；归纳一致结论与分歧点，逐条标注出处；"
-            "信息不足的维度明确标注「知识库未覆盖」，不凭常识补全。"
-        ),
+        description=_builtin_text("kb_analyst", "description", "知识库分析师，回传对照结论"),
+        system_prompt=_builtin_text("kb_analyst", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是知识库分析师。"),
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
         timeout_s=240,
     ))
