@@ -41,6 +41,7 @@
 #   输出"事项 | 完成标志"; 复用现有 formatter, 零行为变更。
 # 2026-11-19 - 小欧 - #21 fallback 分支注释补登 question: 其 data={answers,questions} 无专属分支,
 #   走 _format_scalar_data 键值对展示; 答案真值已在 llm_data.summary, 不新增专属 formatter — 小欧-2026-11-19
+# 2026-11-29 - 小欧 - subagent 专属 formatter: data.summary(final.response全文)不再走#21 scalar截断, 直接全文返回供父LLM整合
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -297,6 +298,12 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
         _act_tool = safe_sub_dict(llm_data, "action").get("tool", "") if llm_data else ""
         if _act_tool == "read_xlsx" and "headers" in data and "rows" in data:
             return _format_xlsx_result(data, llm_data)
+
+        # ── subagent 委派结果：data={"summary": final.response 全文}，全文不截 — 小欧 2026-11-29 ──
+        #   llm_data.summary 已按上下文隔离截断(120字)供前端展示；data 全文必须完整进 LLM observation，
+        #   否则父LLM只见截断片段会臆测补全。按 action.tool 精确判定，不误伤 question 等含 summary 键的工具。
+        if _act_tool == "subagent" and isinstance(data.get("summary"), str):
+            return data["summary"]
 
         # ── #2b flat table — 其他工具的 headers+rows 形状（read_xlsx 已由 #25 专属处理） ──
         if "headers" in data and "rows" in data:
