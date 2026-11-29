@@ -22,6 +22,7 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 配置字段 description 改名 capability（与 subagent 工具入参 description 区分）；插件 manifest 的 description 仍按业界标准读入映射到 capability
 小欧 2026-11-29 tool_categories/allow_delegate/permissions/model/timeout_s/output_instruction 纳入 SubagentTools.md 配置；内置与补注册统一从文件读完整配置
 小欧 2026-11-29 删除 api_key 字段：凭据决议全在主系统与运行期（跨 provider 取目标 provider 配置、同 provider 继承父），子 Agent 配置无入口设置，属死字段
+小欧 2026-11-29 删除 license/compatibility/metadata 死字段：仅构造期校验无任何消费点；插件 frontmatter 的这三项保留在 _known 不告警但不落 config
 """
 import json
 import re
@@ -71,10 +72,6 @@ class SubagentConfig:
     tool_names: Set[str] = field(default_factory=set)  # 精确放行白名单；空集=按分类+拒绝清单（不收窄）
     allow_delegate: bool = False              # 是否允许子 Agent 再委托（深度上限由 1 放宽到 2）
     output_instruction: Optional[str] = None  # 输出约束（自由文本；None=默认完整报告模板）
-    # 业界 frontmatter 元信息（Agent Skills）：存而不用，仅保证不静默丢弃 — 小欧 2026-11-29
-    license: Optional[str] = None
-    compatibility: Optional[str] = None
-    metadata: Optional[Dict[str, str]] = None
     # 声明式权限 ruleset：[{action, resource, effect}]，构造期把工具名级 deny/allow 并入排除/白名单 — 小欧 2026-11-29
     permissions: List[Dict[str, str]] = field(default_factory=list)
     model: Optional[ModelRef] = None       # 模型身份唯一载体(provider+model+api_base?+display_name?)，含跨 provider 端点；None=继承父 Agent 会话/全局模型；禁裸 provider/api_base 散字段
@@ -94,12 +91,6 @@ class SubagentConfig:
             raise TypeError(f"agent_id={self.agent_id}: output_instruction 必须为字符串或 None，收到 {type(self.output_instruction).__name__}")
         if self.capability and len(self.capability) > 1024:
             raise ValueError(f"agent_id={self.agent_id}: capability 超长({len(self.capability)}>1024)")
-        # 业界元信息字段类型收口 — 小欧 2026-11-29
-        for _f, _val in (("license", self.license), ("compatibility", self.compatibility)):
-            if _val is not None and not isinstance(_val, str):
-                raise TypeError(f"agent_id={self.agent_id}: {_f} 必须为字符串或 None")
-        if self.metadata is not None and not isinstance(self.metadata, dict):
-            raise TypeError(f"agent_id={self.agent_id}: metadata 须为 dict 或 None")
         if not isinstance(self.permissions, list):
             raise TypeError(f"agent_id={self.agent_id}: permissions 须为 list")
         for _rule in self.permissions:
@@ -231,8 +222,10 @@ class SubagentRegistry:
             _known = {
                 "name", "description", "system_prompt", "tool_categories", "tool_names",
                 "allowed-tools", "allowed_tools", "output_instruction", "model", "provider",
-                "api_base", "timeout_s", "license", "compatibility", "metadata",
-                "permissions", "allow_delegate",
+                "api_base", "timeout_s", "permissions", "allow_delegate",
+                # 以下三项是 Agent Skills 规范元信息：业界插件常带，保留在 _known 不告警，
+                #   但不落入 SubagentConfig（无消费点，存而不用）— 小欧 2026-11-29
+                "license", "compatibility", "metadata",
             }
             for _k in data:
                 if _k not in _known:
@@ -268,9 +261,6 @@ class SubagentRegistry:
                 tool_categories=categories or {ToolCategory.FUNDAMENTAL},
                 tool_names=tool_names,
                 output_instruction=data.get("output_instruction"),
-                license=data.get("license"),
-                compatibility=data.get("compatibility"),
-                metadata=data.get("metadata"),
                 permissions=data.get("permissions", []),
                 # 模型身份单一载体：model(provider+model) 与散落 provider/api_base 合并进 ModelRef；
                 #   provider 必填来自 model.provider 或顶层 provider；不读取 api_key，避免插件夹带凭据
