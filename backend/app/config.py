@@ -25,6 +25,7 @@
 # 2026-11-03 小欧 - 键名名副其实: logging.level → logging.file_level, LOG_LEVEL env 注入同步改键 — 小欧-2026-11-03
 # 2026-11-03 小欧 - 撤销双键(北京老陈令: 一个值即可): 键回到单键 logging.level, LOG_LEVEL env 注入同步 — 小欧-2026-11-03
 # 2026-11-24 商量 - 新增 get_max_concurrent_tasks(): agent.max_concurrent_tasks(默认3, 非正数/非数字回落默认), 供 agent 任务并发闸门取值 — 商量-2026-11-24
+# 2026-11-29 小欧 - 清理死常量: 删除零引用的 DEFAULT_CONFIG_FILENAME / DEFAULT_TOOLS_CONFIG_FILENAME(tools.yaml 随 tool_config.py 移除后已无任何消费方) — 小欧-2026-11-29
 
 import functools
 import os
@@ -321,8 +322,4 @@ def get_config_path(filename: str = "config.yaml") -> str:
     if env_path:
         return str(Path(env_path))
     return str(_get_code_root() / "config" / filename)
-
-
-DEFAULT_CONFIG_FILENAME = "config.yaml"
-DEFAULT_TOOLS_CONFIG_FILENAME = "tools.yaml"
 

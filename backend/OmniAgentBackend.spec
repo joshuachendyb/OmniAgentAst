@@ -30,6 +30,8 @@
 #     打包版子 Agent 的授权边界与提示词静默降级, 故与 OmniAgent.md 同机制落 _internal 再部署。
 #   2026-11-29 小欧 - 修正使用说明源目录 doc-打包与E2E → doc-打包规范: 原目录不存在,
 #     打包后处理恒告警且产物里始终没有 OmniAgent使用说明.md。
+#   2026-11-29 小欧 - 移除 aiosqlite 死依赖: 全仓无 import(外部库仅用 SQLAlchemy 同步引擎),
+#     同步删 hiddenimports 两行与 requirements 声明 — 小欧-2026-11-29
 # ============================================================================
 import sys
 from pathlib import Path
@@ -135,8 +137,6 @@ a = Analysis(
         (str(REPO / "SubagentTools.md"), "."),  # 子Agent授权边界配置(运行期从代码根读取) — 小欧 2026-11-29
     ] + _frontend_datas + _datas,
     hiddenimports=[
-        "aiosqlite",
-        "sqlalchemy.dialects.sqlite.aiosqlite",
         "uvicorn.loops.auto",
         "uvicorn.loops.asyncio",
         "uvicorn.protocols.http.auto",
