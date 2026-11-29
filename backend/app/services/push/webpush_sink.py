@@ -43,8 +43,7 @@ def _type_enabled(ev_type: str, data: Dict[str, Any], types: set) -> bool:
     if ev_type == EVENT_TASK_ENDED:
         return "task_ended" in types
     if ev_type == EVENT_HITL_PENDING:
-        kind = data.get("kind") or "confirm"
-        return ("hitl_question" if kind == "question" else "hitl_confirm") in types
+        return ("hitl_question" if _normalize_kind(data.get("kind")) == "question" else "hitl_confirm") in types
     return False
 
 
@@ -85,6 +84,12 @@ async def _read_subs() -> List[Dict[str, Any]]:
         return []
 
 
+def _normalize_kind(raw: Any) -> str:
+    """kind 归一(2026-11-29 审计修复): 非字符串/未知值一律按 'confirm' 兜底,
+    避免数值/列表/大写 kind 漏推或透传不稳定 JSON。"""
+    return "question" if raw == "question" else "confirm"
+
+
 def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[str, Any]]:
     """事件信封 → 通知载荷; 只带定位信息, 不带正文。"""
     t = ev.get("type")
@@ -92,7 +97,7 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
     sid = session_id
     if t == EVENT_HITL_PENDING:
         hitl_id = data.get("hitl_id") or ""
-        kind = data.get("kind") or "confirm"
+        kind = _normalize_kind(data.get("kind"))
         if kind == "question":
             title = "待回答"
             body = f"会话 {_short(sid)} 有 {data.get('count', 0)} 道题等你回答"

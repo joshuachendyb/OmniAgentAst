@@ -15,7 +15,7 @@
  * 编辑历史: 2026-11-24 商量 - 新建: 全局生命周期事件流 store, 订阅 SSE 信封 + 即时对账兜底
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
-import { getDeviceId } from '@/features/chat/services/deviceId';
+import { getDeviceId } from '@/services/deviceId';
 
 /** 信封类型 —— 与后端 event_bus.py 的事件常量一一对应，改名须同步两端 */
 export type LifecycleEventType =

@@ -77,7 +77,7 @@ import {
 // 2026-09-30 00:52 小欧 - 归位补漏：taskControlApi 用于"顶替即拒"旧 HITL 请求
 import { sessionTaskApi, taskControlApi } from '@/services/api/task.api';
 import { getAccessToken } from '@/services/api/client';
-import { getDeviceId } from '@/features/chat/services/deviceId';
+import { getDeviceId } from '@/services/deviceId';
 import type { ExecutionStep } from '@/types/execution';
 import type { ChatRefPayload } from '@/types/chat'; // 2026-10-21 小杨 - refs 随消息上行
 import type { Dispatch, SetStateAction } from 'react';

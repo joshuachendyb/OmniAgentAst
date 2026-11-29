@@ -42,6 +42,11 @@ const PushToggleButton: React.FC = () => {
         await disablePush();
         setOn(false);
       }
+    } catch (e) {
+      // B2 修复: enablePush 失败(取公钥/订阅/落库)不再逃逸成 unhandled rejection;
+      //   安静降级(与 registerSW 同哲学), 开关保持关闭, 用户可重试
+      console.warn('[push] 切换桌面通知失败', e);
+      setOn(false);
     } finally {
       setBusy(false);
     }

@@ -41,7 +41,7 @@ import type { RequestDiagnostics } from '../error/handler'; // 2026-10-30 小欧
 import { probeAlive } from './health.api';
 
 // 2026-11-29 小欧 - 设备标识: 推送目标归属/HITL 审计共用同一 device_id — 小欧-2026-11-29
-import { getDeviceId } from '@/features/chat/services/deviceId';
+import { getDeviceId } from '@/services/deviceId';
 
 /** Vite 注入的环境变量（测试环境无 import.meta.env 时的类型兜底）。 */
 const VITE_ENV =
