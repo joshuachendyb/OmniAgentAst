@@ -9,6 +9,10 @@
 #   保持 memory→chat 惰性导入(避免模块导入期环依赖), 步骤读取单一真源。
 # 2026-11-30 小欧 - 真实场景整改: 锚定检索传当前 task_id 排除自引用; 空间不足只留前缀不截半行来源;
 #   omitted 只记完全未注入的块, 截断仍注入的块不再混入观测。
+# 2026-11-30 小欧 - 二期接入: _collect 按开关追加语义([语义记忆])/画像([用户画像])块,
+#   复用 retrieve 检索与 global 配额, 默认关零注入。
+# 2026-11-30 小欧 - 观测落表: 每次注入在 memory_injection_log 落一行(feedback.log_injection,
+#   与一期注入日志同名同义), 观测失败捕获降级不影响注入主流程。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
@@ -134,6 +138,27 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
         if block:
             blocks.append(block)
 
+    # 二期：语义记忆（按关键词检索，命中才灌）与用户画像（全局常驻偏好），默认关。
+    if config_keys.semantic_enabled():
+        try:
+            from app.services.memory import semantic
+            block = semantic.render_semantic_block(
+                semantic.recall_facts(conn, keyword=signature or ""))
+        except Exception as e:  # noqa: BLE001 - 语义记忆失败降级为空
+            logger.warning(f"[memory] 语义记忆读取失败, 降级: {type(e).__name__}: {e!r}")
+            block = None
+        if block:
+            blocks.append(block)
+    if config_keys.profile_enabled():
+        try:
+            from app.services.memory import profile
+            block = profile.render_profile_block(profile.load_profile(conn))
+        except Exception as e:  # noqa: BLE001 - 画像读取失败降级为空
+            logger.warning(f"[memory] 用户画像读取失败, 降级: {type(e).__name__}: {e!r}")
+            block = None
+        if block:
+            blocks.append(block)
+
     return _apply_budget(blocks)
 
 
@@ -154,6 +179,13 @@ async def build_memory_context(*, signature: str = "", session_id: str = "",
 
     result.retrieval_ms = (time.perf_counter() - started) * 1000.0
     if result.messages:
+        # 二期观测落表：与文件日志字段同名同义，不产生两套口径；失败降级不影响注入。
+        try:
+            from app.db.database import db
+            from app.services.memory import feedback
+            await db.atxn("chat", feedback.log_injection, task_id=task_id or "", result=result)
+        except Exception as e:  # noqa: BLE001 - 观测落表失败不影响注入主流程
+            logger.warning(f"[memory] 观测落表失败, 降级: {type(e).__name__}: {e!r}")
         # 观测记录字段名与二期 memory_injection_log 列同名同义(一期写日志通道, 二期落表)
         logger.info(
             f"[memory] 注入 task={task_id} scopes={result.chars_by_scope} "

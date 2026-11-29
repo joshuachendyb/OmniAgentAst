@@ -8,11 +8,28 @@
 # 2026-11-19 小欧 - question 工具描述字段顺序统一 header(可选)→question→options; multiple 改 single(默认true单选) — 小欧-2026-11-19
 # 2026-11-28 小欧 - 委托工具主名 delegateagent→subagent，工具描述改静态路由字符串并入参说明列全 6 参数；
 #   examples 按 description(任务描述)/prompt(执行规范)语义重写；生态别名归一见 tools_alias_mapper
+# 2026-11-30 小欧 - 注册记忆工具三件套 memory_search/memory_read/memory_write([63] 3.5, 二期开放);
+#   检索走 services.memory.retrieve 同一入口, 写入走 write_gate 门控, 描述含"历史参考"警示。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
 from app.logger import logger
-from app.tools.agent.agent_schema import DelegateAgentInput, QuestionInput, ScheduleInput
+from app.tools.agent.agent_schema import (
+    DelegateAgentInput,
+    MemoryReadInput,
+    MemorySearchInput,
+    MemoryWriteInput,
+    QuestionInput,
+    ScheduleInput,
+)
+from app.tools.agent.memory import (
+    MEMORY_READ_DESCRIPTION,
+    MEMORY_SEARCH_DESCRIPTION,
+    MEMORY_WRITE_DESCRIPTION,
+    memory_read,
+    memory_search,
+    memory_write,
+)
 from app.tools.agent.plugin_loader import load_plugins
 from app.tools.agent.question import question
 from app.tools.agent.schedule import schedule
@@ -49,6 +66,9 @@ AGENT_INPUT_MODELS = {
     "question": QuestionInput,
     "schedule": ScheduleInput,
     "subagent": DelegateAgentInput,
+    "memory_search": MemorySearchInput,
+    "memory_read": MemoryReadInput,
+    "memory_write": MemoryWriteInput,
 }
 
 AGENT_TOOL_EXAMPLES = {
@@ -101,7 +121,13 @@ AGENT_HIDE_FROM_STEPS = {"schedule", "question"}
 def _register_agent_tools():
     """注册 question/schedule 与委托工具 — 商量 2026-11-18 / 小欧 2026-11-28"""
     tool_methods = {"question": question, "schedule": schedule,
-                    "subagent": delegateagent}
+                    "subagent": delegateagent,
+                    "memory_search": memory_search,
+                    "memory_read": memory_read,
+                    "memory_write": memory_write}
+    _memory_desc = {"memory_search": MEMORY_SEARCH_DESCRIPTION,
+                    "memory_read": MEMORY_READ_DESCRIPTION,
+                    "memory_write": MEMORY_WRITE_DESCRIPTION}
     # 插件先注册：委托工具的可用 agent 列表来自运行期注册表，扫描必须早于 delegateagent 注册 — 小欧 2026-11-28
     load_plugins()
     # 2026-11-19 小欧 - 前端步骤流隐藏(非业务 tool 共性): 两者都是 agent 与用户的交互, 产出由专属 UI 呈现,
@@ -119,7 +145,8 @@ def _register_agent_tools():
     for name, method in tool_methods.items():
         tool_registry.register(
             name=name,
-            description=_subagent_desc if name == "subagent" else AGENT_TOOL_DESCRIPTIONS.get(name, ""),
+            description=(_subagent_desc if name == "subagent"
+                         else _memory_desc.get(name, AGENT_TOOL_DESCRIPTIONS.get(name, ""))),
             category=ToolCategory.AGENT,
             implementation=method,
             version="1.0.0",

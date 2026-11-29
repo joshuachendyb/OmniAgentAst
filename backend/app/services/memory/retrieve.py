@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+# 编辑历史:
+# 2026-11-30 小欧 - 新建: 混合检索 retrieve.search([63] 2.4/7.1.6);
+#   范围过滤(status=active + valid_to 有效 + scope/scope_ref) 先于词法检索;
+#   查询分发(>=3 字 trigram, =2 字 unicode61, 未命中且候选已收敛走候选内 LIKE 兜底, 绝不全表 LIKE);
+#   打分权重走 memory.score.* 配置(不写死), 同 subject 去冗余保留信息量最大条, top_k 有界返回。
+"""记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 配置化打分。"""
+import logging
+import math
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from app.services.memory import config_keys
+from app.services.memory.models import MemoryItem
+from app.services.memory.store import _row_to_item
+
+logger = logging.getLogger(__name__)
+
+# 观测钩子（§3.6-10 验收口径）：最近一次候选内 LIKE 兜底的 EXPLAIN QUERY PLAN，
+# 供测试与运维核查"LIKE 只出现在 id IN (候选集) 内、无全表 SCAN"。非注入路径数据。
+last_like_plan: Optional[str] = None
+
+# 候选集有界上限：超出即夹紧，防个别配置放大成全表拉取（与签名检索同纪律）。
+_CANDIDATE_CAP = 200
+
+_SCOPE_MATCH = {"session": 1.0, "project": 0.8, "global": 0.6}
+
+
+def _now_iso() -> str:
+    return datetime.now().isoformat()
+
+
+def _escape_fts(query: str) -> str:
+    return '"' + query.replace('"', '""') + '"'
+
+
+def _escape_like(query: str) -> str:
+    return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _base_filter(scope: Optional[str], scope_ref: Optional[str]) -> tuple:
+    clauses = ["status='active'", "(valid_to IS NULL OR valid_to > ?)"]
+    args: List[Any] = [_now_iso()]
+    if scope:
+        clauses.append("scope = ?")
+        args.append(scope)
+    if scope_ref is not None:
+        clauses.append("scope_ref = ?")
+        args.append(scope_ref)
+    return " AND ".join(clauses), args
+
+
+def _fts_candidates(conn, table: str, query: str, where: str, args: List[Any],
+                    limit: int) -> Dict[str, float]:
+    """单张 FTS 表检索：返回 {item_id: lexical 归一分}。"""
+    sql = (
+        f"SELECT i.id AS id, i.rowid AS rowid, bm25({table}) AS rank"
+        f" FROM {table} f JOIN memory_items i ON i.rowid = f.rowid"
+        f" WHERE {table} MATCH ? AND {where}"
+        f" ORDER BY rank LIMIT ?"
+    )
+    rows = conn.execute(sql, [_escape_fts(query), *args, limit]).fetchall()
+    out: Dict[str, float] = {}
+    for r in rows:
+        rank = r["rank"]
+        # bm25 返回负值且越小越好；归一到 0..1（1 为最佳）。
+        out[r["id"]] = 1.0 / (1.0 + abs(float(rank))) if isinstance(rank, (int, float)) else 0.5
+    return out
+
+
+def _like_fallback(conn, query: str, where: str, args: List[Any], limit: int) -> Dict[str, float]:
+    """候选内 LIKE 兜底：LIKE 仅出现在 id IN (候选集) 内，绝不全表。"""
+    global last_like_plan
+    cand_sql = f"SELECT id FROM memory_items WHERE {where} LIMIT ?"
+    cand_ids = [r["id"] for r in conn.execute(cand_sql, [*args, _CANDIDATE_CAP]).fetchall()]
+    if not cand_ids:
+        last_like_plan = "候选集为空, 未执行 LIKE"
+        return {}
+    pat = f"%{_escape_like(query)}%"
+    in_clause = ",".join("?" for _ in cand_ids)
+    like_sql = (
+        f"SELECT id FROM memory_items WHERE id IN ({in_clause})"
+        f" AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')"
+        f" LIMIT ?"
+    )
+    plan = " ".join(r["detail"] for r in conn.execute(
+        "EXPLAIN QUERY PLAN " + like_sql, [*cand_ids, pat, pat, pat, limit]).fetchall())
+    last_like_plan = plan
+    rows = conn.execute(like_sql, [*cand_ids, pat, pat, pat, limit]).fetchall()
+    return {r["id"]: 0.5 for r in rows}
+
+
+def _subject_fallback(conn, where: str, args: List[Any], query: str, limit: int) -> Dict[str, float]:
+    """FTS 不可用降级：subject 精确匹配 + 范围过滤（§7.1.8）。"""
+    rows = conn.execute(
+        f"SELECT id FROM memory_items WHERE {where} AND subject = ? LIMIT ?",
+        [*args, query, limit]).fetchall()
+    return {r["id"]: 0.5 for r in rows}
+
+
+def _recency(recorded_at: Optional[str]) -> float:
+    try:
+        days = (datetime.now() - datetime.fromisoformat(recorded_at or "")).days
+    except (TypeError, ValueError):
+        return 0.5
+    return max(0.0, min(1.0, 0.5 ** (max(days, 0) / 30.0)))
+
+
+def _score(item: MemoryItem, lexical: float, weights: Dict[str, float],
+           query_scope_ref: Optional[str]) -> float:
+    if query_scope_ref is None:
+        related = 0.5
+    else:
+        related = 1.0 if (item.scope_ref or "") == query_scope_ref else 0.0
+    usage = min(1.0, math.log1p(item.use_count) / math.log1p(100))
+    scope_match = _SCOPE_MATCH.get(item.scope, 0.5)
+    return (weights["lexical"] * lexical
+            + weights["recency"] * _recency(item.recorded_at)
+            + weights["importance"] * min(1.0, max(0.0, item.importance))
+            + weights["usage"] * usage
+            + weights["relatedness"] * related
+            + weights["scope_match"] * scope_match)
+
+
+def search(conn, query: str, *, scope: Optional[str] = None,
+           scope_ref: Optional[str] = None, top_k: Optional[int] = None) -> List[MemoryItem]:
+    """混合检索：先范围过滤后词法检索，打分去冗余后返回 top_k。
+
+    任何检索异常降级为空结果（记忆层异常不得让任务失败，§7.1.8）。
+    """
+    global last_like_plan
+    q = (query or "").strip()
+    if not q:
+        return []
+    _top_k = config_keys.top_k() if top_k is None else max(1, int(top_k))
+    last_like_plan = None
+    where, args = _base_filter(scope, scope_ref)
+    limit = max(_top_k * 5, 5)
+
+    try:
+        hits: Dict[str, float] = {}
+        if len(q) >= 3:
+            # 长词子串走 trigram，整词命中走 unicode61，两路并集去重。
+            hits.update(_fts_candidates(conn, "memory_fts_uni", q, where, args, limit))
+            for item_id, lex in _fts_candidates(conn, "memory_fts_tri", q, where, args, limit).items():
+                hits[item_id] = max(hits.get(item_id, 0.0), lex)
+        else:
+            hits.update(_fts_candidates(conn, "memory_fts_uni", q, where, args, limit))
+            if not hits:
+                hits = _like_fallback(conn, q, where, args, limit)
+    except Exception as e:  # noqa: BLE001 - FTS 不可用降级 subject 精确 + 范围过滤
+        logger.warning(f"[memory] FTS 检索降级为 subject 精确匹配: {type(e).__name__}: {e!r}")
+        try:
+            hits = _subject_fallback(conn, where, args, q, limit)
+        except Exception as e2:  # noqa: BLE001
+            logger.warning(f"[memory] 检索失败, 降级为空: {type(e2).__name__}: {e2!r}")
+            return []
+
+    if not hits:
+        return []
+    rows = conn.execute(
+        f"SELECT * FROM memory_items WHERE id IN ({','.join('?' for _ in hits)})",
+        list(hits)).fetchall()
+    weights = config_keys.score_weights()
+    scored = [(i, _score(i, hits.get(i.id, 0.0), weights, scope_ref))
+              for i in (_row_to_item(r) for r in rows)]
+
+    # 去冗余（最大边际相关最小实现）：同 subject 只留信息量（长度 × 重要性）最大的一条。
+    best_by_subject: Dict[Any, tuple] = {}
+    for item, score in scored:
+        key = item.subject if item.subject else f"#{item.id}"
+        richness = len(item.content or "") * max(0.0, item.importance)
+        cur = best_by_subject.get(key)
+        if cur is None or richness > cur[2]:
+            best_by_subject[key] = (item, score, richness)
+    picked = sorted(((it, sc) for it, sc, _ in best_by_subject.values()),
+                    key=lambda t: t[1], reverse=True)
+    return [it for it, _ in picked[:_top_k]]

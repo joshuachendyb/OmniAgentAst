@@ -109,6 +109,9 @@
 # 2026-11-17 小欧 - [46b]任务列表数据契约对齐: chat_tasks 加 ref_ledger_json/tool_paths_json
 #   两个 JSON 快照列(新建 DDL 与存量库 _ensure_column 幂等补列同源, DEFAULT '[]' 存量行零退化);
 #   快照列零 JOIN/零额外查询, 任务接口一次携带, 台账/推荐行冷启动数据源就绪
+# 2026-11-30 小欧 - 记忆二期落库: 幂等建 memory_items/memory_audit/memory_injection_log +
+#   双 FTS(memory_fts_tri/uni) + 六触发器; scope_ref 强制 NOT NULL DEFAULT '' 防 UNIQUE 因 NULL 失效;
+#   新表创建时 rebuild 一次 FTS 以同步存量行, 重复启动零异常零变更
 
 """
 db_initializer — 数据库初始化
@@ -632,6 +635,126 @@ def init_chat_db(get_conn):
         # 镜像写点 W7(启动清扫 UPDATE chat_messages 崩溃残留空白AI行) 已随 chat_messages 表退役整体移除 — 小欧 2026-08-27
 
         # v2.0: 旧 execution_steps 列退役(结构迁移已前移至索引之前执行) — 小欧 2026-08-19
+
+        # 记忆二期落库(幂等): 表/双 FTS/触发器; 重复启动只补缺不重建 — 小欧 2026-11-30
+        _init_memory_tables(conn)
+
+
+def _init_memory_tables(conn: sqlite3.Connection) -> None:
+    """幂等建记忆二期表、双 FTS 与同步触发器；新表首建时 rebuild FTS 同步存量行。
+
+    全部 CREATE ... IF NOT EXISTS；随后 PRAGMA table_info 逐列补缺，保证旧库升级与重复启动
+    都不报错、列集合不变。scope_ref 强制 NOT NULL DEFAULT ''，避免 SQLite 的 UNIQUE 不约束
+    NULL 导致同 hash 条目重复插入、去重与冲突消解整体失效 — 小欧 2026-11-30
+    """
+    conn.executescript('''
+        CREATE TABLE IF NOT EXISTS memory_items (
+          id            TEXT PRIMARY KEY,
+          scope         TEXT NOT NULL,
+          scope_ref     TEXT NOT NULL DEFAULT '',
+          kind          TEXT NOT NULL,
+          subject       TEXT,
+          title         TEXT NOT NULL,
+          content       TEXT NOT NULL,
+          structured    TEXT DEFAULT '{}',
+          source_type   TEXT NOT NULL,
+          source_ref    TEXT NOT NULL,
+          confidence    REAL NOT NULL,
+          importance    REAL NOT NULL,
+          valid_from    TEXT,
+          valid_to      TEXT,
+          recorded_at   TEXT NOT NULL,
+          superseded_by TEXT,
+          status        TEXT NOT NULL,
+          last_used_at  TEXT,
+          use_count     INTEGER DEFAULT 0,
+          content_hash  TEXT NOT NULL,
+          UNIQUE(scope, scope_ref, kind, content_hash)
+        );
+        CREATE INDEX IF NOT EXISTS idx_mem_scope   ON memory_items(scope, scope_ref, status);
+        CREATE INDEX IF NOT EXISTS idx_mem_subject ON memory_items(subject, status);
+        CREATE INDEX IF NOT EXISTS idx_mem_kind    ON memory_items(kind, status, importance DESC);
+
+        CREATE TABLE IF NOT EXISTS memory_audit (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          item_id     TEXT NOT NULL,
+          action      TEXT NOT NULL,
+          actor       TEXT NOT NULL,
+          task_id     TEXT,
+          before_json TEXT,
+          after_json  TEXT,
+          created_at  TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS memory_injection_log (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id       TEXT NOT NULL,
+          injected_ids  TEXT NOT NULL,
+          chars_by_scope TEXT NOT NULL,
+          retrieval_ms  REAL NOT NULL,
+          omitted_ids   TEXT NOT NULL,
+          accepted      INTEGER,
+          created_at    TEXT NOT NULL
+        );
+    ''')
+
+    existed_tri = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_fts_tri'").fetchone()
+    existed_uni = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_fts_uni'").fetchone()
+
+    conn.executescript('''
+        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts_tri USING fts5(
+          title, content, subject, content='memory_items', content_rowid='rowid',
+          tokenize='trigram'
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts_uni USING fts5(
+          title, content, subject, content='memory_items', content_rowid='rowid',
+          tokenize='unicode61'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS memory_fts_tri_ai AFTER INSERT ON memory_items BEGIN
+          INSERT INTO memory_fts_tri(rowid, title, content, subject)
+          VALUES (new.rowid, new.title, new.content, coalesce(new.subject, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_tri_ad AFTER DELETE ON memory_items BEGIN
+          INSERT INTO memory_fts_tri(memory_fts_tri, rowid, title, content, subject)
+          VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_tri_au AFTER UPDATE ON memory_items BEGIN
+          INSERT INTO memory_fts_tri(memory_fts_tri, rowid, title, content, subject)
+          VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
+          INSERT INTO memory_fts_tri(rowid, title, content, subject)
+          VALUES (new.rowid, new.title, new.content, coalesce(new.subject, ''));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS memory_fts_uni_ai AFTER INSERT ON memory_items BEGIN
+          INSERT INTO memory_fts_uni(rowid, title, content, subject)
+          VALUES (new.rowid, new.title, new.content, coalesce(new.subject, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_uni_ad AFTER DELETE ON memory_items BEGIN
+          INSERT INTO memory_fts_uni(memory_fts_uni, rowid, title, content, subject)
+          VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_uni_au AFTER UPDATE ON memory_items BEGIN
+          INSERT INTO memory_fts_uni(memory_fts_uni, rowid, title, content, subject)
+          VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
+          INSERT INTO memory_fts_uni(rowid, title, content, subject)
+          VALUES (new.rowid, new.title, new.content, coalesce(new.subject, ''));
+        END;
+    ''')
+
+    for col, col_type in (
+        ("subject", "TEXT"), ("structured", "TEXT DEFAULT '{}'"),
+        ("valid_from", "TEXT"), ("valid_to", "TEXT"), ("superseded_by", "TEXT"),
+        ("last_used_at", "TEXT"), ("use_count", "INTEGER DEFAULT 0"),
+    ):
+        _ensure_column(conn, "memory_items", col, col_type)
+
+    if not existed_tri:
+        conn.execute("INSERT INTO memory_fts_tri(memory_fts_tri) VALUES('rebuild')")
+    if not existed_uni:
+        conn.execute("INSERT INTO memory_fts_uni(memory_fts_uni) VALUES('rebuild')")
 
 
 def init_operations_db(get_conn):

@@ -2,8 +2,9 @@
 # 编辑历史:
 # 2026-11-29 小欧 - 新建: 记忆配置键常量与默认值唯一持有处(对齐 [63] 7.1.2);
 #   读取统一经 _get(), 显式传默认值以规避 Config.get 未注册键返回 None(settings_registry 默认值不自动合并)。
+# 2026-11-30 小欧 - 二期: 增 ttl_days/tool_observed_ttl_days 读取(长期 TTL 与工具观测短 TTL)。
 """记忆系统配置键与默认值（唯一解析点，逻辑代码禁止散落字面量）。"""
-from typing import Any
+from typing import Any, Dict
 
 # ---- 一期默认值（与 settings_registry 逐项相等）----
 MEMORY_ENABLED_DEFAULT = False
@@ -15,6 +16,20 @@ MEMORY_SIGNATURE_CANDIDATES_DEFAULT = 20
 MEMORY_TOP_K_DEFAULT = 3
 MEMORY_EPISODE_LOOKBACK_DAYS_DEFAULT = 30
 MEMORY_PROCEDURAL_MAX_STEPS_DEFAULT = 8
+
+# ---- 二期默认值（读取经 _get 兜底；二期键尚未登记 settings_registry，登记时须与下列常量逐项相等）----
+MEMORY_TTL_DAYS_DEFAULT = 90
+MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT = 7
+MEMORY_SEMANTIC_ENABLED_DEFAULT = False
+MEMORY_PROFILE_ENABLED_DEFAULT = False
+
+# ---- 二期打分权重（§2.4 公式初值，权重走配置不写死）----
+MEMORY_SCORE_LEXICAL_DEFAULT = 0.40
+MEMORY_SCORE_RECENCY_DEFAULT = 0.20
+MEMORY_SCORE_IMPORTANCE_DEFAULT = 0.15
+MEMORY_SCORE_USAGE_DEFAULT = 0.10
+MEMORY_SCORE_RELATEDNESS_DEFAULT = 0.10
+MEMORY_SCORE_SCOPE_MATCH_DEFAULT = 0.05
 
 # 锚定检索候选硬上限：超出即夹紧，防个别配置放大成全表拉取。
 MEMORY_SIGNATURE_CANDIDATES_HARD_CAP = 50
@@ -90,3 +105,43 @@ def procedural_max_steps() -> int:
     raw = _as_int(_get("memory.procedural.max_steps", MEMORY_PROCEDURAL_MAX_STEPS_DEFAULT),
                   MEMORY_PROCEDURAL_MAX_STEPS_DEFAULT)
     return raw if raw >= 1 else MEMORY_PROCEDURAL_MAX_STEPS_DEFAULT
+
+
+def ttl_days() -> int:
+    raw = _as_int(_get("memory.ttl_days", MEMORY_TTL_DAYS_DEFAULT), MEMORY_TTL_DAYS_DEFAULT)
+    return raw if raw >= 1 else MEMORY_TTL_DAYS_DEFAULT
+
+
+def tool_observed_ttl_days() -> int:
+    raw = _as_int(_get("memory.tool_observed.ttl_days", MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT),
+                  MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT)
+    return raw if raw >= 1 else MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT
+
+
+def semantic_enabled() -> bool:
+    return _as_bool(_get("memory.semantic.enabled", MEMORY_SEMANTIC_ENABLED_DEFAULT),
+                    MEMORY_SEMANTIC_ENABLED_DEFAULT)
+
+
+def profile_enabled() -> bool:
+    return _as_bool(_get("memory.profile.enabled", MEMORY_PROFILE_ENABLED_DEFAULT),
+                    MEMORY_PROFILE_ENABLED_DEFAULT)
+
+
+def _as_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def score_weights() -> Dict[str, float]:
+    """二期检索打分权重（§2.4）：全部走配置，单项非法值回退默认。"""
+    return {
+        "lexical": _as_float(_get("memory.score.lexical", MEMORY_SCORE_LEXICAL_DEFAULT), MEMORY_SCORE_LEXICAL_DEFAULT),
+        "recency": _as_float(_get("memory.score.recency", MEMORY_SCORE_RECENCY_DEFAULT), MEMORY_SCORE_RECENCY_DEFAULT),
+        "importance": _as_float(_get("memory.score.importance", MEMORY_SCORE_IMPORTANCE_DEFAULT), MEMORY_SCORE_IMPORTANCE_DEFAULT),
+        "usage": _as_float(_get("memory.score.usage", MEMORY_SCORE_USAGE_DEFAULT), MEMORY_SCORE_USAGE_DEFAULT),
+        "relatedness": _as_float(_get("memory.score.relatedness", MEMORY_SCORE_RELATEDNESS_DEFAULT), MEMORY_SCORE_RELATEDNESS_DEFAULT),
+        "scope_match": _as_float(_get("memory.score.scope_match", MEMORY_SCORE_SCOPE_MATCH_DEFAULT), MEMORY_SCORE_SCOPE_MATCH_DEFAULT),
+    }

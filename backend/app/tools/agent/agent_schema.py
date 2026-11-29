@@ -95,4 +95,56 @@ class DelegateAgentInput(BaseModel):
     )
 
 
-__all__ = ["QuestionInput", "ScheduleInput", "DelegateAgentInput"]
+class MemorySearchInput(BaseModel):
+    """memory_search 工具入参：按关键词与范围检索记忆条目。"""
+    query: str = Field(
+        ...,
+        description="检索关键词；≥3 字走长词索引，2 字走短词索引与候选内兜底"
+    )
+    scope: Optional[str] = Field(
+        None,
+        description="范围过滤（可选）：global | project | session；不填则不限范围",
+        json_schema_extra={"enum": ["global", "project", "session"]},
+    )
+    top_k: Optional[int] = Field(
+        None,
+        description="最多返回条数（可选，默认取配置 memory.top_k=3）"
+    )
+
+
+class MemoryReadInput(BaseModel):
+    """memory_read 工具入参：按条目 id 读记忆单条全文。"""
+    item_id: str = Field(
+        ...,
+        description="记忆条目 id（memory_search 结果中的 id）"
+    )
+
+
+class MemoryWriteInput(BaseModel):
+    """memory_write 工具入参：写入记忆候选（门控制，不直写生效条目）。"""
+    title: str = Field(
+        ...,
+        description="记忆标题（简短概括，必填）"
+    )
+    content: str = Field(
+        ...,
+        description="记忆内容（自然语言全文，必填）"
+    )
+    kind: Optional[str] = Field(
+        "fact",
+        description="记忆类型：fact | preference | episode | procedure",
+        json_schema_extra={"enum": ["fact", "preference", "episode", "procedure"]},
+    )
+    source_type: Optional[str] = Field(
+        "agent_inferred",
+        description="来源类型；工具写入只接受模型推断/外部文档，一律落为待确认候选（用户明说与工具观测由系统可信路径负责，模型不可自证）",
+        json_schema_extra={"enum": ["agent_inferred", "doc_imported"]},
+    )
+    subject: Optional[str] = Field(
+        None,
+        description="归一化主题键（可选，冲突消解与去冗余用）"
+    )
+
+
+__all__ = ["QuestionInput", "ScheduleInput", "DelegateAgentInput",
+           "MemorySearchInput", "MemoryReadInput", "MemoryWriteInput"]

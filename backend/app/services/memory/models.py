@@ -5,6 +5,7 @@
 # 2026-11-30 小欧 - 整改: Episode 场景"例行复跑"改"唤醒续跑"
 #   (来源值 system_resume 实义为后台唤醒续跑); MemoryBlock 增 source_refs 完整记录块内来源, 供注入观测。
 # 2026-11-30 小欧 - 审计复核: ScoredItem 属二期检索预留, 无功能错误, 保留。
+# 2026-11-30 小欧 - 二期落库: 新增 MemoryItem 数据类(对齐 memory_items 表结构), 供 store/retrieve 读写。
 """记忆系统数据类（一期，零新表）。"""
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -58,6 +59,32 @@ class SignatureMatch:
     user_input: str
     created_at: str
     signature: str
+
+
+
+@dataclass
+class MemoryItem:
+    """记忆条目（二期落库）：字段与 memory_items 表一一对应。"""
+    id: str = ""
+    scope: str = "global"     # global | project | session
+    scope_ref: str = ""       # global 写空串；SQLite UNIQUE 不约束 NULL，禁止 NULL
+    kind: str = "fact"        # fact | preference | episode | procedure
+    subject: Optional[str] = None
+    title: str = ""
+    content: str = ""
+    structured: str = "{}"
+    source_type: str = "agent_inferred"  # user_stated | agent_inferred | tool_observed | doc_imported
+    source_ref: str = ""
+    confidence: float = 0.5
+    importance: float = 0.5
+    valid_from: Optional[str] = None
+    valid_to: Optional[str] = None
+    recorded_at: str = ""
+    superseded_by: Optional[str] = None
+    status: str = "candidate"  # candidate | active | superseded | archived | rejected
+    last_used_at: Optional[str] = None
+    use_count: int = 0
+    content_hash: str = ""
 
 
 @dataclass
