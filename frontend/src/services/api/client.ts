@@ -40,6 +40,9 @@ import type { RequestDiagnostics } from '../error/handler'; // 2026-10-30 小欧
 //   原 utils/network.ts(fetch+3s)已删 —— 两套超时会在 3~5s 窗口给出互斥结论 — 小欧-2026-11-02
 import { probeAlive } from './health.api';
 
+// 2026-11-29 小欧 - 设备标识: 推送目标归属/HITL 审计共用同一 device_id — 小欧-2026-11-29
+import { getDeviceId } from '@/features/chat/services/deviceId';
+
 /** Vite 注入的环境变量（测试环境无 import.meta.env 时的类型兜底）。 */
 const VITE_ENV =
   (import.meta as unknown as { env: Record<string, string> }).env ?? {};
@@ -244,7 +247,6 @@ const isWriteMethod = (method?: string): boolean => {
   return m !== 'get' && m !== 'head';
 };
 
-
 /** 取一个响应头的字符串值 — 小欧 2026-10-30
  *  AxiosHeaders 的键名取决于服务端原始大小写(未命中已有键时按原名存),
  *  下标直取只在浏览器把小写名回传时才成立 → 优先用 .get()(大小写无关), 再退回下标。 */
@@ -317,6 +319,10 @@ api.interceptors.request.use(
     }
     // 2026-11-18 小欧 - 写请求一发出就作废共享读缓存: 写后读必须是后端最新值 — 小欧-2026-11-18
     if (isWriteMethod(config.method)) invalidateSharedReads();
+    // 2026-11-29 小欧 - 所有请求统一带设备标识(订阅归属/审计), 与 _skipAuth 无关 — 小欧-2026-11-29
+    if (config.headers) {
+      config.headers['X-Device-Id'] = getDeviceId();
+    }
     // _skipAuth 的请求不附带 Authorization。专供登录页"入口查询"：
     //   默认附带的旧口令已作废时会把引导查询打成 401/403；验真查询不带此标记、照常附带口令。
     if ((config as ApiRequestConfig)._skipAuth) return config;

@@ -1,10 +1,14 @@
 <!-- 编辑历史: 2026-09-01 小欧 - prettier格式统一: 修复HTML属性缩进/换行统一, 防止格式再次出错 -->
+<!-- 2026-11-29 小欧 - PWA: 接入 manifest/theme-color/apple-touch-icon, favicon 改用 PWA 图标(旧 SVG 图标文件不存在) — 小欧-2026-11-29 -->
 <!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#1677ff" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>OmniAgentAst</title>
     <!--
       【小强 2026-04-21】性能优化说明：

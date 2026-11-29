@@ -60,6 +60,9 @@ pyautogui>=0.9.54
 # 网络
 playwright>=1.59.0
 
+# WebPush 服务端推送(py-vapid/http-ece/cryptography 随 pywebpush 传递引入) — 小欧 2026-11-29
+pywebpush>=2.0.0
+
 # 压缩加密
 pyzipper>=0.4.0
 

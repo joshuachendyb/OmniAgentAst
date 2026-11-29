@@ -77,6 +77,7 @@ import {
 // 2026-09-30 00:52 小欧 - 归位补漏：taskControlApi 用于"顶替即拒"旧 HITL 请求
 import { sessionTaskApi, taskControlApi } from '@/services/api/task.api';
 import { getAccessToken } from '@/services/api/client';
+import { getDeviceId } from '@/features/chat/services/deviceId';
 import type { ExecutionStep } from '@/types/execution';
 import type { ChatRefPayload } from '@/types/chat'; // 2026-10-21 小杨 - refs 随消息上行
 import type { Dispatch, SetStateAction } from 'react';
@@ -157,7 +158,10 @@ function authHeaders(): Record<string, string> {
   //   cfg.token 仅作 main.tsx 显式注入时的兜底——原 useSSE 的 config.token 全仓 0 处赋值，
   //   恒为 undefined 致 Authorization 从不附带（2026-09-26 缺陷），此处置为活读避免复现。
   const token = getAccessToken() ?? cfg.token;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    'X-Device-Id': getDeviceId(),
+  };
 }
 
 /**

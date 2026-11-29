@@ -325,6 +325,20 @@ def init_chat_db(get_conn):
                 path       TEXT PRIMARY KEY COLLATE NOCASE,
                 created_at TEXT NOT NULL
             );
+
+            -- 2026-11-29 小欧 - WebPush 订阅表: endpoint 主键天然幂等覆盖, 按 device 归属;
+            --   enabled_types 为三级开关(终态/待确认/待回答); 失效订阅(410/404)直接删行
+            CREATE TABLE IF NOT EXISTS webpush_subscriptions (
+                endpoint      TEXT PRIMARY KEY,
+                p256dh        TEXT NOT NULL,
+                auth          TEXT NOT NULL,
+                device_id     TEXT NOT NULL,
+                enabled_types TEXT NOT NULL DEFAULT '["task_ended","hitl_confirm","hitl_question"]',
+                created_at    TEXT NOT NULL,
+                updated_at    TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_webpush_device
+                ON webpush_subscriptions(device_id);
         ''')
         # 2026-11-07 小欧: 附件表升格资产台账(存量库重建表形态, 幂等) — 小欧-2026-11-07
         _migrate_attachments_ledger(conn)

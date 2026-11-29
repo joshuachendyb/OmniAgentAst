@@ -432,6 +432,10 @@ from app.api.v1.system_routes import router as system_router
 _mount(system_router, "system")
 
 
+# 2026-11-29 小欧 - WebPush 订阅端点(走 token 鉴权): 公钥/订阅/退订 — 小欧-2026-11-29
+from app.api.v1.push import router as push_router
+_mount(push_router, "push")
+
 
 # ── 前端静态文件服务（2026-10-27 小欧 双击exe完整应用）──
 # 2026-11-01 小欧 - 静态托管仅打包态(exe); 开发态 8000 纯 API, 不解析 dist — 小欧-2026-11-01
@@ -448,8 +452,18 @@ if _IS_FROZEN:
     _INDEX_HTML = _WEB_DIR / "index.html"
 
 
+def _spa_root_file(web_dir: Optional[Path], path: str) -> Optional[Path]:
+    """根真实文件解析(纯函数, 供 TDD 单测): 命中返回 Path, 否则 None — 小欧-2026-11-29"""
+    if not web_dir or not path:
+        return None
+    root = web_dir.resolve()
+    cand = (web_dir / path).resolve()
+    return cand if cand.is_file() and cand.is_relative_to(root) else None
+
+
 _cleanup_task_ref: Optional[asyncio.Task] = None  # 后台清理循环 task 引用, 供 shutdown 时 cancel
 _journal_retention_ref: Optional[asyncio.Task] = None  # [63] 3.6.7 Journal 清理 task 引用, 供 shutdown 时 cancel（同 _cleanup_task_ref 模式）
+_webpush_sink_ref: Optional[asyncio.Task] = None  # [71] WebPush sink 常驻任务, 供 shutdown 时 cancel — 小欧-2026-11-29
 
 
 async def _periodic_cleanup_loop() -> None:
@@ -658,6 +672,12 @@ async def startup_event():
     _boot_iso = get_local_iso_timestamp()
     db.init()
     logger.info(f"[启动耗时] db.init: {time.time()-_t0:.3f}s")
+
+    # 2026-11-29 小欧 - WebPush sink: 事件内核第二个出口(DB 建表完成后拉起, 强引用防 GC) — 小欧-2026-11-29
+    from app.services.push.webpush_sink import run_webpush_sink
+    global _webpush_sink_ref
+    _webpush_sink_ref = spawn_bg(run_webpush_sink())
+
     # L0 僵尸任务收尾：崩溃遗留的 executing 残行改终态，不让任务列表永远显示"执行中" — 小欧 2026-09-29
     _t_recon = time.time()
     _recon_n = await db.atxn("chat", lambda c: reconcile_orphaned_tasks(c, _boot_iso))
@@ -769,6 +789,10 @@ async def shutdown_event():
         _monitoring_retention_ref.cancel()
     if _log_watcher_ref is not None and not _log_watcher_ref.done():   # 2026-10-25 小欧: 日志级别热重载任务同生命周期
         _log_watcher_ref.cancel()
+
+    if _webpush_sink_ref is not None and not _webpush_sink_ref.done():   # [71] WebPush sink 随服务关闭取消
+        _webpush_sink_ref.cancel()
+
     from app.api.v1.health import stop_db_status_refresher
     stop_db_status_refresher()   # 2026-11-15 小欧: DB 刷新任务随服务关闭取消
     # 停机收口(小欧 2026-09-25): 换代归还 + 等退休代共享池 lease 归零关闭(超时放行)
@@ -834,4 +858,10 @@ if _IS_FROZEN:
                     status_code=404,
                     content={"detail": f"前端页面资源缺失: {_INDEX_HTML}"},
                 )
+            # 2026-11-29 小欧 - PWA 根文件必须先于 SPA 兜底: 否则 /sw.js、/manifest.json
+            #   被当路由返回 index.html(text/html), 浏览器按脚本/MIME 解析失败, SW 注册即挂。
+            #   判定下沉到模块级纯函数 _spa_root_file, 便于单测直接覆盖。
+            _root_file = _spa_root_file(_WEB_DIR, path)
+            if _root_file is not None:
+                return FileResponse(str(_root_file))
             return FileResponse(str(_INDEX_HTML))

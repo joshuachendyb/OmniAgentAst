@@ -98,6 +98,7 @@ import {
   removePending,
 } from '@/features/chat/streams/hitlPendingStore';
 import { HitlPendingPill } from './HitlPendingPill';
+import { PushToggleButton } from './PushToggleButton';
 import ShortcutPanel from '../ShortcutPanel';
 import { useApp } from '../../contexts/AppContext';
 import { LayoutSkeleton } from '../Skeleton';
@@ -470,6 +471,8 @@ const AppLayout: React.FC<LayoutProps> = ({
                   navigate(`/?session_id=${item.session_id}`);
               }}
             />
+            {/* 2026-11-29 小欧 - 桌面通知开关(离开页面也能收到终态/待处理) — 小欧-2026-11-29 */}
+            <PushToggleButton />
             {/* 2026-10-27 小欧 - 菜单宽度切换(宽/窄菜单, 漂亮的视觉设计) */}
             <SidebarModeSwitcher />
             <Avatar size="small" icon={<DesktopOutlined />} />

@@ -34,6 +34,7 @@ import './index.css';
 //   口令不传——传输层 authHeaders() 每次请求现取 getAccessToken()，登录/改口令后即时生效
 //   （原 useSSE config.token 全仓 0 处赋值 → Authorization 从不附带，2026-09-26 缺陷不复现）。
 import { setTransportConfig } from './features/chat/streams/chatStreamTransport';
+import { registerSW } from './features/chat/services/pushSubscribe';
 import { API_BASE_URL } from './services/api/client';
 import { Colors } from './utils/stepStyles';
 import { useAppearancePrefs } from './hooks/useAppearancePrefs';
@@ -42,6 +43,9 @@ import { useAppearancePrefs } from './hooks/useAppearancePrefs';
 import { controlScaleTokens } from './theme/controlScale';
 
 setTransportConfig({ baseURL: API_BASE_URL });
+
+// 2026-11-29 小欧 - 注册 Service Worker(PWA/WebPush 前提; 失败静默, 不影响主应用) — 小欧-2026-11-29
+void registerSW();
 
 /**
  * 根主题壳 —— 密度在此统一下发(控件高三档 + 圆角三档)。
