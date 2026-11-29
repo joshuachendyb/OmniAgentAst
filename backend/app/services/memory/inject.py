@@ -2,20 +2,29 @@
 # 编辑历史:
 # 2026-11-29 小欧 - 新建: 记忆注入层一期(build_memory_context), 对齐 [63] 7.1.5;
 #   自经 db.atxn('chat') 子线程取数, 分档配额裁剪, 异常零退化; 只产出 system 消息, 不自建注入路径。
+# 2026-11-30 小欧 - 审计整改: 分档分配顺序改为全局→项目→会话, 使总量封顶时按会话→项目→全局的顺序裁剪。
+# 2026-11-30 小欧 - 整改: 程序块取步骤上移至 _collect(render_procedural_block 转纯渲染);
+#   注入日志 injected_ids 记块内全部来源(source_refs), 修正多任务块只记首来源的少报。
+# 2026-11-30 小欧 - 去透传(KISS-DIRECT): 删 steps_of 后在 _collect 惰性调 storage.load_steps_by_task,
+#   保持 memory→chat 惰性导入(避免模块导入期环依赖), 步骤读取单一真源。
+# 2026-11-30 小欧 - 真实场景整改: 锚定检索传当前 task_id 排除自引用; 空间不足只留前缀不截半行来源;
+#   omitted 只记完全未注入的块, 截断仍注入的块不再混入观测。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.services.memory import config_keys
 from app.services.memory.episodic import recall_episodes, render_episodic_block
-from app.services.memory.models import InjectionResult, MemoryBlock
+from app.services.memory.models import InjectionResult, MemoryBlock, SignatureMatch
 from app.services.memory.procedural import find_similar_tasks, render_procedural_block
 
 logger = logging.getLogger(__name__)
 
-_TRIM_ORDER = ("session", "project", "global")
+# 分配顺序 = 裁剪顺序的反序：总量封顶时最后分配的场景最先被裁。
+# 定案裁剪顺序为会话→项目→全局，故分配顺序为全局→项目→会话。
+_TRIM_ORDER = ("global", "project", "session")
 
 
 def _since_iso() -> str:
@@ -31,12 +40,13 @@ def _truncate_text(text: str, quota: int, prefix: str, source_line: str) -> str:
         return ""
     tail = ("\n" + source_line) if source_line else ""
     header = prefix or ""
-    if len(header) + len(tail) + 1 >= quota:
-        return (header + tail)[:quota]
+    room = quota - len(header) - len(tail) - 1
+    # 空间不足以完整放下来源行时只留前缀，禁止截出半行"来源任务 x"这种残缺文案。
+    if room < 8:
+        return (header + "…")[:quota]
     body_start = len(header)
     body_end = len(text) - len(tail) if (tail and text.endswith(tail)) else len(text)
     body = text[body_start:body_end].strip("\n")
-    room = quota - len(header) - len(tail) - 1
     if len(body) > room:
         body = body[:room].rstrip() + "…"
     return header + body + tail
@@ -65,13 +75,11 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
                 omitted.append(block.source_ref or block.kind)
                 continue
             text = _truncate_text(block.text, avail, block.prefix, block.source_line)
-            if len(block.text) > avail:
-                omitted.append(block.source_ref or block.kind)
             if not text.strip():
                 continue
             messages.append({"role": "system", "content": text})
             used += len(text)
-            injected_ids.append(block.source_ref)
+            injected_ids.extend(r for r in (block.source_refs or [block.source_ref]) if r)
         chars_by_scope[scope] = used
         remaining -= used
 
@@ -90,13 +98,21 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
 
     if signature:
         try:
-            matches = find_similar_tasks(conn, signature, session_id=session_id, since=_since_iso())
+            matches = find_similar_tasks(conn, signature, session_id=session_id,
+                                         since=_since_iso(), exclude_task_id=task_id or "")
         except Exception as e:  # noqa: BLE001 - 程序检索失败降级为空
             logger.warning(f"[memory] 程序记忆检索失败, 降级: {type(e).__name__}: {e!r}")
             matches = []
         if matches:
             try:
-                block = render_procedural_block(conn, matches)
+                from app.services.chat.storage import load_steps_by_task
+                entries: List[Tuple[SignatureMatch, List[Dict[str, Any]]]] = []
+                for match in matches:
+                    try:
+                        entries.append((match, load_steps_by_task(conn, match.task_id)))
+                    except Exception as e:  # noqa: BLE001 - 单任务取步骤失败不影响其它
+                        logger.warning(f"[memory] 读取任务步骤失败(task={match.task_id}): {type(e).__name__}: {e!r}")
+                block = render_procedural_block(entries) if entries else None
             except Exception as e:  # noqa: BLE001 - 渲染失败降级为空
                 logger.warning(f"[memory] 程序记忆渲染失败, 降级: {type(e).__name__}: {e!r}")
                 block = None

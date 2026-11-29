@@ -3,7 +3,12 @@
 # 2026-11-29 小欧 - 新建: 情景记忆一期(recall_episodes/render_episodic_block), 对齐 [63] 7.1.4;
 #   只读派生不落库; 四场景均以 session_id/task_id 锚定; 状态词表取 ChatTaskStatus 单一真源;
 #   关联审查修正: 例行复跑来源值取实际写入方 system_resume(creation_source.py:11), 非文档旧稿 system_triggered。
-"""情景记忆（一期）：断点续跑/失败教训/决策溯源/例行复跑四场景只读派生。"""
+# 2026-11-30 小欧 - 审计整改: 情景块渲染改为每个场景各取一条, 避免先追加的场景占满条数使后续场景永不注入。
+# 2026-11-30 小欧 - 整改: "例行复跑"更名"唤醒续跑"(system_resume 实义为后台唤醒续跑, 非定时);
+#   last_step 渲染改"最后步骤序号"(step_index 0 基, 原文"完成到步骤N"差一); 移除查询未用死列 context_link_mode/error_type。
+# 2026-11-30 小欧 - 真实场景整改: 决策线索去掉"先/再"泛词防普通思考误判; 决策溯源改从同会话既往任务取,
+#   不再读当前任务自身思考; 两处均由真库场景用例验证。
+"""情景记忆（一期）：断点续跑/失败教训/决策溯源/唤醒续跑四场景只读派生。"""
 import json
 import logging
 from typing import Any, Dict, List, Optional
@@ -20,7 +25,7 @@ _MAX_DECISION_CHARS = 100
 
 _EPISODIC_PREFIX = "[情景记忆] 上次同一会话进展："
 
-_DECISION_HINTS = ("决定", "选择", "采用", "方案", "因为", "原因", "改为", "先", "再")
+_DECISION_HINTS = ("决定", "选择", "采用", "方案", "因为", "原因", "改为")
 
 
 def _short(text: str, limit: int) -> str:
@@ -68,7 +73,7 @@ def _last_progress(conn, task_id: str) -> tuple:
 
 def _recall_resume(conn, session_id: str, task_id: str, top_k: int) -> List[Episode]:
     rows = conn.execute(
-        "SELECT task_id, status, task_summary, context_link_mode, error_type, error_message, created_at "
+        "SELECT task_id, status, task_summary, error_message, created_at "
         "FROM chat_tasks WHERE session_id = ? AND task_id <> ? AND status IN (?, ?) "
         "ORDER BY created_at DESC LIMIT ?",
         (session_id, task_id,
@@ -110,34 +115,37 @@ def _recall_failures(conn, session_id: str, task_id: Optional[str], top_k: int) 
     ) for r in rows]
 
 
-def _recall_decisions(conn, task_id: str, top_k: int) -> List[Episode]:
-    rows = conn.execute(
-        "SELECT step_index, step_json FROM chat_task_steps WHERE task_id = ? ORDER BY step_index ASC",
-        (task_id,),
-    ).fetchall()
-    picks: List[str] = []
-    for r in reversed(rows):
-        step = _parse_step(r["step_json"])
-        if not step or step.get("type") != "thought":
-            continue
-        text = (step.get("thought") or step.get("reasoning") or "").strip()
-        if not text:
-            continue
-        if not any(h in text for h in _DECISION_HINTS):
-            continue
-        picks.append(_short(text, _MAX_DECISION_CHARS))
-        if len(picks) >= min(top_k, _MAX_DECISION_ITEMS):
-            break
-    if not picks:
-        return []
-    return [Episode(
-        scenario="决策溯源",
-        task_id=task_id,
-        detail="；".join(reversed(picks)),
-    )]
+def _recall_decisions(conn, session_id: str, task_id: str, top_k: int) -> List[Episode]:
+    """从同会话的**既往**任务取决策，不读当前任务自身的思考。"""
+    siblings = conn.execute(
+        "SELECT task_id FROM chat_tasks WHERE session_id = ? AND task_id <> ? "
+        "ORDER BY created_at DESC LIMIT ?", (session_id, task_id, top_k)).fetchall()
+    out: List[Episode] = []
+    for sib in siblings:
+        rows = conn.execute(
+            "SELECT step_index, step_json FROM chat_task_steps WHERE task_id = ? ORDER BY step_index ASC",
+            (sib["task_id"],)).fetchall()
+        picks: List[str] = []
+        for r in reversed(rows):
+            step = _parse_step(r["step_json"])
+            if not step or step.get("type") != "thought":
+                continue
+            text = (step.get("thought") or step.get("reasoning") or "").strip()
+            if not text or not any(h in text for h in _DECISION_HINTS):
+                continue
+            picks.append(_short(text, _MAX_DECISION_CHARS))
+            if len(picks) >= min(top_k, _MAX_DECISION_ITEMS):
+                break
+        if picks:
+            out.append(Episode(
+                scenario="决策溯源",
+                task_id=sib["task_id"],
+                detail="；".join(reversed(picks)),
+            ))
+    return out
 
 
-def _recall_routine(conn, session_id: str, task_id: Optional[str], top_k: int) -> List[Episode]:
+def _recall_wakeup(conn, session_id: str, task_id: Optional[str], top_k: int) -> List[Episode]:
     sql = ("SELECT task_id, task_summary, user_input, created_at FROM chat_tasks "
            "WHERE creation_source = ? AND session_id = ?")
     args: List[Any] = [_SYSTEM_RESUME_SOURCE, session_id]
@@ -148,7 +156,7 @@ def _recall_routine(conn, session_id: str, task_id: Optional[str], top_k: int) -
     args.append(top_k)
     rows = conn.execute(sql, args).fetchall()
     return [Episode(
-        scenario="例行复跑",
+        scenario="唤醒续跑",
         task_id=r["task_id"],
         summary=r["task_summary"] or "",
         user_input=r["user_input"] or "",
@@ -174,10 +182,10 @@ def recall_episodes(conn, *, session_id: Optional[str] = None,
         episodes.extend(_recall_resume(conn, session_id, task_id, _top_k))
     if session_id:
         episodes.extend(_recall_failures(conn, session_id, task_id, _top_k))
-    if task_id:
-        episodes.extend(_recall_decisions(conn, task_id, _top_k))
+    if session_id and task_id:
+        episodes.extend(_recall_decisions(conn, session_id, task_id, _top_k))
     if session_id:
-        episodes.extend(_recall_routine(conn, session_id, task_id, _top_k))
+        episodes.extend(_recall_wakeup(conn, session_id, task_id, _top_k))
     if keyword:
         kw = keyword.strip().lower()
         if kw:
@@ -185,20 +193,32 @@ def recall_episodes(conn, *, session_id: Optional[str] = None,
     return episodes
 
 
-def render_episodic_block(episodes: List[Episode], *, max_items: Optional[int] = None) -> Optional[MemoryBlock]:
-    """把情景条目渲染成 [情景记忆] 块；无可用条目返回 None。"""
+def render_episodic_block(episodes: List[Episode]) -> Optional[MemoryBlock]:
+    """把情景条目渲染成 [情景记忆] 块；无可用条目返回 None。
+
+    每个场景只取一条（场景内已按各自 top_k 收敛），避免按追加顺序截取时
+    先出现的场景占满条数、后续场景永远不进入注入。正文超配额由注入层截断。
+    """
     if not episodes:
         return None
-    _max = config_keys.top_k() if max_items is None else int(max_items)
+
+    picked: List[Episode] = []
+    seen_scenarios = set()
+    for e in episodes:
+        if e.scenario in seen_scenarios:
+            continue
+        seen_scenarios.add(e.scenario)
+        picked.append(e)
 
     lines: List[str] = []
     sources: List[str] = []
-    for e in episodes[:_max]:
+    source_refs: List[str] = []
+    for e in picked:
         name = e.summary or e.user_input or e.task_id
         if e.scenario == "断点续跑":
             part = f"任务「{_short(name, 40)}」状态={e.status or 'unknown'}"
             if e.last_step is not None:
-                part += f"，完成到步骤{e.last_step}"
+                part += f"，最后步骤序号{e.last_step}"
             if e.last_tool:
                 part += f"，最后一步={e.last_tool}"
             if e.error_message:
@@ -207,14 +227,15 @@ def render_episodic_block(episodes: List[Episode], *, max_items: Optional[int] =
             part = f"任务「{_short(name, 40)}」失败：{_short(e.error_message, 80)}"
         elif e.scenario == "决策溯源":
             part = f"延续此前决策：{_short(e.detail, _MAX_DECISION_CHARS * 2)}"
-        elif e.scenario == "例行复跑":
-            part = f"定时复跑任务「{_short(name, 40)}」"
+        elif e.scenario == "唤醒续跑":
+            part = f"后台唤醒续跑任务「{_short(name, 40)}」"
         else:
             part = e.detail or e.summary or ""
         if not part.strip():
             continue
         lines.append(part)
         sources.append(f"（来源任务 {e.task_id}）")
+        source_refs.append(e.task_id)
 
     if not lines:
         return None
@@ -224,8 +245,9 @@ def render_episodic_block(episodes: List[Episode], *, max_items: Optional[int] =
         scope="session",
         kind="episode",
         text=text,
-        source_ref=episodes[0].task_id,
-        source_time=episodes[0].created_at,
+        source_ref=source_refs[0],
+        source_refs=source_refs,
+        source_time=picked[0].created_at,
         prefix=_EPISODIC_PREFIX + "\n",
         source_line=source_line,
     )
