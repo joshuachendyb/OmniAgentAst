@@ -22,6 +22,7 @@ subagent — 子Agent委托工具实现（入口函数名 delegateagent 与工�
 2026-11-29 小欧 - warning 文案整改：hint 改为 LLM 可执行动作，detail 说明回传摘要已缩短、完整结论见详情
 2026-11-29 小欧 - 抽 _elapsed_ms 统一耗时计算；失败态不混入警告文案（避免谎报结果详情）
 2026-11-29 小欧 - 参数名对齐业界：subagent_type→agent、run_in_background→background
+2026-11-29 小欧 - total_tokens 缺失按分项回算；summary 截断计入省略号守住长度上限
 """
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -149,9 +150,10 @@ def _build_subagent_llm_data(
         "hint": hint,
     }
     # 上下文隔离：llm_data.summary 给父LLM的回传摘要按上限截断并留省略号；data 的 final.response 全文不截 — 小欧 2026-11-28
+    # 2026-11-29 小欧 - 省略号占 1 字，正文截到上限-1，保证含省略号总长不超上限
     _summary_text = result_text or ""
     if len(_summary_text) > SUBAGENT_SUMMARY_MAX_CHARS:
-        _summary_text = _summary_text[:SUBAGENT_SUMMARY_MAX_CHARS] + "…"
+        _summary_text = _summary_text[:SUBAGENT_SUMMARY_MAX_CHARS - 1] + "…"
     return {
         "summary": f"委派subagent({agent})，{message}：{_summary_text}",
         "action": {"tool": "subagent", "tool_zh": "委派", "params": params},
@@ -171,11 +173,17 @@ def _build_metrics(steps: int, usage: Dict[str, Any]) -> Dict[str, Any]:
         "steps": {"value": steps, "text": f"{steps}步"},
     }
     if isinstance(usage, dict) and usage:
-        total = usage.get("total_tokens", 0)
+        prompt = usage.get("prompt_tokens", 0)
+        completion = usage.get("completion_tokens", 0)
+        # 2026-11-29 小欧 - total_tokens 缺省时按分项回算，避免展示 0 与分项矛盾
+        #   （prompt/completion 均 0 时保留原值 0，不臆造用量）
+        total = usage.get("total_tokens")
+        if not isinstance(total, (int, float)) or isinstance(total, bool):
+            total = prompt + completion
         metrics["usage"] = {
             "value": {
-                "prompt_tokens": usage.get("prompt_tokens", 0),
-                "completion_tokens": usage.get("completion_tokens", 0),
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
                 "total_tokens": total,
             },
             "text": f"{total} tokens",

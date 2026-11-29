@@ -44,6 +44,7 @@
 2026-11-29 小欧 - 两路消息组装收口到 subagent_config.build_subagent_messages；子 Agent 改用 SubagentAgent 子类(自身 prompt 不拼主 Agent 通用)
 2026-11-29 小欧 - 后台文案整改：启动摘要改 LLM 视角，inbox 结果按 status 区分完成/失败且硬截留痕，术语统一为委派subagent
 2026-11-29 小欧 - 声明式 ruleset：deny 工具名并入排除清单、allow 并入白名单（构造期）；带通配的路径规则未实现
+ 2026-11-29 小欧 - 澄清两层边界：构造期只处理纯工具名规则，通配路径规则在 tool_executor 调用期判定
 """
 import asyncio
 import contextvars
@@ -452,13 +453,13 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     }
     _excluded = _deny_tools | (_registered - _readonly_registered)
 
-    # 声明式 ruleset：deny 的工具名并入排除清单，allow 的工具名并入白名单 — 小欧 2026-11-29
-    #   仅处理 resource 为纯工具名的规则；带通配(如 *.env)的细粒度规则不在此层，属未实现的调用期判定边界
+    # 声明式 ruleset（构造期层）：deny 的工具名并入排除清单，allow 的工具名并入白名单 — 小欧 2026-11-29
+    #   本层只处理 resource 为纯工具名的规则；带通配(如 *.env)的路径规则由 tool_executor 在调用期层判定（已实现，见下注）
     _names = set(config.tool_names)
     for _rule in config.permissions:
         _res = str(_rule.get("resource", ""))
         _effect = str(_rule.get("effect", ""))
-        # resource 精确匹配已注册工具名才生效；带通配的路径规则属调用期判定，当前不支持
+        # resource 精确匹配已注册工具名才生效；带通配的路径规则不在此层，由 tool_executor 调用期判定（已实现）
         if _res in _registered:
             if _effect == "deny":
                 _excluded = _excluded | {_res}
