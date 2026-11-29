@@ -1,3 +1,50 @@
+v1.7.16
+发布时间: 2026-11-29 20:11:32 - OmniAgent-2026-11-29
+
+## v1.7.16汇总 从上一个 tag v1.7.15(commit ea86c934a, 2026-11-28)以来全部 37 个 commit(feat 8 / fix 12 / refactor 8 / docs 9); 本批以 [68]delegateagent 多Agent委托机制 S1-S6 全链路落码(配置层/委托通道/子Agent运行器/主链路接入/并行上限/异步与插件化韧性)为主线, 辅以 subagent 授权体系配置化与 SubagentTools 文案单一真源及字段治理、子Agent结果免二次截断、HITL settled 广播补 session_id/task_id、打包链补齐 SubagentTools.md 随包分发与死配置(tools.yaml 常量/aiosqlite 依赖)清理、[71]WebPush 主动推送与跨端通知架构文档 - OmniAgent-2026-11-29
+### 1.7.16.1 新增功能
+[feat] feat:subagent插件 只读类业界SKILL.md兼容完整化 - 小欧-2026-11-29
+[feat] feat:subagent 授权体系配置化+按类型拆分+声明式ruleset - 小欧-2026-11-29
+[feat] feat:delegateagent S6 P1整改(嵌套委托allow_delegate放行/只读白名单fail-closed/异步委托usage合并父账/别名归一同源) - 小欧-2026-11-28
+[feat] feat:delegateagent_runner.py S6 P1增强（异步委托/插件化/名粒度放行/多层跨provider）与manifest零强转修正 - 小欧-2026-11-28
+[feat] feat:tool_constants.py+tool_runner.py S5并行上限按参考设计落码(常量单点/委托别名写回主名/超限结构化拒绝/三分支取号与结果按原索引回填) - 小欧-2026-11-28
+[feat] feat:agent_register.py+agent_config.py+tool_executor.py+tools_alias_mapper.py S4主链路接入按参考设计落码(注册与动态描述/注入与finally守卫复位/四层usage合并并写DB/四别名归一) - 小欧-2026-11-28
+[feat] feat:delegateagent_runner.py S3子Agent运行器TDD落码(16项验收全绿)+5个联合真实bug整改 - 小欧-2026-11-28
+[feat] feat:agent_config+context+delegateagent+delegateagent_schema+[68]设计文档 S1配置层与S2委托通道落码并按参考设计实施，三堂会审整改agent_id全串匹配与注释去章节号 - 小欧-2026-11-28
+### 1.7.16.2 缺陷修复
+[fix] fix: hitl_confirmation/hitl_question hitl_settled 广播补齐 session_id 与 task_id - 小欧-2026-11-29
+[fix] fix:打包链 补齐SubagentTools.md随包分发并修正使用说明目录 - 小欧-2026-11-29
+[fix] fix:subagent_delegate,subagent_runner 三堂会审三处轻微点整改 - 小欧-2026-11-29
+[fix] fix:observation_formatter subagent结果全文不再被formatter二次截断致父LLM臆测补全 - 小欧-2026-11-29
+[fix] fix:subagent_runner 子client改走父snapshot(StreamChunk语义)+端点/凭据/模型参数按目标provider解析+跨provider不回落父key - 小欧-2026-11-28
+[fix] fix:subagent_runner 跨端点判据改为与父端点比较复用父池(去重_endpoint_differs/清理F401与行尾空白) - 小欧-2026-11-28
+[fix] fix:subagent_runner 修正独立client跨端点判据,同provider同端点复用父池 - 小欧-2026-11-28
+[fix] fix:delegateagent_runner.py sync delegation logic and document 68 - 小欧-2026-11-28 16:03:13
+[fix] fix:delegateagent_runner.py 三堂会审整改 清除注释中文档章节号与阶段号引用(纯注释零行为变更) - OmniAgent-2026-11-28
+[fix] fix:task_registry.py+ping_port.py 暂停超时恢复清_was_paused + ping count非法参数fail-closed(全量37条红项清零) - 小欧-2026-11-28
+[fix] fix:agent_config.py+delegateagent.py 修正manifest外部输入容错与委托回调返回收口，关闭8个契约缺陷 - 小欧-2026-11-28
+[fix] fix:pytest.ini 单测超时300s降120s(全量实测33m34s无单测触发60s超时,E2E仍由conftest单独2900s) - 小欧-2026-11-28
+### 1.7.16.3 重构与优化
+[refactor] refactor:subagent_config,SubagentTools 文案单一真源与配置校验收口 - 小欧-2026-11-29
+[refactor] refactor:subagent_config 清理license/compatibility/metadata死字段 - 小欧-2026-11-29
+[refactor] refactor:subagent_config,SubagentTools 配置字段补全与api_key死字段清理 - 小欧-2026-11-29
+[refactor] refactor:subagent_config,SubagentTools 配置字段description改名capability - 小欧-2026-11-29
+[refactor] refactor:subagent_config,SubagentTools 内置4类型description与system_prompt配置化 - 小欧-2026-11-29
+[refactor] refactor:subagent 参数对齐业界、混合并行强制前台、别名映射、数据根改名、文档同步v1.3 - 小欧-2026-11-28
+[refactor] refactor:config,requirements 清理tools.yaml死常量与aiosqlite死依赖 - 小欧-2026-11-29
+[refactor] refactor:stream_orchestrator.py import顺序整理(可见性判据import前移)+[68]文档补S0补测记录(存量红项清零15/15+E2E-P0-03b真实链通过) - OmniAgent-2026-11-28
+### 1.7.16.4 文档
+[docs] docs:spec 补充aiosqlite不同步声明的原因说明 - 小欧-2026-11-29
+[docs] docs: [71]WebPush主动推送与跨端通知架构设计 v1.2 补三级通知开关 - 小欧-2026-11-29
+[docs] docs:[71]WebPush主动推送与跨端通知架构设计 修正基础错误并重写第6章详细设计、第8章风险闭环 - 小欧-2026-11-29
+[docs] docs: [71]WebPush主动推送与跨端通知架构设计 新增全局架构设计文档 - 小欧-2026-11-29
+[docs] docs:9号,71号子Agent文档 核查修正+详细化+一致性审查 - 小欧-2026-11-29
+[docs] docs:[68]设计文档参考代码与agent_config实际代码对码同步+移除已整改闭环的S0至S3联合测试bug报告 - 小欧-2026-11-28
+[docs] docs:[68]delegateagent与AgentConfig多Agent委托机制设计 S0-S6实施状态核查标注 - 小欧-2026-11-28
+[docs] docs:[68]delegateagent与AgentConfig多Agent委托机制设计.md S6 TDD口径修正与v2.23-v2.24版本记录 - 小欧-2026-11-28
+[docs] docs:[68]delegateagent与AgentConfig多Agent委托机制设计 S4/S5 TDD实施说明与S6四子阶段TDD实施方法补写并对码同步参考代码与版本历史v2.19-v2.22 - 小欧-2026-11-28
+
+
 v1.7.15
 发布时间: 2026-11-28 09:20:00 - OmniAgent-2026-11-28
 
