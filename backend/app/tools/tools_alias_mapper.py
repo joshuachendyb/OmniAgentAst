@@ -39,8 +39,10 @@
 # 2026-11-28 - OmniAgent - 抽 normalize_name_set(): 工具名集合"归一 + str fail-fast"在 tool_loader.init_tools
 #   与 tool_description.to_openai_tools 三处重复, 收口本模块单一实现(DRY); 调用方传 param_name 复用同一报错文案
 # 2026-11-28 小欧 - 多Agent委托生态名归一到主名 subagent(Task/Agent/spawn_agent/delegateagent 等);
-#   PARAM_ALIASES["subagent"] 补业界参数变体(agent_type/agent_name/name→subagent_type, message/task→prompt),
+#   PARAM_ALIASES["subagent"] 补业界参数变体(agent_type/agent_name/name→agent, message/task→prompt),
 #   删失效的 prompt→task 反向别名; 正式名优先于别名。
+# 2026-11-29 小欧 - 正式名改 agent/background；保留旧名 subagent_type/run_in_background 作别名归一
+# 2026-11-28 小欧 - PARAM_INVERT_ALIASES 补 subagent.wait→background(bool 取反), 复用既有反转机制
 """
 参数名别名映射 - 解决LLM返回参数名不匹配问题
 
@@ -63,12 +65,14 @@ PARAM_ALIASES = {
     # 2026-11-28 小欧 - subagent 入参改名(task→prompt)后删原 prompt→task 别名：prompt 已是正式名，保留会把正确参数错误归一成不存在的 task
     # subagent 参数对齐业界后补变体归一（Claude Code/Codex/LangChain 的字段名→我们的参数名）：
     "subagent": {
-        "type": "subagent_type",
-        "agent_type": "subagent_type",      # OpenAI Codex
-        "agent_name": "subagent_type",      # LangChain
-        "name": "subagent_type",            # OpenCode/通用
+        "subagent_type": "agent",           # 旧主名归一到正式名 agent
+        "type": "agent",
+        "agent_type": "agent",              # OpenAI Codex
+        "agent_name": "agent",              # LangChain
+        "name": "agent",                    # OpenCode/通用
         "message": "prompt",                # OpenAI Codex spawn_agent
         "task": "prompt",                   # LangChain 旧式 task 入参（prompt 为正式名，这里把 task 归一过来）
+        "run_in_background": "background",  # 旧参数名归一到正式名 background（同义，非反转）
     },
     # 路径参数统一为path后,旧规范名(file_path/dir_path/search_dir)降级为别名 — 小欧 2026-07-11
     "read": {
@@ -402,6 +406,7 @@ PARAM_DROP = {
 #   grep.caseSensitive=True ⇔ ignore_case=False (官方Grep 默认区分大小写, 与本系统默认忽略相反)
 PARAM_INVERT_ALIASES = {
     "grep": {"caseSensitive": "ignore_case"},
+    "subagent": {"wait": "background"},  # Claude Code wait=true ⇔ background=false（bool 反转）
 }
 
 

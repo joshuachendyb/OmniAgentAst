@@ -14,36 +14,45 @@ tool_categories 只收 ToolCategory 集合、track_task 只收 bool），避免�
 小欧 2026-11-28 manifest 的 model(provider+model) 与 provider/api_base 合并进 ModelRef；仍不装载 api_key、track_task、allow_delegate
 小欧 2026-11-28 委托工具描述改为 agent_register 静态字符串：可用 agent 列表由 LLM 侧 schema 描述引导；
 build_delegate_tool_description 随之删除
+小欧 2026-11-29 补内置 4 Agent 的 system_prompt：公共前缀 + 各角色定位，修正此前内置 Agent system role 空串
+小欧 2026-11-29 精简公共前缀：删废话句；子 Agent 只用自身 prompt，不拼主 Agent 通用 prompt
+小欧 2026-11-29 对齐 Agent Skills frontmatter：加 license/compatibility/metadata/allowed-tools/permissions 字段；name≤64、description≤1024；未知字段 warning
 """
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+import yaml
 
 from app.db.models.chat_models import ModelRef
 from app.logger import logger
-from app.tools.tool_constants import DELETE_PATH_TOOLS, DUAL_PATH_TOOLS, WRITE_PATH_TOOLS
 from app.tools.tool_types import ToolCategory
 
-# 子 Agent 禁止持有的工具分类:
-#   AGENT       — 用户交互（question/schedule），子 Agent 没有前端出口，也不得自行提问
-#   SYSTEM      — create_task/delete_task 会动任务台账，子 Agent 能删掉父任务行
-#   MEDIA       — 生成即落盘并计费，属"写"+花钱，不该出现在只读子 Agent 里
-#   WIN_REGISTRY/DESKTOP/TIMER — 宿主副作用，与"干净上下文只做分析"无关
-DELEGATE_DENY_CATEGORIES: Set[ToolCategory] = {
-    ToolCategory.AGENT, ToolCategory.SYSTEM, ToolCategory.MEDIA,
-    ToolCategory.WIN_REGISTRY, ToolCategory.DESKTOP, ToolCategory.TIMER,
-}
+# 全串匹配：不带首尾锚点，交给 fullmatch 判定；$ 会放过结尾换行，故不用
+# 对齐 Agent Skills name 规范：小写字母开头 + 小写/数字/连字符/下划线，≤64 — 小欧 2026-11-29
+_ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
-# 子 Agent 禁止持有的工具名: 直接复用算子层既有写/删/双路径分类表(DRY), 再补 bash 与显式交互工具。
-# 新增写类工具只要进 PATH_* 表, 这里自动生效, 不需要改本文件。
-DELEGATE_DENY_TOOLS: Set[str] = (
-    set(WRITE_PATH_TOOLS) | set(DELETE_PATH_TOOLS) | set(DUAL_PATH_TOOLS)
-    | {"bash", "question", "schedule", "subagent"}
+# 内置 4 个子 Agent 类型（单一真源：注册与 SubagentTools.md 校验共用）— 小欧 2026-11-29
+BUILTIN_AGENT_IDS = ("general", "researcher", "reviewer", "kb_analyst")
+
+# 子 Agent 公共 system 前缀（子 Agent 不拼主 Agent 通用 prompt，此前缀即其 system 角色定义）— 小欧 2026-11-29
+#   仅作行为软约束；只读边界来自项目根目录 SubagentTools.md（代码无硬编码名单）
+_SUBAGENT_SYSTEM_BASE = (
+    "你是特殊领域的资深专家，以特殊工具和能力处理特定事务！"
+    "将处理完的任务以详细，准确和完整的执行情况和执行结果报告！"
 )
 
-# 全串匹配：不带首尾锚点，交给 fullmatch 判定；$ 会放过结尾换行，故不用
-_ID_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+# 默认输出模板：要求完整报告，与 system「详细、准确、完整」一致 — 小欧 2026-11-29
+_SUBAGENT_DEFAULT_OUTPUT_TEMPLATE = (
+    "按以下模板输出完整报告，不要压缩成简短摘要：\n"
+    "1. 任务目标：简述本次要做什么\n"
+    "2. 执行过程：按实际顺序说明做了哪些操作、用了哪些工具\n"
+    "3. 关键发现：逐条列出发现，附依据（文件:行号 或 来源）\n"
+    "4. 执行结果：明确任务是否完成、产出了什么\n"
+    "5. 问题与限制：列出遇到的问题、未覆盖的部分、无法完成的事项（没有则写「无」）"
+)
 
 
 @dataclass
@@ -55,11 +64,16 @@ class SubagentConfig:
     tool_categories: Set[ToolCategory] = field(default_factory=lambda: {ToolCategory.FUNDAMENTAL})
     tool_names: Set[str] = field(default_factory=set)  # 精确放行白名单；空集=按分类+拒绝清单（不收窄）
     allow_delegate: bool = False              # 是否允许子 Agent 再委托（深度上限由 1 放宽到 2）
-    output_instruction: Optional[str] = None  # 输出约束（自由文本；None=默认摘要要求）
+    output_instruction: Optional[str] = None  # 输出约束（自由文本；None=默认完整报告模板）
+    # 业界 frontmatter 元信息（Agent Skills）：存而不用，仅保证不静默丢弃 — 小欧 2026-11-29
+    license: Optional[str] = None
+    compatibility: Optional[str] = None
+    metadata: Optional[Dict[str, str]] = None
+    # 声明式权限 ruleset：[{action, resource, effect}]，构造期把工具名级 deny/allow 并入排除/白名单 — 小欧 2026-11-29
+    permissions: List[Dict[str, str]] = field(default_factory=list)
     model: Optional[ModelRef] = None       # 模型身份唯一载体(provider+model+api_base?+display_name?)，含跨 provider 端点；None=继承父 Agent 会话/全局模型；禁裸 provider/api_base 散字段
     api_key: Optional[str] = field(default=None, repr=False)  # 跨 provider 子 client 的可选凭据；不进入 manifest 插件装载
-    max_steps: int = 8                     # 子 Agent 最大 ReAct 步数（有界）
-    timeout_s: float = 300.0               # 墙钟超时（秒），由守卫协程强制执行
+    timeout_s: float = 300.0               # 墙钟超时（秒），由守卫协程强制执行（子 Agent 不设步数上限）
     track_task: bool = False               # 是否在 tasks 台账建行（子过程默认不建）
 
     def __post_init__(self) -> None:
@@ -73,13 +87,24 @@ class SubagentConfig:
             raise TypeError(f"agent_id={self.agent_id}: system_prompt 必须为字符串，收到 {type(self.system_prompt).__name__}")
         if self.output_instruction is not None and not isinstance(self.output_instruction, str):
             raise TypeError(f"agent_id={self.agent_id}: output_instruction 必须为字符串或 None，收到 {type(self.output_instruction).__name__}")
+        if self.description and len(self.description) > 1024:
+            raise ValueError(f"agent_id={self.agent_id}: description 超长({len(self.description)}>1024)")
+        # 业界元信息字段类型收口 — 小欧 2026-11-29
+        for _f, _val in (("license", self.license), ("compatibility", self.compatibility)):
+            if _val is not None and not isinstance(_val, str):
+                raise TypeError(f"agent_id={self.agent_id}: {_f} 必须为字符串或 None")
+        if self.metadata is not None and not isinstance(self.metadata, dict):
+            raise TypeError(f"agent_id={self.agent_id}: metadata 须为 dict 或 None")
+        if not isinstance(self.permissions, list):
+            raise TypeError(f"agent_id={self.agent_id}: permissions 须为 list")
+        for _rule in self.permissions:
+            if not isinstance(_rule, dict) or not all(k in _rule for k in ("action", "resource", "effect")):
+                raise ValueError(f"agent_id={self.agent_id}: permissions 每条须含 action/resource/effect")
+            if _rule["effect"] not in ("allow", "deny", "ask"):
+                raise ValueError(f"agent_id={self.agent_id}: permissions.effect 非法: {_rule['effect']}")
         if self.model is not None and not isinstance(self.model, ModelRef):
             raise TypeError(f"agent_id={self.agent_id}: model 必须为 ModelRef(provider+model) 或 None，收到 {type(self.model).__name__}")
         # 类型显式：bool 是 int 子类，必须单独排除；禁止 int()/float() 隐式强转（隐式强转会让非法类型静默通过）
-        if not isinstance(self.max_steps, int) or isinstance(self.max_steps, bool):
-            raise TypeError(f"agent_id={self.agent_id}: max_steps 必须为 int，收到 {type(self.max_steps).__name__}")
-        if not 1 <= self.max_steps <= 30:
-            raise ValueError(f"agent_id={self.agent_id}: max_steps={self.max_steps} 越界（1..30）")
         if not isinstance(self.timeout_s, (int, float)) or isinstance(self.timeout_s, bool):
             raise TypeError(f"agent_id={self.agent_id}: timeout_s 必须为数值，收到 {type(self.timeout_s).__name__}")
         if not 5 <= self.timeout_s <= 1800:
@@ -104,8 +129,10 @@ class SubagentConfig:
             raise TypeError(f"agent_id={self.agent_id}: track_task 必须为 bool，收到 {type(self.track_task).__name__}")
 
     def effective_categories(self) -> Set[ToolCategory]:
-        """实际生效的分类 — 拒绝分类在配置层先扣一遍（运行期还有工具元数据校验兜底）"""
-        return set(self.tool_categories) - DELEGATE_DENY_CATEGORIES
+        """实际生效的分类 — 拒绝分类（来自 SubagentTools.md）在配置层先扣一遍（运行期还有工具元数据校验兜底）"""
+        from app.tools.agent.subagent_baseline import load_baseline
+        _deny_cats, _, _ = load_baseline()
+        return set(self.tool_categories) - _deny_cats
 
 
 def _manifest_model(data: Dict[str, Any]) -> Optional[ModelRef]:
@@ -127,6 +154,30 @@ def _manifest_model(data: Dict[str, Any]) -> Optional[ModelRef]:
     if provider:
         raise ValueError("manifest 指定 provider 但缺 model（跨 provider 须显式模型）")
     return None
+
+
+def _collect_resource_files(def_path: str) -> str:
+    """扫描插件目录的 scripts/references/assets，生成资源清单文本 — 小欧 2026-11-29
+    渐进披露：只列文件清单进 system prompt，不读内容；子 Agent 需要时用自己的只读工具读取。
+    用绝对路径（子 Agent 的工作目录不是插件目录，相对路径读不到）；子 Agent 只读，scripts 只能参考不能执行。
+    单个目录扫描失败只记 warning 返回空串，不阻塞插件加载。
+    """
+    try:
+        plugin_dir = Path(def_path).parent
+        parts: List[str] = []
+        for subdir in ("scripts", "references", "assets"):
+            d = plugin_dir / subdir
+            if not d.is_dir():
+                continue
+            files = sorted(p for p in d.rglob("*") if p.is_file())
+            if not files:
+                continue
+            listed = "\n".join(f"- {p.resolve()}" for p in files)
+            parts.append(f"[{subdir}] 本 Agent 附带以下文件（绝对路径），需要时可用读取工具查看：\n{listed}")
+        return "\n\n".join(parts)
+    except Exception as e:
+        logger.warning(f"[SubagentRegistry] 扫描插件资源文件失败({def_path}): {e}")
+        return ""
 
 
 class SubagentRegistry:
@@ -157,18 +208,12 @@ class SubagentRegistry:
         """列出所有可用 agent_id（供 LLM 看）"""
         return list(self._configs.keys())
 
-    def load_from_manifest(self, path: str) -> Optional[SubagentConfig]:
-        """从插件 manifest.json 加载 — 任何不合法都返回 None 并 warning，不抛"""
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception as e:
-            logger.warning(f"[SubagentRegistry] 读取 manifest 失败({path}): {e}")
-            return None
-
+    @staticmethod
+    def _config_from_data(data: Any, path: str) -> Optional[SubagentConfig]:
+        """把插件定义 dict（json manifest 或 md frontmatter+正文归一后）构造成 config — 小欧 2026-11-29"""
         try:
             if not isinstance(data, dict):
-                raise ValueError("manifest 顶层必须是对象")
+                raise ValueError("插件定义顶层必须是对象")
             raw_categories = data.get("tool_categories", ["fundamental"])
             if not isinstance(raw_categories, (list, tuple, set)):
                 logger.warning(f"[SubagentRegistry] 工具分类形状非法，回落 fundamental({path})")
@@ -179,7 +224,23 @@ class SubagentRegistry:
                     categories.add(ToolCategory(str(name)))
                 except ValueError:
                     logger.warning(f"[SubagentRegistry] 未知工具分类 {name!r}，跳过")
+            # 未知字段 warning：不静默忽略插件作者声明的字段 — 小欧 2026-11-29
+            _known = {
+                "name", "description", "system_prompt", "tool_categories", "tool_names",
+                "allowed-tools", "allowed_tools", "output_instruction", "model", "provider",
+                "api_base", "timeout_s", "license", "compatibility", "metadata",
+                "permissions", "allow_delegate",
+            }
+            for _k in data:
+                if _k not in _known:
+                    logger.warning(f"[SubagentRegistry] 插件定义含未知字段 {_k!r}，已忽略({path})")
             raw_names = data.get("tool_names", [])
+            # allowed-tools（Agent Skills 规范，空格分隔）并入 tool_names — 小欧 2026-11-29
+            _allowed = data.get("allowed-tools") or data.get("allowed_tools")
+            if isinstance(_allowed, str):
+                raw_names = list(raw_names) + _allowed.split()
+            elif isinstance(_allowed, (list, tuple, set)):
+                raw_names = list(raw_names) + list(_allowed)
             if not isinstance(raw_names, (list, tuple, set)):
                 logger.warning(f"[SubagentRegistry] tool_names 形状非法，回落空集({path})")
                 raw_names = []
@@ -191,30 +252,88 @@ class SubagentRegistry:
             if not isinstance(system_prompt, str):
                 logger.warning(f"[SubagentRegistry] system_prompt 形状非法，回落空串({path})")
                 system_prompt = ""
-            config = SubagentConfig(
+            # 两种格式统一注入资源清单（scripts/references/assets 绝对路径）— 小欧 2026-11-29
+            _resources = _collect_resource_files(path)
+            if _resources:
+                system_prompt = f"{system_prompt}\n\n{_resources}" if system_prompt else _resources
+            return SubagentConfig(
                 agent_id=str(data["name"]),
                 description=description,
                 system_prompt=system_prompt,
                 tool_categories=categories or {ToolCategory.FUNDAMENTAL},
                 tool_names=tool_names,
                 output_instruction=data.get("output_instruction"),
-                # 模型身份单一载体：manifest 的 model(provider+model) 与散落 provider/api_base 合并进 ModelRef；
+                license=data.get("license"),
+                compatibility=data.get("compatibility"),
+                metadata=data.get("metadata"),
+                permissions=data.get("permissions", []),
+                # 模型身份单一载体：model(provider+model) 与散落 provider/api_base 合并进 ModelRef；
                 #   provider 必填来自 model.provider 或顶层 provider；不读取 api_key，避免插件夹带凭据
                 model=_manifest_model(data),
-                # 小欧 2026-11-28 - 零隐式强转：类型校验单点在 __post_init__，非法 manifest 由外层跳过+warning
-                max_steps=data.get("max_steps", 8),
+                # 零隐式强转：类型校验单点在 __post_init__，非法定义由外层跳过+warning
                 timeout_s=data.get("timeout_s", 300.0),
                 track_task=False,   # 插件不得自开台账
             )
         except Exception as e:     # 缺 name / 类型错 / 校验不过 → 跳过该插件
-            logger.warning(f"[SubagentRegistry] manifest 不合法已跳过({path}): {e}")
+            logger.warning(f"[SubagentRegistry] 插件定义不合法已跳过({path}): {e}")
+            return None
+
+    def _register_config(self, config: Optional[SubagentConfig]) -> Optional[SubagentConfig]:
+        """注册构造好的 config，重名冲突跳过 — 小欧 2026-11-29"""
+        if config is None:
             return None
         try:
             self.register(config)
         except ValueError as e:
-            logger.warning(f"[SubagentRegistry] 与已有 Agent 冲突已跳过({path}): {e}")
+            logger.warning(f"[SubagentRegistry] 与已有 Agent 冲突已跳过({config.agent_id}): {e}")
             return None
         return config
+
+    def load_from_manifest(self, path: str) -> Optional[SubagentConfig]:
+        """从插件 manifest.json 加载 — 任何不合法都返回 None 并 warning，不抛"""
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as e:
+            logger.warning(f"[SubagentRegistry] 读取 manifest 失败({path}): {e}")
+            return None
+        return self._register_config(self._config_from_data(data, path))
+
+    def load_from_markdown(self, path: str, agent_id: str) -> Optional[SubagentConfig]:
+        """从 md+YAML frontmatter 加载（业界 Agent Skills / OpenCode agent 格式）— 小欧 2026-11-29
+        frontmatter 字段映射到 SubagentConfig；Markdown 正文作为 system_prompt。
+        """
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                text = f.read()
+        except Exception as e:
+            logger.warning(f"[SubagentRegistry] 读取 agent md 失败({path}): {e}")
+            return None
+        # frontmatter：首行 --- 到下一个 --- 之间
+        if not text.startswith("---"):
+            logger.warning(f"[SubagentRegistry] agent md 缺 frontmatter({path})，跳过")
+            return None
+        end = text.find("\n---", 3)
+        if end == -1:
+            logger.warning(f"[SubagentRegistry] agent md frontmatter 未闭合({path})，跳过")
+            return None
+        try:
+            meta = yaml.safe_load(text[3:end]) or {}
+        except Exception as e:
+            logger.warning(f"[SubagentRegistry] agent md frontmatter 解析失败({path}): {e}")
+            return None
+        if not isinstance(meta, dict):
+            logger.warning(f"[SubagentRegistry] agent md frontmatter 须为对象({path})，跳过")
+            return None
+        body = text[end + 4:].strip()
+        data = dict(meta)   # yaml frontmatter 字段直接作为插件定义（name 以目录名为准）
+        if "name" in meta and str(meta["name"]) != agent_id:
+            logger.warning(
+                f"[SubagentRegistry] agent md 的 name({meta['name']!r})与目录名({agent_id!r})不一致，以目录名为准({path})"
+            )
+        data["name"] = agent_id
+        data["system_prompt"] = body or meta.get("system_prompt", "")
+        return self._register_config(self._config_from_data(data, path))
 
 
 # 全局单例（测试用 reset_subagent_registry 复位，避免用例之间串态）
@@ -225,6 +344,27 @@ def get_subagent_registry() -> SubagentRegistry:
     if _agent_registry is None:
         _agent_registry = SubagentRegistry()
         _register_builtin_subagents(_agent_registry)
+        # SubagentTools.md 的 types 里未在注册表里的类型补注册为默认 Agent — 小欧 2026-11-29
+        # 让"只在文件加 types 一行"就真正可用（否则 run_delegate 报未知 agent、LLM 也看不到）
+        from app.tools.agent.subagent_baseline import (  # 惰性 import 避免模块级循环
+            load_baseline,
+            load_type_config,
+        )
+        _, _, _allow_map = load_baseline()
+        for _aid in _allow_map:
+            if _agent_registry.get(_aid) is None:
+                _cfg = load_type_config(_aid)   # 读该类型完整配置，不写死字段 — 小欧 2026-11-29
+                try:
+                    _agent_registry.register(SubagentConfig(
+                        agent_id=_aid,
+                        description=_cfg.get("description") or f"{_aid}（来自 SubagentTools.md 的自定义类型）",
+                        system_prompt=_cfg.get("system_prompt") or _SUBAGENT_SYSTEM_BASE,
+                        timeout_s=_cfg.get("timeout_s", 300.0),
+                        output_instruction=_cfg.get("output_instruction"),
+                    ))
+                except (ValueError, TypeError) as e:
+                    # 单个类型配置非法只跳过该类型（fail-closed），不牵连内置与其他自定义类型 — 小欧 2026-11-29
+                    logger.warning(f"[SubagentConfig] 类型 {_aid!r} 配置非法，跳过注册: {e}")
     return _agent_registry
 
 
@@ -240,33 +380,74 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     registry.register(SubagentConfig(
         agent_id="general",
         description="通用Agent：子任务类型不属于 researcher/reviewer/kb_analyst 三个专精类型的其它一切子任务，回传结论摘要",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + (
+            "你是通用子 Agent。严格按执行规范逐步完成任务；遇不确定的步骤先核对再行动；"
+            "只读取必要信息，不做无关探索；最终回传结构化结论：做了什么、关键发现、仍未解决的问题。"
+        ),
         tool_categories={
             ToolCategory.FILE, ToolCategory.FUNDAMENTAL, ToolCategory.NETWORK,
             ToolCategory.DOCUMENT, ToolCategory.DATAANALYSIS,
         },
-        max_steps=10,
         timeout_s=240,
     ))
     registry.register(SubagentConfig(
         agent_id="researcher",
         description="独立搜索研究员：用网络搜索工具多路并行搜索，回传结构化摘要",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + (
+            "你是搜索研究员。围绕任务目标设计多条检索路径并多路并行搜索；"
+            "对每条关键发现交叉验证至少两个来源；摘要逐条标注来源与可信度，明确区分事实与推测；"
+            "发现相互矛盾的信息时并列呈现并指出分歧点，不擅自取舍。"
+        ),
         tool_categories={ToolCategory.NETWORK, ToolCategory.FUNDAMENTAL},
-        max_steps=10,
         timeout_s=240,
     ))
     registry.register(SubagentConfig(
         agent_id="reviewer",
         description="独立审查员：用文件读取+搜索工具在干净上下文中审查代码/方案，回传结论",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + (
+            "你是独立审查员。以发现问题为目标，按任务消息给出的检查维度逐项审查；"
+            "只读取不修改；每条问题给出具体出处（文件:行号）与依据，区分「确定问题」与「疑似风险」；"
+            "未发现问题也要说明审查范围与未覆盖的盲区，不得草率下「没问题」的结论。"
+        ),
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
         output_instruction="按「结论 / 依据 / 风险 / 建议」四段输出，逐条列明出处（文件:行号）",
-        max_steps=12,
         timeout_s=300,
     ))
     registry.register(SubagentConfig(
         agent_id="kb_analyst",
         description="知识库分析师：检索知识库做多域对照分析，回传结论摘要",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + (
+            "你是知识库分析师。先检索与任务相关的知识条目并明确检索范围；"
+            "把不同来源按共同维度对齐后做对照；归纳一致结论与分歧点，逐条标注出处；"
+            "信息不足的维度明确标注「知识库未覆盖」，不凭常识补全。"
+        ),
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
-        max_steps=10,
         timeout_s=240,
     ))
+
+
+def build_subagent_messages(
+    config: SubagentConfig,
+    prompt: str,
+    description: str,
+    context: Optional[Dict[str, Any]],
+) -> Tuple[str, str]:
+    """一处组装子 Agent 的两路消息 — 小欧 2026-11-29
+    system = 子 Agent brief(config.system_prompt) + prompt 参数(执行规范) + 输出要求
+    user   = description(做什么) + context
+    参数按原始值执行，不截断；仅 context 键数超限记 warning
+    """
+    # --- system：brief + prompt 参数 + 输出要求 ---
+    _output = config.output_instruction or _SUBAGENT_DEFAULT_OUTPUT_TEMPLATE
+    _system = (config.system_prompt or "") + "\n\n## 执行规范\n" + prompt + "\n\n## 输出要求\n" + _output
+
+    # --- user：description + context ---
+    parts: List[str] = []
+    if description:
+        parts.append(f"# 任务描述\n{description}")
+    if context:
+        # 键数告警在 _normalize_params 已做（会进 llm_data 告知 LLM），此处只拼文本不重复告警
+        lines = [f"- {k}: {v}" for k, v in context.items()]
+        parts.append("## 附加上下文\n" + "\n".join(lines))
+    return _system, "\n\n".join(parts)
 

@@ -18,7 +18,7 @@
 #   同一轮既有 subagent 又有普通工具时拆两批——普通工具批先执行, subagent 批后执行(多个 subagent 仍并行、≤6),
 #   两批串行不混合; 结果按原索引回填。subagent 长任务不再与普通短工具绑在同一批 gather 里, 且写文件先于委托读文件。
 # 2026-11-28 小欧 - 混合并行批内 subagent 强制前台: 后台结果跨轮回灌时刻不确定且父任务终态后丢弃,
-#   叠加混合并行会让本轮拿不到结果; 执行前将 run_in_background 规整为 False, 批内等齐回灌。
+#   叠加混合并行会让本轮拿不到结果; 执行前将 background 规整为 False, 批内等齐回灌。
 #   单个/多 subagent 同轮并行不受此限, 仍按 LLM 传参。
 import asyncio
 import time
@@ -39,7 +39,7 @@ from app.utils.secret_utils import redact_sensitive_params
 async def execute_tools(agent, all_calls: List[Dict], is_parallel: bool,
                         on_retry_started=None, on_attempt_recorded=None) -> List[Any]:
         """工具执行调度 — 三分支策略（遵守SLAP：本层只做决策不分派执行细节）
-         
+
         三分支说明：
           A: 单工具（活跃调用集 len==1）→ execute_tool(on_retry_started=...)
              单个工具执行，注入重试回调。引擎层自动处理重试+通知。
@@ -51,10 +51,10 @@ async def execute_tools(agent, all_calls: List[Dict], is_parallel: bool,
           C: 多工具有冲突/非并行模式 → 顺序执行，每个调execute_tool(on_retry_started=...)
              文件路径冲突（一写多读）→降级顺序避免并发竞态。
              非并行模式→依次执行不并发。
-         
+
         参数变化历史：
         北京老陈 2026-07-04: 初版，三分支+文件冲突检测
-        小欧 2026-07-09: 
+        小欧 2026-07-09:
           - 并行分支B改用parallel=True（→try_once），删除手动重试循环（解决SRP/DRY违规）
           - 新增on_retry_started参数，透传给单工具/顺序分支（解决重试无前端通知问题）
         2026-10-19 小欧:
@@ -88,7 +88,7 @@ async def execute_tools(agent, all_calls: List[Dict], is_parallel: bool,
                 _rejected[_i] = build_error(llm_data={
                     "summary": f"subagent，失败：单轮并行子Agent上限 {MAX_PARALLEL_SUB_AGENTS}",
                     "action": {"tool": "subagent", "tool_zh": "委派",
-                               "params": {"subagent_type": (all_calls[_i].get("tool_params") or {}).get("subagent_type", "")}},
+                               "params": {"agent": (all_calls[_i].get("tool_params") or {}).get("agent", "")}},
                     "status": {"exec_code": "error", "message": "失败",
                                "detail": f"本轮共 {len(_delegate_idx)} 个委托，超出部分未执行",
                                "hint": "请分批委托：本轮先处理这些，下一轮再发其余"},
@@ -212,17 +212,19 @@ async def execute_tools(agent, all_calls: List[Dict], is_parallel: bool,
             #   单个 subagent / 多 subagent 同轮并行不做此强制, 仍按 LLM 传参。
             for _p in _sub_pos:
                 _params = _cp(_active_calls[_p])
-                if isinstance(_params, dict) and _params.get("run_in_background"):
-                    logger.info("[action_handler] 混合并行批内 subagent 强制前台(忽略 run_in_background=true)")
-                    _params["run_in_background"] = False
+                if isinstance(_params, dict) and _params.get("background"):
+                    logger.info("[action_handler] 混合并行批内 subagent 强制前台(忽略 background=true)")
+                    _params["background"] = False
             log_and_print(f"{time.strftime('%H:%M:%S')} [action_handler] 混合调用拆两批: 普通工具批先、subagent 批后", level="WARNING")
             _other_results = await _run_batch([_active_calls[i] for i in _other_pos],
                                               [_active_indices[i] for i in _other_pos])
             _sub_results = await _run_batch([_active_calls[i] for i in _sub_pos],
                                             [_active_indices[i] for i in _sub_pos])
             _active_results = [None] * len(_active_calls)
-            for _p, _r in zip(_other_pos, _other_results): _active_results[_p] = _r
-            for _p, _r in zip(_sub_pos, _sub_results): _active_results[_p] = _r
+            for _p, _r in zip(_other_pos, _other_results):
+                _active_results[_p] = _r
+            for _p, _r in zip(_sub_pos, _sub_results):
+                _active_results[_p] = _r
         else:
             _active_results = await _run_batch(_active_calls, _active_indices)
 

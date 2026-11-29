@@ -223,7 +223,7 @@ def reset_current_precheck_info(token) -> None:
 
 
 # 2026-11-27 小欧 - 新增 _current_delegate_callback ContextVar
-# 签名: async (subagent_type, prompt, context, run_in_background, model) -> Dict
+# 签名: async (agent, prompt, description, context, background, model) -> Dict
 # 入口层(tool_executor)持 agent + SubagentRegistry 注入; 工具层零越层, 未注入返回 None 自行降级
 _current_delegate_callback: ContextVar[Optional[object]] = ContextVar(
     "current_delegate_callback", default=None
@@ -245,6 +245,23 @@ def reset_current_delegate_callback(token) -> None:
 
 def get_delegate_depth() -> int:
     return _current_delegate_depth.get()
+
+
+# 2026-11-29 小欧 - 当前 Agent 的声明式权限 ruleset（子 Agent 工具执行前判定）
+# 入口层(tool_executor)持 agent 注入; 未注入/空列表=不额外判定(维持既有工具集边界)
+_current_permissions: ContextVar[Optional[list]] = ContextVar("current_permissions", default=None)
+
+
+def get_current_permissions():
+    return _current_permissions.get()
+
+
+def set_current_permissions(rules):
+    return _current_permissions.set(rules)
+
+
+def reset_current_permissions(token) -> None:
+    _current_permissions.reset(token)
 
 
 # 2026-11-28 小欧 - 委托链根任务ID: 首层(深度0)委托入口写入真实主任务ID, 嵌套层沿克隆上下文继承;

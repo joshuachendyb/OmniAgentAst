@@ -8,10 +8,10 @@
 #   json_schema_extra 内联 QUESTION_ITEM_SCHEMA + maxItems; 实测无 $ref/$defs — 小欧-2026-11-19
 
 
-# 2026-11-28 小欧 - DelegateAgentInput 参数对齐业界(Claude Code): agent_id→subagent_type、task→prompt、
-#   wait→run_in_background(bool 反转, 默认 false)、新增 description(必填,1-100字)/model(多 provider 结构 provider+model（端点/凭据按 provider 从 config 查）,
+# 2026-11-28 小欧 - DelegateAgentInput 参数对齐业界(OpenCode): agent/prompt/description/background/model，
 #   扁平内联 schema 无 $ref；类 docstring 点明 subagent 入参，context 说明结构与有界；
-#   厂商示例仅中国厂商；required=[subagent_type, description, prompt]
+# 2026-11-29 小欧 - 去 min_length，参数名改 agent/background，与 OpenCode 一致；required=[agent, description, prompt]
+# 2026-11-28 小欧 - 长度/键数上限改从 tool_constants 导入, 与 tool 内 _normalize_params 校验同源
 """
 agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
 
@@ -61,29 +61,25 @@ class ScheduleInput(BaseModel):
 
 class DelegateAgentInput(BaseModel):
     """subagent 工具入参：把只读子任务交给隔离上下文中的子Agent执行；子Agent不继承父对话历史，仅能使用只读工具（不能写文件、执行命令或向用户提问）。"""
-    subagent_type: str = Field(
+    agent: str = Field(
         ...,
-        description="目标子Agent类型（取自运行时注册表：内置 general/researcher/reviewer/kb_analyst，另可通过插件扩展更多；未注册的值会报错并回传可用列表）"
+        description="子Agent类型；可用类型见工具描述末尾的「可用子Agent类型」列表（含 SubagentTools.md 里配置的自定义类型）"
     )
     description: str = Field(
         ...,
-        min_length=1,
-        max_length=100,
-        description="任务本身的描述（做什么，简短说明，必填）；会作为「任务描述」段落拼入子Agent任务"
+        description="子任务本身的描述（做什么，简短说明，必填）；会作为「任务描述」段落拼入子Agent任务"
     )
     prompt: str = Field(
         ...,
-        min_length=1,
-        max_length=500,
-        description="任务的执行规范要求（怎么做：步骤、方法、约束、期望输出）；子Agent不继承父对话历史，必须自包含，≤500字"
+        description="子任务的执行规范要求（怎么做：步骤、方法、约束、期望输出）；子Agent不继承父对话历史，必须自包含"
     )
     context: Optional[Dict[str, Any]] = Field(
         None,
         description="附加上下文，键值对字典；会作为「附加上下文」段落拼入子Agent任务（子Agent不继承父对话历史）。适合放文件路径、数据片段、范围约束等补充信息（示例：{\"file\":\"src/a.py\",\"time_range\":\"2026\"}），按需传入可省略；键≤20个、键名≤100字、值≤200字，超出会截断。"
     )
-    run_in_background: bool = Field(
+    background: bool = Field(
         False,
-        description="是否在后台异步运行：false（默认）=同步，本轮阻塞等子Agent完成并返回摘要+用量；true=立即返回 delegate_id（本次委托标识），子Agent后台执行、结果经 inbox 在后续轮次回灌，本轮拿不到结果不要基于它作答。当后续步骤依赖子Agent结果时用 false，不依赖结果、希望本轮继续做别的事时用 true。注：本轮为混合并行（subagent 与普通工具同轮）时，无论传 true/false 均强制前台同步执行，以保证时序确定。"
+        description="是否在后台异步运行：false（默认）=前台同步，本轮阻塞等子Agent完成并返回摘要+用量；true=立即返回 delegate_id（本次委托标识），子Agent后台执行、结果经 inbox 在后续轮次回灌，本轮拿不到结果不要基于它作答。当后续步骤依赖子Agent结果时用 false，不依赖结果、希望本轮继续做别的事时用 true。注：本轮为混合并行（subagent 与普通工具同轮）时，无论传 true/false 均强制前台同步执行，以保证时序确定。"
     )
     model: Optional[Dict[str, Any]] = Field(
         None,

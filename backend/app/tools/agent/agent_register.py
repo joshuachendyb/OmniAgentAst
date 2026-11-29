@@ -12,12 +12,12 @@
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
 from app.logger import logger
-
 from app.tools.agent.agent_schema import DelegateAgentInput, QuestionInput, ScheduleInput
-from app.tools.agent.subagent_delegate import delegateagent
 from app.tools.agent.plugin_loader import load_plugins
 from app.tools.agent.question import question
 from app.tools.agent.schedule import schedule
+from app.tools.agent.subagent_config import get_subagent_registry
+from app.tools.agent.subagent_delegate import delegateagent
 from app.tools.registry import tool_registry
 from app.tools.tool_types import ToolCategory
 
@@ -36,11 +36,11 @@ AGENT_TOOL_DESCRIPTIONS = {
         "中途替换-可按需修改每项的content与status, status按实际进度填写即可(pending/in_progress/completed/cancelled)。"
         "必填 plan_stage 声明本次阶段(init=初建/update=更新进展/finish=结束清空), 需与 items 相符。"
     ),
-    # 2026-11-28 小欧: 工具级路由描述(静态字符串, 同 question/schedule); 可用 subagent_type 取值见运行时注册表或 Schema 描述
+    # 2026-11-28 小欧: 工具级路由描述(静态字符串, 同 question/schedule); 可用 agent 取值见 Schema 描述
     "subagent": (
         "适用于: 把可独立完成的只读子任务交给子Agent在隔离上下文执行，完成后回传摘要供本Agent整合；"
         "类似的多步子任务:搜索多来源研究分析 、独立审查验证、特殊场景特殊专门工具集子任务、知识库多域对照及其它未归类子任务。"
-        "参数: subagent_type(目标子Agent类型) + description(任务本身描述，做什么) + prompt(执行规范要求，怎么做：步骤/约束/输出，≤500字) + context(可选附加上下文) + run_in_background(同步/异步模式，详见参数说明) + model(可选模型结构)。"
+        "参数: agent(目标子Agent类型) + description(任务本身描述，做什么) + prompt(执行规范要求，怎么做：步骤/约束/输出) + context(可选附加上下文) + background(同步/异步模式，详见参数说明) + model(可选模型结构)。"
         "[不建议] 在并行执行中使用本tool工具。"
     ),
 }
@@ -78,17 +78,17 @@ AGENT_TOOL_EXAMPLES = {
     ],
     "subagent": [
         {
-            "subagent_type": "researcher",
+            "agent": "researcher",
             "description": "调研 2026 年 Windows 桌面 Agent 框架的上下文隔离与工具子集设计",
             "prompt": "按三个步骤执行：①用网络搜索收集近一年内主流 Windows 桌面 Agent 框架资料；②逐一核对各框架的上下文隔离机制与工具子集策略；③输出对照表，每项标注来源与可信度，总字数≤300。",
             "context": {"focus": "上下文隔离", "time_range": "2026"},
         },
         {
-            "subagent_type": "general",
+            "agent": "general",
             "description": "审查 src 目录代码风格并输出问题清单",
             "prompt": "遍历 src 目录，按 PEP8/命名规范/注释完整性三类检查；只读取不改文件；按「文件:行号 - 问题 - 建议」逐条列出，无问题则明确说明。",
             "context": {"file": "src/", "focus": "代码风格"},
-            "run_in_background": True,
+            "background": True,
         },
     ],
 }
@@ -107,10 +107,19 @@ def _register_agent_tools():
     # 2026-11-19 小欧 - 前端步骤流隐藏(非业务 tool 共性): 两者都是 agent 与用户的交互, 产出由专属 UI 呈现,
     #   不画通用工具行; 落库/喂 LLM 照常。schedule→notice 清单卡; question→interact 问询浮层。
     hide_from_steps = AGENT_HIDE_FROM_STEPS
+    # 动态生成 subagent 的可用类型列表（含插件扩展），拼进 tool 描述让 LLM 看到全部可选项 — 小欧 2026-11-29
+    _subagent_desc = AGENT_TOOL_DESCRIPTIONS.get("subagent", "")
+    _available = get_subagent_registry().list_available()
+    if _available:
+        _subagent_desc += "\n可用子Agent类型：" + "、".join(
+            f"{aid}（{cfg.description}）"
+            for aid in _available
+            if (cfg := get_subagent_registry().get(aid)) is not None
+        )
     for name, method in tool_methods.items():
         tool_registry.register(
             name=name,
-            description=AGENT_TOOL_DESCRIPTIONS.get(name, ""),
+            description=_subagent_desc if name == "subagent" else AGENT_TOOL_DESCRIPTIONS.get(name, ""),
             category=ToolCategory.AGENT,
             implementation=method,
             version="1.0.0",

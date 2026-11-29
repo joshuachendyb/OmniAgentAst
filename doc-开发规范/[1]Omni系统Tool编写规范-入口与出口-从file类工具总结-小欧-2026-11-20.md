@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-11-20
 **制定人**: 小欧
-**更新时间**: 2026-11-21 19:19:20
+**更新时间**: 2026-11-29 08:18:50
 **更新人**: 小欧
 **适用范围**: OmniAgentAs 后端所有 tool（`backend/app/tools/**`）
 **总结来源**: `write_text_file` / `read_text_file` / `read_media_file` / `query_sql` / `search_web` / `question` / `schedule` 七个代表工具的实际代码
@@ -13,6 +13,9 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V1.9 | 2026-11-29 08:18:50 | 小欧 | 3.2.2 订正入参策略：长度阈值已删，`prompt`/`description`/`context` 不设上限不告警，仅 context 键数超限记 warning；单一真源改为 SUBAGENT_SUMMARY_MAX_CHARS + SUBAGENT_CONTEXT_MAX_KEYS；Schema 四字段为裸字段 |
+| V1.8 | 2026-11-29 00:15:14 | 小欧 | 3.2.2 补充入参超长策略：`prompt`/`description`/`context` 超长**不截断**，按原始长度执行，仅 `warning` 告知 LLM（与 question 裁剪策略不同）；阈值 tool 层与 runner 层共用 `tool_constants` 常量 |
+| V1.7 | 2026-11-28 23:59:36 | 小欧 | 新增 3.2.2 特殊场景：子 Agent 委托类工具 llm_data 缩短——`llm_data.summary` 按上限截断+省略号（上下文隔离显式例外，非违规），`data` 只放完整 final.response 绝不截断，`usage` 三字段归 `metrics.usage.value`；五章自查清单同步 |
 | V1.6 | 2026-11-21 19:19:20 | 小欧 | 3.3.2 产物声明契约改写：唯一实现迁至 `app/utils/artifacts.py`，条目定五字段（`tool_name`/`name`/`path`/`form`/`type`），落点由 `llm_data.action.artifacts` 改 `other_data["artifacts"]`（职责归位），收集条件收窄为 `exec_code ∈ {success, warning}`，去重键统一（URL 去签名参数 / 本地 normcase+abspath），上限 50 保留最新；声明入口改 `declare_artifact_file`/`declare_artifacts`/`artifact_from_url`。3.4.5 同步说明迁出与四旧函数删除（不留兼容别名）；3.6 `other_data` 键表补 `artifacts`（7→8 键）；四章消费对照与五章自查清单同步新落点 |
 | V1.5 | 2026-11-21 16:56:35 | 小欧 | 2.1 阻塞工具举例去掉已删除的工具名，仅留 `shell`/`query_sql`（本规范只写入口/出口通用要求，不记录具体工具的增删）；历史条目按原样保留，不删历史 |
 
@@ -277,6 +280,24 @@ tool 返回 {data, llm_data, other_data}
 
 **同名不同层陷阱（与代码一致）**：`action` 键在 `data` 与 `llm_data` 两层语义不同——`llm_data.action` 是 LLM 展示目标（tool/tool_zh/params），`data` 若也出现 `action` 则是工具自带快照；前端 raw 视图读 `data`、LLM 观察读 `llm_data.action`，取值勿混（`tool_response.py:49/66/83` 注释，2026-10-04 小欧）。
 
+#### 3.2.2 特殊场景：子 Agent 委托类工具的 llm_data 缩短
+
+3.2.1 的字段规则面向普通 tool 的单次输出（入参与产出均为短文本）。`subagent` 这类**把子 Agent 长文本回传给父 LLM 的委托工具**是显式例外，按本节规则执行，**不视为违反 3.2.1**。
+
+**为什么例外**：子 Agent 的 `prompt`、`context` 与 final.response 是长文本，与普通 tool 的路径/SQL/几行结果不在一个量级；`llm_data` 是回传父 LLM 的字段，若把完整结论原样塞入，父 Agent 上下文会被子 Agent 输出撑爆，违背 subagent「上下文隔离」的设计初衷。
+
+| 层 | 规则 | 依据 |
+|---|---|---|
+| `llm_data.summary` | 按上限截断 + 省略号 `…` 留痕；上限取 `tool_constants.SUBAGENT_SUMMARY_MAX_CHARS`（当前 120） | 对 3.2.1「长内容折行不截断」的显式例外，仅适用于委托类工具 |
+| `data` | 只放完整 final.response（子 Agent 结论全文），**绝不截断** | 执行结果本体，供详情视图与落库消费；3.1 规则照常适用 |
+| `llm_data.metrics` | `usage` 三字段原生存 `metrics.usage.value`（前端按 `{text,value}` 渲染 text，记账读 value），`steps` 为 `{value,text}`；`data` 不放 usage/steps | 元信息归 llm_data（3.2），避免 data 装入参/元信息 |
+
+**入参不设长度限制**：`prompt` / `description` / `context` 的长度**不设上限、不截断、不告警**，按原始值执行（对齐 OpenCode 裸 String）；只有 `context` 的**键数**超过 `SUBAGENT_CONTEXT_MAX_KEYS`（当前 20）时记一条 `warning`，提示 LLM 条目较多。这与 `question` 的裁剪策略不同——一般超长不会太多，截断反而丢失用户原始意图。
+
+**单一真源**：回传摘要截断上限定义在 `tool_constants.SUBAGENT_SUMMARY_MAX_CHARS`，context 键数阈值定义在 `tool_constants.SUBAGENT_CONTEXT_MAX_KEYS`；Schema 的 `agent`/`description`/`prompt`/`background` 为裸字段（无长度/非空约束），tool 内只做类型与非空校验。
+
+证据：`subagent_delegate.py` 的 `_build_subagent_llm_data` / `_normalize_params`，`tool_executor.py` 的委托用量合并读 `llm_data.metrics.usage.value`。
+
 ### 3.3 tool 执行结果的输出（data）与任务产出物（artifacts）是两个概念
 
 这是最容易搞错的地方（data/llm_data 区别见本章开头总纲表）。**"tool 执行结果的输出"和"任务产出物"是完全不同的两件事，严禁混淆。**
@@ -531,7 +552,8 @@ return build_success(data=<执行结果的输出>, llm_data=_build_<tool>_llm_da
 - [ ] `data` 是 tool 执行结果的输出，**无入参回显**
 - [ ] `data.action` 与 `llm_data.action` 严格区分（同名不同层，见 3.2）
 - [ ] `llm_data` 字段结构齐全（summary/action/status 五字段/duration_ms/metrics）；经私有 builder 三态复用构造
-- [ ] `summary` 用 `{tool_zh}，{状态}：{结果}` 口径
+- [ ] `summary` 用 `{tool_zh}，{状态}：{结果}` 口径（委托类工具按 3.2.2 例外截断）
+- [ ] 委托类工具按 3.2.2 特殊处理：`llm_data.summary` 按上限截断+省略号，`data` 的 final.response 全文不截，`usage` 三字段归 `metrics.usage.value`
 - [ ] `action` 有 tool/tool_zh，入参有意义时带 params
 - [ ] `status` 五字段齐全（exec_code/message/code/detail/hint）；`code` 复用 `tool_constants.ERR_*` 常量，不自造字符串
 - [ ] `duration_ms` 三态都有；`metrics` 无量时为 `{}`

@@ -101,13 +101,13 @@
 #   finditer 传 timeout, 防御灾难回溯卡死; 见 grep_file_content.py) — 小欧-2026-11-15
 # 2026-11-20 小欧 - CATEGORY_MODULES 增 media→_register_media_tools 映射(启动注册生图/生视频工具);
 #   TOOL_RETRY_CONFIG 增 generate_image/generate_video max_retries=0(生成端点计费, 禁重试重复提交)
-# 2026-11-20 小欧 三堂会审常量归位: 新增第16节媒体生成工具常量 —— generate_image/generate_video 默认模型
+# 2026-11-20 小欧 常量归位: 新增第16节媒体生成工具常量 —— generate_image/generate_video 默认模型
 #   与 media_schema 的 model 提示串原散于业务文件, 迁至本文件单一真源, 原文件改 import — 小欧-2026-11-20
 # 2026-11-20 小欧 话术审查整改: MEDIA_MODEL_HINT(两工具共用, 同时列出 image/video 模型诱导传错)拆为
 #   MEDIA_IMAGE_MODEL_HINT / MEDIA_VIDEO_MODEL_HINT, 各自只列本模态模型并明确"不要传另一模态模型" — 小欧-2026-11-20
 # 2026-11-21 小欧 - 新增 EXIT_CODE_MEANING(退出码→含义单源): 同步 shell 失败 detail 与后台完成通知共用,
 #   原为 execute_shell_command 内局部字典, 两处各持一份易漂移 — 小欧-2026-11-21
-# 2026-11-23 小欧 三堂会审整改: ERR_NET_* 八码迁入本文件做单一真源(net_backend.py 原为裸常量, 与全仓
+# 2026-11-23 小欧 整改: ERR_NET_* 八码迁入本文件做单一真源(net_backend.py 原为裸常量, 与全仓
 #   ERR_* 风格及 status.code 口径不一致); searchweb 三处配置清理 —— TOOL_TIMEOUTS/TOOL_TIMEOUT_HINTS 移出
 #   (schema 新增 timeout 参数, 按"有 timeout 参数工具不进本表"约定), TOOL_RETRY_CONFIG 移出(链内自带降级,
 #   外层重试永远等不到 connect/timeout 异常, 该条已死) — 小欧-2026-11-23
@@ -404,6 +404,11 @@ QUESTION_ITEM_SCHEMA_KEYS = frozenset(QUESTION_ITEM_SCHEMA["properties"].keys())
 QUESTION_OPTION_SCHEMA_KEYS = frozenset(
     QUESTION_ITEM_SCHEMA["properties"]["options"]["items"]["properties"].keys()
 )
+
+# —— subagent 参数约束 — 小欧 2026-11-29 ——
+SUBAGENT_SUMMARY_MAX_CHARS: int = 120           # llm_data.summary 回传父LLM的摘要上限(上下文隔离), data 的 final.response 不截断
+SUBAGENT_CONTEXT_MAX_KEYS: int = 20             # 附加上下文键数阈值, 超长全量透传+warning 告知
+SUBAGENT_MODEL_KEYS = frozenset({"provider", "model"})  # model 允许字段白名单, 与 schema properties 同源
 
 # —— 输出截断 {TOOL}_OUTLIMIT_* ——
 # shell
@@ -732,6 +737,9 @@ ERR_TIME_DIFF = "ERR_TIME_DIFF"
 ERR_TIME_NOW = "ERR_TIME_NOW"
 ERR_QUESTION = "ERR_QUESTION"
 ERR_SCHEDULE = "ERR_SCHEDULE"
+# 2026-11-28 小欧 - 委托工具错误码，与 question/schedule 同属 AGENT 注册域，三态出口 status.code 复用
+ERR_DELEGATE = "ERR_DELEGATE"
+ERR_PERMISSION_DENIED = "ERR_PERMISSION_DENIED"  # 2026-11-29 小欧 - 子Agent权限ruleset拒绝，与委托工具同域
 
 # --- 网络/URL类 ---
 ERR_INVALID_URL = "ERR_INVALID_URL"
@@ -944,7 +952,7 @@ WINDOW_TARGET_TOOLS = {"window_focus", "window_resize", "set_window_state"}
 
 
 # ====================================================================
-# 16. 媒体生成工具常量 — 【工具层】（生成图像/生成视频默认模型与描述）— 小欧 2026-11-20 三堂会审
+# 16. 媒体生成工具常量 — 【工具层】（生成图像/生成视频默认模型与描述）— 小欧 2026-11-20
 # ====================================================================
 # 原散于 generate_image.py / generate_video.py / media_schema.py 的默认模型与提示串归位至此, 取值零变更。
 MEDIA_DEFAULT_IMAGE_MODEL = "agnes-image-2.1-flash"  # 【tool 级】使用对象: generate_image 默认生成图像模型

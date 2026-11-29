@@ -6,12 +6,12 @@ tool_executor — 工具执行逻辑
 """
 
 # 编辑历史:
-# 2026-08-05 小欧 修复(三堂会审通过): auto_inject_from_search只对未加载分类调load_category并尊重返回值, 去掉对已加载分类的多余重复调用; 空实现分类不再被误标为已加载
-# 2026-08-12 小欧 A1后半面(4.1.7定案): execute_tool 入口注入安全 hooks(经 ContextVar, try/finally reset),
+# 2026-08-05 小欧 修复: auto_inject_from_search只对未加载分类调load_category并尊重返回值, 去掉对已加载分类的多余重复调用; 空实现分类不再被误标为已加载
+# 2026-08-12 小欧 execute_tool 入口注入安全 hooks(经 ContextVar, try/finally reset),
 #   并行/顺序两分支工具内 get_current_hooks() 读到注入值; getattr 通道支持子类自定义 hooks(OCP)
 # 2026-08-13 小欧 A4收尾解耦: execute_tool 显式接收 retry_engine 依赖(去除对 agent._retry_engine 私有字段的强耦合, KISS-DIRECT);
 #   两调用方(action_handler/tool_facade)显式传入同一引擎对象, 行为不变, 无退化; searchtool 自动注入仍走 agent 内部状态(领域正确)
-# 2026-08-23 小欧 落盘文件A/B 实施(文档落码): execute_tool 加 on_attempt_recorded 形参并
+# 2026-08-23 小欧 execute_tool 加 on_attempt_recorded 形参并
 #   双分支透传(parallel→try_once / 顺序→execute_tool_with_retry)——补透传链缺跳, 缺此 kwargs 调用必 TypeError
 # 2026-10-19 小欧 缺库守卫: 注册期不可用的工具不回 retry_engine(免缺库被当瞬态失败反复重试),
 #   改走一次运行期惰性自愈; 自愈的 pip 是同步阻塞 IO, 经 to_thread 卸载, 并加冷却窗防每次调用都起 pip。
@@ -24,10 +24,10 @@ tool_executor — 工具执行逻辑
 #   注入压缩摘要同源 call_llm_text_task 闭包到 tools/context 的 _current_text_task ContextVar(hooks 同款
 #   try/finally reset 管道); 工具层守护禁 tools→app.services, 故工具内只经 get_current_text_task 消费回调,
 #   零越层。agent 无 llm_client 不注入(工具自降级); 并行/顺序两分支统一覆盖。
-# 2026-10-25 小欧 - 通知信封收敛(三堂会审 DRY): 删除模块级 _emit_notice 重复实现, 改调 agent._step_emitter.emit_notice();
+# 2026-10-25 小欧 - 通知信封收敛: 删除模块级 _emit_notice 重复实现, 改调 agent._step_emitter.emit_notice();
 #   _emit_installing 文案不变, 调用点3处统一迁移 — 小欧-2026-10-25
 # 2026-10-25 小欧 - taskinfo 文案压缩(≤15汉字): installing notice 去冗余词, 工具名移括号 — 小欧-2026-10-25
-# 2026-10-25 小欧 - notice 调用点 log-print 补齐(三堂会审): 装包事前/成功补 logger.info, 失败补 logger.warning;
+# 2026-10-25 小欧 - notice 调用点 log-print 补齐: 装包事前/成功补 logger.info, 失败补 logger.warning;
 #   业务层日志提供模块级上下文(工具名+缺失包列表), 与 emit_notice 基础设施级 log_and_print 互补不冗余 — 小欧-2026-10-25
 # 2026-10-26 小沈 - 注入notice回调(同text_task模式): 持agent注入emit_notice闭包到_current_notice_callback ContextVar;
 #   工具经get_current_notice_callback消费, 未注入返None降级。
@@ -69,6 +69,7 @@ from app.tools.context import (
     reset_current_generate_callback,  # 2026-11-20 小欧 - 生成回调
     reset_current_hooks,
     reset_current_notice_callback,
+    reset_current_permissions,  # 2026-11-29 小欧 - 子Agent权限ruleset
     reset_current_question_callback,
     reset_current_session_id,  # 2026-11-25 商量 - 发起会话ID
     reset_current_text_task,
@@ -76,12 +77,20 @@ from app.tools.context import (
     set_current_generate_callback,  # 2026-11-20 小欧 - 生图/生视频回调
     set_current_hooks,
     set_current_notice_callback,  # A1 安全hooks + 2026-10-20 纯文本LLM回调 + 2026-10-26 notice回调 — 小欧/小沈
+    set_current_permissions,  # 2026-11-29 小欧 - 子Agent权限ruleset
     set_current_precheck_info,  # 2026-11-22 小欧 - 沙箱预检纯静态结果注入
     set_current_question_callback,  # 2026-11-18 商量 - question 阻塞问询回调
     set_current_session_id,  # 2026-11-25 商量 - 发起会话ID(供 timer_set 等工具回会话建任务)
     set_current_text_task,
 )
-from app.tools.tool_response import is_success
+from app.tools.permission_rules import (
+    check as check_permissions,  # 2026-11-29 小欧 - 声明式权限判定
+)
+from app.tools.tool_constants import ERR_PERMISSION_DENIED  # 2026-11-29 小欧 - 权限拒绝错误码
+from app.tools.tool_response import (
+    build_error,  # 2026-11-29 小欧 - 权限拒绝错误体
+    is_success,
+)
 from app.tools.tool_types import ToolCategory
 from app.tools.tools_alias_mapper import normalize_tool_name  # 2026-11-28 小欧 - 委托判据按归一名
 
@@ -129,7 +138,7 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
         _log_single_tool(tool_name, tool_params, time.time() - start, "fail")
         return _missing
 
-    # A1(4.1.7 定案): 注入安全 hooks 到 ContextVar — 并行/顺序两分支统一覆盖。
+    # 注入安全 hooks 到 ContextVar — 并行/顺序两分支统一覆盖。
     #   getattr 通道: 子类可在 agent 上挂 _security_hooks 自定义实现(OCP), 缺省用 DefaultToolSecurityHooks。
     _hooks = getattr(agent, "_security_hooks", None) or DefaultToolSecurityHooks()
     _hook_token = set_current_hooks(_hooks)
@@ -174,9 +183,30 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
         from app.services.agent.subagent_runner import run_delegate
 
         async def _delegate_cb(**kwargs):
-            return await run_delegate(agent=agent, **kwargs)
+            return await run_delegate(parent_agent=agent, **kwargs)
 
         _delegate_token = set_current_delegate_callback(_delegate_cb)
+    # 2026-11-29 小欧 - 注入当前 Agent 的声明式权限 ruleset（子 Agent 由 runner 设 agent._permissions）— 小欧 2026-11-29
+    _agent_rules = getattr(agent, "_permissions", None) or []
+    _perm_token = set_current_permissions(_agent_rules) if _agent_rules else None
+    # 调用期权限判定：action=工具名，resources=参数里的路径/命令等；deny 或 ask(子Agent无出口)直接拒绝，不进重试
+    if _agent_rules:
+        _resources = [
+            str(tool_params[k]) for k in ("path", "dest", "command", "url", "query", "pattern")
+            if k in tool_params and tool_params[k] is not None
+        ] or [normalize_tool_name(tool_name)]   # 无资源键的工具用工具名作 resource，避免空串触发默认 ask 误拒
+        _effect = check_permissions(normalize_tool_name(tool_name), _resources, _agent_rules)
+        if _effect in ("deny", "ask"):
+            if _perm_token is not None:
+                reset_current_permissions(_perm_token)
+            return build_error(data={}, llm_data={
+                "summary": f"工具 {tool_name} 被权限规则拒绝",
+                "action": {"tool": tool_name, "tool_zh": "", "params": {}},
+                "status": {"exec_code": "error", "message": "失败",
+                           "code": ERR_PERMISSION_DENIED, "detail": f"权限规则判定={_effect}",
+                           "hint": "该操作不在当前子 Agent 的允许范围内，请改用其他方式或自行处理"},
+                "duration_ms": 0, "metrics": {},
+            })
     # 2026-11-22 小欧 - 消费沙箱预检纯静态结果(sandbox_resolve 注入): 读取后供 shell 等工具经
     #   get_current_precheck_info 消费, finally 置 None 清理防跨工具泄漏(未注入则 None, 工具自行降级)。
     _precheck_info = get_current_precheck_info()
@@ -204,6 +234,8 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
         reset_current_session_id(_session_token)  # 2026-11-25 商量 会话ID token同finally reset
         if _delegate_token is not None:  # 2026-11-28 小欧 委托回调 token守卫reset(未set者reset(None)会抛ValueError)
             reset_current_delegate_callback(_delegate_token)
+        if _perm_token is not None:  # 2026-11-29 小欧 权限 ruleset token守卫reset
+            reset_current_permissions(_perm_token)
         if _precheck_info:  # 2026-11-22 小欧 沙箱预检纯静态结果作用域清理(防跨工具泄漏, 置 None 不残留)
             set_current_precheck_info(None)
     elapsed = time.time() - start
@@ -215,10 +247,13 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
     if tool_name == "searchtool":
         auto_inject_from_search(agent, result)
     # 2026-11-28 小欧 - 委托用量并入父账：按归一名判据，成功失败都记（有 usage 即记）
+    #   2026-11-28 小欧 - 读口随 data 收敛迁移：usage 三字段现住 llm_data.metrics.usage.value，
+    #   data 只放 final.response；逐层 isinstance 防御，不能让记账击穿工具返回
     if normalize_tool_name(tool_name) == "subagent":
-        # 小欧 2026-11-28 - data 可能非 dict；不能让记账逻辑击穿工具返回
-        data = result.get("data") if isinstance(result, dict) else None
-        sub_usage = data.get("usage") if isinstance(data, dict) else {}
+        llm_data = result.get("llm_data") if isinstance(result, dict) else None
+        metrics = llm_data.get("metrics") if isinstance(llm_data, dict) else None
+        usage_slot = metrics.get("usage") if isinstance(metrics, dict) else None
+        sub_usage = usage_slot.get("value") if isinstance(usage_slot, dict) else {}
         await merge_delegate_usage(agent, sub_usage or {})
     return result
 
