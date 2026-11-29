@@ -267,7 +267,7 @@ def _resolve_child_env(config: SubagentConfig, model_ref: Any, provider_differs:
                        agent: Any, agent_id: str) -> tuple:
     """子 client 的构造环境：凭据 + 目标模型参数，与端点同口径都按目标 provider+model 从 config 解析。
 
-    凭据：显式 config.api_key > 目标 provider 配置 > 父凭据（仅同 provider 才可沿用）。
+    凭据：目标 provider 配置 > 父凭据（仅同 provider 才可沿用）— 小欧 2026-11-29 删 config.api_key 死字段。
       跨 provider 绝不回落父凭据：父 key 属另一个 provider，发到目标端点必 401（实测 agnes key
       打 sensenova 端点 403/401）。目标 provider 配置留空 = 不带 Authorization 头，这是本机无鉴权
       端点（Ollama/vLLM）的既有约定，与 resolver.resolve_session_client、ProviderAdapter.auth_headers、
@@ -288,9 +288,7 @@ def _resolve_child_env(config: SubagentConfig, model_ref: Any, provider_differs:
             return {}, {"status": "error",
                         "summary": f"子Agent {agent_id} 目标 provider {model_ref.provider} 未配置: {e}"}
         pcfg = {}
-    if config.api_key is not None:
-        api_key = config.api_key
-    elif provider_differs:
+    if provider_differs:
         api_key = "" if is_blank_secret(pcfg.get("api_key")) else str(pcfg["api_key"]).strip()
         if not api_key:
             logger.warning(f"[subagent_runner] 子Agent {agent_id} 目标 provider {model_ref.provider} "
@@ -482,8 +480,8 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     _parent_model = agent.llm_client.llm_model
     _provider_differs = _model_ref.provider != _parent_model.provider
     _endpoint_differs = bool(_model_ref.api_base and _model_ref.api_base != _parent_model.api_base)
-    # 跨 provider / 跨端点 / 自带凭据：httpx 池与 base_url、凭据绑定，复用父池会错配到父端点
-    _cross_endpoint = bool(_provider_differs or _endpoint_differs or config.api_key is not None)
+    # 跨 provider / 跨端点：httpx 池与 base_url、凭据绑定，复用父池会错配到父端点 — 小欧 2026-11-29 删自带凭据判据
+    _cross_endpoint = bool(_provider_differs or _endpoint_differs)
     # 只有"同 provider + 同端点 + 未自带凭据、仅换 model"这一种情形复用父池
     if _cross_endpoint or _model_ref.model != _parent_model.model:
         # OCP 扩展位：新建 client（端点、凭据、模型参数都按目标 provider+model 解析）

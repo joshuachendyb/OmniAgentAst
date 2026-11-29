@@ -20,6 +20,8 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 只读类业界插件兼容：md 容忍 BOM/开头空行；插件白名单经 normalize_name_set 归一(PascalCase 业界工具名→注册名)
 小欧 2026-11-29 4 内置 Agent 的 description/system_prompt 改从 SubagentTools.md 读取，代码仅留最小兜底（单一真源在文件）
 小欧 2026-11-29 配置字段 description 改名 capability（与 subagent 工具入参 description 区分）；插件 manifest 的 description 仍按业界标准读入映射到 capability
+小欧 2026-11-29 tool_categories/allow_delegate/permissions/model/timeout_s/output_instruction 纳入 SubagentTools.md 配置；内置与补注册统一从文件读完整配置
+小欧 2026-11-29 删除 api_key 字段：凭据决议全在主系统与运行期（跨 provider 取目标 provider 配置、同 provider 继承父），子 Agent 配置无入口设置，属死字段
 """
 import json
 import re
@@ -76,7 +78,6 @@ class SubagentConfig:
     # 声明式权限 ruleset：[{action, resource, effect}]，构造期把工具名级 deny/allow 并入排除/白名单 — 小欧 2026-11-29
     permissions: List[Dict[str, str]] = field(default_factory=list)
     model: Optional[ModelRef] = None       # 模型身份唯一载体(provider+model+api_base?+display_name?)，含跨 provider 端点；None=继承父 Agent 会话/全局模型；禁裸 provider/api_base 散字段
-    api_key: Optional[str] = field(default=None, repr=False)  # 跨 provider 子 client 的可选凭据；不进入 manifest 插件装载
     timeout_s: float = 300.0               # 墙钟超时（秒），由守卫协程强制执行（子 Agent 不设步数上限）
     track_task: bool = False               # 是否在 tasks 台账建行（子过程默认不建）
 
@@ -127,8 +128,6 @@ class SubagentConfig:
         self.tool_names = set(self.tool_names)             # 拷贝成独立集合，别名归一下游 ToolLoader 统一处理
         if not isinstance(self.allow_delegate, bool):
             raise TypeError(f"agent_id={self.agent_id}: allow_delegate 必须为 bool，收到 {type(self.allow_delegate).__name__}")
-        if self.api_key is not None and not isinstance(self.api_key, str):
-            raise TypeError(f"agent_id={self.agent_id}: api_key 必须为字符串或 None")
         if not isinstance(self.track_task, bool):
             raise TypeError(f"agent_id={self.agent_id}: track_task 必须为 bool，收到 {type(self.track_task).__name__}")
 
@@ -354,21 +353,16 @@ def get_subagent_registry() -> SubagentRegistry:
         _register_builtin_subagents(_agent_registry)
         # SubagentTools.md 的 types 里未在注册表里的类型补注册为默认 Agent — 小欧 2026-11-29
         # 让"只在文件加 types 一行"就真正可用（否则 run_delegate 报未知 agent、LLM 也看不到）
-        from app.tools.agent.subagent_baseline import (  # 惰性 import 避免模块级循环
-            load_baseline,
-            load_type_config,
-        )
+        from app.tools.agent.subagent_baseline import load_baseline  # 惰性 import 避免模块级循环
         _, _, _allow_map = load_baseline()
         for _aid in _allow_map:
             if _agent_registry.get(_aid) is None:
-                _cfg = load_type_config(_aid)   # 读该类型完整配置，不写死字段 — 小欧 2026-11-29
                 try:
-                    _agent_registry.register(SubagentConfig(
-                        agent_id=_aid,
-                        capability=_cfg.get("capability") or f"{_aid}（来自 SubagentTools.md 的自定义类型）",
-                        system_prompt=_cfg.get("system_prompt") or _SUBAGENT_SYSTEM_BASE,
-                        timeout_s=_cfg.get("timeout_s", 300.0),
-                        output_instruction=_cfg.get("output_instruction"),
+                    _agent_registry.register(_config_from_file(
+                        _aid,
+                        capability=f"{_aid}（来自 SubagentTools.md 的自定义类型）",
+                        system_prompt=_SUBAGENT_SYSTEM_BASE,
+                        tool_categories={ToolCategory.FUNDAMENTAL},
                     ))
                 except (ValueError, TypeError) as e:
                     # 单个类型配置非法只跳过该类型（fail-closed），不牵连内置与其他自定义类型 — 小欧 2026-11-29
@@ -382,13 +376,54 @@ def reset_subagent_registry() -> None:
     _agent_registry = None
 
 
-def _builtin_text(agent_id: str, field: str, fallback: str) -> str:
-    """内置类型文本字段：优先读 SubagentTools.md，缺失/非法回落最小兜底（单一真源在文件）— 小欧 2026-11-29"""
+def _config_from_file(agent_id: str, *, capability: str, system_prompt: str,
+                      tool_categories: Set[ToolCategory]) -> SubagentConfig:
+    """从 SubagentTools.md 读该类型的完整配置构造 config，缺省回落传入的最小兜底 — 小欧 2026-11-29
+    内置与补注册共用此单一构造路径，避免两处字段口径漂移。文本文件字段：capability/system_prompt/
+    tool_categories/allow_tools/timeout_s/output_instruction/allow_delegate/permissions/model。
+    """
     from app.tools.agent.subagent_baseline import load_type_config  # 惰性 import 避免模块级循环
 
     cfg = load_type_config(agent_id)
-    value = cfg.get(field)
-    return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+    def _text(key: str, fallback: str) -> str:
+        v = cfg.get(key)
+        return v.strip() if isinstance(v, str) and v.strip() else fallback
+
+    # 工具分类：文件配置优先；非法分类跳过，未知值 warning
+    cats_raw = cfg.get("tool_categories")
+    cats = set(tool_categories)
+    if isinstance(cats_raw, (list, tuple, set)) and cats_raw:
+        parsed = set()
+        for name in cats_raw:
+            try:
+                parsed.add(ToolCategory(str(name)))
+            except ValueError:
+                logger.warning(f"[SubagentConfig] 类型 {agent_id!r} 未知工具分类 {name!r}，跳过")
+        if parsed:
+            cats = parsed
+    # 具名工具白名单（allow_tools）：文件配置，归一到注册名
+    names_raw = cfg.get("allow_tools", [])
+    tool_names = normalize_name_set(
+        {str(n) for n in names_raw} if isinstance(names_raw, (list, tuple, set)) else set(),
+        "allow_tools",
+    )
+    # 模型：文件 model 字段（{provider, model}）经 _manifest_model 归一；缺字段=None 继承父模型
+    model = None
+    if "model" in cfg or "provider" in cfg:
+        model = _manifest_model(cfg)
+    return SubagentConfig(
+        agent_id=agent_id,
+        capability=_text("capability", capability),
+        system_prompt=_text("system_prompt", system_prompt),
+        tool_categories=cats,
+        tool_names=tool_names,
+        allow_delegate=bool(cfg.get("allow_delegate", False)),
+        output_instruction=cfg.get("output_instruction"),
+        permissions=cfg.get("permissions", []) if isinstance(cfg.get("permissions", []), list) else [],
+        model=model,
+        timeout_s=cfg.get("timeout_s", 300.0),
+    )
 
 
 def _register_builtin_subagents(registry: SubagentRegistry) -> None:
@@ -396,37 +431,33 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     description/system_prompt 单一真源在项目根 SubagentTools.md；代码只留最小兜底，文件缺失不崩 — 小欧 2026-11-29
     """
     # 兜底子Agent：承接 researcher/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
-    registry.register(SubagentConfig(
-        agent_id="general",
-        capability=_builtin_text("general", "capability", "通用子 Agent，回传结论摘要"),
-        system_prompt=_builtin_text("general", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是通用子 Agent。"),
+    # 4 内置统一从 SubagentTools.md 读完整配置，代码只留最小兜底（文件缺失不崩）— 小欧 2026-11-29
+    registry.register(_config_from_file(
+        "general",
+        capability="通用子 Agent，回传结论摘要",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是通用子 Agent。",
         tool_categories={
             ToolCategory.FILE, ToolCategory.FUNDAMENTAL, ToolCategory.NETWORK,
             ToolCategory.DOCUMENT, ToolCategory.DATAANALYSIS,
         },
-        timeout_s=240,
     ))
-    registry.register(SubagentConfig(
-        agent_id="researcher",
-        capability=_builtin_text("researcher", "capability", "搜索研究员，回传结构化摘要"),
-        system_prompt=_builtin_text("researcher", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是搜索研究员。"),
+    registry.register(_config_from_file(
+        "researcher",
+        capability="搜索研究员，回传结构化摘要",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是搜索研究员。",
         tool_categories={ToolCategory.NETWORK, ToolCategory.FUNDAMENTAL},
-        timeout_s=240,
     ))
-    registry.register(SubagentConfig(
-        agent_id="reviewer",
-        capability=_builtin_text("reviewer", "capability", "独立审查员，回传审查结论"),
-        system_prompt=_builtin_text("reviewer", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是独立审查员。"),
+    registry.register(_config_from_file(
+        "reviewer",
+        capability="独立审查员，回传审查结论",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是独立审查员。",
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
-        output_instruction="按「结论 / 依据 / 风险 / 建议」四段输出，逐条列明出处（文件:行号）",
-        timeout_s=300,
     ))
-    registry.register(SubagentConfig(
-        agent_id="kb_analyst",
-        capability=_builtin_text("kb_analyst", "capability", "知识库分析师，回传对照结论"),
-        system_prompt=_builtin_text("kb_analyst", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是知识库分析师。"),
+    registry.register(_config_from_file(
+        "kb_analyst",
+        capability="知识库分析师，回传对照结论",
+        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是知识库分析师。",
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
-        timeout_s=240,
     ))
 
 
