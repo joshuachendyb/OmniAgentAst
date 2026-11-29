@@ -136,6 +136,10 @@ a = Analysis(
         (str(REPO / "OmniAgent.md"), "."),  # 项目规则文件 — 小欧 2026-10-24
         (str(REPO / "SubagentTools.md"), "."),  # 子Agent授权边界配置(运行期从代码根读取) — 小欧 2026-11-29
     ] + _frontend_datas + _datas,
+    # aiosqlite / sqlalchemy.dialects.sqlite.aiosqlite 不显式声明 — 小欧 2026-11-29:
+    #   本系统 DB 全同步(原生 sqlite3 + 同步 create_engine), 无 create_async_engine / sqlite+aiosqlite 路径;
+    #   该方言由 PyInstaller 自带 hook-sqlalchemy.py 经 sqlalchemy.dialects.sqlite(静态 from . import aiosqlite)
+    #   间接收进包, 无需动态 __import__ 的 aiosqlite 本体(不进包)。启用异步引擎时须重新补 "aiosqlite"。
     hiddenimports=[
         "uvicorn.loops.auto",
         "uvicorn.loops.asyncio",
