@@ -17,6 +17,7 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 补内置 4 Agent 的 system_prompt：公共前缀 + 各角色定位，修正此前内置 Agent system role 空串
 小欧 2026-11-29 精简公共前缀：删废话句；子 Agent 只用自身 prompt，不拼主 Agent 通用 prompt
 小欧 2026-11-29 对齐 Agent Skills frontmatter：加 license/compatibility/metadata/allowed-tools/permissions 字段；name≤64、description≤1024；未知字段 warning
+小欧 2026-11-29 只读类业界插件兼容：md 容忍 BOM/开头空行；插件白名单经 normalize_name_set 归一(PascalCase 业界工具名→注册名)
 """
 import json
 import re
@@ -29,6 +30,7 @@ import yaml
 from app.db.models.chat_models import ModelRef
 from app.logger import logger
 from app.tools.tool_types import ToolCategory
+from app.tools.tools_alias_mapper import normalize_name_set
 
 # 全串匹配：不带首尾锚点，交给 fullmatch 判定；$ 会放过结尾换行，故不用
 # 对齐 Agent Skills name 规范：小写字母开头 + 小写/数字/连字符/下划线，≤64 — 小欧 2026-11-29
@@ -244,7 +246,8 @@ class SubagentRegistry:
             if not isinstance(raw_names, (list, tuple, set)):
                 logger.warning(f"[SubagentRegistry] tool_names 形状非法，回落空集({path})")
                 raw_names = []
-            tool_names = {str(n) for n in raw_names}
+            # 白名单归一：外界 skill 的 PascalCase 工具名(Read/Grep/Glob)→注册名 — 小欧 2026-11-29
+            tool_names = normalize_name_set({str(n) for n in raw_names}, "tool_names")
             description = data.get("description", "")
             if not isinstance(description, str):
                 raise ValueError(f"description 须为字符串，收到 {type(description).__name__}")
@@ -309,6 +312,8 @@ class SubagentRegistry:
         except Exception as e:
             logger.warning(f"[SubagentRegistry] 读取 agent md 失败({path}): {e}")
             return None
+        # 兼容业界 md 的 UTF-8 BOM 与开头空行：去掉后再判 frontmatter 首行 — 小欧 2026-11-29
+        text = text.lstrip("\ufeff").lstrip()
         # frontmatter：首行 --- 到下一个 --- 之间
         if not text.startswith("---"):
             logger.warning(f"[SubagentRegistry] agent md 缺 frontmatter({path})，跳过")

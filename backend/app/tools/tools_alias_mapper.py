@@ -43,6 +43,7 @@
 #   删失效的 prompt→task 反向别名; 正式名优先于别名。
 # 2026-11-29 小欧 - 正式名改 agent/background；保留旧名 subagent_type/run_in_background 作别名归一
 # 2026-11-28 小欧 - PARAM_INVERT_ALIASES 补 subagent.wait→background(bool 取反), 复用既有反转机制
+# 2026-11-29 小欧 - TOOL_NAME_ALIASES 补业界只读工具 PascalCase 名(Read/Grep/Glob/LS/WebSearch/WebFetch/View)→注册名, 外部 Agent Skills 的 allowed-tools 可直接用
 """
 参数名别名映射 - 解决LLM返回参数名不匹配问题
 
@@ -454,6 +455,14 @@ TOOL_NAME_ALIASES = {
     "spawn_agent": "subagent",   # OpenAI Codex spawn_agent
     # 旧主名 delegateagent → 新主名 subagent（改名不留向后兼容，仅作生态变体归一）
     "delegateagent": "subagent",
+    # 2026-11-29 小欧 - 业界 Agent Skills / Claude Code 只读工具 PascalCase 名归一, 外部 skill 的 allowed-tools 可直接用
+    "Read": "read",
+    "Grep": "grep",
+    "Glob": "find",
+    "LS": "listdir",
+    "WebSearch": "searchweb",
+    "WebFetch": "fetchpage",
+    "View": "read",
 }
 
 # 官方13件套中禁用工具的回落名单: 无诚实对应能力不收编, 命中即反馈"禁止使用"并点明全组, 防弱模型逐个试错 — 小欧-2026-11-10
