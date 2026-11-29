@@ -38,6 +38,8 @@
 #   resolve_confirmation 逐行落信任; create_confirmation 增 paths 形参 — 小欧-2026-11-27
 # 2026-11-27 小欧 - 待确认条目收敛为 paths 单源: 删 path 字段与 resolve 兜底分支(create 已折算),
 #   避免"path/paths 双字段、到底哪个落库"两处判断 — 小欧-2026-11-27
+# 2026-11-29 18:28:29 小欧 - hitl_settled 广播补齐定位信息: 改走 publish_for_task 与 pending 同路径,
+#   信封补齐 session_id 与 task_id(原 publish_event 传 None 使 session_id 恒缺失) — 小欧-2026-11-29
 """
 hitl_confirmation — HITL人工确认机制(业务逻辑层)
 
@@ -64,7 +66,6 @@ from app.logger import logger
 from app.services.task.event_bus import (  # 商量 2026-11-24: HITL 待处理广播
     EVENT_HITL_PENDING,
     EVENT_HITL_SETTLED,
-    publish_event,
     publish_for_task,
 )
 from app.services.task.task_runtime import check_cancelled
@@ -238,7 +239,9 @@ async def resolve_confirmation(confirm_id: str, confirmed: bool, trust_session: 
 
     logger.info(f"[HITL] 用户确认: confirm_id={confirm_id}, confirmed={confirmed}, trust_session={trust_session}")
     # 2026-11-24 商量 - 待处理项已解决广播: 其他端收起弹窗, 避免"一端已批、另一端仍挂着"
-    publish_event(EVENT_HITL_SETTLED, {"hitl_id": confirm_id, "kind": "confirm"}, None)
+    # 2026-11-29 18:28:29 小欧 - settled 改走 publish_for_task(与 create 的 pending 同路径):
+    #   信封补齐 session_id 与 task_id, 不再恒为 None
+    publish_for_task(EVENT_HITL_SETTLED, _task_id, {"hitl_id": confirm_id, "kind": "confirm"})
     return True
 
 
