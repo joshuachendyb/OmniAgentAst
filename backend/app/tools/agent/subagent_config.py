@@ -23,6 +23,11 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 tool_categories/allow_delegate/permissions/model/timeout_s/output_instruction 纳入 SubagentTools.md 配置；内置与补注册统一从文件读完整配置
 小欧 2026-11-29 删除 api_key 字段：凭据决议全在主系统与运行期（跨 provider 取目标 provider 配置、同 provider 继承父），子 Agent 配置无入口设置，属死字段
 小欧 2026-11-29 删除 license/compatibility/metadata 死字段：仅构造期校验无任何消费点；插件 frontmatter 的这三项保留在 _known 不告警但不落 config
+小欧 2026-11-29 system_base/default_output_template 文本挪到 SubagentTools.md 的 defaults；代码常量保留为兜底，文件优先
+小欧 2026-11-29 文案单一真源整改：删代码两文案常量，公共前缀只在 defaults.system_base 一处、各类型 system_prompt 只写专属部分由 _config_from_file 拼接；文件缺失返回空串不造假兜底
+小欧 2026-11-29 配置校验收口：_config_from_file 严格校验不静默吞错（allow_delegate 非 bool/permissions 非 list 直接抛）；内置与补注册统一走 _register_from_file_safe 的 try/except，单类型非法不牵连全局
+小欧 2026-11-29 注释勘误：上两条中"代码常量保留为兜底/文件缺失返回空串"为中间态，最终已删两文案常量、system_base/output_template 缺失返回空串、capability 缺失回落 agent_id 标识符
+小欧 2026-11-29 清理 4 内置 capability 代码兜底（与文件重复），缺失回落 agent_id；system_prompt 拼接加换行分隔
 """
 import json
 import re
@@ -44,22 +49,20 @@ _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 # 内置 4 个子 Agent 类型（单一真源：注册与 SubagentTools.md 校验共用）— 小欧 2026-11-29
 BUILTIN_AGENT_IDS = ("general", "researcher", "reviewer", "kb_analyst")
 
-# 子 Agent 公共 system 前缀（子 Agent 不拼主 Agent 通用 prompt，此前缀即其 system 角色定义）— 小欧 2026-11-29
-#   仅作行为软约束；只读边界来自项目根目录 SubagentTools.md（代码无硬编码名单）
-_SUBAGENT_SYSTEM_BASE = (
-    "你是特殊领域的资深专家，以特殊工具和能力处理特定事务！"
-    "将处理完的任务以详细，准确和完整的执行情况和执行结果报告！"
-)
+# 文案单一真源：公共 system 前缀与默认输出模板都在 SubagentTools.md 的 defaults 各定义一次 — 小欧 2026-11-29
+#   代码不保留任何文案常量（文件缺失返回空串 + baseline 告警，不造假兜底文案）
+def _system_base() -> str:
+    """公共 system 前缀：唯一真源在 SubagentTools.md defaults.system_base，缺失返回空串 — 小欧 2026-11-29"""
+    from app.tools.agent.subagent_baseline import load_shared_text
 
-# 默认输出模板：要求完整报告，与 system「详细、准确、完整」一致 — 小欧 2026-11-29
-_SUBAGENT_DEFAULT_OUTPUT_TEMPLATE = (
-    "按以下模板输出完整报告，不要压缩成简短摘要：\n"
-    "1. 任务目标：简述本次要做什么\n"
-    "2. 执行过程：按实际顺序说明做了哪些操作、用了哪些工具\n"
-    "3. 关键发现：逐条列出发现，附依据（文件:行号 或 来源）\n"
-    "4. 执行结果：明确任务是否完成、产出了什么\n"
-    "5. 问题与限制：列出遇到的问题、未覆盖的部分、无法完成的事项（没有则写「无」）"
-)
+    return load_shared_text("system_base", "")
+
+
+def _default_output_template() -> str:
+    """默认输出模板：唯一真源在 SubagentTools.md defaults.default_output_template，缺失返回空串 — 小欧 2026-11-29"""
+    from app.tools.agent.subagent_baseline import load_shared_text
+
+    return load_shared_text("default_output_template", "")
 
 
 @dataclass
@@ -76,7 +79,7 @@ class SubagentConfig:
     permissions: List[Dict[str, str]] = field(default_factory=list)
     model: Optional[ModelRef] = None       # 模型身份唯一载体(provider+model+api_base?+display_name?)，含跨 provider 端点；None=继承父 Agent 会话/全局模型；禁裸 provider/api_base 散字段
     timeout_s: float = 300.0               # 墙钟超时（秒），由守卫协程强制执行（子 Agent 不设步数上限）
-    track_task: bool = False               # 是否在 tasks 台账建行（子过程默认不建）
+    own_task_record: bool = False          # 是否为本 Agent 在 tasks 台账建行（子过程默认不建）— 小欧 2026-11-29 由 track_task 改名
 
     def __post_init__(self) -> None:
         """构造即校验 — 非法配置在注册/委托之前失败，不留到运行期"""
@@ -119,8 +122,8 @@ class SubagentConfig:
         self.tool_names = set(self.tool_names)             # 拷贝成独立集合，别名归一下游 ToolLoader 统一处理
         if not isinstance(self.allow_delegate, bool):
             raise TypeError(f"agent_id={self.agent_id}: allow_delegate 必须为 bool，收到 {type(self.allow_delegate).__name__}")
-        if not isinstance(self.track_task, bool):
-            raise TypeError(f"agent_id={self.agent_id}: track_task 必须为 bool，收到 {type(self.track_task).__name__}")
+        if not isinstance(self.own_task_record, bool):
+            raise TypeError(f"agent_id={self.agent_id}: own_task_record 必须为 bool，收到 {type(self.own_task_record).__name__}")
 
     def effective_categories(self) -> Set[ToolCategory]:
         """实际生效的分类 — 拒绝分类（来自 SubagentTools.md）在配置层先扣一遍（运行期还有工具元数据校验兜底）"""
@@ -267,7 +270,7 @@ class SubagentRegistry:
                 model=_manifest_model(data),
                 # 零隐式强转：类型校验单点在 __post_init__，非法定义由外层跳过+warning
                 timeout_s=data.get("timeout_s", 300.0),
-                track_task=False,   # 插件不得自开台账
+                own_task_record=False,   # 插件不得自开台账
             )
         except Exception as e:     # 缺 name / 类型错 / 校验不过 → 跳过该插件
             logger.warning(f"[SubagentRegistry] 插件定义不合法已跳过({path}): {e}")
@@ -347,16 +350,12 @@ def get_subagent_registry() -> SubagentRegistry:
         _, _, _allow_map = load_baseline()
         for _aid in _allow_map:
             if _agent_registry.get(_aid) is None:
-                try:
-                    _agent_registry.register(_config_from_file(
-                        _aid,
-                        capability=f"{_aid}（来自 SubagentTools.md 的自定义类型）",
-                        system_prompt=_SUBAGENT_SYSTEM_BASE,
-                        tool_categories={ToolCategory.FUNDAMENTAL},
-                    ))
-                except (ValueError, TypeError) as e:
-                    # 单个类型配置非法只跳过该类型（fail-closed），不牵连内置与其他自定义类型 — 小欧 2026-11-29
-                    logger.warning(f"[SubagentConfig] 类型 {_aid!r} 配置非法，跳过注册: {e}")
+                _register_from_file_safe(
+                    _agent_registry, _aid,
+                    capability=f"{_aid}（来自 SubagentTools.md 的自定义类型）",
+                    system_prompt="",
+                    tool_categories={ToolCategory.FUNDAMENTAL},
+                )
     return _agent_registry
 
 
@@ -402,53 +401,77 @@ def _config_from_file(agent_id: str, *, capability: str, system_prompt: str,
     model = None
     if "model" in cfg or "provider" in cfg:
         model = _manifest_model(cfg)
+    # system_prompt：文件只写角色专属部分，公共前缀在 defaults.system_base 一处 — 小欧 2026-11-29
+    #   拼接 = 公共前缀 + 专属；两者任一为空不影响另一段（文件缺失时专属为空则为纯公共前缀）
+    _role = _text("system_prompt", system_prompt)
+    _base = _system_base()
+    # 公共前缀与角色之间加换行分隔（原文件两行即分行），避免拼成"...报告！你是XX"紧贴 — 小欧 2026-11-29
+    full_system_prompt = (_base + "\n" + _role) if (_base and _role) else (_base or _role)
+    # 严格解析：非法形状直接抛，由调用方 try/except 决定跳过（fail-closed），不静默吞 — 小欧 2026-11-29
+    allow_delegate = cfg.get("allow_delegate", False)
+    if not isinstance(allow_delegate, bool):
+        raise TypeError(f"类型 {agent_id!r} allow_delegate 须为 bool，收到 {type(allow_delegate).__name__}")
+    permissions = cfg.get("permissions", [])
+    if not isinstance(permissions, list):
+        raise TypeError(f"类型 {agent_id!r} permissions 须为 list，收到 {type(permissions).__name__}")
+    # capability 缺失时回落 agent_id（真实标识符，非编造的能力文案）；LLM 至少能看到类型名 — 小欧 2026-11-29
     return SubagentConfig(
         agent_id=agent_id,
-        capability=_text("capability", capability),
-        system_prompt=_text("system_prompt", system_prompt),
+        capability=_text("capability", capability or agent_id),
+        system_prompt=full_system_prompt,
         tool_categories=cats,
         tool_names=tool_names,
-        allow_delegate=bool(cfg.get("allow_delegate", False)),
+        allow_delegate=allow_delegate,
         output_instruction=cfg.get("output_instruction"),
-        permissions=cfg.get("permissions", []) if isinstance(cfg.get("permissions", []), list) else [],
+        permissions=permissions,
         model=model,
         timeout_s=cfg.get("timeout_s", 300.0),
     )
 
 
+def _register_from_file_safe(registry: SubagentRegistry, agent_id: str, *, capability: str,
+                             system_prompt: str, tool_categories: Set[ToolCategory]) -> None:
+    """单一注册保护点：单类型配置非法只告警并跳过，不牵连其它类型（含内置）— 小欧 2026-11-29
+    内置与补注册共用，杜绝一处有 try/except、另一处漏掉导致全局崩溃。
+    """
+    try:
+        registry.register(_config_from_file(
+            agent_id, capability=capability, system_prompt=system_prompt,
+            tool_categories=tool_categories,
+        ))
+    except (ValueError, TypeError) as e:
+        logger.warning(f"[SubagentConfig] 类型 {agent_id!r} 配置非法，跳过注册: {e}")
+
+
 def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     """内置 Agent 注册（4 个内置子 Agent：general 兜底排首位，其次三个专精类型）
-    description/system_prompt 单一真源在项目根 SubagentTools.md；代码只留最小兜底，文件缺失不崩 — 小欧 2026-11-29
+    capability/system_prompt/tool_categories 单一真源在项目根 SubagentTools.md；代码只留最小兜底，文件缺失不崩 — 小欧 2026-11-29
     """
     # 兜底子Agent：承接 researcher/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
     # 4 内置统一从 SubagentTools.md 读完整配置，代码只留最小兜底（文件缺失不崩）— 小欧 2026-11-29
-    registry.register(_config_from_file(
-        "general",
-        capability="通用子 Agent，回传结论摘要",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是通用子 Agent。",
+    _register_from_file_safe(registry, "general",
+        capability="",   # 文案单一真源在文件；缺失由 _config_from_file 回落 agent_id 标识符，代码不留能力文案
+        system_prompt="",   # 角色文本在文件；此处兜底留空，公共前缀由 _config_from_file 统一拼
         tool_categories={
             ToolCategory.FILE, ToolCategory.FUNDAMENTAL, ToolCategory.NETWORK,
             ToolCategory.DOCUMENT, ToolCategory.DATAANALYSIS,
         },
-    ))
-    registry.register(_config_from_file(
-        "researcher",
-        capability="搜索研究员，回传结构化摘要",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是搜索研究员。",
+    )
+    _register_from_file_safe(registry, "researcher",
+        capability="",
+        system_prompt="",
         tool_categories={ToolCategory.NETWORK, ToolCategory.FUNDAMENTAL},
-    ))
-    registry.register(_config_from_file(
-        "reviewer",
-        capability="独立审查员，回传审查结论",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是独立审查员。",
+    )
+    _register_from_file_safe(registry, "reviewer",
+        capability="",
+        system_prompt="",
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
-    ))
-    registry.register(_config_from_file(
-        "kb_analyst",
-        capability="知识库分析师，回传对照结论",
-        system_prompt=_SUBAGENT_SYSTEM_BASE + "你是知识库分析师。",
+    )
+    _register_from_file_safe(registry, "kb_analyst",
+        capability="",
+        system_prompt="",
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
-    ))
+    )
 
 
 def build_subagent_messages(
@@ -463,7 +486,7 @@ def build_subagent_messages(
     参数按原始值执行，不截断；仅 context 键数超限记 warning
     """
     # --- system：brief + prompt 参数 + 输出要求 ---
-    _output = config.output_instruction or _SUBAGENT_DEFAULT_OUTPUT_TEMPLATE
+    _output = config.output_instruction or _default_output_template()
     _system = (config.system_prompt or "") + "\n\n## 执行规范\n" + prompt + "\n\n## 输出要求\n" + _output
 
     # --- user：description + context ---

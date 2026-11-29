@@ -503,7 +503,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
             initial_categories=sub_categories,
             excluded_tools=_excluded,   # 只读：名单拒绝 ∪ (已注册全集 - 只读放行)，未知/写工具默认拒绝
             tool_names=_names,  # 名粒度放行：config.tool_names + ruleset allow，构造前生效；不能扩大只读面
-            track_task=config.track_task,   # 与设计一致：子过程默认不落 tasks 台账；仅显式配置才建行
+            own_task_record=config.own_task_record,   # 与设计一致：子过程默认不落 tasks 台账；仅显式配置才建行
             allow_delegate=_allow_nested,   # 嵌套委托许可走构造期显式形参，运行器按 agent.allow_delegate 读取
             system_prompt_prefix=_system_prompt,  # 子 Agent brief + prompt 参数，整条作 system 消息
         )

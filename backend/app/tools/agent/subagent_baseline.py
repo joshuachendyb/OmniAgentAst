@@ -132,4 +132,21 @@ def load_type_config(agent_id: str) -> dict:
     return result
 
 
-__all__ = ["load_baseline", "load_type_config", "BASELINE_FILE"]
+def load_shared_text(key: str, fallback: str) -> str:
+    """读 defaults 下的共享文本字段（system_base / default_output_template）；文件优先，缺省/非法回落实参 fallback — 小欧 2026-11-29
+    文案单一真源：调用方传空串即表示"文件缺失不造假兜底"。"""
+    path = _resolve_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except (FileNotFoundError, PermissionError, IOError):
+        return fallback
+    meta = _parse_frontmatter(text)
+    defaults = meta.get("defaults") or {}
+    if not isinstance(defaults, dict):
+        return fallback
+    value = defaults.get(key)
+    return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+
+__all__ = ["load_baseline", "load_type_config", "load_shared_text", "BASELINE_FILE"]

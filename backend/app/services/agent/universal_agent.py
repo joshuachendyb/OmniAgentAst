@@ -20,6 +20,7 @@ Updated: 小健 - 2026-06-18 删除 _categories_config_cache（DRY原则）
      子Agent不建独立任务记录), 并删 **kwargs: 显式形参替代静默吞参, 漏改即构造报 TypeError
    2026-11-28 小欧 - 增 allow_delegate / system_prompt_prefix 显式形参: 替代委托运行器的实例猴子补丁
      (sub_agent._allow_delegate=... / 覆盖 _get_system_prompt), 控制位与提示词前缀走构造期契约
+    2026-11-29 小欧 - 形参改名 track_task→own_task_record（透传 BaseAgent，实义=是否为本 Agent 新建台账行），行为零变更
 """
 from typing import Any, Optional, Set
 
@@ -59,7 +60,7 @@ class UniversalAgent(BaseAgent):
         initial_categories=None,
         excluded_tools=None,
         tool_names=None,
-        track_task: bool = True,
+        own_task_record: bool = True,
         allow_delegate: bool = False,
         system_prompt_prefix: str = "",
     ):
@@ -74,7 +75,7 @@ class UniversalAgent(BaseAgent):
             llm_client=llm_client,
             task_id=task_id,
             max_steps=max_steps,
-            track_task=track_task,
+            own_task_record=own_task_record,
         )
 
         # 2026-11-28 小欧 - 委托许可与提示词前缀改显式形参(替代实例猴子补丁): allow_delegate 供委托
