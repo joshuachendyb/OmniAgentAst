@@ -19,6 +19,7 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 对齐 Agent Skills frontmatter：加 license/compatibility/metadata/allowed-tools/permissions 字段；name≤64、description≤1024；未知字段 warning
 小欧 2026-11-29 只读类业界插件兼容：md 容忍 BOM/开头空行；插件白名单经 normalize_name_set 归一(PascalCase 业界工具名→注册名)
 小欧 2026-11-29 4 内置 Agent 的 description/system_prompt 改从 SubagentTools.md 读取，代码仅留最小兜底（单一真源在文件）
+小欧 2026-11-29 配置字段 description 改名 capability（与 subagent 工具入参 description 区分）；插件 manifest 的 description 仍按业界标准读入映射到 capability
 """
 import json
 import re
@@ -62,7 +63,7 @@ _SUBAGENT_DEFAULT_OUTPUT_TEMPLATE = (
 class SubagentConfig:
     """子 Agent 配置 — 定义一个可委托的 Agent 实例的全部参数"""
     agent_id: str                          # 唯一标识，如 "researcher" / "reviewer" / "kb_analyst"
-    description: str                       # 一句话说明（给 LLM 看，帮助主 Agent 选择委托目标）
+    capability: str                        # 能力说明（给 LLM 看，帮助主 Agent 选择委托目标）；与 subagent 工具入参 description 区分 — 小欧 2026-11-29
     system_prompt: str = ""                # 子 Agent 的 system prompt
     tool_categories: Set[ToolCategory] = field(default_factory=lambda: {ToolCategory.FUNDAMENTAL})
     tool_names: Set[str] = field(default_factory=set)  # 精确放行白名单；空集=按分类+拒绝清单（不收窄）
@@ -83,15 +84,15 @@ class SubagentConfig:
         """构造即校验 — 非法配置在注册/委托之前失败，不留到运行期"""
         if not isinstance(self.agent_id, str) or not _ID_RE.fullmatch(self.agent_id):
             raise ValueError(f"agent_id 非法: {self.agent_id!r}（要求小写字母开头，[a-z0-9_]）")
-        if not isinstance(self.description, str) or not self.description.strip():
-            raise ValueError(f"agent_id={self.agent_id}: description 不能为空（LLM 靠它路由）")
+        if not isinstance(self.capability, str) or not self.capability.strip():
+            raise ValueError(f"agent_id={self.agent_id}: capability 不能为空（LLM 靠它路由）")
         # 小欧 2026-11-28 - 可选字符串字段构造期收口，避免运行期字符串拼接/模型构造失败
         if not isinstance(self.system_prompt, str):
             raise TypeError(f"agent_id={self.agent_id}: system_prompt 必须为字符串，收到 {type(self.system_prompt).__name__}")
         if self.output_instruction is not None and not isinstance(self.output_instruction, str):
             raise TypeError(f"agent_id={self.agent_id}: output_instruction 必须为字符串或 None，收到 {type(self.output_instruction).__name__}")
-        if self.description and len(self.description) > 1024:
-            raise ValueError(f"agent_id={self.agent_id}: description 超长({len(self.description)}>1024)")
+        if self.capability and len(self.capability) > 1024:
+            raise ValueError(f"agent_id={self.agent_id}: capability 超长({len(self.capability)}>1024)")
         # 业界元信息字段类型收口 — 小欧 2026-11-29
         for _f, _val in (("license", self.license), ("compatibility", self.compatibility)):
             if _val is not None and not isinstance(_val, str):
@@ -249,6 +250,7 @@ class SubagentRegistry:
                 raw_names = []
             # 白名单归一：外界 skill 的 PascalCase 工具名(Read/Grep/Glob)→注册名 — 小欧 2026-11-29
             tool_names = normalize_name_set({str(n) for n in raw_names}, "tool_names")
+            # 插件 manifest/SKILL.md 的 description 是业界标准字段（外部契约不变），读入映射到内部 capability — 小欧 2026-11-29
             description = data.get("description", "")
             if not isinstance(description, str):
                 raise ValueError(f"description 须为字符串，收到 {type(description).__name__}")
@@ -262,7 +264,7 @@ class SubagentRegistry:
                 system_prompt = f"{system_prompt}\n\n{_resources}" if system_prompt else _resources
             return SubagentConfig(
                 agent_id=str(data["name"]),
-                description=description,
+                capability=description,   # 外部 description → 内部 capability
                 system_prompt=system_prompt,
                 tool_categories=categories or {ToolCategory.FUNDAMENTAL},
                 tool_names=tool_names,
@@ -363,7 +365,7 @@ def get_subagent_registry() -> SubagentRegistry:
                 try:
                     _agent_registry.register(SubagentConfig(
                         agent_id=_aid,
-                        description=_cfg.get("description") or f"{_aid}（来自 SubagentTools.md 的自定义类型）",
+                        capability=_cfg.get("capability") or f"{_aid}（来自 SubagentTools.md 的自定义类型）",
                         system_prompt=_cfg.get("system_prompt") or _SUBAGENT_SYSTEM_BASE,
                         timeout_s=_cfg.get("timeout_s", 300.0),
                         output_instruction=_cfg.get("output_instruction"),
@@ -396,7 +398,7 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     # 兜底子Agent：承接 researcher/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
     registry.register(SubagentConfig(
         agent_id="general",
-        description=_builtin_text("general", "description", "通用子 Agent，回传结论摘要"),
+        capability=_builtin_text("general", "capability", "通用子 Agent，回传结论摘要"),
         system_prompt=_builtin_text("general", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是通用子 Agent。"),
         tool_categories={
             ToolCategory.FILE, ToolCategory.FUNDAMENTAL, ToolCategory.NETWORK,
@@ -406,14 +408,14 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     ))
     registry.register(SubagentConfig(
         agent_id="researcher",
-        description=_builtin_text("researcher", "description", "搜索研究员，回传结构化摘要"),
+        capability=_builtin_text("researcher", "capability", "搜索研究员，回传结构化摘要"),
         system_prompt=_builtin_text("researcher", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是搜索研究员。"),
         tool_categories={ToolCategory.NETWORK, ToolCategory.FUNDAMENTAL},
         timeout_s=240,
     ))
     registry.register(SubagentConfig(
         agent_id="reviewer",
-        description=_builtin_text("reviewer", "description", "独立审查员，回传审查结论"),
+        capability=_builtin_text("reviewer", "capability", "独立审查员，回传审查结论"),
         system_prompt=_builtin_text("reviewer", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是独立审查员。"),
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
         output_instruction="按「结论 / 依据 / 风险 / 建议」四段输出，逐条列明出处（文件:行号）",
@@ -421,7 +423,7 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     ))
     registry.register(SubagentConfig(
         agent_id="kb_analyst",
-        description=_builtin_text("kb_analyst", "description", "知识库分析师，回传对照结论"),
+        capability=_builtin_text("kb_analyst", "capability", "知识库分析师，回传对照结论"),
         system_prompt=_builtin_text("kb_analyst", "system_prompt", _SUBAGENT_SYSTEM_BASE + "你是知识库分析师。"),
         tool_categories={ToolCategory.FUNDAMENTAL, ToolCategory.FILE},
         timeout_s=240,

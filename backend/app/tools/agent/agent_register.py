@@ -112,7 +112,7 @@ def _register_agent_tools():
     _available = get_subagent_registry().list_available()
     if _available:
         _subagent_desc += "\n可用子Agent类型：" + "、".join(
-            f"{aid}（{cfg.description}）"
+            f"{aid}（{cfg.capability}）"
             for aid in _available
             if (cfg := get_subagent_registry().get(aid)) is not None
         )
