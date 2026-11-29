@@ -827,3 +827,20 @@ tool_websearch_parallel_merge: true  # Web搜索并行合并开关(供 searchweb
 # 系统：对话历史保留（设置页 系统 tab）— 小欧-2026-11-03
 system:
   chat_retention_days: 0         # 对话历史保留N天;0=关闭(默认,不删用户历史),>0 启动时清理超期会话(级联tasks/steps/events)
+
+# 记忆（memory，一期，设置页 记忆 tab）— 2026-11-29 小欧 [63] 7.1.2
+#   总开关默认关：关闭时任务上下文与未接入记忆完全一致；开启后注入同会话进展与同类任务步骤作为历史参考。
+memory:
+  enabled: false              # 记忆注入总开关；默认关闭，实测通过后再开
+  budget:                     # 按范围分档的字符配额（超配额截断正文、保留来源行）
+    session: 400              # 会话记忆（断点续跑/失败教训）
+    project: 600              # 项目记忆（同类任务可复跑步骤）
+    global: 400               # 全局记忆（一期留空）
+  total_budget: 2200          # 记忆与知识库注入总量硬上限（超了按会话→项目→全局顺序先裁）
+  signature:
+    candidates: 20            # 锚定检索候选上限（硬上限 50）
+  top_k: 3                    # 每类记忆最多注入条数
+  episode:
+    lookback_days: 30         # 锚定检索回看天数
+  procedural:
+    max_steps: 8              # 单个历史任务模板最多渲染步骤数

@@ -15,6 +15,7 @@ import type { ModelEntry, ProviderEntry } from '@/services/api/model.api';
 export type { SettingSchemaItem, SettingSource, ModelEntry, ProviderEntry };
 
 // 2026-09-22 小欧 - tuning Tab 类型补齐：TabKey 加 'tuning'
+// 2026-11-29 小欧 - 记忆 Tab 类型补齐：TabKey 加 'memory'（[63] 一期设置页）
 export type TabKey =
   | 'general'
   | 'model'
@@ -24,6 +25,7 @@ export type TabKey =
   | 'system'
   | 'sandbox'
   | 'tuning'
+  | 'memory'
   | 'model_library';
 
 export interface ModelState {

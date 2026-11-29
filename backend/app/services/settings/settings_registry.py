@@ -622,9 +622,32 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("tuning.content.temp_history_char_limit", "int", "临时副本字数上限", 50000, range_=[5000, 200000],
               notice="压缩过程中临时存的对话副本最多多少字，超了硬截断；正常用不到，属于防爆保险"),
     ]},
+    # 4.x 记忆（memory，一期 9 项）— 2026-11-29 小欧 [63] 7.1.2:
+    #   总开关默认关，关闭时注入结果为空、行为与未接入完全一致；配额按 scope 分档。
+    "memory": {"label": "记忆", "items": [
+        _item("memory.enabled", "bool", "记忆注入", False,
+              notice="开启后任务启动时把同会话的历史进展、同类任务的可复跑步骤作为「历史参考」注入上下文；"
+                     "关闭时与未接入记忆完全一致。默认关闭，实测通过后再开"),
+        _item("memory.budget.session", "int", "会话记忆配额(字)", 400, range_=[0, 400],
+              notice="情景记忆（断点续跑、失败教训）单次注入的字符上限；超了截断正文保留来源行"),
+        _item("memory.budget.project", "int", "项目记忆配额(字)", 600, range_=[0, 600],
+              notice="程序记忆（同类历史任务的步骤）单次注入的字符上限；超了截断正文保留来源行"),
+        _item("memory.budget.global", "int", "全局记忆配额(字)", 400, range_=[0, 400],
+              notice="全局记忆字符配额；一期留空，二期语义/画像接入后生效"),
+        _item("memory.total_budget", "int", "注入总量上限(字)", 2200, range_=[0, 2200],
+              notice="记忆与知识库注入总量的硬上限；超了按会话→项目→全局顺序先裁前面的"),
+        _item("memory.signature.candidates", "int", "锚定候选上限", 20, range_=[1, 50],
+              notice="同类任务检索时最多拉取多少条候选做签名匹配，硬上限 50；调大更全但更慢"),
+        _item("memory.top_k", "int", "每类条数上限", 3, range_=[1, 10],
+              notice="程序记忆与情景记忆每类最多注入多少条"),
+        _item("memory.episode.lookback_days", "int", "检索时间窗(天)", 30, range_=[1, 365],
+              notice="锚定检索只回看最近多少天内的任务，避免把很久以前的陈年经验灌进来"),
+        _item("memory.procedural.max_steps", "int", "程序记忆步数", 8, range_=[1, 50],
+              notice="单个历史任务模板最多渲染多少个步骤"),
+    ]},
 }
 
-GROUP_ORDER = ["general", "model", "media", "security", "sandbox", "tuning", "system", "model_library", "appearance"]
+GROUP_ORDER = ["general", "model", "media", "security", "sandbox", "tuning", "memory", "system", "model_library", "appearance"]
 
 # 声明"registry 静态 secret 键中哪些的写路径已接好"的唯一权威集合：新增 secret 项必须在此登记，
 # 未登记则模块加载即拒启（fail-fast，防半吊子）。位置须在 _build_index 之前。

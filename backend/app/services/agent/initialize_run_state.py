@@ -40,6 +40,7 @@
 #   agent 复用且本次无 context 任务时残留上一轮注入历史 → telemetry 误判"直接注入"(content 串味); 同批统一
 #   _pending_chain_summary_cover 清零值 False→None(对齐 start_step:340 三态 None/True, 消除类型不一致) — 小沈-2026-10-26
 # 2026-10-29 小欧 - 补 _summary_tail_extras 每轮清零(新摘要注入附件, 与 _pending_chain_summary_cover 同款防复用残留) — 小欧-2026-10-29
+# 2026-11-29 小欧 - 补 _memory_msgs 每轮清零(记忆一期注入块, 与 _injected_history_msgs 同批复位防跨任务串味)
 """
 _initialize_run_state — 每次运行前初始化Agent状态
 
@@ -83,6 +84,8 @@ def initialize_run_state(
     agent._injected_history_msgs = None
     agent._injected_delta_msgs = None
     agent._pending_chain_summary_cover = None
+    # 2026-11-29 小欧 - 记忆一期注入块随注入历史同批清零, 防 agent 复用跨任务残留。[63] 7.1.5
+    agent._memory_msgs = []
     # 2026-10-26 小欧: 新增事实状态清零 —— 防 agent 复用跨任务残留(与 _injected_delta_msgs 同款)
     agent._injected_effective_count = 0
     agent._injected_effective_tokens = 0

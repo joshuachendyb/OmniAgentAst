@@ -543,6 +543,10 @@ def init_chat_db(get_conn):
 
         # ===== 新增索引（CREATE INDEX IF NOT EXISTS 幂等）— 小欧 2026-08-16 =====
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_session ON chat_tasks(session_id)")
+        # 2026-11-29 小欧 - 记忆一期锚定检索时间窗索引([63] 7.1.3): created_at 原无索引,
+        #   "仅 since"/"两者都无" 两种入参必然全表扫且 ORDER BY 需全表排序, LIMIT 挡不住; 仅补索引不增表。
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_created ON chat_tasks(created_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_session_created ON chat_tasks(session_id, created_at DESC)")
         # chat_user_message(session_id): 消息数改按真值 COUNT, 本表此前零索引(每次计数全表扫 2.37ms) — 小欧 2026-09-30
         conn.execute("CREATE INDEX IF NOT EXISTS idx_umsess ON chat_user_message(session_id)")
         # chat_task_steps 复合索引：按 ai_message_id 与 (task_id, step_index)

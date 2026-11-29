@@ -131,6 +131,10 @@
 #   调 LLM 前估算当前消息体积, 提示由"delta N条"改为"delta N条,约M tok", 限流时定位体积量级 — 小欧-2026-11-07
 # 2026-11-07 小欧 - 摘要提示文案顺序调整: 去逗号改"条约"连写(delta N条约X.XKtok), 裁剪发生时追加
 #   ",(裁剪前M条约Y.YYKtok)"对照(全量路记 _pre_hist/增量路复用 _pre_shrink_delta); _emit_summarizing 加 shrink_note 参数 — 小欧-2026-11-07
+# 2026-11-29 小欧 - 记忆一期接入([63] 7.1.5): ①assemble_start_step 在 _build_injected_history 之后、
+#   _assemble_anchor_delta 之前取数存 agent._memory_msgs(只算不注入); ②_build_injected_msgs 三分支唯一出口
+#   统一追加 _memory_msgs(不写 _injected_history_msgs, 否则锚点路径整段丢弃且不参与超窗判定);
+#   ③_maybe_compact_injected_history 判定输入拼上 _memory_msgs; 开关关时输出逐字节不变。
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -275,14 +279,18 @@ def _build_injected_msgs(agent) -> List[Dict[str, Any]]:
       ① 本轮新摘要(信号 _pending_chain_summary_cover is True) → usermessage + 摘要 + 源数组尾部 N 轮;
       ② 复用锚点摘要/失败回退(信号 None) → 摘要 + delta 原文;
       ③ 无摘要 → 全量注入历史(_injected_history_msgs)。
+    2026-11-29 小欧 - 记忆一期: 三条分支统一在返回前追加 agent._memory_msgs(唯一装配出口),
+      使锚点路径(②)同样带记忆块; 禁止写 _injected_history_msgs(该列表只在③被读)。
     """
     summary = getattr(agent, "_start_summary", "") or ""
     if not summary:
-        return list(getattr(agent, "_injected_history_msgs", None) or [])
-    if getattr(agent, "_pending_chain_summary_cover", None) is True:
-        return _build_summary_injection(summary, getattr(agent, "_summary_tail_extras", None))
-    return [{"role": "assistant", "content": summary}] + list(
-        getattr(agent, "_injected_delta_msgs", None) or [])
+        base = list(getattr(agent, "_injected_history_msgs", None) or [])
+    elif getattr(agent, "_pending_chain_summary_cover", None) is True:
+        base = _build_summary_injection(summary, getattr(agent, "_summary_tail_extras", None))
+    else:
+        base = [{"role": "assistant", "content": summary}] + list(
+            getattr(agent, "_injected_delta_msgs", None) or [])
+    return base + list(getattr(agent, "_memory_msgs", None) or [])
 
 
 def _strip_history_msgs(prev: List[Dict[str, Any]], drop_last_user: bool = True) -> List[Dict[str, Any]]:
@@ -393,7 +401,9 @@ def _maybe_compact_injected_history(agent) -> None:
     # 2026-10-07 北京老陈: 判定改读 _injected_history_msgs(注入历史本体), 不读 conversation_history。
     #   init_history 已推迟到压缩后装配, 此处 conversation_history 尚无 system/task 容器;
     #   判定只关心"注入历史有多大", 故以 _injected_history_msgs 为准(与压缩输入同源, 零猜测)。
-    history = list(getattr(agent, "_injected_history_msgs", None) or [])
+    # 2026-11-29 小欧 - 记忆一期: 判定输入拼上 _memory_msgs, 记忆块才能参与无锚点路径的超窗判定。
+    history = (list(getattr(agent, "_injected_history_msgs", None) or [])
+               + list(getattr(agent, "_memory_msgs", None) or []))
     if not history:
         return
     # 上下文窗口基准 = 运行时 context_length(agent_runner 已覆盖 message_builder.MAX_CONTEXT_TOKENS, 与 loop 同基准);
@@ -746,6 +756,21 @@ async def assemble_start_step(agent, context: Optional[Dict]) -> Optional["Start
     """
     # ① 构建注入历史(只留存 agent._injected_history_msgs, 不写 conversation_history)
     _build_injected_history(agent, context)
+    # ①-记忆 取数(只算不注入): 分档预算 + 只读派生, 结果挂 agent._memory_msgs 供 _build_injected_msgs 统一追加。
+    #   放在 _build_injected_history 之后、_assemble_anchor_delta 之前(与 [63] 7.1.5 接入点一一致);
+    #   异常零退化: 失败仅置空列表并告警, 不得让任务失败。 — 2026-11-29 小欧
+    try:
+        from app.services.memory.inject import build_memory_context
+        from app.services.memory.procedural import task_signature
+        _meta = getattr(agent, "_start_meta", None) or {}
+        agent._memory_msgs = (await build_memory_context(
+            signature=task_signature(_meta.get("user_input", "") or ""),
+            session_id=_meta.get("session_id", "") or "",
+            task_id=getattr(agent, "task_id", None),
+        )).messages
+    except Exception as _mem_e:  # noqa: BLE001 - 记忆是增强, 任何异常不得阻断 start 装配
+        agent._memory_msgs = []
+        logger.warning(f"[start_step] 记忆上下文构建失败(零退化): {type(_mem_e).__name__}: {_mem_e!r}")
     # ①' 有锚点走增量(只压 delta), 否则走老路②③。— 小欧 2026-10-14
     _anchor_done = await _assemble_anchor_delta(agent, context)
     if not _anchor_done:
