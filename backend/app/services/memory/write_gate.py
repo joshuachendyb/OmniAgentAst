@@ -34,6 +34,8 @@
 #   消除第三条 UPDATE 链, 行为边界(orig=candidate)不变。
 # 2026-11-30 小欧 - 复核修复: 修正只校验本次新引入字段的危险内容, 堵住标注变更绕过安全门控;
 #   冲突查重只认 active/candidate, 同身份墓碑复用 store.revive_item 复活为候选, 消除修正静默失败。
+# 2026-11-30 opencode - 复核修复: reject_items 补 status='candidate' 守卫, 与 confirm_items 对称,
+#   避免批量拒绝/超时降级误伤并发已确认成 active 的条目; 非候选一律跳过并计入真实 changed。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -183,10 +185,16 @@ def confirm_items(conn, item_ids: List[str], *, actor: str,
 
 def reject_items(conn, item_ids: List[str], *, actor: str,
                  task_id: Optional[str] = None) -> int:
-    """批量拒绝（管理页/超时降级共用）：置 rejected，写审计。"""
+    """批量拒绝（管理页/超时降级共用）：仅把仍为候选的条目置 rejected，写审计。
+
+    带 status='candidate' 守卫，与 confirm_items 对称：并发已被确认成 active 的条目不再被
+    本入口误拒；非候选/不存在一律跳过，返回真实变更数供调用方比对。
+    """
     changed = 0
     for item_id in item_ids or []:
-        row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM memory_items WHERE id=? AND status='candidate'",
+            (item_id,)).fetchone()
         if not row:
             continue
         conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))

@@ -1,6 +1,8 @@
 // 编辑历史: 2026-11-30 小欧 - 新建: 记忆管理页 API 层(候选队列/条目列表/批量确认/批量拒绝/
 //   软删除/反馈回写), 契约对齐 api/v1/memory_routes.py, 前端只做薄壳不再判定门控与打分。
 // 2026-11-30 小欧 - 整改: 删除仅软删除, 移除 soft 参数与物理删除通道。
+// 2026-11-30 opencode - 补齐治理契约: 新增 restoreItem(rejected→候选)与 listItemAudit(单条目审计链),
+//   对接 store.restore_item / store.list_item_audit, 前端仍只回显后端真实结果。
 import api from './client';
 
 /** 与 memory_items 表字段一一对应的只读视图；状态/类型/范围保留后端原值，前端只做标签映射。 */
@@ -48,6 +50,18 @@ export interface MemoryListParams {
 export interface MemoryBatchResult {
   ok: boolean;
   changed: number;
+}
+
+/** 单条目审计链记录（memory_audit 只读视图）；before/after 为后端落库的 JSON 串。 */
+export interface MemoryAuditEntry {
+  id: number;
+  item_id: string;
+  action: string;
+  actor: string;
+  task_id: string | null;
+  before_json: string | null;
+  after_json: string | null;
+  created_at: string;
 }
 
 const readItems = (data: { items?: MemoryItem[] }): MemoryItem[] =>
@@ -100,5 +114,27 @@ export const memoryApi = {
   ): Promise<MemoryBatchResult> => {
     const response = await api.post('/memory/feedback', body);
     return response.data;
+  },
+
+  /** 恢复软删除条目：rejected→候选（仍需确认才生效）；ok=false 表示不可恢复（如安全拒绝壳）。 */
+  restoreItem: async (itemId: string, taskId?: string): Promise<{ ok: boolean }> => {
+    const response = await api.post(
+      `/memory/items/${encodeURIComponent(itemId)}/restore`,
+      undefined,
+      { params: { task_id: taskId } }
+    );
+    return response.data;
+  },
+
+  /** 单条目审计链（最新在前）。 */
+  listItemAudit: async (
+    itemId: string,
+    limit = 50
+  ): Promise<MemoryAuditEntry[]> => {
+    const response = await api.get(
+      `/memory/items/${encodeURIComponent(itemId)}/audit`,
+      { params: { limit } }
+    );
+    return (response.data?.items ?? []) as MemoryAuditEntry[];
   },
 };

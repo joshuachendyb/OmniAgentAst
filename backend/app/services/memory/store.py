@@ -18,6 +18,8 @@
 # 2026-11-30 小欧 - 复核修复: 审计写口公开为 audit_status_change 供反馈降级复用;
 #   新增 revive_item, 同身份受 UNIQUE 约束无法新建时把终结态墓碑复活为候选, 消除修正静默失败;
 #   去掉函数内重复 import json。
+# 2026-11-30 opencode - 新增 restore_item(软删恢复: rejected→candidate, 排除安全门控脱敏壳)与
+#   list_item_audit(单条目审计链只读), 补齐管理页"可恢复"与"审计可查"两项治理能力。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
@@ -308,6 +310,51 @@ def delete_item(conn, item_id: str, *, actor: str,
         " VALUES (?,?,?,?,?,?,?)",
         (item_id, action, actor or "system", task_id, before_json, after_json, now),
     )
+    return True
+
+
+def list_item_audit(conn, item_id: str, *, limit: int = 50) -> List[dict]:
+    """列出单条目审计链（最新在前）；limit 有界，供管理页还原治理过程。"""
+    if not item_id:
+        return []
+    capped = max(1, min(int(limit), 200))
+    rows = conn.execute(
+        "SELECT id, item_id, action, actor, task_id, before_json, after_json, created_at"
+        " FROM memory_audit WHERE item_id=? ORDER BY id DESC LIMIT ?",
+        (item_id, capped)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def restore_item(conn, item_id: str, *, actor: str = "admin",
+                 task_id: Optional[str] = None) -> bool:
+    """软删除恢复：把 rejected 条目回到 candidate 待确认，并写审计；不可恢复返回 False。
+
+    仅回 candidate 不回 active，遵守候选制（恢复仍须人工确认才会生效）。安全门控直接拒绝的
+    条目落库即脱敏壳（最近一条审计为 propose 且 after.status=rejected），无原始正文，禁止恢复，
+    避免把高风险占位重新放回候选队列造成误确认。
+    """
+    if not item_id:
+        return False
+    row = conn.execute(
+        "SELECT * FROM memory_items WHERE id=? AND status='rejected'", (item_id,)).fetchone()
+    if not row:
+        return False
+    last = conn.execute(
+        "SELECT action, after_json FROM memory_audit WHERE item_id=? ORDER BY id DESC LIMIT 1",
+        (item_id,)).fetchone()
+    if last and last["action"] == "propose":
+        try:
+            after = json.loads(last["after_json"] or "{}")
+        except (ValueError, TypeError):
+            after = {}
+        if after.get("status") == "rejected":
+            return False
+    conn.execute(
+        "UPDATE memory_items SET status='candidate', superseded_by=NULL, valid_to=NULL WHERE id=?",
+        (item_id,))
+    audit_status_change(
+        conn, item_id, "restore", row, {"status": "candidate"},
+        actor=actor, task_id=task_id)
     return True
 
 

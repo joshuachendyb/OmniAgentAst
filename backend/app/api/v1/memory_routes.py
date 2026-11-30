@@ -3,6 +3,8 @@
 # 2026-11-30 小欧 - 新建: 记忆管理路由薄壳(候选队列读取/批量确认/批量拒绝/条目列表/软删除/反馈回写),
 #   业务全部下沉到 services.memory, 路由只做参数解包与 db.atxn 离载; 挂载走 main._mount 自动鉴权。
 # 2026-11-30 小欧 - 整改: 删除接口仅软删除, 移除 soft=false 物理删除通道。
+# 2026-11-30 opencode - 补齐治理入口: 恢复软删除(POST /memory/items/{id}/restore, rejected→候选)与
+#   单条目审计链查询(GET /memory/items/{id}/audit), 业务下沉 store, 路由仅解包与 db.atxn 离载。
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
@@ -76,6 +78,29 @@ async def delete_item(
         "chat", lambda c: store.delete_item(
             c, item_id, actor="admin", task_id=task_id))
     return {"ok": ok}
+
+
+@router.post("/memory/items/{item_id}/restore")
+async def restore_item(
+    item_id: str,
+    task_id: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """恢复软删除条目：rejected → candidate（仍需确认才生效）；安全拒绝脱敏壳不可恢复。"""
+    ok = await db.atxn(
+        "chat", lambda c: store.restore_item(
+            c, item_id, actor="admin", task_id=task_id))
+    return {"ok": ok}
+
+
+@router.get("/memory/items/{item_id}/audit")
+async def list_item_audit(
+    item_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> Dict[str, Any]:
+    """单条目审计链（最新在前），供管理页还原治理过程。"""
+    items = await db.atxn(
+        "chat", lambda c: store.list_item_audit(c, item_id, limit=limit))
+    return {"items": items}
 
 
 @router.post("/memory/feedback")

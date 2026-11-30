@@ -12,8 +12,11 @@
 //   「模型库」行内与下拉重复。现将 SearchBox 移出 Tab 行(置于内容区顶部右对齐工具栏),
 //   Tab 行 100% 宽; 窄视口(≤1100px)按 CSS .settings-tabs 降级为「非选中项仅显图标,
 //   选中项图标+文字」, 保证 9 个入口恒可见可点, 不折叠、不横向滚动 — opencode-2026-11-18
-import React, { useMemo, useState } from 'react';
+// 2026-11-30 opencode - 新增 ?tab=<key> 深链定位: 进入设置页按 URL 选中目标 Tab(记忆管理页「去设置页配置」
+//   跳 /settings2?tab=memory 直接落到记忆组), 仅在挂载时定位一次, 后续切换仍走 Tab 自身状态。
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Result, Skeleton, Tabs } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
 import { settingsSpacing } from '@/theme/settingsTokens';
 import { SettingsModal } from '@/theme/SettingsModal';
@@ -55,6 +58,9 @@ const SettingsPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [addParamFormOpen, setAddParamFormOpen] = useState(false);
   const [paramOptionsModalOpen, setParamOptionsModalOpen] = useState(false);
+  // 2026-11-30 opencode - URL 深链定位：?tab=<key> 仅挂载后应用一次，避免与内部 Tab 状态互相覆盖
+  const [searchParams] = useSearchParams();
+  const deepLinkApplied = useRef(false);
 
   const probe = useCapabilityProbe(s);
   const actions = useModelActions(s, {
@@ -76,6 +82,23 @@ const SettingsPage: React.FC = () => {
       void s.checkMtime();
     }
   };
+
+
+  // 2026-11-30 opencode - 应用 ?tab 深链：schema 载入(GROUP_ORDER 就绪)后定位一次；初始进入无未保存修改,
+  //   直接 setActiveTab 即可, 不走 requestTab 脏态闸口(那是页内切换才需要的)。
+  useEffect(() => {
+    if (deepLinkApplied.current) return;
+    const tab = searchParams.get('tab');
+    if (!tab) {
+      deepLinkApplied.current = true;
+      return;
+    }
+    if (!s.GROUP_ORDER.includes(tab as TabKey)) return;
+    deepLinkApplied.current = true;
+    s.setActiveTab(tab as TabKey);
+    void s.checkMtime();
+  }, [s, searchParams]);
+
 
   // 双 rAF 等目标 Tab DOM 挂载后滚动
   const scrollToKey = (itemKey: string) => {
