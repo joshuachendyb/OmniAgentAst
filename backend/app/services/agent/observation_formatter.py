@@ -42,6 +42,8 @@
 # 2026-11-19 - 小欧 - #21 fallback 分支注释补登 question: 其 data={answers,questions} 无专属分支,
 #   走 _format_scalar_data 键值对展示; 答案真值已在 llm_data.summary, 不新增专属 formatter — 小欧-2026-11-19
 # 2026-11-29 - 小欧 - subagent 专属 formatter: data.summary(final.response全文)不再走#21 scalar截断, 直接全文返回供父LLM整合
+# 2026-11-30 - 小欧 - _format_llm_data 建议行扩到 success: hint 语义=下一步可做动作, 成功态也渲染(空串不渲染, 零噪音);
+#   _TARGET_KEYS_BY_TOOL 补 memory_* 处理对象取键(memory_id/title/query), 修正观察首行"处理对象"为空。
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -77,6 +79,8 @@ format_llm_observation 改为 (data, llm_data) 签名，三段式输出
   find            {matches}                      #9b _format_find_results 项: OBS_FIND_MAX_ROWS=200        返回全部匹配(deadline超时保护), 显示域行×列收口
   grep            {matches}                      #9 _format_matches       项: OBS_MAX_DISPLAY_ITEMS=200         上限500(=OBS_MAX_DISPLAY_ITEMS,条目数)
   searchweb       {items}                        #4 _format_items         项: OBS_SEARCHWEB_MAX_ROWS=100     返回全部(num_results≤50); 显示域行×列(snippet 500字符)
+  memory_search   {results}                      #26 _format_memory_results 条: OBS_MEMORY_MAX_ROWS=100      top_k(工具侧); 显示域条目×正文行×列(OBS_MEMORY_*)
+  memory_read     {item}                         #26 _format_memory_item   正文: OBS_READ_MAX_ROWS=1000/OBS_MEMORY_MAX_ROW_CHARS=2000  单条全文, 显示域行×列收口
   event_log       {events}                       #8 _format_events        条: OBS_MAX_DISPLAY_ITEMS=200         max_events=50
   searchtool      {matches}                      #9c _format_searchtool   项: OBS_MAX_DISPLAY_ITEMS=200         small(内置)
   get_db_schema   {tables}                       #6 _format_schema        张表: OBS_MAX_DISPLAY_ITEMS=200       不限
@@ -101,6 +105,7 @@ Author: 小欧 2026-06-21; 小欧 2026-07-04 更新映射表; 小欧 2026-07-05 
   小欧 2026-07-20 章13 readmedia 专属handler(#13 _format_readmedia_result); base64 为二进制编码非可读文本, 用户裁定不按文本行×列处理, 回退为仅元数据+base64字符数摘要(原行为), 不新增 OBS_READMEDIA_*(避免死代码); INER_READMEDIA_READ_SIZE 保留3.4硬安全网
    小欧 2026-07-20 章14 用户裁定回退: write 恢复 Tool 层 content_preview 预览(文首50+文末50, _build_content_preview), #23 专属简单拼接 "已写入内容\n"+preview(无 OBS_WRITE_* 截断/无死代码); OBS_WRITE_* 删除; WRITE_TEXT_MAX_CHARS 仍依3.6删除(入参长度限制)
    小欧 2026-07-20 章15 read_xlsx 门限治理: 新增 _format_xlsx_result 专属handler(#25, 按 action.tool=="read_xlsx" 分流 headers+rows); 无显示域行/列截断(read_xlsx 无offset分页, 截断会永久丢数据且无法翻页取回); 仅 3.4 硬安全网 INER_READ_XLSX_MAX_ROWS(原 XLSX_MAX_ROWS, 依3.5改名)兜底, 超上限置 data["truncated"]=True; 不新增 OBS_XLSX_*(死代码); 映射表/截断对照表同步
+   小欧 2026-11-30 章16 memory 门限治理: 新增 _format_memory_results/_format_memory_item 专属handler(#26, 按 action.tool 分流 results/item, 防 #21 fallback 把 list repr 成单行再截 1000 腰斩正文); 新增 OBS_MEMORY_MAX_ROWS/OBS_MEMORY_MAX_ROW_CHARS/OBS_MEMORY_SEARCH_ROW_LINES; 映射表同步; update/forget 为扁平标量仍走 fallback
 """
 
 import json
@@ -126,6 +131,9 @@ from app.tools.tool_constants import (
     OBS_LISTDIR_MAX_ROWS,
     OBS_MAX_DISPLAY_ITEMS,
     OBS_MAX_STRING_LENGTH,
+    OBS_MEMORY_MAX_ROW_CHARS,
+    OBS_MEMORY_MAX_ROWS,
+    OBS_MEMORY_SEARCH_ROW_LINES,
     OBS_METRICS_MAX_ITEMS,
     OBS_METRICS_VALUE_MAX_CHARS,
     OBS_PDF_MAX_ROW_CHARS,
@@ -166,6 +174,11 @@ _TARGET_KEYS_BY_TOOL = {
     "search": ("query", "source", "url"),
     "websearch": ("query", "source", "url"),
     "query": ("sql", "source", "path"),
+    "memory_search": ("query", "scope_ref"),
+    "memory_read": ("memory_id",),
+    "memory_write": ("title",),
+    "memory_update": ("memory_id",),
+    "memory_forget": ("memory_id",),
 }
 
 
@@ -293,6 +306,15 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
         # ── #4 items — 1 tool: searchweb ──
         if "items" in data:
             return _format_items(data["items"])
+
+        # ── #26 memory — 2 tools: memory_search(results) / memory_read(item) ── 小欧 2026-11-30
+        #   results/item 非通用形状, 且 results 走 fallback 会把整个 list repr 成一行再截 1000(正文腰斩),
+        #   故按 action.tool 精确判定, 不误伤其他含 results/item 键的工具。
+        _mt = safe_sub_dict(llm_data, "action").get("tool", "") if llm_data else ""
+        if _mt == "memory_search" and isinstance(data.get("results"), list):
+            return _format_memory_results(data)
+        if _mt == "memory_read" and isinstance(data.get("item"), dict):
+            return _format_memory_item(data)
 
         # ── #25 read_xlsx — 1 tool: read_xlsx（含CSV, 单sheet headers+rows 专属行×列 + 两态） ──
         _act_tool = safe_sub_dict(llm_data, "action").get("tool", "") if llm_data else ""
@@ -725,8 +747,8 @@ def _format_llm_data(llm_data: Dict) -> str:
     elif exec_code == "warning" and detail:
         text += f"\n⚠ 警告: {detail}"
 
-    # 建议（error/warning时保留）
-    if exec_code in ("error", "warning"):
+    # 建议: error/warning 给纠错方向, success 给后续可做动作; 空串一律不渲染(单通道, 不硬塞无内容行)
+    if exec_code in ("error", "warning", "success"):
         hint = status.get("hint", "")
         if hint:
             text += f"\n建议: {hint}"
@@ -930,6 +952,105 @@ def _format_items(items: list) -> str:
     else:
         lines.append("✓ 无截断-完整")
     return "\n".join(lines)
+
+
+
+# #26 memory 样式:
+#   输入(memory_search): {"results": [{"memory_id","title","entity_type","content","tags","importance","confidence",...}]}
+#   输入(memory_read):   {"item": {"memory_id","title","content","entity_type","source_type","valid_from",...}}
+#   输出: 每条/字段逐行展示, 正文按行×列收口; 两态说明(⚠已截断/✓无截断-完整)
+def _memory_content_block(text: str, max_lines: int) -> tuple:
+    """memory 正文行×列收口, 返回(渲染行列表, 是否截断) — 小欧 2026-11-30"""
+    src = (text or "").split("\n")
+    truncated = len(src) > max_lines
+    out = []
+    for ln in src[:max_lines]:
+        if len(ln) > OBS_MEMORY_MAX_ROW_CHARS:
+            truncated = True
+            out.append(ln[:OBS_MEMORY_MAX_ROW_CHARS] + " …(该行超宽已截断)")
+        else:
+            out.append(ln)
+    if len(src) > max_lines:
+        out.append(f"... 还有 {len(src) - max_lines} 行未显示（用 memory_read 看全文）")
+    return out, truncated
+
+
+def _format_memory_results(data: dict) -> str:
+    """memory_search 命中条目逐块展示(条目×正文行×列) — 小欧 2026-11-30
+
+    记忆正文是结果主体, 不走 #21 fallback(整 list repr 成一行再截 1000 会腰斩正文)。
+    条目用 OBS_MEMORY_MAX_ROWS, 单条正文行数用 OBS_MEMORY_SEARCH_ROW_LINES, 单行字符用 OBS_MEMORY_MAX_ROW_CHARS。
+    """
+    results = data.get("results") or []
+    if not results:
+        return "未命中记忆"
+    total = len(results)
+    truncated = total > OBS_MEMORY_MAX_ROWS
+    lines = []
+    for i, item in enumerate(results[:OBS_MEMORY_MAX_ROWS], 1):
+        if not isinstance(item, dict):
+            _s = str(item)
+            if len(_s) > OBS_MEMORY_MAX_ROW_CHARS:
+                _s = _s[:OBS_MEMORY_MAX_ROW_CHARS] + "...(截断)"
+                truncated = True
+            lines.append(f"  [{i}] {_s}")
+            continue
+        title = item.get("title") or "(无标题)"
+        meta = []
+        if item.get("entity_type"):
+            meta.append(str(item["entity_type"]))
+        if item.get("importance") is not None:
+            meta.append(f"重要度{item['importance']}")
+        if item.get("confidence") is not None:
+            meta.append(f"置信{item['confidence']}")
+        lines.append(f"  [{i}] {title}" + (f" ({', '.join(meta)})" if meta else ""))
+        if item.get("memory_id"):
+            lines.append(f"      id: {item['memory_id']}")
+        if item.get("tags"):
+            _tags = str(item["tags"])
+            if len(_tags) > OBS_MEMORY_MAX_ROW_CHARS:
+                _tags = _tags[:OBS_MEMORY_MAX_ROW_CHARS] + "...(截断)"
+                truncated = True
+            lines.append(f"      标签: {_tags}")
+        block, _t = _memory_content_block(item.get("content", ""), OBS_MEMORY_SEARCH_ROW_LINES)
+        truncated = truncated or _t
+        for ln in block:
+            lines.append(f"      {ln}")
+    if total > OBS_MEMORY_MAX_ROWS:
+        lines.append(f"  ... 还有 {total - OBS_MEMORY_MAX_ROWS} 条未显示（缩小 query 或调小 top_k）")
+    lines.append("⚠ 已截断" if truncated else "✓ 无截断-完整")
+    return "\n".join(lines)
+
+
+def _format_memory_item(data: dict) -> str:
+    """memory_read 单条全文逐字段展示, 正文行×列收口(全文用 OBS_READ_MAX_ROWS) — 小欧 2026-11-30"""
+    item = data.get("item") or {}
+    if not isinstance(item, dict):
+        return str(item)
+    title = item.get("title") or "(无标题)"
+    lines = [f"── 记忆 ── {title}"]
+    if item.get("memory_id"):
+        lines.append(f"  id: {item['memory_id']}")
+    for key in ("entity_type", "scope", "status", "importance", "confidence",
+                "tags", "source_ref", "source_type", "valid_from", "valid_to",
+                "recorded_at", "superseded_by", "last_used_at", "use_count"):
+        value = item.get(key)
+        if value in (None, "", []):
+            continue
+        _v = str(value)
+        if len(_v) > OBS_MEMORY_MAX_ROW_CHARS:
+            _v = _v[:OBS_MEMORY_MAX_ROW_CHARS] + "...(截断)"
+        lines.append(f"  {key}: {_v}")
+    truncated = False
+    content = item.get("content", "") or ""
+    if content:
+        block, truncated = _memory_content_block(content, OBS_READ_MAX_ROWS)
+        lines.append("  正文:")
+        for ln in block:
+            lines.append(f"    {ln}")
+    lines.append("⚠ 已截断" if truncated else "✓ 无截断-完整")
+    return "\n".join(lines)
+
 
 
 # #5 rows 样式:

@@ -22,6 +22,8 @@
 # 2026-11-30 小欧 - revise 按身份/标注分流: 正文或类型变更(改变 memory 身份)走候选新版本, 仅标注
 #   (title/subject/importance)就地更新并写 amend 审计; 新身份与其它条目重合时返回 conflict_with, 不并入
 #   他人条目, 消除"纯标注改动静默成功却未落地""修正被并入别的 id"两类静默错误。
+# 2026-11-30 小欧 - revise 身份变更分支回带 prev_status/auto_superseded, 供工具层区分"候选已自动替换"
+#   与"待确认替换"给出准确结果文案, 不改状态机。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -276,13 +278,17 @@ def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
         new_id = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
         new_row = conn.execute("SELECT status FROM memory_items WHERE id=?", (new_id,)).fetchone()
         new_status = new_row["status"] if new_row else "candidate"
+        auto_superseded = False
         if new_status != "rejected" and orig["status"] == "candidate":
             conn.execute(
                 "UPDATE memory_items SET status='superseded', superseded_by=? WHERE id=?",
                 (new_id, item_id))
             _audit(conn, item_id, "supersede", actor, task_id,
                    before=orig, after={"status": "superseded", "superseded_by": new_id})
-        return {"memory_id": new_id, "status": new_status, "revised_from": item_id}
+            auto_superseded = True
+        # 回带原状态与是否已自动替换, 供工具层给出准确结果文案(候选修正自动作废旧候选, active 需确认替换)。
+        return {"memory_id": new_id, "status": new_status, "revised_from": item_id,
+                "prev_status": orig["status"], "auto_superseded": auto_superseded}
 
     # 标注变更（身份不变）：就地更新 title/subject/importance，写 amend 审计（before/after 可回滚）。
     conn.execute(
