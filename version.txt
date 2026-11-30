@@ -1,3 +1,16 @@
+v1.7.19
+发布时间: 2026-11-30 22:15:29 - OmniAgent-2026-11-30
+
+## v1.7.19汇总 从上一个 tag v1.7.18(commit 56f7e3fec, 2026-11-30)以来全部 6 个 commit(feat 3 / fix 3); 本批以 [63] 记忆三期落地与记忆管理页四区重构为主线(巩固作业三触发与幂等衰减/实体两跳建边召回/内置哈希向量召回/做法模板提炼/二次成本聚合、管理页概览/候选/条目/运行时四区与运行时只读视图、条目多条件分页与健康度统计), 辅以三期复查修复(向量候选绕过scope/kind/TTL泄漏与内容更新后旧向量残留)与多轮三堂会审修复(命中回写接线/修正安全门控堵标注绕过/降级独立审计/墓碑复活/恢复安全壳按最近propose判定/条目请求序号防旧响应覆盖/批量按钮pending禁用) - OmniAgent-2026-11-30
+### 1.7.19.1 新增功能
+[feat] feat:memory,consolidate,enhance,eval,retrieve,store,config_keys,procedural,write_gate,main,agent_runner,settings_registry 记忆三期落地:巩固作业三触发(启动延迟+定时空闲+任务收尾异步)与幂等衰减/实体两跳建边召回/内置哈希向量召回/做法模板提炼真实步骤/二次成本聚合口径,收口M1-M6与R1冲突分组,新增配置键登记且默认关闭零影响 - 小欧-2026-11-30
+[feat] feat:memory,memory_routes,write_gate,store,settings_registry,MemoryAdminPage,MemoryItemTable,SettingsPage,memory.api 记忆管理补齐拒绝候选态守卫/软删恢复排除安全壳回candidate/单条审计链只读,前端状态感知操作与恢复/审计抽屉/置信重要列/设置深链定位 - 小欧-2026-11-30
+[feat] feat:memory,memory_routes,store,inject,runtime_view,MemoryAdminPage,MemoryItemTable,CandidateQueue,MemoryToolbar,MemoryStatsBar,MemoryRuntimePanel,MemoryItemDetailDrawer,MemoryItemActions,MemoryMetrics,labels,memory.api 记忆管理页四区重构(概览/候选/条目/运行时)与运行时只读视图接入,候选确认/拒绝/审计详情抽屉与统计指标,后端补stats/count/kind过滤与FUNCTIONS登记,类型标签对齐语义记忆/用户画像/情景记忆/程序记忆四类术语,补前端功能说明文档 - opencode-2026-11-30
+### 1.7.19.2 缺陷修复
+[fix] fix:memory,consolidate,enhance,retrieve 三期复查修复向量候选绕过scope/kind/TTL泄漏与内容更新后旧向量残留(检索基座where下推+text_hash指纹重建),去重/冲突消解复用base_filter双时态有效性,提炼判重补scope+scope_ref防跨项目误抑制 - 小欧-2026-11-30
+[fix] fix:memory 修复命中回写/修正安全门控/降级审计/墓碑复活及注释合规 - 小欧-2026-11-30
+[fix] fix:store,FUNCTIONS,MemoryAdminPage,MemoryItemTable,MemoryRuntimePanel,memoryTokens,labels,doc73 三堂会审修复:恢复安全壳改按最近propose判定防delete审计绕过且仅过期重置valid_to,统计过期限active与临期低置信同口径,条目请求序号防旧响应覆盖,批量按钮pending禁用防重复提交,清死令牌并校正文档/注释口径 - opencode-2026-11-30
+
 v1.7.18
 发布时间: 2026-11-30 16:31:20 - OmniAgent-2026-11-30
 
