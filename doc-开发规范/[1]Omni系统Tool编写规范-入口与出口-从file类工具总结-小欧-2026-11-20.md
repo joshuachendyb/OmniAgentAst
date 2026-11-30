@@ -13,6 +13,7 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V2.0 | 2026-11-30 13:10:00 | 小欧 | 3.2/3.2.1 `status.hint` 语义扩至成功态：失败/警告给纠错方向、成功给后续可做动作，无建议留空串；formatter `_format_llm_data` 三态均渲染非空 hint（空串不渲染）。memory 五工具按此落地：summary 只留结论、建议入 hint、write/update 补 metrics（content_chars/change_type）；`_TARGET_KEYS_BY_TOOL` 补 memory_* 处理对象取键 |
 | V1.9 | 2026-11-29 08:18:50 | 小欧 | 3.2.2 订正入参策略：长度阈值已删，`prompt`/`description`/`context` 不设上限不告警，仅 context 键数超限记 warning；单一真源改为 SUBAGENT_SUMMARY_MAX_CHARS + SUBAGENT_CONTEXT_MAX_KEYS；Schema 四字段为裸字段 |
 | V1.8 | 2026-11-29 00:15:14 | 小欧 | 3.2.2 补充入参超长策略：`prompt`/`description`/`context` 超长**不截断**，按原始长度执行，仅 `warning` 告知 LLM（与 question 裁剪策略不同）；阈值 tool 层与 runner 层共用 `tool_constants` 常量 |
 | V1.7 | 2026-11-28 23:59:36 | 小欧 | 新增 3.2.2 特殊场景：子 Agent 委托类工具 llm_data 缩短——`llm_data.summary` 按上限截断+省略号（上下文隔离显式例外，非违规），`data` 只放完整 final.response 绝不截断，`usage` 三字段归 `metrics.usage.value`；五章自查清单同步 |
@@ -251,7 +252,7 @@ tool 返回 {data, llm_data, other_data}
         "message": "成功|完成但有警告|失败",
         "code": "<错误码常量，成功为空串>",
         "detail": "<具体原因，成功为空串>",
-        "hint": "<用户下一步建议，成功为空串>",
+        "hint": "<下一步可执行建议：失败/警告给纠错，成功给后续可做动作；无建议留空串>",
     },
     "duration_ms": <毫秒整数>,
     "metrics": {<关键计数/量，供 summary 与前端标签>},
@@ -270,7 +271,7 @@ tool 返回 {data, llm_data, other_data}
 | `status.message` | 严格用状态词：`成功` / `完成但有警告` / `失败`；不得写长句 |
 | `status.code` | 失败/警告填错误码常量，成功填空串 `""` |
 | `status.detail` | 失败/警告的具体原因（写进前端「✖错误」「⚠警告」行）；成功填空串 |
-| `status.hint` | 给 LLM/用户的下一步可执行建议；成功填空串 |
+| `status.hint` | 给 LLM/用户的下一步可执行建议：失败/警告写纠错方向，成功写后续可做动作（如读全文/改/弃）；无建议留空串，formatter 对空串不渲染 |
 | `duration_ms` | 整数毫秒，三态都要 |
 | `metrics` | 关键量（行数/字节数/条数/model）的 `{value, text}` 或直接数值；无量时空 `{}` |
 
