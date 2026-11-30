@@ -13,41 +13,55 @@
 #   危险内容被门控拒绝时改返 warning 契约, 不再把安全拒绝报成写入成功。
 # 2026-11-30 小欧 - 写入参数白名单守卫: scope/kind 非法值就地回落(global/fact)并告警,
 #   不再让脏值直达存储层、由检索侧静默按 0.5 兜底。
+# 2026-11-30 小欧 - 按 Tool 编写规范补齐出口契约: 三工具入口取 t0 计真实 duration_ms,
+#   llm_data 经私有 builder 三态复用(补 action/status 五字段/metrics, 去重复内联 dict),
+#   错误码复用 tool_constants ERR_*; 修正 _VALID_KINDS 误含 profile(应为 procedure, 与 schema/模型一致),
+#   枚举非法回落由静默 success 改走 warning 并回填 detail/hint。
+# 2026-11-30 小欧 - 三工具描述文案整改: search 补"仅检索已生效记忆"与 procedure 类型、点明 search→read 配合;
+#   read 术语"双时态"改可读表述并注明 item_id 来源; 与 schema 参数描述口径一致。
+# 2026-11-30 小欧 - 三工具描述补分工与使用顺序: search=查已生效(返回 id), read=按 id 看任意单条
+#   (id 来自 search 或 write 返回, 非必须先 search), write=记新候选(返回 item_id 可 read 核对);
+#   各写清"何时用谁", 消除 read 必须 search 的误解。
+# 2026-11-30 小欧 - 三工具描述迁至 agent_register.AGENT_TOOL_DESCRIPTIONS(遵循全仓"描述入 register 字典"惯例);
+#   本模块仅保留工具实现与 llm_data 出口文案, 不再持有工具描述常量。
+# 2026-11-30 小欧 - 入参对齐业界命名: read.item_id→memory_id, write.kind→entity_type/subject→tags(单值主题),
+#   title 降为可选(content 必填, 空则截 content 开头片段), 去 source_type 入参(固定 agent_inferred);
+#   返回条目契约 _item_brief 同步为 memory_id/entity_type/tags, 与入参同一命名口径。
+# 2026-11-30 小欧 - 写入范围与检索引用整改(P1/P2): project 缺 scope_ref 时回落 global 并告警
+#   (否则写入后按项目检索永不命中); scope_ref 统一 strip, 检索侧保留 None=不限定语义、无会话 id 绑空串防跨会话;
+#   global 的 scope_ref 清空收敛到 write_gate 唯一分派, 工具侧不再重复设置。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
-from typing import Any, Dict, Optional
+import time as _time_mod
+from typing import Any, Dict, List, Optional
 
 from app.services.memory.models import MemoryItem
+from app.tools.tool_constants import (
+    ERR_MEMORY_NOT_FOUND,
+    ERR_MEMORY_READ,
+    ERR_MEMORY_SEARCH,
+    ERR_MEMORY_WRITE,
+    ERR_PARAMETER_EMPTY,
+    ERR_PARAMETER_INVALID,
+)
 from app.tools.tool_response import build_error, build_success, build_warning
 
 logger = logging.getLogger(__name__)
 
 _CAVEAT = "记忆是历史参考，与当前状态冲突时以当前为准。"
 
-# 工具可写的来源：只允许落为候选的两类。用户明说/工具观测属系统可信路径，
-# 不得由模型经工具自证，否则可绕过确认直写 active。
-_WRITABLE_SOURCE_TYPES = ("agent_inferred", "doc_imported")
-# 与 agent_schema 的 Literal 保持一致；工具可能被直接调用而绕过 Pydantic，故此处再兜一道。
+# 工具写入来源固定 agent_inferred：不接受模型自证，避免绕过确认直写 active。
+# 与 agent_schema 的 Literal 及 models.MemoryItem.kind 保持一致；工具可能被直接调用而绕过 Pydantic，故此处再兜一道。
 _VALID_SCOPES = ("global", "project", "session")
-_VALID_KINDS = ("fact", "preference", "episode", "profile")
+_VALID_KINDS = ("fact", "preference", "episode", "procedure")
 
-MEMORY_SEARCH_DESCRIPTION = (
-    "按关键词与范围检索记忆条目（事实/偏好/历史经验）。" + _CAVEAT +
-    "返回条目标题、内容、来源与置信度，供决策时引用，不自动视为当前事实。"
-)
-MEMORY_READ_DESCRIPTION = (
-    "按条目 id 读取记忆单条全文（含来源、置信度、状态与双时态字段）。" + _CAVEAT
-)
-MEMORY_WRITE_DESCRIPTION = (
-    "写入记忆候选（走门控：模型推断与外部文档内容一律为待确认候选，不直接生效；"
-    "外部文档涉路径、凭据、破坏性操作一律拒绝）。用户确认后才会成为生效记忆。" + _CAVEAT
-)
+# 工具级描述统一在 agent_register.AGENT_TOOL_DESCRIPTIONS(遵循全仓 register 描述字典惯例)。
 
 
 def _item_brief(item: MemoryItem) -> Dict[str, Any]:
     return {
-        "id": item.id, "scope": item.scope, "kind": item.kind,
-        "title": item.title, "content": item.content, "subject": item.subject,
+        "memory_id": item.id, "scope": item.scope, "entity_type": item.kind,
+        "title": item.title, "content": item.content, "tags": item.subject,
         "confidence": item.confidence, "importance": item.importance,
         "source_ref": item.source_ref, "status": item.status,
     }
@@ -70,15 +84,106 @@ def _item_detail(item: MemoryItem) -> Dict[str, Any]:
     return detail
 
 
+def _elapsed_ms(t0: float) -> int:
+    return int((_time_mod.perf_counter() - t0) * 1000)
+
+
+def _build_memory_search_llm_data(exec_code: str, duration_ms: int, query: str = "",
+                                  scope: str = "", hit_count: int = 0,
+                                  code: str = ERR_MEMORY_SEARCH, detail: str = "",
+                                  hint: str = "") -> Dict[str, Any]:
+    """memory_search 的 llm_data 三态构建（helper 只返 raw dict）。"""
+    params: Dict[str, Any] = {"query": query}
+    if scope:
+        params["scope"] = scope
+    if exec_code == "error":
+        status = {"exec_code": "error", "message": "失败", "code": code,
+                  "detail": detail, "hint": hint or "请调整检索关键词或范围后重试"}
+        summary = f"检索记忆，失败：{detail}"
+    else:
+        status = {"exec_code": "success", "message": "成功", "code": "",
+                  "detail": "", "hint": ""}
+        summary = f"检索记忆，成功：命中 {hit_count} 条（{_CAVEAT}）"
+    return {
+        "summary": summary,
+        "action": {"tool": "memory_search", "tool_zh": "检索记忆", "params": params},
+        "status": status,
+        "duration_ms": duration_ms,
+        "metrics": {"hit_count": hit_count},
+    }
+
+
+def _build_memory_read_llm_data(exec_code: str, duration_ms: int, memory_id: str = "",
+                                code: str = ERR_MEMORY_READ, detail: str = "",
+                                hint: str = "") -> Dict[str, Any]:
+    """memory_read 的 llm_data 三态构建（helper 只返 raw dict）。"""
+    if exec_code == "error":
+        status = {"exec_code": "error", "message": "失败", "code": code,
+                  "detail": detail, "hint": hint or "请确认 memory_id 来自 memory_search 结果"}
+        summary = f"读取记忆，失败：{detail}"
+    else:
+        status = {"exec_code": "success", "message": "成功", "code": "",
+                  "detail": "", "hint": ""}
+        summary = f"读取记忆，成功：条目 {memory_id}"
+    return {
+        "summary": summary,
+        "action": {"tool": "memory_read", "tool_zh": "读取记忆",
+                   "params": {"memory_id": memory_id}},
+        "status": status,
+        "duration_ms": duration_ms,
+        "metrics": {},
+    }
+
+
+def _build_memory_write_llm_data(exec_code: str, duration_ms: int, title: str = "",
+                                 entity_type: str = "", scope: str = "", item_status: str = "",
+                                 code: str = ERR_MEMORY_WRITE, detail: str = "",
+                                 hint: str = "") -> Dict[str, Any]:
+    """memory_write 的 llm_data 三态构建（helper 只返 raw dict）。"""
+    params: Dict[str, Any] = {"title": title}
+    if entity_type:
+        params["entity_type"] = entity_type
+    if scope:
+        params["scope"] = scope
+    if exec_code == "error":
+        status = {"exec_code": "error", "message": "失败", "code": code,
+                  "detail": detail, "hint": hint or "请检查 content 后重试"}
+        summary = f"写入记忆，失败：{detail}"
+    elif exec_code == "warning":
+        status = {"exec_code": "warning", "message": "完成但有警告", "code": code,
+                  "detail": detail, "hint": hint}
+        summary = f"写入记忆，警告：{detail}"
+    else:
+        status = {"exec_code": "success", "message": "成功", "code": "",
+                  "detail": "", "hint": ""}
+        summary = f"写入记忆，成功：已写入为 {item_status}（候选制，经确认后生效）。{_CAVEAT}"
+    return {
+        "summary": summary,
+        "action": {"tool": "memory_write", "tool_zh": "写入记忆", "params": params},
+        "status": status,
+        "duration_ms": duration_ms,
+        "metrics": {},
+    }
+
+
 async def memory_search(query: str, scope: Optional[str] = None,
                         scope_ref: Optional[str] = None,
                         top_k: Optional[int] = None) -> Dict[str, Any]:
     """检索记忆：与注入层同一 retrieve.search 入口，不另造检索逻辑。"""
-    if not (query or "").strip():
-        return build_error(data={"results": []},
-                           llm_data={"status": {"exec_code": "error"}, "message": "query 不能为空"})
-    # 会话范围未给引用时绑定当前会话，防止 scope='session' 串到其它会话的记忆。
-    if (scope or "").strip() == "session" and not (scope_ref or "").strip():
+    t0 = _time_mod.perf_counter()
+    query = (query or "").strip()
+    if not query:
+        return build_error(
+            data={},
+            llm_data=_build_memory_search_llm_data(
+                "error", _elapsed_ms(t0), code=ERR_PARAMETER_EMPTY,
+                detail="query 不能为空"),
+        )
+    _scope = (scope or "").strip() or None
+    # 引用去空白并归一(None=不限定范围引用)；会话范围未给引用时绑定当前会话，防止串到其它会话。
+    #   无会话 id 时绑空串(而非 None)，避免退化为全范围跨会话检索。
+    scope_ref = (scope_ref or "").strip() or None
+    if _scope == "session" and scope_ref is None:
         from app.tools.context import get_current_session_id
         scope_ref = get_current_session_id() or ""
     try:
@@ -86,85 +191,116 @@ async def memory_search(query: str, scope: Optional[str] = None,
         from app.services.memory import retrieve
 
         def _run(conn):
-            return retrieve.search(conn, query.strip(), scope=scope, scope_ref=scope_ref, top_k=top_k)
+            return retrieve.search(conn, query, scope=_scope, scope_ref=scope_ref, top_k=top_k)
 
         items = await db.atxn("chat", _run)
     except Exception as e:  # noqa: BLE001 - 检索失败降级为错误契约, 不让任务失败
         logger.warning(f"[memory] memory_search 失败: {type(e).__name__}: {e!r}")
-        return build_error(data={"results": []},
-                           llm_data={"status": {"exec_code": "error"},
-                                     "message": f"记忆检索失败: {type(e).__name__}"})
+        return build_error(
+            data={},
+            llm_data=_build_memory_search_llm_data(
+                "error", _elapsed_ms(t0), query=query, scope=_scope or "",
+                code=ERR_MEMORY_SEARCH, detail=f"记忆检索失败: {type(e).__name__}",
+                hint="可稍后重试；持续失败请检查数据库与检索索引状态"),
+        )
     results = [_item_brief(i) for i in items]
     return build_success(
         data={"results": results},
-        llm_data={"status": {"exec_code": "success"},
-                  "summary": f"命中 {len(results)} 条记忆（{_CAVEAT}）"},
+        llm_data=_build_memory_search_llm_data(
+            "success", _elapsed_ms(t0), query=query, scope=_scope or "",
+            hit_count=len(results)),
     )
 
 
-async def memory_read(item_id: str) -> Dict[str, Any]:
+async def memory_read(memory_id: str) -> Dict[str, Any]:
     """读单条记忆全文（含来源溯源字段）。"""
-    if not (item_id or "").strip():
-        return build_error(data={"item": None},
-                           llm_data={"status": {"exec_code": "error"}, "message": "item_id 不能为空"})
+    t0 = _time_mod.perf_counter()
+    _id = (memory_id or "").strip()
+    if not _id:
+        return build_error(
+            data={},
+            llm_data=_build_memory_read_llm_data(
+                "error", _elapsed_ms(t0), code=ERR_PARAMETER_EMPTY,
+                detail="memory_id 不能为空"),
+        )
     try:
         from app.db.database import db
         from app.services.memory import store
 
         def _run(conn):
-            return store.get_item(conn, item_id.strip())
+            return store.get_item(conn, _id)
 
         item = await db.atxn("chat", _run)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[memory] memory_read 失败: {type(e).__name__}: {e!r}")
-        return build_error(data={"item": None},
-                           llm_data={"status": {"exec_code": "error"},
-                                     "message": f"记忆读取失败: {type(e).__name__}"})
+        return build_error(
+            data={},
+            llm_data=_build_memory_read_llm_data(
+                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_MEMORY_READ,
+                detail=f"记忆读取失败: {type(e).__name__}",
+                hint="可稍后重试；持续失败请检查数据库状态"),
+        )
     if item is None:
-        return build_error(data={"item": None},
-                           llm_data={"status": {"exec_code": "error"},
-                                     "message": f"记忆条目不存在: {item_id}"})
+        return build_error(
+            data={},
+            llm_data=_build_memory_read_llm_data(
+                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_MEMORY_NOT_FOUND,
+                detail=f"记忆条目不存在: {_id}",
+                hint="请用 memory_search 获取有效 memory_id 后重试"),
+        )
     return build_success(
         data={"item": _item_detail(item)},
-        llm_data={"status": {"exec_code": "success"}, "summary": f"已读取记忆条目 {item.id}"},
+        llm_data=_build_memory_read_llm_data("success", _elapsed_ms(t0), memory_id=item.id),
     )
 
 
-async def memory_write(title: str, content: str, kind: str = "fact",
-                       scope: str = "global", scope_ref: str = "",
-                       source_type: str = "agent_inferred",
-                       subject: Optional[str] = None,
+async def memory_write(content: str, title: Optional[str] = None, entity_type: str = "fact",
+                       tags: Optional[str] = None, scope: str = "global", scope_ref: str = "",
                        importance: float = 0.5) -> Dict[str, Any]:
     """写记忆候选：走 write_gate 门控，绝不绕过确认直写 active。"""
-    if not (title or "").strip() or not (content or "").strip():
-        return build_error(data={"item_id": ""},
-                           llm_data={"status": {"exec_code": "error"},
-                                     "message": "title 与 content 均不能为空"})
-    if source_type not in _WRITABLE_SOURCE_TYPES:
-        logger.warning(f"[memory] memory_write 拒绝模型自证 source_type={source_type!r}, 降级为 agent_inferred")
-        source_type = "agent_inferred"
+    t0 = _time_mod.perf_counter()
+    _content = (content or "").strip()
+    if not _content:
+        return build_error(
+            data={},
+            llm_data=_build_memory_write_llm_data(
+                "error", _elapsed_ms(t0), title=(title or "").strip(), scope=scope,
+                code=ERR_PARAMETER_EMPTY, detail="content 不能为空",
+                hint="请提供非空的 content 后重试"),
+        )
+    # 标题缺省由正文开头片段生成：存储层 title 非空，同时不强制模型额外填写。
+    _title = (title or "").strip() or _content[:40].replace("\n", " ")
+    # 枚举白名单守卫：工具可被直接调用绕过 Pydantic，非法值在此归位并汇总为 warning。
+    warnings: List[str] = []
+    kind = (entity_type or "fact").strip()
     if kind not in _VALID_KINDS:
-        logger.warning(f"[memory] memory_write 非法 kind={kind!r}, 回落为 fact")
+        warnings.append(f"entity_type={kind!r} 非法，已回落为 fact")
         kind = "fact"
-    if (scope or "").strip() not in _VALID_SCOPES:
-        logger.warning(f"[memory] memory_write 非法 scope={scope!r}, 回落为 global")
+    subject = (tags or "").strip() or None
+    # 工具写入来源固定 agent_inferred：不接受模型自证，杜绝经工具直写 active。
+    source_type = "agent_inferred"
+    scope = (scope or "global").strip()
+    if scope not in _VALID_SCOPES:
+        warnings.append(f"scope={scope!r} 非法，已回落为 global")
         scope = "global"
-    # 范围与来源绑定当前任务上下文：global 强制空串(UNIQUE 需要)，session 缺省用会话 id，
+    # 范围与来源绑定当前任务上下文：session 缺省用会话 id；project 缺引用则写入后无法按项目检索命中，
+    #   回落 global 并告警；global 的 scope_ref 清空由 write_gate.propose_candidate 唯一分派，此处不重复。
     #   来源记为当前 task_id 供候选确认闭环按会话归属检索。
     from app.tools.context import get_current_session_id, get_current_task_id
     task_id = get_current_task_id() or ""
-    scope = (scope or "global").strip()
-    if scope == "global":
-        scope_ref = ""
-    elif scope == "session" and not (scope_ref or "").strip():
+    scope_ref = (scope_ref or "").strip()
+    if scope == "session" and not scope_ref:
         scope_ref = get_current_session_id() or ""
+    elif scope == "project" and not scope_ref:
+        warnings.append("scope=project 缺少 scope_ref，已回落为 global（否则写入后无法按项目检索命中）")
+        scope = "global"
     try:
         from app.db.database import db
         from app.services.memory import write_gate
 
         def _run(conn):
             return write_gate.propose_candidate(
-                conn, {"title": title.strip(), "content": content.strip(), "kind": kind,
+                conn, {"title": _title, "content": _content, "kind": kind,
                        "scope": scope, "scope_ref": scope_ref, "source_type": source_type,
                        "source_ref": task_id or "tool:memory_write",
                        "subject": subject, "importance": importance},
@@ -179,22 +315,40 @@ async def memory_write(title: str, content: str, kind: str = "fact",
         item = await db.atxn("chat", _read)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[memory] memory_write 失败: {type(e).__name__}: {e!r}")
-        return build_error(data={"item_id": ""},
-                           llm_data={"status": {"exec_code": "error"},
-                                     "message": f"记忆写入失败: {type(e).__name__}"})
+        return build_error(
+            data={},
+            llm_data=_build_memory_write_llm_data(
+                "error", _elapsed_ms(t0), title=_title, entity_type=kind, scope=scope,
+                code=ERR_MEMORY_WRITE, detail=f"记忆写入失败: {type(e).__name__}",
+                hint="可稍后重试；持续失败请检查数据库状态"),
+        )
     status = item.status if item else "candidate"
+    data = {"memory_id": item_id, "status": status}
     if status == "rejected":
+        detail = "；".join(
+            warnings + ["内容涉及路径、凭据或破坏性操作，已拒绝写入原文，仅保留脱敏审计壳"])
         return build_warning(
-            data={"item_id": item_id, "status": status},
-            llm_data={"status": {"exec_code": "warning"},
-                      "summary": "该内容涉及路径、凭据或破坏性操作，已拒绝写入原文，仅保留脱敏审计壳。" + _CAVEAT},
+            data=data,
+            llm_data=_build_memory_write_llm_data(
+                "warning", _elapsed_ms(t0), title=_title, entity_type=kind, scope=scope,
+                item_status=status, code="", detail=detail,
+                hint="请勿在记忆中写入凭据/敏感路径/破坏性指令；可改为说明性描述后重试"),
+        )
+    if warnings:
+        return build_warning(
+            data=data,
+            llm_data=_build_memory_write_llm_data(
+                "warning", _elapsed_ms(t0), title=_title, entity_type=kind, scope=scope,
+                item_status=status, code=ERR_PARAMETER_INVALID,
+                detail="；".join(warnings),
+                hint="已按合法默认值落地；如需精确控制请使用 schema 允许的枚举值"),
         )
     return build_success(
-        data={"item_id": item_id, "status": status},
-        llm_data={"status": {"exec_code": "success"},
-                  "summary": f"记忆已写入为 {status}（候选制，经确认后生效）。{_CAVEAT}"},
+        data=data,
+        llm_data=_build_memory_write_llm_data(
+            "success", _elapsed_ms(t0), title=_title, entity_type=kind, scope=scope,
+            item_status=status),
     )
 
 
-__all__ = ["memory_search", "memory_read", "memory_write",
-           "MEMORY_SEARCH_DESCRIPTION", "MEMORY_READ_DESCRIPTION", "MEMORY_WRITE_DESCRIPTION"]
+__all__ = ["memory_search", "memory_read", "memory_write"]

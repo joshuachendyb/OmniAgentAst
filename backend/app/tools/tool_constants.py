@@ -740,6 +740,11 @@ ERR_SCHEDULE = "ERR_SCHEDULE"
 # 2026-11-28 小欧 - 委托工具错误码，与 question/schedule 同属 AGENT 注册域，三态出口 status.code 复用
 ERR_DELEGATE = "ERR_DELEGATE"
 ERR_PERMISSION_DENIED = "ERR_PERMISSION_DENIED"  # 2026-11-29 小欧 - 子Agent权限ruleset拒绝，与委托工具同域
+# 2026-11-30 小欧 - 记忆工具三件套错误码，与 question/schedule/delegate 同属 AGENT 注册域
+ERR_MEMORY_SEARCH = "ERR_MEMORY_SEARCH"
+ERR_MEMORY_READ = "ERR_MEMORY_READ"
+ERR_MEMORY_WRITE = "ERR_MEMORY_WRITE"
+ERR_MEMORY_NOT_FOUND = "ERR_MEMORY_NOT_FOUND"
 
 # --- 网络/URL类 ---
 ERR_INVALID_URL = "ERR_INVALID_URL"

@@ -15,6 +15,8 @@
 #   冲突续期后不再把本次门控输入误记成落库状态。
 # 2026-11-30 小欧 - 轻确认编排下沉 confirm_phrase_in_session: 短语判定+开关+确认提升收口
 #   本层单一入口, start_step 装配层不再内联领域细节(SLAP)。
+# 2026-11-30 小欧 - 记忆工具来源固定 agent_inferred 后, 危险内容拒绝由仅 doc_imported 扩到
+#   agent_inferred(模型经工具写入的凭据/路径/破坏性指令仍一票否决), 可信来源口径不变。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -58,12 +60,13 @@ def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
 
     - user_stated    → active / 1.0（用户明说或显式记住）
     - user_implicit  → candidate / 0.7（纠正、偏好等隐含表达，出现次数达标或确认后提升）
-    - agent_inferred → candidate / 0.5（模型推断，不得直接 active）
+    - agent_inferred → candidate / 0.5（模型推断，不得直接 active；涉路径/凭据/破坏一律 rejected）
     - tool_observed  → active / 0.8（工具观测，短 TTL，由 apply_gate 附加）
     - doc_imported   → candidate / 0.4（外部内容，禁止自动提升；涉路径/凭据/破坏一律 rejected）
     """
     source_type = str(candidate.get("source_type") or "").strip()
-    if source_type == "doc_imported" and _looks_dangerous(candidate):
+    # 工具写入固定 agent_inferred 后, 仍需与 doc_imported 同等拦截凭据/路径/破坏性指令。
+    if source_type in ("doc_imported", "agent_inferred") and _looks_dangerous(candidate):
         return "rejected", 0.0
     if source_type == "user_stated":
         return "active", 1.0

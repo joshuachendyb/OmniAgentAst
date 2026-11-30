@@ -11,6 +11,11 @@
 # 2026-11-30 小欧 - 注册记忆工具三件套 memory_search/memory_read/memory_write([63] 3.5, 二期开放);
 #   检索走 services.memory.retrieve 同一入口, 写入走 write_gate 门控, 描述含"历史参考"警示。
 # 2026-11-30 小欧 - 补齐三件套 examples, 与其余 agent 工具一样进入 LLM 工具定义。
+# 2026-11-30 小欧 - 记忆三件套描述由 memory.py 迁入本文件 AGENT_TOOL_DESCRIPTIONS(遵循全仓"描述入 register 字典"惯例),
+#   并补分工与使用顺序; 去掉中间 _memory_desc 字典, 注册时直接查描述字典。
+# 2026-11-30 小欧 - 描述格式对齐 question/schedule/subagent: 统一"适用于: ... 参数: 名称(含义)+..."结构。
+# 2026-11-30 小欧 - 记忆工具描述/examples 对齐业界命名: item_id→memory_id, kind→entity_type/subject→tags,
+#   title 降为可选、去 source_type; 返回语统一为 memory_id。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -23,14 +28,7 @@ from app.tools.agent.agent_schema import (
     QuestionInput,
     ScheduleInput,
 )
-from app.tools.agent.memory import (
-    MEMORY_READ_DESCRIPTION,
-    MEMORY_SEARCH_DESCRIPTION,
-    MEMORY_WRITE_DESCRIPTION,
-    memory_read,
-    memory_search,
-    memory_write,
-)
+from app.tools.agent.memory import memory_read, memory_search, memory_write
 from app.tools.agent.plugin_loader import load_plugins
 from app.tools.agent.question import question
 from app.tools.agent.schedule import schedule
@@ -60,6 +58,20 @@ AGENT_TOOL_DESCRIPTIONS = {
         "类似的多步子任务:搜索多来源研究分析 、独立审查验证、特殊场景特殊专门工具集子任务、知识库多域对照及其它未归类子任务。"
         "参数: agent(目标子Agent类型) + description(任务本身描述，做什么) + prompt(执行规范要求，怎么做：步骤/约束/输出) + context(可选附加上下文) + background(同步/异步模式，详见参数说明) + model(可选模型结构)。"
         "[不建议] 在并行执行中使用本tool工具。"
+    ),
+    # 2026-11-30 小欧: 记忆三件套描述收敛为一句话路由(对齐 question/schedule/subagent); 能力详情(何时用/行为/字段/约束)下沉到 Schema 类 docstring。
+    "memory_search": (
+        "适用于: 回答或决策前需查找已有记忆(用户偏好/历史事实/过往经验或操作流程)时使用; "
+        "仅检索已生效记忆, 详情见入参说明。记忆是历史参考，与当前状态冲突时以当前为准。"
+    ),
+    "memory_read": (
+        "适用于: 已知 memory_id、需查看单条记忆全文(含来源、置信度、状态与生效/失效时间)时使用; 本工具不检索。"
+        "记忆是历史参考，与当前状态冲突时以当前为准。"
+        "来源: memory_id 只能取自 memory_search 或 memory_write 的返回, 不可凭空构造"
+    ),
+    "memory_write": (
+        "适用于: 有值得长期留存的新信息需记录时使用; 写入为待确认候选, 涉路径/凭据/破坏性操作一律拒绝; "
+        "仅查已有记忆请用 memory_search。记忆是历史参考，与当前状态冲突时以当前为准。"
     ),
 }
 
@@ -118,13 +130,13 @@ AGENT_TOOL_EXAMPLES = {
         {"query": "项目构建命令", "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
     "memory_read": [
-        {"item_id": "mem_1a2b3c4d5e6f7890"},
+        {"memory_id": "mem_1a2b3c4d5e6f7890"},
     ],
     "memory_write": [
-        {"title": "用户偏好", "content": "用户更习惯用 vim 而不是 nano", "kind": "preference",
-         "source_type": "agent_inferred", "subject": "编辑器偏好"},
-        {"title": "外部规范", "content": "某规范要求的命名约定", "kind": "fact",
-         "source_type": "doc_imported", "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
+        {"title": "用户偏好", "content": "用户更习惯用 vim 而不是 nano",
+         "entity_type": "preference", "tags": "编辑器偏好"},
+        {"content": "某规范要求的命名约定", "entity_type": "fact",
+         "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
 }
 
@@ -140,9 +152,6 @@ def _register_agent_tools():
                     "memory_search": memory_search,
                     "memory_read": memory_read,
                     "memory_write": memory_write}
-    _memory_desc = {"memory_search": MEMORY_SEARCH_DESCRIPTION,
-                    "memory_read": MEMORY_READ_DESCRIPTION,
-                    "memory_write": MEMORY_WRITE_DESCRIPTION}
     # 插件先注册：委托工具的可用 agent 列表来自运行期注册表，扫描必须早于 delegateagent 注册 — 小欧 2026-11-28
     load_plugins()
     # 2026-11-19 小欧 - 前端步骤流隐藏(非业务 tool 共性): 两者都是 agent 与用户的交互, 产出由专属 UI 呈现,
@@ -161,7 +170,7 @@ def _register_agent_tools():
         tool_registry.register(
             name=name,
             description=(_subagent_desc if name == "subagent"
-                         else _memory_desc.get(name, AGENT_TOOL_DESCRIPTIONS.get(name, ""))),
+                         else AGENT_TOOL_DESCRIPTIONS.get(name, "")),
             category=ToolCategory.AGENT,
             implementation=method,
             version="1.0.0",

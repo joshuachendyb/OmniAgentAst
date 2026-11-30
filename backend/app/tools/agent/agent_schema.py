@@ -15,6 +15,15 @@
 # 2026-11-30 小欧 - 记忆工具入参补齐: memory_search 增 scope_ref; memory_write 增 scope/scope_ref/importance,
 #   与工具函数实际接收参数对齐(消除不可达入参), 让范围与重要性可由模型显式指定。
 # 2026-11-30 小欧 - 枚举字段由 json_schema_extra 改为 Literal, 让 Pydantic 真正拒绝非法值。
+# 2026-11-30 小欧 - 记忆工具参数文案整改: kind/scope 枚举补释义, subject 补示例, query 去内部实现噪音,
+#   memory_search.scope_ref 口径与 memory_write 对齐(session 留空自动绑当前会话), 消除描述与实际逻辑不一致。
+# 2026-11-30 小欧 - 记忆工具入参对齐业界命名: memory_read.item_id→memory_id, memory_write.kind→entity_type,
+#   subject→tags(单值主题标签), title 降为可选(content 必填, 不填自动取 content 开头片段),
+#   移除 source_type 入参(工具写入来源固定 agent_inferred, 不接受模型自证)。
+# 2026-11-30 小欧 - 记忆工具描述分层: 工具级 AGENT_TOOL_DESCRIPTIONS 收敛为一句话路由/适用场景,
+#   能力详情(何时用/行为/字段/约束/使用顺序)下沉到三个 Schema 类 docstring(进 JSON Schema 对象 description 发给 LLM),
+#   并把参数清单从工具描述移出, 避免与字段说明重复堆叠。
+
 """
 agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
 
@@ -99,18 +108,24 @@ class DelegateAgentInput(BaseModel):
 
 
 class MemorySearchInput(BaseModel):
-    """memory_search 工具入参：按关键词与范围检索记忆条目。"""
+    """memory_search 入参：按关键词与范围检索已有生效记忆。
+
+    何时用: 回答或决策前查找用户偏好/历史事实/过往经验或操作流程时使用。
+    行为: 仅检索已生效记忆, 返回 memory_id、标题、内容、来源与置信度; 需看单条全文时用返回的 memory_id 调 memory_read。
+    范围: scope 区分 global/project/session; scope_ref 为 project 填项目根路径, session 留空自动绑当前会话, global 忽略。
+    约束: 各参数取值见字段说明; 记忆是历史参考, 与当前状态冲突时以当前为准。
+    """
     query: str = Field(
         ...,
-        description="检索关键词；≥3 字走长词索引，2 字走短词索引与候选内兜底"
+        description="检索关键词（必填）：用短语或关键片段（如「构建命令」「接口超时」），避免整句"
     )
     scope: Optional[Literal["global", "project", "session"]] = Field(
         None,
-        description="范围过滤（可选）：global | project | session；不填则不限范围",
+        description="范围过滤（可选）：global=跨项目通用, project=指定项目, session=当前会话；不填则不限范围",
     )
     scope_ref: Optional[str] = Field(
         None,
-        description="范围引用（可选）：项目根路径或会话 id；与 scope 配合精确收敛，不填则不按引用过滤"
+        description="范围引用（可选）：project 填项目根路径；session 留空自动用当前会话 id；global 忽略；不填则不按引用过滤"
     )
     top_k: Optional[int] = Field(
         None,
@@ -119,38 +134,45 @@ class MemorySearchInput(BaseModel):
 
 
 class MemoryReadInput(BaseModel):
-    """memory_read 工具入参：按条目 id 读记忆单条全文。"""
-    item_id: str = Field(
+    """memory_read 入参：按 memory_id 读取单条记忆全文。
+
+    何时用: 已知条目 id、需查看单条全文(含来源、置信度、状态与生效/失效时间)时使用; 本工具不做检索。
+    来源: memory_id 只能取自 memory_search 或 memory_write 的返回, 不可凭空构造。
+    约束: 可读取任意状态条目(含候选/失效)供核对与溯源; 记忆是历史参考, 与当前状态冲突时以当前为准。
+    """
+    memory_id: str = Field(
         ...,
-        description="记忆条目 id（memory_search 结果中的 id）"
+        description="记忆条目 id（必填）：先用 memory_search 检索，取结果中的 memory_id 传入"
     )
 
 
 class MemoryWriteInput(BaseModel):
-    """memory_write 工具入参：写入记忆候选（门控制，不直写生效条目）。"""
-    title: str = Field(
-        ...,
-        description="记忆标题（简短概括，必填）"
-    )
+    """memory_write 入参：写入一条待确认的记忆候选(门控, 不直接生效)。
+
+    何时用: 有值得长期留存的新信息(用户偏好/事实/可复用操作流程/事件摘要)需记录时使用; 仅查已有记忆请用 memory_search。
+    行为: 写入为待确认候选, 用户确认后才成为生效记忆; 返回的 memory_id 可再用 memory_read 核对。
+    字段: content 必填, title 不填自动取内容开头片段; entity_type 用 fact/preference/episode/procedure; tags 为单个主题短词, 用于同主题去重; scope 默认 global; importance 影响检索排序(非置信度)。
+    约束: 涉路径、凭据、破坏性操作的内容一律拒绝写入; 记忆是历史参考, 与当前状态冲突时以当前为准。
+    """
     content: str = Field(
         ...,
         description="记忆内容（自然语言全文，必填）"
     )
-    kind: Optional[Literal["fact", "preference", "episode", "procedure"]] = Field(
-        "fact",
-        description="记忆类型：fact | preference | episode | procedure",
-    )
-    source_type: Optional[Literal["agent_inferred", "doc_imported"]] = Field(
-        "agent_inferred",
-        description="来源类型；工具写入只接受模型推断/外部文档，一律落为待确认候选（用户明说与工具观测由系统可信路径负责，模型不可自证）",
-    )
-    subject: Optional[str] = Field(
+    title: Optional[str] = Field(
         None,
-        description="归一化主题键（可选，冲突消解与去冗余用）"
+        description="记忆标题（可选）：简短概括，不填则自动取 content 开头片段"
+    )
+    entity_type: Optional[Literal["fact", "preference", "episode", "procedure"]] = Field(
+        "fact",
+        description="记忆类型（可选，默认 fact）：fact=客观事实或配置值, preference=用户偏好或习惯, episode=一次事件或对话摘要, procedure=可复用的操作步骤或流程",
+    )
+    tags: Optional[str] = Field(
+        None,
+        description="主题标签（可选，单个短标签）：同一主题用固定短词（如「编辑器偏好」「构建命令」），用于同主题检索对账与去重"
     )
     scope: Optional[Literal["global", "project", "session"]] = Field(
         "global",
-        description="记忆范围：global | project | session；默认 global",
+        description="记忆范围（默认 global）：global=跨项目通用, project=指定项目, session=当前会话",
     )
     scope_ref: Optional[str] = Field(
         "",
