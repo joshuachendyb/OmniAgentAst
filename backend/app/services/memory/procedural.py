@@ -11,6 +11,8 @@
 #   空白全去消除变体漏召回; 检索排除当前任务、只取用户来源的已完成任务、签名严格相等。
 # 2026-11-30 小欧 - 三堂会审整改: 季度归一加 ASCII 词边界, seq1/mq1 不再误删 q1 归一成同一签名;
 #   Q1/Q3 报告仍可去季度, 不把标识符内的 q1 当季度。
+# 2026-11-30 小欧 - 三期整改 E4: _extract_tool_steps 提升为公开 extract_tool_steps,
+#   供巩固提炼做法模板复用同一「工具名+关键参数」渲染口径, 不另造第二套。
 """程序记忆（一期）：任务签名归一、锚定检索、步骤提取与程序块渲染。"""
 import logging
 import re
@@ -119,8 +121,8 @@ def _format_params(params: Dict[str, Any]) -> str:
     return ", ".join(parts)
 
 
-def _extract_tool_steps(steps: List[Dict[str, Any]], max_steps: int) -> List[str]:
-    """从步骤数组提取「工具名(关键参数)」有序列表，最多 max_steps 条。"""
+def extract_tool_steps(steps: List[Dict[str, Any]], max_steps: int) -> List[str]:
+    """从步骤数组提取「工具名(关键参数)」有序列表，最多 max_steps 条；供注入与提炼复用。"""
     out: List[str] = []
     for step in steps or []:
         if not isinstance(step, dict) or step.get("type") != "action":
@@ -153,7 +155,7 @@ def render_procedural_block(entries: List[Tuple[SignatureMatch, List[Dict[str, A
     source_refs: List[str] = []
     first_source_time = ""
     for match, steps in entries[:_top_k]:
-        tool_steps = _extract_tool_steps(steps, _max_steps)
+        tool_steps = extract_tool_steps(steps, _max_steps)
         if not tool_steps:
             continue
         if not source_refs:

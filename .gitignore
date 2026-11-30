@@ -158,3 +158,5 @@ backend/e2etests/e2emodel/.e2e_shared_session_id
 
 # 2026-11-28 小健: 一级 mihomo-single 运行时缓存不入库(对齐 mihomo/cache.db*) - 小健-2026-11-28
 OmniVPN/mihomo-single/cache.db*
+# 2026-11-30 小欧: 后端本地验证用例(local_63_*_tdd 等)属本地资产, 按 [63] 9.1 方案A 不入库 - 小欧-2026-11-30
+backend/tests/local_*

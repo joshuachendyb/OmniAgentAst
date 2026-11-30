@@ -860,3 +860,13 @@ memory:
     usage: 0.10               # 使用频次
     relatedness: 0.10         # 范围相关
     scope_match: 0.05         # 范围层级
+  consolidate:                # 巩固作业（默认关闭；关闭时行为与三期前一致）
+    enabled: false            # 巩固作业总开关
+    interval_minutes: 60      # 两次巩固作业的最小间隔（分钟）
+    half_life_days: 30        # 重要性衰减半衰期（天）；每过该天数衰减一半
+    archive_below: 0.2        # 归档阈值；重要性低于此值且长期未用则不再参与检索
+  enhance:                    # 可选增强（默认全部关闭，关闭时零影响）
+    vector:
+      enabled: false          # 向量增强开关；内置本地哈希向量，无需模型文件
+    graph:
+      enabled: false          # 实体两跳开关；开启才建 SQLite 邻接表

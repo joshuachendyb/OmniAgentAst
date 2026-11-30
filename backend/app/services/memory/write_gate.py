@@ -29,6 +29,9 @@
 # 2026-11-30 小欧 - 来源可达性说明: 工具写入固定 agent_inferred, 生产侧暂无 user_stated/user_implicit/
 #   tool_observed/doc_imported 摄取入口, 这些分支与 write_gate.min_hits、tool_observed.ttl_days 当前不可达;
 #   保留为受信摄取预留, 严禁开放模型自证来源(否则绕过候选门控直写 active), 非死代码。
+
+# 2026-11-30 小欧 - 三期: 两处 supersede 内联链改复用 store.supersede_item 统一写口(含 valid_to/审计),
+#   消除第三条 UPDATE 链, 行为边界(orig=candidate)不变。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -204,14 +207,7 @@ def _supersede_revised_target(conn, row, new_id: str, actor: str,
     target = structured.get("revises") if isinstance(structured, dict) else None
     if not target or target == new_id:
         return
-    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (target,)).fetchone()
-    if not old or old["status"] not in ("active", "candidate"):
-        return
-    conn.execute(
-        "UPDATE memory_items SET status='superseded', superseded_by=? WHERE id=?",
-        (new_id, target))
-    _audit(conn, target, "supersede", actor, task_id,
-           before=dict(old), after={"status": "superseded", "superseded_by": new_id})
+    store.supersede_item(conn, target, new_id, actor=actor, task_id=task_id)
 
 
 def forget_item(conn, item_id: str, *, actor: str,
@@ -288,12 +284,8 @@ def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
         new_status = new_row["status"] if new_row else "candidate"
         auto_superseded = False
         if new_status != "rejected" and orig["status"] == "candidate":
-            conn.execute(
-                "UPDATE memory_items SET status='superseded', superseded_by=? WHERE id=?",
-                (new_id, item_id))
-            _audit(conn, item_id, "supersede", actor, task_id,
-                   before=orig, after={"status": "superseded", "superseded_by": new_id})
-            auto_superseded = True
+            auto_superseded = store.supersede_item(
+                conn, item_id, new_id, actor=actor, task_id=task_id)
         # 回带原状态与是否已自动替换, 供工具层给出准确结果文案(候选修正自动作废旧候选, active 需确认替换)。
         return {"memory_id": new_id, "status": new_status, "revised_from": item_id,
                 "prev_status": orig["status"], "auto_superseded": auto_superseded}

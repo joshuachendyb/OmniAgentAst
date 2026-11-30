@@ -100,6 +100,8 @@
 # 2026-11-26 小欧 - 进程宿主: startup 预拉起宿主(ensure_host), 与打包链 run_server.py 同口径,
 #   开发 uvicorn --reload/watchfiles 下不再由首条 PS 命令在请求路径惰性创建宿主; 失败仅告警
 # 2026-11-30 小欧 - 挂载记忆管理路由; 周期清理循环补记忆候选超时降级(超 30 天未确认置 rejected)。
+# 2026-11-30 小欧 - [63] 三期 C1: startup 拉起记忆巩固定时任务(启动延迟+定时空闲, 受
+#   memory.consolidate.enabled 控制), shutdown 取消; 任务收尾异步触发见 agent_runner。
 import asyncio
 import sys
 import threading
@@ -468,6 +470,7 @@ def _spa_root_file(web_dir: Optional[Path], path: str) -> Optional[Path]:
 _cleanup_task_ref: Optional[asyncio.Task] = None  # 后台清理循环 task 引用, 供 shutdown 时 cancel
 _journal_retention_ref: Optional[asyncio.Task] = None  # [63] 3.6.7 Journal 清理 task 引用, 供 shutdown 时 cancel（同 _cleanup_task_ref 模式）
 _webpush_sink_ref: Optional[asyncio.Task] = None  # [71] WebPush sink 常驻任务, 供 shutdown 时 cancel — 小欧-2026-11-29
+_memory_consolidation_ref: Optional[asyncio.Task] = None  # [63] 三期记忆巩固定时任务, 同 shutdown cancel 模式
 
 
 async def _periodic_cleanup_loop() -> None:
@@ -627,6 +630,14 @@ def _start_log_level_watcher() -> None:
     _log_watcher_ref = spawn_bg(_log_level_watcher_loop())   # 2026-11-03 小欧: 强引用防 GC 收口 spawn_bg
 
 
+def _start_memory_consolidation_task() -> None:
+    """[63] 三期记忆巩固：启动后延迟 + 定时空闲触发；关闭 memory.consolidate.enabled 即空跑零影响。"""
+    global _memory_consolidation_ref
+    from app.services.memory import consolidate as _memory_consolidate
+    _memory_consolidation_ref = spawn_bg(_memory_consolidate.periodic_loop())
+    logger.info("记忆巩固定时任务已启动(受 memory.consolidate.enabled 控制)")
+
+
 @app.on_event("startup")
 async def startup_event():
     """应用启动时注册工具 + 启动后台任务 — 小健 2026-06-18 内联透传函数"""
@@ -690,6 +701,9 @@ async def startup_event():
     from app.services.push.webpush_sink import run_webpush_sink
     global _webpush_sink_ref
     _webpush_sink_ref = spawn_bg(run_webpush_sink())
+
+    # 2026-11-30 小欧 - [63] 三期记忆巩固: 启动后延迟 + 定时空闲触发(db 就绪后再拉起, 开关默认关)。
+    _start_memory_consolidation_task()
 
     # L0 僵尸任务收尾：崩溃遗留的 executing 残行改终态，不让任务列表永远显示"执行中" — 小欧 2026-09-29
     _t_recon = time.time()
@@ -805,6 +819,9 @@ async def shutdown_event():
 
     if _webpush_sink_ref is not None and not _webpush_sink_ref.done():   # [71] WebPush sink 随服务关闭取消
         _webpush_sink_ref.cancel()
+
+    if _memory_consolidation_ref is not None and not _memory_consolidation_ref.done():   # [63] 记忆巩固任务随服务关闭取消
+        _memory_consolidation_ref.cancel()
 
     from app.api.v1.health import stop_db_status_refresher
     stop_db_status_refresher()   # 2026-11-15 小欧: DB 刷新任务随服务关闭取消

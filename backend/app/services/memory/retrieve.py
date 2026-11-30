@@ -12,6 +12,10 @@
 #   subject 数与回捞条数双上限; 扩召回条目词法分记 0, 只让权威版本在去冗余中胜出, 不空降挤占直命中。
 # 2026-11-30 小欧 - 三堂会审整改: 范围过滤基座 base_filter 下沉至 store 公用(状态+双时态有效+范围),
 #   检索端在此基座上叠加长期 TTL; 画像端不叠 TTL, 二者各取所需不共用一条写死过滤。
+# 2026-11-30 小欧 - 三期增强: 检索末尾加可选向量候选合并, 增强关闭或本地模型缺失时降级为空,
+#   不影响词法结果。
+# 2026-11-30 小欧 - 三期整改(E2/M5): 接入实体两跳扩召回(_expand_graph, 关闭零影响);
+#   search 增 weights 传参供权重校准复用同一检索管道, 不传仍走 memory.score.* 配置。
 """记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 同 subject 扩召回 + 配置化打分。"""
 import logging
 import math
@@ -131,6 +135,39 @@ def _expand_same_subject(conn, hits: Dict[str, float], where: str,
     return {r["id"]: 0.0 for r in rows}
 
 
+def _expand_graph(conn, hits: Dict[str, float], where: str,
+                  args: List[Any], limit: int) -> Dict[str, float]:
+    """实体两跳扩召回：命中条目的 subject 经邻接表扩 1~2 跳，回捞关联主题条目。
+
+    增强关闭或无边时返回空；扩召回条目词法分记 0，只补充候选不空降挤占直命中。
+    """
+    if not config_keys.enhance_graph_enabled() or not hits:
+        return {}
+    from app.services.memory import enhance
+    enhance.ensure_graph_table(conn)
+    ids = list(hits)
+    id_ph = ",".join("?" for _ in ids)
+    subjects = [r["subject"] for r in conn.execute(
+        f"SELECT DISTINCT subject FROM memory_items WHERE id IN ({id_ph})"
+        f" AND subject IS NOT NULL AND subject <> ''", ids).fetchall()]
+    if not subjects:
+        return {}
+    neighbors: set = set()
+    for subject in subjects:
+        neighbors.update(enhance.graph_neighbors(conn, subject, hops=2))
+    neighbors -= set(subjects)
+    if not neighbors:
+        return {}
+    subject_ph = ",".join("?" for _ in neighbors)
+    sql = (
+        f"SELECT id FROM memory_items WHERE {where}"
+        f" AND subject IN ({subject_ph}) AND id NOT IN ({id_ph})"
+        f" ORDER BY importance DESC, recorded_at DESC LIMIT ?"
+    )
+    rows = conn.execute(sql, [*args, *neighbors, *ids, limit]).fetchall()
+    return {r["id"]: 0.0 for r in rows}
+
+
 def _recency(recorded_at: Optional[str]) -> float:
     try:
         days = (datetime.now() - datetime.fromisoformat(recorded_at or "")).days
@@ -159,10 +196,12 @@ def _score(item: MemoryItem, lexical: float, weights: Dict[str, float],
 
 def search(conn, query: str, *, scope: Optional[str] = None,
            scope_ref: Optional[str] = None, kind: Optional[str] = None,
-           top_k: Optional[int] = None) -> List[MemoryItem]:
+           top_k: Optional[int] = None,
+           weights: Optional[Dict[str, float]] = None) -> List[MemoryItem]:
     """混合检索：先范围过滤后词法检索，打分去冗余后返回 top_k。
 
     任何检索异常降级为空结果（记忆层异常不得让任务失败，§7.1.8）。
+    weights 传参供评测权重校准使用；不传则走 memory.score.* 配置（默认生产口径）。
     """
     global last_like_plan
     q = (query or "").strip()
@@ -195,6 +234,16 @@ def search(conn, query: str, *, scope: Optional[str] = None,
             logger.warning(f"[memory] 检索失败, 降级为空: {type(e2).__name__}: {e2!r}")
             return []
 
+    # 可选增强：向量候选（增强关闭或本地模型缺失时降级为空，不影响词法结果）。
+    if config_keys.enhance_vector_enabled():
+        try:
+            from app.services.memory import enhance
+            enhance.ensure_vector_table(conn)
+            for item_id, vec_score in enhance.vector_candidates(conn, q, limit).items():
+                hits[item_id] = max(hits.get(item_id, 0.0), vec_score)
+        except Exception as e:  # noqa: BLE001 - 增强失败只少召回, 不得拖垮主检索
+            logger.warning(f"[memory] 向量增强降级, 保留词法结果: {type(e).__name__}: {e!r}")
+
     if not hits:
         return []
     # §2.4 同 subject 扩召回：仅按命中条目的主题回捞兄弟条目，双上限封顶；失败不拖垮主检索。
@@ -203,11 +252,17 @@ def search(conn, query: str, *, scope: Optional[str] = None,
             hits.setdefault(item_id, lex)
     except Exception as e:  # noqa: BLE001 - 扩召回失败只是少召回, 不得让任务失败
         logger.warning(f"[memory] 同 subject 扩召回失败, 保留词法命中: {type(e).__name__}: {e!r}")
+    # 三期可选增强：实体两跳扩召回（关闭或无边时为空，不改变词法/同主题结果）。
+    try:
+        for item_id, lex in _expand_graph(conn, hits, where, args, limit).items():
+            hits.setdefault(item_id, lex)
+    except Exception as e:  # noqa: BLE001 - 两跳失败只是少召回
+        logger.warning(f"[memory] 实体两跳扩召回失败, 保留已召回: {type(e).__name__}: {e!r}")
     rows = conn.execute(
         f"SELECT * FROM memory_items WHERE id IN ({','.join('?' for _ in hits)})",
         list(hits)).fetchall()
-    weights = config_keys.score_weights()
-    scored = [(i, _score(i, hits.get(i.id, 0.0), weights, scope_ref))
+    _weights = config_keys.score_weights() if weights is None else weights
+    scored = [(i, _score(i, hits.get(i.id, 0.0), _weights, scope_ref))
               for i in (_row_to_item(r) for r in rows)]
 
     # 去冗余：同 subject 只留来源权威性最高且最新的一条（权威性相同再比记录时间与得分）。

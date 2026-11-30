@@ -666,6 +666,18 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="检索打分中范围匹配的权重（会话/项目/全局）；调高更偏向同范围记忆"),
         _item("memory.score.scope_match", "float", "检索权重·范围层级", 0.05, range_=[0, 1], step=0.05,
               notice="检索打分中范围层级的权重（会话优先于项目、项目优先于全局）"),
+        _item("memory.consolidate.enabled", "bool", "巩固作业开关", False,
+              notice="开启后按周期执行近重复合并/冲突消解/提炼/衰减/归档；默认关闭"),
+        _item("memory.consolidate.interval_minutes", "int", "巩固作业周期(分钟)", 60, range_=[1, 1440],
+              notice="两次巩固作业的最小间隔；调小更及时但更耗资源"),
+        _item("memory.consolidate.half_life_days", "int", "重要性衰减半衰期(天)", 30, range_=[1, 3650],
+              notice="记忆重要性每过该天数衰减一半；调小更快归档旧记忆"),
+        _item("memory.consolidate.archive_below", "float", "归档重要性阈值", 0.2, range_=[0, 1], step=0.05,
+              notice="重要性低于该值且长期未用的记忆归档，不再参与检索"),
+        _item("memory.enhance.vector.enabled", "bool", "向量增强开关", False,
+              notice="开启后按内置本地字符 n-gram 哈希向量做语义召回，无需模型文件；默认关闭，异常自动降级不影响词法检索"),
+        _item("memory.enhance.graph.enabled", "bool", "实体两跳增强开关", False,
+              notice="开启后经 SQLite 邻接表扩展实体邻居；默认关闭，不建表"),
     ]},
 }
 

@@ -207,6 +207,8 @@
 #   外层 asyncio.Semaphore 包装(超限排队), 编排层 _create_and_launch_task 唯一启动出口改经闸门;
 #   不加 acquire 进 run_agent_in_background(需缩进数百行函数体, 回归风险高), 终态链路零改动;
 #   不新增 queued 状态(DB 仍 executing=已受理未完成, 前端词表零改动), 排队期取消由 start_step 首查 check_cancelled 兜底 — 商量-2026-11-24
+# 2026-11-30 小欧 - [63] 三期 C1: 终态落库后异步触发一轮记忆巩固(schedule_after_task, 开关默认关,
+#   失败只告警不阻塞收尾), 与启动延迟/定时空闲共同构成三触发。
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -843,6 +845,13 @@ async def run_agent_in_background(
         #   此处只排空, 不投哨兵: 下方 _publish_final_stats 仍会经 _publish→persist_sink 投递 final_stats,
         #   消费者提前退出会致其 join 永久挂起(2026-10-01 实测卡死, 哨兵已移至 done.set 前)
         await _persist_final(_flush_steps())
+
+        # [63] 三期 C1: 任务收尾后异步触发记忆巩固（开关关闭即跳过，异常只告警不阻塞收尾）
+        try:
+            from app.services.memory import consolidate as _mem_consolidate
+            _mem_consolidate.schedule_after_task()
+        except Exception as _mem_exc:
+            logger.warning(f"[Runner] 记忆巩固异步触发失败(task={task_id}): {_mem_exc}")
 
         # 从 agent.status 推导 end_type — 小欧 2026-07-12 从 stream.py 迁移
         if end_type == "unknown" and agent is not None:

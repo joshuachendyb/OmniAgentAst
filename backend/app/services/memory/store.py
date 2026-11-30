@@ -11,6 +11,10 @@
 # 2026-11-30 小欧 - 三堂会审整改: 删除仅软删除 rejected+审计, 移除物理删除通道, 保留可恢复审计链。
 # 2026-11-30 小欧 - 提炼公用 base_filter(状态+双时态有效+scope/scope_ref/kind, 不含 TTL);
 #   检索端叠加长期 TTL, 画像端只取稳定存量不叠 TTL, 消除画像复用检索过滤导致的偏好静默消失。
+# 2026-11-30 小欧 - 三期: 提炼统一 supersede 写口(置状态+superseded_by+valid_to+审计), 供巩固去重/
+#   冲突消解与修正确认共用, 消除分散的 UPDATE 链。
+# 2026-11-30 小欧 - 三期整改 M2: 新增 archive_item 归档统一写口(active→archived+审计),
+#   供巩固归档复用, 消除归档直接 UPDATE 无审计的旁路。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
@@ -100,6 +104,43 @@ def _audit_status_change(conn, item_id: str, action: str, before_row,
          _json.dumps(dict(before_row), ensure_ascii=False),
          _json.dumps(after, ensure_ascii=False), _now_iso()),
     )
+
+
+def supersede_item(conn, old_id: str, new_id: str, *, actor: str = "system",
+                   task_id: Optional[str] = None) -> bool:
+    """统一 supersede 写口：置 status=superseded + superseded_by + valid_to + 审计。
+
+    巩固去重/冲突消解与修正确认共用此唯一写口，禁止另起 UPDATE 链。
+    仅当旧条目仍 active/candidate 时生效，避免覆盖已治理(rejected/archived)状态。
+    """
+    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (old_id,)).fetchone()
+    if not old or old["status"] not in ("active", "candidate"):
+        return False
+    now = _now_iso()
+    conn.execute(
+        "UPDATE memory_items SET status='superseded', superseded_by=?, valid_to=? WHERE id=?",
+        (new_id, now, old_id))
+    _audit_status_change(
+        conn, old_id, "supersede", old,
+        {"status": "superseded", "superseded_by": new_id, "valid_to": now},
+        actor=actor, task_id=task_id)
+    return True
+
+
+def archive_item(conn, item_id: str, *, actor: str = "consolidate",
+                 task_id: Optional[str] = None) -> bool:
+    """归档写口：active→archived 并写 memory_audit，与 supersede 同属状态实变统一出口。
+
+    归档仅改状态不物理删除，检索基座 status='active' 过滤即生效；失败/非 active 返回 False。
+    """
+    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    if not old or old["status"] != "active":
+        return False
+    conn.execute("UPDATE memory_items SET status='archived' WHERE id=?", (item_id,))
+    _audit_status_change(
+        conn, item_id, "archive", old, {"status": "archived"},
+        actor=actor, task_id=task_id)
+    return True
 
 
 def _merge_conflict(existing, item: MemoryItem):
