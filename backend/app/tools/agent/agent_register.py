@@ -10,6 +10,7 @@
 #   examples 按 description(任务描述)/prompt(执行规范)语义重写；生态别名归一见 tools_alias_mapper
 # 2026-11-30 小欧 - 注册记忆工具三件套 memory_search/memory_read/memory_write([63] 3.5, 二期开放);
 #   检索走 services.memory.retrieve 同一入口, 写入走 write_gate 门控, 描述含"历史参考"警示。
+# 2026-11-30 小欧 - 补齐三件套 examples, 与其余 agent 工具一样进入 LLM 工具定义。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -110,6 +111,20 @@ AGENT_TOOL_EXAMPLES = {
             "context": {"file": "src/", "focus": "代码风格"},
             "background": True,
         },
+    ],
+    "memory_search": [
+        {"query": "用户偏好", "scope": "global"},
+        {"query": "上次任务的错误处理", "scope": "session"},
+        {"query": "项目构建命令", "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
+    ],
+    "memory_read": [
+        {"item_id": "mem_1a2b3c4d5e6f7890"},
+    ],
+    "memory_write": [
+        {"title": "用户偏好", "content": "用户更习惯用 vim 而不是 nano", "kind": "preference",
+         "source_type": "agent_inferred", "subject": "编辑器偏好"},
+        {"title": "外部规范", "content": "某规范要求的命名约定", "kind": "fact",
+         "source_type": "doc_imported", "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
 }
 

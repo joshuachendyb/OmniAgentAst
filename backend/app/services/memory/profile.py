@@ -3,6 +3,7 @@
 # 2026-11-30 小欧 - 新建: 用户画像读取与渲染(load_profile/render_profile_block), [63] 3.3/7.1.6;
 #   默认关(memory.profile.enabled), 不新建画像专用表(走 memory_items 的 preference 条目),
 #   按 importance 取全局常驻偏好, 与检索无关(画像是稳定存量, 非按词命中)。
+# 2026-11-30 小欧 - 读取补 valid_from 过滤: 未来才生效的偏好不进画像块。
 """用户画像（二期）：偏好类条目读取与 [用户画像] 块渲染。"""
 import logging
 from datetime import datetime
@@ -23,9 +24,10 @@ def load_profile(conn, *, top_k: Optional[int] = None) -> List[MemoryItem]:
     try:
         rows = conn.execute(
             "SELECT * FROM memory_items WHERE kind='preference' AND status='active'"
-            " AND (valid_to IS NULL OR valid_to > ?) AND scope='global'"
-            " ORDER BY importance DESC LIMIT ?",
-            (datetime.now().isoformat(), _top_k)).fetchall()
+            " AND (valid_to IS NULL OR valid_to > ?)"
+            " AND (valid_from IS NULL OR valid_from <= ?) AND scope='global'"
+            " ORDER BY importance DESC, recorded_at DESC LIMIT ?",
+            (datetime.now().isoformat(), datetime.now().isoformat(), _top_k)).fetchall()
     except Exception as e:  # noqa: BLE001 - 读取失败降级为空
         logger.warning(f"[memory] 用户画像读取失败, 降级: {type(e).__name__}: {e!r}")
         return []

@@ -6,6 +6,8 @@
 #   打分权重走 memory.score.* 配置(不写死), 同 subject 去冗余保留信息量最大条, top_k 有界返回。
 # 2026-11-30 小欧 - 去冗余改按来源权威性+记录时间(与设计同口径), 范围过滤补长期 TTL,
 #   LIKE 兜底候选按重要性/时间排序后再截断, 避免任意 200 条决定命中。
+# 2026-11-30 小欧 - 范围过滤补 valid_from(未来生效条目不召回)与 kind 下推;
+#   scope_ref 过滤保留 global 常驻条目, 让 relatedness 权重真正区分同引用与全局。
 """记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 配置化打分。"""
 import logging
 import math
@@ -36,18 +38,28 @@ def _escape_like(query: str) -> str:
     return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _base_filter(scope: Optional[str], scope_ref: Optional[str]) -> tuple:
+def _base_filter(scope: Optional[str], scope_ref: Optional[str],
+                 kind: Optional[str] = None) -> tuple:
     now = datetime.now()
     ttl_threshold = (now - timedelta(days=config_keys.ttl_days())).isoformat()
     clauses = ["status='active'", "(valid_to IS NULL OR valid_to > ?)",
+               "(valid_from IS NULL OR valid_from <= ?)",
                "(recorded_at >= ? OR (last_used_at IS NOT NULL AND last_used_at >= ?))"]
-    args: List[Any] = [now.isoformat(), ttl_threshold, ttl_threshold]
+    args: List[Any] = [now.isoformat(), now.isoformat(), ttl_threshold, ttl_threshold]
     if scope:
         clauses.append("scope = ?")
         args.append(scope)
     if scope_ref is not None:
-        clauses.append("scope_ref = ?")
-        args.append(scope_ref)
+        # 未限定 scope 时保留 global 常驻条目; 已限定 scope 时按引用精确收敛。
+        if scope:
+            clauses.append("scope_ref = ?")
+            args.append(scope_ref)
+        else:
+            clauses.append("(scope_ref = ? OR (scope='global' AND scope_ref=''))")
+            args.append(scope_ref)
+    if kind:
+        clauses.append("kind = ?")
+        args.append(kind)
     return " AND ".join(clauses), args
 
 
@@ -114,6 +126,8 @@ def _score(item: MemoryItem, lexical: float, weights: Dict[str, float],
            query_scope_ref: Optional[str]) -> float:
     if query_scope_ref is None:
         related = 0.5
+    elif item.scope == "global":
+        related = 0.5
     else:
         related = 1.0 if (item.scope_ref or "") == query_scope_ref else 0.0
     usage = min(1.0, math.log1p(item.use_count) / math.log1p(100))
@@ -127,7 +141,8 @@ def _score(item: MemoryItem, lexical: float, weights: Dict[str, float],
 
 
 def search(conn, query: str, *, scope: Optional[str] = None,
-           scope_ref: Optional[str] = None, top_k: Optional[int] = None) -> List[MemoryItem]:
+           scope_ref: Optional[str] = None, kind: Optional[str] = None,
+           top_k: Optional[int] = None) -> List[MemoryItem]:
     """混合检索：先范围过滤后词法检索，打分去冗余后返回 top_k。
 
     任何检索异常降级为空结果（记忆层异常不得让任务失败，§7.1.8）。
@@ -138,7 +153,7 @@ def search(conn, query: str, *, scope: Optional[str] = None,
         return []
     _top_k = config_keys.top_k() if top_k is None else max(1, int(top_k))
     last_like_plan = None
-    where, args = _base_filter(scope, scope_ref)
+    where, args = _base_filter(scope, scope_ref, kind)
     limit = max(_top_k * 5, 5)
 
     try:

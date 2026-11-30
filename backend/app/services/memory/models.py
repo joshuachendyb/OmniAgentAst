@@ -7,6 +7,7 @@
 # 2026-11-30 小欧 - 审计复核: ScoredItem 属二期检索预留, 无功能错误, 保留。
 # 2026-11-30 小欧 - 二期落库: 新增 MemoryItem 数据类(对齐 memory_items 表结构), 供 store/retrieve 读写。
 # 2026-11-30 小欧 - 删除无引用的 ScoredItem(检索直接产出 MemoryItem, 保留空壳违反 YAGNI)。
+# 2026-11-30 小欧 - InjectionResult 增 source_refs, 供观测日志逐次记录注入来源(§2.6)。
 """记忆系统数据类（一期，零新表）。"""
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -88,3 +89,4 @@ class InjectionResult:
     retrieval_ms: float = 0.0
     omitted: List[str] = field(default_factory=list)
     injected_ids: List[str] = field(default_factory=list)
+    sources: List[Dict[str, Any]] = field(default_factory=list)

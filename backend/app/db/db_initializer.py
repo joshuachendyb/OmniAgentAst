@@ -114,6 +114,9 @@
 #   新表创建时 rebuild 一次 FTS 以同步存量行, 重复启动零异常零变更
 # 2026-11-30 小欧 - FTS 更新触发器改列级(UPDATE OF title/content/subject), 使用统计更新不再全量重建索引;
 #   先 DROP 再建以让存量库也生效, 语义不变仅省无谓写入
+# 2026-11-30 小欧 - 虚表已存在但触发器缺失的中间态也执行一次 rebuild, 防存量行永久不进索引
+# 2026-11-30 小欧 - 注入日志增 sources(JSON 块级来源: kind/scope/source_ref/source_refs),
+#   存量库 DEFAULT '[]' 补列, 来源可回表追溯而不冗余复制条目字段
 
 """
 db_initializer — 数据库初始化
@@ -695,6 +698,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
           chars_by_scope TEXT NOT NULL,
           retrieval_ms  REAL NOT NULL,
           omitted_ids   TEXT NOT NULL,
+          sources       TEXT NOT NULL DEFAULT '[]',
           accepted      INTEGER,
           created_at    TEXT NOT NULL
         );
@@ -704,6 +708,13 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_fts_tri'").fetchone()
     existed_uni = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_fts_uni'").fetchone()
+    _fts_triggers = ("memory_fts_tri_ai", "memory_fts_tri_ad", "memory_fts_tri_au",
+                     "memory_fts_uni_ai", "memory_fts_uni_ad", "memory_fts_uni_au")
+    _existing_triggers = conn.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ("
+        + ",".join("?" for _ in _fts_triggers) + ")",
+        _fts_triggers).fetchone()[0]
+    missing_fts_trigger = _existing_triggers < len(_fts_triggers)
 
     conn.executescript('''
         CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts_tri USING fts5(
@@ -754,10 +765,11 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         ("last_used_at", "TEXT"), ("use_count", "INTEGER DEFAULT 0"),
     ):
         _ensure_column(conn, "memory_items", col, col_type)
+    _ensure_column(conn, "memory_injection_log", "sources", "TEXT NOT NULL DEFAULT '[]'")
 
-    if not existed_tri:
+    if not existed_tri or missing_fts_trigger:
         conn.execute("INSERT INTO memory_fts_tri(memory_fts_tri) VALUES('rebuild')")
-    if not existed_uni:
+    if not existed_uni or missing_fts_trigger:
         conn.execute("INSERT INTO memory_fts_uni(memory_fts_uni) VALUES('rebuild')")
 
 

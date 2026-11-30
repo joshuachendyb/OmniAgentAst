@@ -9,12 +9,14 @@
 #   自报来源绕过候选门控直写 active 的旁路。
 # 2026-11-30 小欧 - 写入门控闭环: 写入绑定当前 task/session(来源记 task_id, 会话范围缺省填 session_id),
 #   分派 task_id 使候选能按会话确认; 去 source_ref 入参(来源改由上下文决定, 消除不可达参数)。
+# 2026-11-30 小欧 - 检索侧同样绑定当前 session(session 范围未给 ref 时), 避免跨会话召回;
+#   危险内容被门控拒绝时改返 warning 契约, 不再把安全拒绝报成写入成功。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 from typing import Any, Dict, Optional
 
 from app.services.memory.models import MemoryItem
-from app.tools.tool_response import build_error, build_success
+from app.tools.tool_response import build_error, build_success, build_warning
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,10 @@ async def memory_search(query: str, scope: Optional[str] = None,
     if not (query or "").strip():
         return build_error(data={"results": []},
                            llm_data={"status": {"exec_code": "error"}, "message": "query 不能为空"})
+    # 会话范围未给引用时绑定当前会话，防止 scope='session' 串到其它会话的记忆。
+    if (scope or "").strip() == "session" and not (scope_ref or "").strip():
+        from app.tools.context import get_current_session_id
+        scope_ref = get_current_session_id() or ""
     try:
         from app.db.database import db
         from app.services.memory import retrieve
@@ -166,6 +172,12 @@ async def memory_write(title: str, content: str, kind: str = "fact",
                            llm_data={"status": {"exec_code": "error"},
                                      "message": f"记忆写入失败: {type(e).__name__}"})
     status = item.status if item else "candidate"
+    if status == "rejected":
+        return build_warning(
+            data={"item_id": item_id, "status": status},
+            llm_data={"status": {"exec_code": "warning"},
+                      "summary": "该内容涉及路径、凭据或破坏性操作，已拒绝写入原文，仅保留脱敏审计壳。" + _CAVEAT},
+        )
     return build_success(
         data={"item_id": item_id, "status": status},
         llm_data={"status": {"exec_code": "success"},

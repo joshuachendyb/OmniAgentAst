@@ -11,6 +11,8 @@
 # 2026-11-30 小欧 - 补齐隐含表达来源(user_implicit candidate/0.7)与频次提升;
 #   拒绝条目落库前脱敏, 只保留可审计壳; 新增候选队列读取/会话确认/收尾提示, 打通候选确认闭环。
 # 2026-11-30 小欧 - 收紧路径识别: 只认盘符/UNC/多段绝对路径, 普通斜杠(CI/CD、A/B)不再误拒外部文档。
+# 2026-11-30 小欧 - 审计对齐实际落库状态: propose 审计读取库内 status/confidence/source_type,
+#   冲突续期后不再把本次门控输入误记成落库状态。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -107,16 +109,22 @@ def propose_candidate(conn, candidate: Dict[str, Any], *, actor: str,
     item = MemoryItem(**payload)
     item_id = store.upsert_item(conn, item)
     row = conn.execute(
-        "SELECT status, use_count, source_type FROM memory_items WHERE id=?", (item_id,)).fetchone()
+        "SELECT status, confidence, use_count, source_type FROM memory_items WHERE id=?",
+        (item_id,)).fetchone()
     status = row["status"] if row else gated.get("status")
     # 隐含偏好：累计出现（含当次）达到门槛后走同一确认入口提升，不新造状态机。
     if (row and row["source_type"] == "user_implicit" and row["status"] == "candidate"
             and int(row["use_count"] or 0) + 1 >= config_keys.write_gate_min_hits()):
         confirm_items(conn, [item_id], actor=actor, task_id=task_id)
         status = "active"
-    _audit(conn, item_id, "propose", actor, task_id,
-           after={"status": status, "confidence": gated.get("confidence"),
-                  "source_type": gated.get("source_type")})
+        row = conn.execute(
+            "SELECT status, confidence, source_type FROM memory_items WHERE id=?",
+            (item_id,)).fetchone()
+    after = ({"status": row["status"], "confidence": row["confidence"],
+              "source_type": row["source_type"]} if row else
+             {"status": status, "confidence": gated.get("confidence"),
+              "source_type": gated.get("source_type")})
+    _audit(conn, item_id, "propose", actor, task_id, after=after)
     return item_id
 
 

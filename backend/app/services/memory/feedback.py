@@ -10,6 +10,8 @@
 # 2026-11-30 小欧 - 审查整改: 纠正降级改按"最近连续 reject"计数, 中间被采纳即中断,
 #   不再按历史累计误判; 与设计"连续被纠正两次以上"口径对齐。
 # 2026-11-30 小欧 - apply 改为同步 conn 入口(与 store 同一事务边界), 去掉 async 包装层; 清理无用 logger。
+# 2026-11-30 小欧 - 观测回填改为所有包含该条目的注入日志(而非仅最新一条), 让每次注入都有采纳结论。
+# 2026-11-30 小欧 - 注入日志增 sources(JSON 块级来源), 落表与 InjectionResult.sources 同源。
 """记忆二期观测：注入日志落表与采纳/纠正反馈回写。"""
 import json
 from datetime import datetime
@@ -32,10 +34,11 @@ def log_injection(conn, *, task_id: str, result: InjectionResult) -> None:
     """
     conn.execute(
         "INSERT INTO memory_injection_log (task_id, injected_ids, chars_by_scope,"
-        " retrieval_ms, omitted_ids, created_at) VALUES (?,?,?,?,?,?)",
+        " retrieval_ms, omitted_ids, sources, created_at) VALUES (?,?,?,?,?,?,?)",
         (task_id or "", json.dumps(result.injected_ids, ensure_ascii=False),
          json.dumps(result.chars_by_scope, ensure_ascii=False), result.retrieval_ms,
-         json.dumps(result.omitted, ensure_ascii=False), _now_iso()),
+         json.dumps(result.omitted, ensure_ascii=False),
+         json.dumps(result.sources, ensure_ascii=False), _now_iso()),
     )
 
 
@@ -83,12 +86,11 @@ def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
                 conn.execute(
                     "UPDATE memory_items SET status='candidate'"
                     " WHERE id=? AND status='active'", (item_id,))
-    # 观测日志 accepted 由同一入口回填（该任务最近一条日志），禁止前端直接 UPDATE。
+    # 观测日志 accepted 由同一入口回填：所有包含该条目的注入日志都写结论，禁止前端直接 UPDATE。
     if task_id:
-        accepted_rows = conn.execute(
-            "SELECT id FROM memory_injection_log WHERE task_id=? ORDER BY id DESC LIMIT 1",
-            (task_id,)).fetchone()
-        if accepted_rows:
-            conn.execute("UPDATE memory_injection_log SET accepted=? WHERE id=?",
-                         (1 if accepted else 0, accepted_rows["id"]))
+        for item_id in item_ids or []:
+            conn.execute(
+                "UPDATE memory_injection_log SET accepted=? WHERE task_id=?"
+                " AND EXISTS (SELECT 1 FROM json_each(injected_ids) WHERE value=?)",
+                (1 if accepted else 0, task_id, item_id))
     return changed

@@ -13,6 +13,8 @@
 #   复用 retrieve 检索与 global 配额, 默认关零注入。
 # 2026-11-30 小欧 - 观测落表: 每次注入在 memory_injection_log 落一行(feedback.log_injection,
 #   与一期注入日志同名同义), 观测失败捕获降级不影响注入主流程。
+# 2026-11-30 小欧 - 语义块按条目实际 scope 分组渲染, 避免会话/项目事实占用 global 配额。
+# 2026-11-30 小欧 - 注入结果增块级来源清单(kind/scope/source_ref/source_refs), 观测日志据此落来源。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
@@ -68,6 +70,7 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
     chars_by_scope: Dict[str, int] = {}
     omitted: List[str] = []
     injected_ids: List[str] = []
+    sources: List[Dict[str, Any]] = []
     remaining = cap
 
     for scope in _TRIM_ORDER:
@@ -83,7 +86,10 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
                 continue
             messages.append({"role": "system", "content": text})
             used += len(text)
-            injected_ids.extend(r for r in (block.source_refs or [block.source_ref]) if r)
+            refs = [r for r in (block.source_refs or [block.source_ref]) if r]
+            injected_ids.extend(refs)
+            sources.append({"kind": block.kind, "scope": block.scope,
+                            "source_ref": block.source_ref, "source_refs": refs})
         chars_by_scope[scope] = used
         remaining -= used
 
@@ -93,6 +99,7 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
         retrieval_ms=0.0,
         omitted=omitted,
         injected_ids=injected_ids,
+        sources=sources,
     )
 
 
@@ -142,13 +149,16 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
     if config_keys.semantic_enabled():
         try:
             from app.services.memory import semantic
-            block = semantic.render_semantic_block(
-                semantic.recall_facts(conn, keyword=signature or ""))
+            facts = semantic.recall_facts(conn, keyword=signature or "")
+            grouped: Dict[str, List[Any]] = {}
+            for fact in facts:
+                grouped.setdefault(fact.scope or "global", []).append(fact)
+            for scope, items in grouped.items():
+                block = semantic.render_semantic_block(items)
+                if block:
+                    blocks.append(block)
         except Exception as e:  # noqa: BLE001 - 语义记忆失败降级为空
             logger.warning(f"[memory] 语义记忆读取失败, 降级: {type(e).__name__}: {e!r}")
-            block = None
-        if block:
-            blocks.append(block)
     if config_keys.profile_enabled():
         try:
             from app.services.memory import profile

@@ -14,12 +14,13 @@
 # 2026-11-28 小欧 - 长度/键数上限改从 tool_constants 导入, 与 tool 内 _normalize_params 校验同源
 # 2026-11-30 小欧 - 记忆工具入参补齐: memory_search 增 scope_ref; memory_write 增 scope/scope_ref/importance,
 #   与工具函数实际接收参数对齐(消除不可达入参), 让范围与重要性可由模型显式指定。
+# 2026-11-30 小欧 - 枚举字段由 json_schema_extra 改为 Literal, 让 Pydantic 真正拒绝非法值。
 """
 agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
 
 本仓契约: _validate_params 只做顶层校验, 嵌套字段的语义校验在工具函数内手工完成。
 """
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -103,10 +104,9 @@ class MemorySearchInput(BaseModel):
         ...,
         description="检索关键词；≥3 字走长词索引，2 字走短词索引与候选内兜底"
     )
-    scope: Optional[str] = Field(
+    scope: Optional[Literal["global", "project", "session"]] = Field(
         None,
         description="范围过滤（可选）：global | project | session；不填则不限范围",
-        json_schema_extra={"enum": ["global", "project", "session"]},
     )
     scope_ref: Optional[str] = Field(
         None,
@@ -136,24 +136,21 @@ class MemoryWriteInput(BaseModel):
         ...,
         description="记忆内容（自然语言全文，必填）"
     )
-    kind: Optional[str] = Field(
+    kind: Optional[Literal["fact", "preference", "episode", "procedure"]] = Field(
         "fact",
         description="记忆类型：fact | preference | episode | procedure",
-        json_schema_extra={"enum": ["fact", "preference", "episode", "procedure"]},
     )
-    source_type: Optional[str] = Field(
+    source_type: Optional[Literal["agent_inferred", "doc_imported"]] = Field(
         "agent_inferred",
         description="来源类型；工具写入只接受模型推断/外部文档，一律落为待确认候选（用户明说与工具观测由系统可信路径负责，模型不可自证）",
-        json_schema_extra={"enum": ["agent_inferred", "doc_imported"]},
     )
     subject: Optional[str] = Field(
         None,
         description="归一化主题键（可选，冲突消解与去冗余用）"
     )
-    scope: Optional[str] = Field(
+    scope: Optional[Literal["global", "project", "session"]] = Field(
         "global",
         description="记忆范围：global | project | session；默认 global",
-        json_schema_extra={"enum": ["global", "project", "session"]},
     )
     scope_ref: Optional[str] = Field(
         "",
