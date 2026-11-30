@@ -8,7 +8,9 @@
 #   LIKE 兜底候选按重要性/时间排序后再截断, 避免任意 200 条决定命中。
 # 2026-11-30 小欧 - 范围过滤补 valid_from(未来生效条目不召回)与 kind 下推;
 #   scope_ref 过滤保留 global 常驻条目, 让 relatedness 权重真正区分同引用与全局。
-"""记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 配置化打分。"""
+# 2026-11-30 小欧 - 补 §2.4 同 subject 扩召回: 按命中条目的主题回捞同主题有效条目参与对账,
+#   subject 数与回捞条数双上限; 扩召回条目词法分记 0, 只让权威版本在去冗余中胜出, 不空降挤占直命中。
+"""记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 同 subject 扩召回 + 配置化打分。"""
 import logging
 import math
 from datetime import datetime, timedelta
@@ -26,6 +28,9 @@ last_like_plan: Optional[str] = None
 
 # 候选集有界上限：超出即夹紧，防个别配置放大成全表拉取（与签名检索同纪律）。
 _CANDIDATE_CAP = 200
+# 同 subject 扩召回的主题数上限：subject 是冲突消解键而非宽泛主题，回捞只为版本对账；
+# 限死主题数，防空/泛主题把同主题全族拉进候选池。
+_SUBJECT_EXPAND_MAX = 20
 
 _SCOPE_MATCH = {"session": 1.0, "project": 0.8, "global": 0.6}
 
@@ -114,6 +119,34 @@ def _subject_fallback(conn, where: str, args: List[Any], query: str, limit: int)
     return {r["id"]: 0.5 for r in rows}
 
 
+def _expand_same_subject(conn, hits: Dict[str, float], where: str,
+                         args: List[Any], limit: int) -> Dict[str, float]:
+    """按命中条目的 subject 回捞同主题有效条目（§2.4），作为权威版本对账的候补。
+
+    扩召回条目无词法命中，词法分记 0：去冗余按"权威性 → 记录时间 → 得分"取同主题最优，
+    故它只有在权威性/时间更高时才会取代词法命中的低权威版本，不会凭词法分挤占直命中。
+    subject 与回捞条数双上限，防宽泛主题放大候选池；空 subject 不扩。
+    """
+    if not hits:
+        return {}
+    ids = list(hits)
+    id_ph = ",".join("?" for _ in ids)
+    subjects = [r["subject"] for r in conn.execute(
+        f"SELECT DISTINCT subject FROM memory_items WHERE id IN ({id_ph})"
+        f" AND subject IS NOT NULL AND subject <> '' LIMIT ?",
+        [*ids, _SUBJECT_EXPAND_MAX]).fetchall()]
+    if not subjects:
+        return {}
+    sql = (
+        f"SELECT id FROM memory_items WHERE {where}"
+        f" AND subject IN ({','.join('?' for _ in subjects)})"
+        f" AND id NOT IN ({id_ph})"
+        f" ORDER BY importance DESC, recorded_at DESC LIMIT ?"
+    )
+    rows = conn.execute(sql, [*args, *subjects, *ids, limit]).fetchall()
+    return {r["id"]: 0.0 for r in rows}
+
+
 def _recency(recorded_at: Optional[str]) -> float:
     try:
         days = (datetime.now() - datetime.fromisoformat(recorded_at or "")).days
@@ -154,7 +187,7 @@ def search(conn, query: str, *, scope: Optional[str] = None,
     _top_k = config_keys.top_k() if top_k is None else max(1, int(top_k))
     last_like_plan = None
     where, args = _base_filter(scope, scope_ref, kind)
-    limit = max(_top_k * 5, 5)
+    limit = min(max(_top_k * 5, 5), _CANDIDATE_CAP)
 
     try:
         hits: Dict[str, float] = {}
@@ -177,6 +210,12 @@ def search(conn, query: str, *, scope: Optional[str] = None,
 
     if not hits:
         return []
+    # §2.4 同 subject 扩召回：仅按命中条目的主题回捞兄弟条目，双上限封顶；失败不拖垮主检索。
+    try:
+        for item_id, lex in _expand_same_subject(conn, hits, where, args, limit).items():
+            hits.setdefault(item_id, lex)
+    except Exception as e:  # noqa: BLE001 - 扩召回失败只是少召回, 不得让任务失败
+        logger.warning(f"[memory] 同 subject 扩召回失败, 保留词法命中: {type(e).__name__}: {e!r}")
     rows = conn.execute(
         f"SELECT * FROM memory_items WHERE id IN ({','.join('?' for _ in hits)})",
         list(hits)).fetchall()

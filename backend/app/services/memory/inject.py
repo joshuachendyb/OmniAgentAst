@@ -21,7 +21,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.memory import config_keys
+from app.services.memory import config_keys, feedback, profile, semantic
 from app.services.memory.episodic import recall_episodes, render_episodic_block
 from app.services.memory.models import InjectionResult, MemoryBlock, SignatureMatch
 from app.services.memory.procedural import find_similar_tasks, render_procedural_block
@@ -146,10 +146,11 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
             blocks.append(block)
 
     # 二期：语义记忆（按关键词检索，命中才灌）与用户画像（全局常驻偏好），默认关。
-    if config_keys.semantic_enabled():
+    # 语义检索按当前会话收敛（scope_ref=session_id → 会话 + 全局常驻），杜绝跨会话召回；
+    # 无会话锚定时不检索，避免退化为全范围拉取。 — 2026-11-30 小欧
+    if config_keys.semantic_enabled() and session_id:
         try:
-            from app.services.memory import semantic
-            facts = semantic.recall_facts(conn, keyword=signature or "")
+            facts = semantic.recall_facts(conn, keyword=signature or "", scope_ref=session_id)
             grouped: Dict[str, List[Any]] = {}
             for fact in facts:
                 grouped.setdefault(fact.scope or "global", []).append(fact)
@@ -161,7 +162,6 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
             logger.warning(f"[memory] 语义记忆读取失败, 降级: {type(e).__name__}: {e!r}")
     if config_keys.profile_enabled():
         try:
-            from app.services.memory import profile
             block = profile.render_profile_block(profile.load_profile(conn))
         except Exception as e:  # noqa: BLE001 - 画像读取失败降级为空
             logger.warning(f"[memory] 用户画像读取失败, 降级: {type(e).__name__}: {e!r}")
@@ -192,7 +192,6 @@ async def build_memory_context(*, signature: str = "", session_id: str = "",
         # 二期观测落表：与文件日志字段同名同义，不产生两套口径；失败降级不影响注入。
         try:
             from app.db.database import db
-            from app.services.memory import feedback
             await db.atxn("chat", feedback.log_injection, task_id=task_id or "", result=result)
         except Exception as e:  # noqa: BLE001 - 观测落表失败不影响注入主流程
             logger.warning(f"[memory] 观测落表失败, 降级: {type(e).__name__}: {e!r}")

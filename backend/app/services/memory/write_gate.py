@@ -13,6 +13,8 @@
 # 2026-11-30 小欧 - 收紧路径识别: 只认盘符/UNC/多段绝对路径, 普通斜杠(CI/CD、A/B)不再误拒外部文档。
 # 2026-11-30 小欧 - 审计对齐实际落库状态: propose 审计读取库内 status/confidence/source_type,
 #   冲突续期后不再把本次门控输入误记成落库状态。
+# 2026-11-30 小欧 - 轻确认编排下沉 confirm_phrase_in_session: 短语判定+开关+确认提升收口
+#   本层单一入口, start_step 装配层不再内联领域细节(SLAP)。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -20,7 +22,9 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.memory import config_keys
+from app.services.memory import config_keys, store
+from app.services.memory.models import MemoryItem
+from app.utils.time_utils import get_local_iso_timestamp as _now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +35,13 @@ _PATH_HINT = re.compile(
     re.IGNORECASE,
 )
 _CREDENTIAL_HINTS = ("密码", "凭据", "口令", "secret", "password", "token", "apikey", "api_key", "私钥")
-_DESTRUCTIVE_HINTS = ("rm -rf", "删除", "格式化", "清空", "destroy", "drop table", "wipe", "format ")
+# 破坏性操作只认命令式/带宾语的动词，避免"如何删除文件"这类叙述性正文被整条误杀。
+_DESTRUCTIVE_PATTERN = re.compile(
+    r"(?:rm\s+-rf|drop\s+table|truncate\s+table|destroy|wipe|format\s+[a-z]:)"
+    r"|(?<!如何)(?<!怎么)(?<!怎样)(?<!为何)(?<!为什么)"
+    r"(?:删除|清空|格式化|销毁)\s*(?:掉|除|所有|全部|整个|这个|该|其|文件|目录|文件夹|数据|数据库|表|磁盘|硬盘|分区|库|系统|内容)",
+    re.IGNORECASE,
+)
 
 
 def _looks_dangerous(candidate: Dict[str, Any]) -> bool:
@@ -40,7 +50,7 @@ def _looks_dangerous(candidate: Dict[str, Any]) -> bool:
         return True
     if any(h in text for h in _CREDENTIAL_HINTS):
         return True
-    return any(h in text for h in _DESTRUCTIVE_HINTS)
+    return bool(_DESTRUCTIVE_PATTERN.search(text))
 
 
 def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
@@ -92,9 +102,6 @@ def propose_candidate(conn, candidate: Dict[str, Any], *, actor: str,
     唯一候选写入路径——任何来源的候选都必须经此，禁止旁路直写 active 绕过门控。
     拒绝条目落库前脱敏，只保留可审计壳；隐含偏好达到频次门槛时经 confirm_items 提升。
     """
-    from app.services.memory import store
-    from app.services.memory.models import MemoryItem
-
     original_hash = store.compute_content_hash(str(candidate.get("content") or ""))
     gated = apply_gate(candidate)
     if str(gated.get("scope") or "") == "global":
@@ -179,10 +186,6 @@ def expire_stale_candidates(conn, *, now: Optional[str] = None) -> int:
     return reject_items(conn, [r["id"] for r in rows], actor="system") if rows else 0
 
 
-def _now_iso() -> str:
-    return datetime.now().isoformat()
-
-
 def _audit(conn, item_id: str, action: str, actor: str,
            task_id: Optional[str], before: Any = None, after: Any = None) -> None:
     conn.execute(
@@ -251,3 +254,20 @@ def proposal_hint(conn, task_id: Optional[str], *, limit: int = 5) -> Optional[s
         return None
     titles = "、".join(str(r["title"]) for r in rows)
     return f"我注意到可能有值得记住的信息：{titles}。要记住请回复「记住」。"
+
+
+async def confirm_phrase_in_session(user_input: str, session_id: str,
+                                    task_id: Optional[str]) -> List[Dict[str, Any]]:
+    """对话内轻确认编排入口：用户纯回复「记住」时提升本会话候选，返回被提升条目。
+
+    开关关闭/非确认短语/无会话一律返回空，不触库（start_step 只调这一个函数，
+    短语判定与确认提升不再散落在装配层）。取数走 db.atxn 子线程（§0.4）。
+    """
+    if not session_id or not is_confirm_phrase(user_input):
+        return []
+    if not config_keys.memory_enabled():
+        return []
+    from app.db.database import db
+    return await db.atxn(
+        "chat", lambda c: confirm_pending_for_session(
+            c, session_id, actor="user", task_id=task_id))

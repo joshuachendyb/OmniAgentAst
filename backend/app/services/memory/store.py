@@ -5,21 +5,19 @@
 #   use_count 累加 + last_used_at 前进); 软删除置 rejected 并写审计, 禁止物理删除审计链。
 # 2026-11-30 小欧 - 冲突续期改为按来源权威性合并状态(生效不被降级, 用户再次明说可复活历史拒绝态),
 #   并补列表读取(list_items/list_candidates)供管理入口复用。
+# 2026-11-30 小欧 - 审计补全: 复活(revive)/续期实变(renew)写 memory_audit, 消除 store 侧
+#   状态转换无审计的旁路(治理层最小集: 软删+审计双时态)。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime
 from typing import List, Optional
 
 from app.services.memory.models import MemoryItem
+from app.utils.time_utils import get_local_iso_timestamp as _now_iso
 
 logger = logging.getLogger(__name__)
-
-
-def _now_iso() -> str:
-    return datetime.now().isoformat()
 
 
 def compute_content_hash(content: str) -> str:
@@ -54,6 +52,20 @@ _SOURCE_AUTHORITY = {
 def source_authority(source_type: str) -> int:
     """返回来源权威性分值（高者优先）；未知来源按最低处理。"""
     return _SOURCE_AUTHORITY.get((source_type or "").strip(), 0)
+
+
+def _audit_status_change(conn, item_id: str, action: str, before_row,
+                          after: dict, *, actor: str = "system",
+                          task_id: Optional[str] = None) -> None:
+    """状态/来源/置信度实变写 memory_audit（治理层最小集：软删+审计双时态）。"""
+    import json as _json
+    conn.execute(
+        "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (item_id, action, actor or "system", task_id,
+         _json.dumps(dict(before_row), ensure_ascii=False),
+         _json.dumps(after, ensure_ascii=False), _now_iso()),
+    )
 
 
 def _merge_conflict(existing, item: MemoryItem):
@@ -105,12 +117,26 @@ def upsert_item(conn, item: MemoryItem) -> str:
                 (item.last_used_at or now, status, confidence, source_type, item.title,
                  item.content, item.subject, item.structured, item.importance, existing["id"]),
             )
+            # 复活是状态实变（含 confidence/source_type/正文恢复），必须留审计行：
+            # 否则 store 侧成为 write_gate"状态转换唯一入口均写审计"的旁路（治理层最小集）。
+            _audit_status_change(
+                conn, existing["id"], "revive", existing,
+                {"status": status, "confidence": confidence, "source_type": source_type,
+                 "title": item.title, "content": item.content, "subject": item.subject},
+                actor=item.source_type or "system")
         else:
             conn.execute(
                 "UPDATE memory_items SET last_used_at=?, use_count = use_count + 1,"
                 " status=?, confidence=?, source_type=? WHERE id=?",
                 (item.last_used_at or now, status, confidence, source_type, existing["id"]),
             )
+            # 非复活但状态/来源/置信度有实变（如 candidate 升置信、来源权威性变更）同样留审计。
+            if (status, confidence, source_type) != (
+                    existing["status"], float(existing["confidence"] or 0.0), existing["source_type"] or ""):
+                _audit_status_change(
+                    conn, existing["id"], "renew", existing,
+                    {"status": status, "confidence": confidence, "source_type": source_type},
+                    actor=item.source_type or "system")
         return existing["id"]
     conn.execute(
         "INSERT INTO memory_items (id, scope, scope_ref, kind, subject, title, content, structured,"

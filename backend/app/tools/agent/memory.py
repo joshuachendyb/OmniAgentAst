@@ -11,6 +11,8 @@
 #   分派 task_id 使候选能按会话确认; 去 source_ref 入参(来源改由上下文决定, 消除不可达参数)。
 # 2026-11-30 小欧 - 检索侧同样绑定当前 session(session 范围未给 ref 时), 避免跨会话召回;
 #   危险内容被门控拒绝时改返 warning 契约, 不再把安全拒绝报成写入成功。
+# 2026-11-30 小欧 - 写入参数白名单守卫: scope/kind 非法值就地回落(global/fact)并告警,
+#   不再让脏值直达存储层、由检索侧静默按 0.5 兜底。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 from typing import Any, Dict, Optional
@@ -25,6 +27,9 @@ _CAVEAT = "记忆是历史参考，与当前状态冲突时以当前为准。"
 # 工具可写的来源：只允许落为候选的两类。用户明说/工具观测属系统可信路径，
 # 不得由模型经工具自证，否则可绕过确认直写 active。
 _WRITABLE_SOURCE_TYPES = ("agent_inferred", "doc_imported")
+# 与 agent_schema 的 Literal 保持一致；工具可能被直接调用而绕过 Pydantic，故此处再兜一道。
+_VALID_SCOPES = ("global", "project", "session")
+_VALID_KINDS = ("fact", "preference", "episode", "profile")
 
 MEMORY_SEARCH_DESCRIPTION = (
     "按关键词与范围检索记忆条目（事实/偏好/历史经验）。" + _CAVEAT +
@@ -138,6 +143,12 @@ async def memory_write(title: str, content: str, kind: str = "fact",
     if source_type not in _WRITABLE_SOURCE_TYPES:
         logger.warning(f"[memory] memory_write 拒绝模型自证 source_type={source_type!r}, 降级为 agent_inferred")
         source_type = "agent_inferred"
+    if kind not in _VALID_KINDS:
+        logger.warning(f"[memory] memory_write 非法 kind={kind!r}, 回落为 fact")
+        kind = "fact"
+    if (scope or "").strip() not in _VALID_SCOPES:
+        logger.warning(f"[memory] memory_write 非法 scope={scope!r}, 回落为 global")
+        scope = "global"
     # 范围与来源绑定当前任务上下文：global 强制空串(UNIQUE 需要)，session 缺省用会话 id，
     #   来源记为当前 task_id 供候选确认闭环按会话归属检索。
     from app.tools.context import get_current_session_id, get_current_task_id

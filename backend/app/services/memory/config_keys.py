@@ -4,6 +4,7 @@
 #   读取统一经 _get(), 显式传默认值以规避 Config.get 未注册键返回 None(settings_registry 默认值不自动合并)。
 # 2026-11-30 小欧 - 二期: 增 ttl_days/tool_observed_ttl_days 读取(长期 TTL 与工具观测短 TTL)。
 # 2026-11-30 小欧 - 补齐频次提升门槛读取(write_gate.min_hits), 使隐含偏好按出现次数提升可配置。
+# 2026-11-30 小欧 - 修正默认值注释: 二期键已登记 settings_registry, 去掉"尚未登记"的失真说明。
 """记忆系统配置键与默认值（唯一解析点，逻辑代码禁止散落字面量）。"""
 from typing import Any, Dict
 
@@ -18,7 +19,7 @@ MEMORY_TOP_K_DEFAULT = 3
 MEMORY_EPISODE_LOOKBACK_DAYS_DEFAULT = 30
 MEMORY_PROCEDURAL_MAX_STEPS_DEFAULT = 8
 
-# ---- 二期默认值（读取经 _get 兜底；二期键尚未登记 settings_registry，登记时须与下列常量逐项相等）----
+# ---- 二期默认值（已登记 settings_registry，下列常量须与 registry 逐项相等；读取经 _get 兜底）----
 MEMORY_TTL_DAYS_DEFAULT = 90
 MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT = 7
 MEMORY_SEMANTIC_ENABLED_DEFAULT = False

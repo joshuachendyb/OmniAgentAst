@@ -14,17 +14,13 @@
 # 2026-11-30 小欧 - 注入日志增 sources(JSON 块级来源), 落表与 InjectionResult.sources 同源。
 """记忆二期观测：注入日志落表与采纳/纠正反馈回写。"""
 import json
-from datetime import datetime
 from typing import List, Optional
 
 from app.services.memory.models import InjectionResult
+from app.utils.time_utils import get_local_iso_timestamp as _now_iso
 
 # 反馈降权阈值：连续被纠正达到此次数即置 candidate 待复核（§7.1.6）。
 _REJECT_DOWNGRADE_THRESHOLD = 2
-
-
-def _now_iso() -> str:
-    return datetime.now().isoformat()
 
 
 def log_injection(conn, *, task_id: str, result: InjectionResult) -> None:

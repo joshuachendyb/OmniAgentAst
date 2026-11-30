@@ -164,18 +164,10 @@ def _recall_wakeup(conn, session_id: str, task_id: Optional[str], top_k: int) ->
     ) for r in rows]
 
 
-def _episode_text(e: Episode) -> str:
-    return " ".join(filter(None, [
-        e.scenario, e.task_id, e.summary, e.user_input, e.status,
-        e.last_tool, e.error_message, e.detail,
-        str(e.last_step) if e.last_step is not None else "",
-    ]))
-
-
 def recall_episodes(conn, *, session_id: Optional[str] = None,
-                    task_id: Optional[str] = None, keyword: Optional[str] = None,
+                    task_id: Optional[str] = None,
                     top_k: Optional[int] = None) -> List[Episode]:
-    """四场景取数（至少需 session_id 或 task_id 锚定）；keyword 仅内存过滤，不进 SQL LIKE。"""
+    """四场景取数（至少需 session_id 或 task_id 锚定）。"""
     _top_k = config_keys.top_k() if top_k is None else int(top_k)
     episodes: List[Episode] = []
     if session_id and task_id:
@@ -186,10 +178,6 @@ def recall_episodes(conn, *, session_id: Optional[str] = None,
         episodes.extend(_recall_decisions(conn, session_id, task_id, _top_k))
     if session_id:
         episodes.extend(_recall_wakeup(conn, session_id, task_id, _top_k))
-    if keyword:
-        kw = keyword.strip().lower()
-        if kw:
-            episodes = [e for e in episodes if kw in _episode_text(e).lower()]
     return episodes
 
 

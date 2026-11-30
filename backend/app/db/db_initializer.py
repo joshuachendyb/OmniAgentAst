@@ -679,6 +679,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_mem_scope   ON memory_items(scope, scope_ref, status);
         CREATE INDEX IF NOT EXISTS idx_mem_subject ON memory_items(subject, status);
         CREATE INDEX IF NOT EXISTS idx_mem_kind    ON memory_items(kind, status, importance DESC);
+        CREATE INDEX IF NOT EXISTS idx_mem_status  ON memory_items(status, recorded_at);
 
         CREATE TABLE IF NOT EXISTS memory_audit (
           id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -690,6 +691,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
           after_json  TEXT,
           created_at  TEXT NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS idx_mem_audit_task ON memory_audit(task_id, action);
 
         CREATE TABLE IF NOT EXISTS memory_injection_log (
           id            INTEGER PRIMARY KEY AUTOINCREMENT,

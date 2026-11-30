@@ -762,23 +762,20 @@ async def assemble_start_step(agent, context: Optional[Dict]) -> Optional["Start
     #   放在 _build_injected_history 之后、_assemble_anchor_delta 之前(与 [63] 7.1.5 接入点一一致);
     #   异常零退化: 失败仅置空列表并告警, 不得让任务失败。 — 2026-11-29 小欧
     try:
-        from app.services.memory import config_keys, write_gate
         from app.services.memory.inject import build_memory_context
         from app.services.memory.procedural import task_signature
+        from app.services.memory.write_gate import confirm_phrase_in_session
         _meta = getattr(agent, "_start_meta", None) or {}
         _session_id = _meta.get("session_id", "") or ""
         _user_input = _meta.get("user_input", "") or ""
-        # 对话内轻确认: 用户仅回复「记住」且本会话有待确认候选时, 先经同一确认入口提升。
-        #   受记忆总开关保护, 关闭时零行为变化; 失败降级为空, 不阻断任务。
-        _confirmed = []
-        if config_keys.memory_enabled() and _session_id and write_gate.is_confirm_phrase(_user_input):
-            try:
-                from app.db.database import db
-                _confirmed = await db.atxn(
-                    "chat", lambda c: write_gate.confirm_pending_for_session(
-                        c, _session_id, actor="user", task_id=getattr(agent, "task_id", None)))
-            except Exception as _ce:  # noqa: BLE001 - 确认失败降级, 不影响任务
-                logger.warning(f"[start_step] 记忆候选确认失败(降级): {type(_ce).__name__}: {_ce!r}")
+        # 对话内轻确认: 领域逻辑收口在 memory 层(confirm_phrase_in_session),
+        #   装配层只消费结果; 失败降级为空, 不阻断任务。 — 2026-11-30 小欧
+        _confirmed: list = []
+        try:
+            _confirmed = await confirm_phrase_in_session(
+                _user_input, _session_id, getattr(agent, "task_id", None))
+        except Exception as _ce:  # noqa: BLE001 - 确认失败降级, 不影响任务
+            logger.warning(f"[start_step] 记忆候选确认失败(降级): {type(_ce).__name__}: {_ce!r}")
         agent._memory_msgs = (await build_memory_context(
             signature=task_signature(_user_input),
             session_id=_session_id,
