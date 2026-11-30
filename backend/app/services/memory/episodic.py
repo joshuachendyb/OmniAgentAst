@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-29 小欧 - 新建: 情景记忆一期(recall_episodes/render_episodic_block), 对齐 [63] 7.1.4;
+# 2026-11-29 小欧 - 新建: 情景记忆一期(recall_episodes/render_episodic_block), 对齐情景记忆契约;
 #   只读派生不落库; 四场景均以 session_id/task_id 锚定; 状态词表取 ChatTaskStatus 单一真源;
 #   关联审查修正: 例行复跑来源值取实际写入方 system_resume(creation_source.py:11), 非文档旧稿 system_triggered。
 # 2026-11-30 小欧 - 审计整改: 情景块渲染改为每个场景各取一条, 避免先追加的场景占满条数使后续场景永不注入。
@@ -8,6 +8,7 @@
 #   last_step 渲染改"最后步骤序号"(step_index 0 基, 原文"完成到步骤N"差一); 移除查询未用死列 context_link_mode/error_type。
 # 2026-11-30 小欧 - 真实场景整改: 决策线索去掉"先/再"泛词防普通思考误判; 决策溯源改从同会话既往任务取,
 #   不再读当前任务自身思考; 两处均由真库场景用例验证。
+# 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 """情景记忆（一期）：断点续跑/失败教训/决策溯源/唤醒续跑四场景只读派生。"""
 import json
 import logging

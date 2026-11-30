@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
 # 2026-11-29 小欧 - 新建: 记忆系统一期数据类(MemoryBlock/Episode/SignatureMatch/InjectionResult),
-#   字段口径对齐 [63] 7.1.2; 只承载结构与序列化, 不含业务逻辑。
+#   字段口径对齐记忆数据结构; 只承载结构与序列化, 不含业务逻辑。
 # 2026-11-30 小欧 - 整改: Episode 场景"例行复跑"改"唤醒续跑"
 #   (来源值 system_resume 实义为后台唤醒续跑); MemoryBlock 增 source_refs 完整记录块内来源, 供注入观测。
 # 2026-11-30 小欧 - 审计复核: ScoredItem 属二期检索预留, 无功能错误, 保留。
 # 2026-11-30 小欧 - 二期落库: 新增 MemoryItem 数据类(对齐 memory_items 表结构), 供 store/retrieve 读写。
 # 2026-11-30 小欧 - 删除无引用的 ScoredItem(检索直接产出 MemoryItem, 保留空壳违反 YAGNI)。
-# 2026-11-30 小欧 - InjectionResult 增 source_refs, 供观测日志逐次记录注入来源(§2.6)。
+# 2026-11-30 小欧 - InjectionResult 增 source_refs, 供观测日志逐次记录注入来源。
+# 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 """记忆系统数据类（一期，零新表）。"""
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional

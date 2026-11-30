@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-29 小欧 - 新建: 记忆配置键常量与默认值唯一持有处(对齐 [63] 7.1.2);
+# 2026-11-29 小欧 - 新建: 记忆配置键常量与默认值唯一持有处(对齐设置注册表);
 #   读取统一经 _get(), 显式传默认值以规避 Config.get 未注册键返回 None(settings_registry 默认值不自动合并)。
 # 2026-11-30 小欧 - 二期: 增 ttl_days/tool_observed_ttl_days 读取(长期 TTL 与工具观测短 TTL)。
 # 2026-11-30 小欧 - 补齐频次提升门槛读取(write_gate.min_hits), 使隐含偏好按出现次数提升可配置。
 # 2026-11-30 小欧 - 修正默认值注释: 二期键已登记 settings_registry, 去掉"尚未登记"的失真说明。
 # 2026-11-30 小欧 - 三期: 补巩固作业开关/周期/半衰期/归档阈值配置键读取, 默认值单点持有。
 # 2026-11-30 小欧 - 三期增强: 补向量开关/模型路径/两跳开关配置键读取, 默认关闭。
+# 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 """记忆系统配置键与默认值（唯一解析点，逻辑代码禁止散落字面量）。"""
 from typing import Any, Dict
 
@@ -38,7 +39,7 @@ MEMORY_CONSOLIDATE_ARCHIVE_BELOW_DEFAULT = 0.2
 MEMORY_ENHANCE_VECTOR_ENABLED_DEFAULT = False
 MEMORY_ENHANCE_GRAPH_ENABLED_DEFAULT = False
 
-# ---- 二期打分权重（§2.4 公式初值，权重走配置不写死）----
+# ---- 二期打分权重（打分公式初值，权重走配置不写死）----
 MEMORY_SCORE_LEXICAL_DEFAULT = 0.40
 MEMORY_SCORE_RECENCY_DEFAULT = 0.20
 MEMORY_SCORE_IMPORTANCE_DEFAULT = 0.15
@@ -158,7 +159,7 @@ def _as_float(value: Any, default: float) -> float:
 
 
 def score_weights() -> Dict[str, float]:
-    """二期检索打分权重（§2.4）：全部走配置，单项非法值回退默认。"""
+    """二期检索打分权重：全部走配置，单项非法值回退默认。"""
     return {
         "lexical": _as_float(_get("memory.score.lexical", MEMORY_SCORE_LEXICAL_DEFAULT), MEMORY_SCORE_LEXICAL_DEFAULT),
         "recency": _as_float(_get("memory.score.recency", MEMORY_SCORE_RECENCY_DEFAULT), MEMORY_SCORE_RECENCY_DEFAULT),

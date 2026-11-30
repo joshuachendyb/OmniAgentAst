@@ -2,7 +2,7 @@
 # 编辑历史:
 # 2026-11-30 小欧 - 新建: 记忆管理路由薄壳(候选队列读取/批量确认/批量拒绝/条目列表/软删除/反馈回写),
 #   业务全部下沉到 services.memory, 路由只做参数解包与 db.atxn 离载; 挂载走 main._mount 自动鉴权。
-# 2026-11-30 小欧 - 三堂会审整改: 删除接口仅软删除, 移除 soft=false 物理删除通道。
+# 2026-11-30 小欧 - 整改: 删除接口仅软删除, 移除 soft=false 物理删除通道。
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional

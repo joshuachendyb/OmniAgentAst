@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
 # 2026-11-29 小欧 - 新建: 程序记忆一期函数(task_signature/find_similar_tasks/steps_of/
-#   render_procedural_block), 对齐 [63] 7.1.3; 只读 chat 库, 零新表, 索引扫描不外溢。
+#   render_procedural_block), 对齐程序记忆契约; 只读 chat 库, 零新表, 索引扫描不外溢。
 # 2026-11-30 小欧 - 审计整改: 签名匹配由双向包含收紧, 消除短签名对无关任务的误召回。
 # 2026-11-30 小欧 - 整改: render_procedural_block 去 conn 取数, 改纯渲染(收 (任务,步骤) 对);
 #   取步骤上移至 inject 层, 渲染不再触库, 名实相符; 补 source_refs 全来源。
@@ -9,10 +9,11 @@
 #   storage.load_steps_by_task(匹配任务 task_id 为主键非空, 无需空值兜底); 步骤读取单一真源归位。
 # 2026-11-30 小欧 - 真实场景整改: 签名保留引号内对象、只夹取独立数字串、路径只认盘符/UNC/根路径/多段;
 #   空白全去消除变体漏召回; 检索排除当前任务、只取用户来源的已完成任务、签名严格相等。
-# 2026-11-30 小欧 - 三堂会审整改: 季度归一加 ASCII 词边界, seq1/mq1 不再误删 q1 归一成同一签名;
+# 2026-11-30 小欧 - 整改: 季度归一加 ASCII 词边界, seq1/mq1 不再误删 q1 归一成同一签名;
 #   Q1/Q3 报告仍可去季度, 不把标识符内的 q1 当季度。
-# 2026-11-30 小欧 - 三期整改 E4: _extract_tool_steps 提升为公开 extract_tool_steps,
+# 2026-11-30 小欧 - 三期: _extract_tool_steps 提升为公开 extract_tool_steps,
 #   供巩固提炼做法模板复用同一「工具名+关键参数」渲染口径, 不另造第二套。
+# 2026-11-30 小欧 - 复核修复: 用户来源常量改公开 USER_SOURCE, 供巩固提炼复用同一真源。
 """程序记忆（一期）：任务签名归一、锚定检索、步骤提取与程序块渲染。"""
 import logging
 import re
@@ -33,7 +34,7 @@ _QUARTER_RE = re.compile(r"(?<![a-z0-9_])q[1-4](?![a-z0-9_])")
 # 只去独立数字串，保留 python3、v2 这类标识符内的数字。
 _DIGITS_RE = re.compile(r"(?<!\w)\d+(?!\w)")
 _QUOTE_RE = re.compile(r"\"([^\"]*)\"|'([^']*)'|“([^”]*)”|‘([^’]*)’")
-_USER_SOURCE = "user"  # 与 storage.insert_task 的 creation_source 默认值同源
+USER_SOURCE = "user"  # 与 storage.insert_task 的 creation_source 默认值同源（跨模块共用）
 
 # 工具步骤渲染时取的关键参数键（与工具常见入参对齐，缺失则只渲染工具名）。
 _KEY_PARAM_KEYS = ("path", "dest", "command", "query", "url", "file_path", "pattern")
@@ -77,7 +78,7 @@ def find_similar_tasks(conn, signature: str, *, session_id: str = "",
     _cand = max(1, min(_cand, config_keys.MEMORY_SIGNATURE_CANDIDATES_HARD_CAP))
 
     clauses: List[str] = ["creation_source = ?", "status = ?"]
-    args: List[Any] = [_USER_SOURCE, ChatTaskStatus.COMPLETED.value]
+    args: List[Any] = [USER_SOURCE, ChatTaskStatus.COMPLETED.value]
     if session_id:
         clauses.append("session_id = ?")
         args.append(session_id)

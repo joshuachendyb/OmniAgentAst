@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-30 小欧 - 新建: 语义记忆读取与渲染(recall_facts/render_semantic_block), [63] 3.3/7.1.6;
+# 2026-11-30 小欧 - 新建: 语义记忆读取与渲染(recall_facts/render_semantic_block);
 #   默认关(memory.semantic.enabled), 走 retrieve 同一检索入口, 命中才灌, 未命中返回空。
 # 2026-11-30 小欧 - fact 类型下推检索层(不再检索后过滤); 块 scope 取条目实际范围,
 #   由注入层按 scope 分组渲染, 不再把会话/项目事实算进 global 配额。
+# 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 """语义记忆（二期）：事实类条目读取与 [语义记忆] 块渲染。"""
 import logging
 from typing import List, Optional

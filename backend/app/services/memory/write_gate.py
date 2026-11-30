@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-30 小欧 - 新建: 写入门控 classify/apply_gate([63] 3.3.2/7.1.6);
+# 2026-11-30 小欧 - 新建: 写入门控 classify/apply_gate;
 #   按 source_type 分派 status/confidence: user_stated=active/1.0, agent_inferred=candidate/0.5,
 #   tool_observed=active/0.8(短 TTL), doc_imported=candidate/0.4 禁自动提升;
 #   涉路径/凭据/破坏性操作一律 rejected(安全收紧); 外部内容永不自动变高置信。
 # 2026-11-30 小欧 - 候选确认闭环: propose_candidate(过门控落库)/confirm_items(显式提升 active/1.0)/
 #   reject_items(批量拒绝)/expire_stale_candidates(30 天超时降级), 状态转换唯一入口, 均写审计。
-# 2026-11-30 小欧 - 审查整改: 危险内容拒绝仅作用于 doc_imported(与设计 §3.3.2 一致);
+# 2026-11-30 小欧 - 整改: 危险内容拒绝仅作用于外部导入类来源;
 #   user_stated/tool_observed 属可信来源不做该过滤; 工具侧已禁止模型自证这两类来源。
 # 2026-11-30 小欧 - 补齐隐含表达来源(user_implicit candidate/0.7)与频次提升;
 #   拒绝条目落库前脱敏, 只保留可审计壳; 新增候选队列读取/会话确认/收尾提示, 打通候选确认闭环。
@@ -24,7 +24,7 @@
 #   他人条目, 消除"纯标注改动静默成功却未落地""修正被并入别的 id"两类静默错误。
 # 2026-11-30 小欧 - revise 身份变更分支回带 prev_status/auto_superseded, 供工具层区分"候选已自动替换"
 #   与"待确认替换"给出准确结果文案, 不改状态机。
-# 2026-11-30 小欧 - 三堂会审整改: 确认短语匹配剥离「」『』引号, 修复收尾提示「记住」不可确认;
+# 2026-11-30 小欧 - 整改: 确认短语匹配剥离「」『』引号, 修复收尾提示「记住」不可确认;
 #   confirm_items 推进 last_used_at, 老候选确认后重新进入 TTL 检索窗口(KISS-DIRECT, 不另造状态机)。
 # 2026-11-30 小欧 - 来源可达性说明: 工具写入固定 agent_inferred, 生产侧暂无 user_stated/user_implicit/
 #   tool_observed/doc_imported 摄取入口, 这些分支与 write_gate.min_hits、tool_observed.ttl_days 当前不可达;
@@ -32,6 +32,8 @@
 
 # 2026-11-30 小欧 - 三期: 两处 supersede 内联链改复用 store.supersede_item 统一写口(含 valid_to/审计),
 #   消除第三条 UPDATE 链, 行为边界(orig=candidate)不变。
+# 2026-11-30 小欧 - 复核修复: 修正只校验本次新引入字段的危险内容, 堵住标注变更绕过安全门控;
+#   冲突查重只认 active/candidate, 同身份墓碑复用 store.revive_item 复活为候选, 消除修正静默失败。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -255,11 +257,23 @@ def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
         return {"memory_id": item_id, "status": orig["status"],
                 "revised_from": item_id, "unchanged": True}
 
+    # 危险内容只校验本次新引入的字段：不改动原有可信内容，只堵住模型借修正写入的路径/凭据/
+    # 破坏性指令；命中即整条拒绝，不落脱敏壳占位，避免同身份槽位被垃圾墓碑长期占用。
+    introduced: Dict[str, Any] = {}
+    if new_hash != (orig["content_hash"] or ""):
+        introduced["content"] = new_content
+    if new_title != orig["title"]:
+        introduced["title"] = new_title
+    if new_subject != orig["subject"]:
+        introduced["subject"] = new_subject
+    if introduced and _looks_dangerous(introduced):
+        return {"error": "dangerous_content", "memory_id": item_id}
+
     if identity_changed:
-        # 新身份若已归属另一条：命中即冲突，拒绝并入他人条目（否则修正会"消失"到别的 id、revises 链丢失）。
+        # 冲突只认仍有效的同身份条目；archived/rejected/superseded 是同身份墓碑，不构成活冲突。
         other = conn.execute(
             "SELECT id FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
-            " AND content_hash=? AND id<>?",
+            " AND content_hash=? AND id<>? AND status IN ('active','candidate')",
             (orig["scope"], orig["scope_ref"], new_kind, new_hash, item_id)).fetchone()
         if other:
             return {"conflict_with": other["id"], "memory_id": item_id,
@@ -279,7 +293,26 @@ def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
             "source_type": "agent_inferred",
             "source_ref": task_id or "tool:memory_update",
         }
-        new_id = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
+        # 同身份墓碑占位时复用该行复活为候选；否则 UNIQUE 约束会让 upsert 只续期墓碑、生成不了候选。
+        tomb = conn.execute(
+            "SELECT id FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
+            " AND content_hash=? AND id<>?",
+            (orig["scope"], orig["scope_ref"], new_kind, new_hash, item_id)).fetchone()
+        if tomb:
+            gated = apply_gate(candidate)
+            # 门控判拒绝时绝不写回墓碑正文（拒绝态只能留脱敏壳），直接返回可识别错误。
+            if gated["status"] == "rejected":
+                return {"error": "dangerous_content", "memory_id": item_id}
+            payload = {k: v for k, v in gated.items() if k in MemoryItem.__dataclass_fields__}
+            payload["content_hash"] = new_hash
+            new_id = tomb["id"]
+            store.revive_item(conn, new_id, MemoryItem(**payload),
+                              actor=actor, task_id=task_id)
+            _audit(conn, new_id, "propose", actor, task_id,
+                   after={"status": gated["status"], "confidence": gated["confidence"],
+                          "source_type": gated.get("source_type")})
+        else:
+            new_id = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
         new_row = conn.execute("SELECT status FROM memory_items WHERE id=?", (new_id,)).fetchone()
         new_status = new_row["status"] if new_row else "candidate"
         auto_superseded = False
@@ -391,7 +424,7 @@ async def confirm_phrase_in_session(user_input: str, session_id: str,
     """对话内轻确认编排入口：用户纯回复「记住」时提升本会话候选，返回被提升条目。
 
     开关关闭/非确认短语/无会话一律返回空，不触库（start_step 只调这一个函数，
-    短语判定与确认提升不再散落在装配层）。取数走 db.atxn 子线程（§0.4）。
+    短语判定与确认提升不再散落在装配层）。取数走 db.atxn 子线程，不占事件循环。
     """
     if not session_id or not is_confirm_phrase(user_input):
         return []

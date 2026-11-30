@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-30 小欧 - 新建: 记忆工具三件套(memory_search/memory_read/memory_write), [63] 3.5;
+# 2026-11-30 小欧 - 新建: 记忆工具三件套(memory_search/memory_read/memory_write);
 #   search 走 retrieve.search 同一检索入口(DRY, 不另造检索逻辑), read 走 store.get_item,
 #   write 走 write_gate.propose_candidate 门控候选制(不直写 active); 经 db.atxn 子线程取数,
 #   统一 build_success/build_error 契约; 描述明确"历史参考, 与当前状态冲突时以当前为准"。
-# 2026-11-30 小欧 - 审查整改: memory_read 返回双时态等全文字段(与描述一致); 工具写入只接受
+# 2026-11-30 小欧 - 整改: memory_read 返回双时态等全文字段(与描述一致); 工具写入只接受
 #   agent_inferred/doc_imported 候选, 模型自证 tool_observed/user_stated 一律降级, 堵死经工具
 #   自报来源绕过候选门控直写 active 的旁路。
 # 2026-11-30 小欧 - 写入门控闭环: 写入绑定当前 task/session(来源记 task_id, 会话范围缺省填 session_id),
@@ -27,7 +27,7 @@
 # 2026-11-30 小欧 - 入参对齐业界命名: read.item_id→memory_id, write.kind→entity_type/subject→tags(单值主题),
 #   title 降为可选(content 必填, 空则截 content 开头片段), 去 source_type 入参(固定 agent_inferred);
 #   返回条目契约 _item_brief 同步为 memory_id/entity_type/tags, 与入参同一命名口径。
-# 2026-11-30 小欧 - 写入范围与检索引用整改(P1/P2): project 缺 scope_ref 时回落 global 并告警
+# 2026-11-30 小欧 - 写入范围与检索引用整改: project 缺 scope_ref 时回落 global 并告警
 #   (否则写入后按项目检索永不命中); scope_ref 统一 strip, 检索侧保留 None=不限定语义、无会话 id 绑空串防跨会话;
 #   global 的 scope_ref 清空收敛到 write_gate 唯一分派, 工具侧不再重复设置。
 # 2026-11-30 小欧 - 工具扩为五件套: 新增 memory_update(候选制修正, 确认后替换原记忆)与
@@ -37,13 +37,14 @@
 # 2026-11-30 小欧 - llm_data 出口文案整改: 五工具成功态补 status.hint(下一步可 read/update/forget 或待用户确认),
 #   summary 只留结论不塞建议; write/update 补 metrics(content_chars/change_type)与 write.data 条目字段;
 #   按记忆状态/落地状态给精准建议; 配合 formatter 让 success 的 hint 也进入 LLM 观察。
-# 2026-11-30 小欧 - data/llm_data 三堂会审整改: 按"data=结果主体、summary=结论、metrics=量"再分派:
+# 2026-11-30 小欧 - data/llm_data 整改: 按"data=结果主体、summary=结论、metrics=量"再分派:
 #   memory_read 结果去掉内部 content_hash 与 structured 原始 JSON(对 LLM/前端均为噪音), 保留可判别状态/溯源字段;
 #   memory_update 的变更类型从 metrics 移入 data.change_type(amended/unchanged/revised/conflict),
 #   改正"改动结果散在 metrics 且 data 靠 amended 布尔孤例区分"的不一致, data 成为自洽结果主体, metrics 归零;
 #   memory_search 成功 hint 订正(结果已含正文, 说明并非"如需全文", 而是"如需来源/时态等完整字段用 read")。
-# 2026-11-30 小欧 - 三堂会审整改: memory_update auto_superseded 同时落入 data 结果主体,
+# 2026-11-30 小欧 - 整改: memory_update auto_superseded 同时落入 data 结果主体,
 #   与 change_type 一致, 不只放 llm_data; memory_forget 移除物理删除提示, 仅保留软废弃。
+# 2026-11-30 小欧 - 复核修复: 修正内容命中危险门控时返回 rejected 警告, 与写入侧安全口径一致。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 import time as _time_mod
@@ -238,7 +239,7 @@ def _build_memory_update_llm_data(exec_code: str, duration_ms: int, memory_id: s
                                   detail: str = "", hint: str = "") -> Dict[str, Any]:
     """memory_update 的 llm_data 三态构建（helper 只返 raw dict）。
 
-    变更类型（amended/unchanged/revised/conflict）是结果主体，落在调用方 data.change_type；
+    变更类型（amended/unchanged/revised/conflict/rejected）是结果主体，落在调用方 data.change_type；
     本层不重复，metrics 只留量（update 无量，恒空）。
     """
     params: Dict[str, Any] = {"memory_id": memory_id}
@@ -577,6 +578,14 @@ async def memory_update(memory_id: str, content: Optional[str] = None,
                 "error", _elapsed_ms(t0), memory_id=_id, code=ERR_PARAMETER_EMPTY,
                 detail="修正后的 content 为空，无法定位原内容",
                 hint="修正需提供非空 content；如需废弃整条记忆请用 memory_forget"),
+        )
+    if result.get("error") == "dangerous_content":
+        return build_warning(
+            data={"memory_id": _id, "revised_from": _id, "change_type": "rejected"},
+            llm_data=_build_memory_update_llm_data(
+                "warning", _elapsed_ms(t0), memory_id=_id, revised_from=_id,
+                detail="修正内容涉及路径、凭据或破坏性操作，已拒绝写入",
+                hint="请勿在记忆中写入凭据/敏感路径/破坏性指令；可改为说明性描述后重试"),
         )
     revised_from = result["revised_from"]
     if "conflict_with" in result:

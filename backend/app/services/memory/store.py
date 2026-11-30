@@ -1,20 +1,23 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
 # 2026-11-30 小欧 - 新建: 记忆二期 store(upsert_item/get_item/delete_item/touch_usage/
-#   compute_content_hash), 对齐 [63] 7.1.6/3.3.4; 冲突续期(ON CONFLICT 同 hash 不重复插入,
+#   compute_content_hash), 对齐记忆存储契约; 冲突续期(ON CONFLICT 同 hash 不重复插入,
 #   use_count 累加 + last_used_at 前进); 软删除置 rejected 并写审计, 禁止物理删除审计链。
 # 2026-11-30 小欧 - 冲突续期改为按来源权威性合并状态(生效不被降级, 用户再次明说可复活历史拒绝态),
 #   并补列表读取(list_items/list_candidates)供管理入口复用。
 # 2026-11-30 小欧 - 审计补全: 复活(revive)/续期实变(renew)写 memory_audit, 消除 store 侧
 #   状态转换无审计的旁路(治理层最小集: 软删+审计双时态)。
 # 2026-11-30 小欧 - delete_item 增 action 参数(默认 delete, 模型遗忘传 forget), 审计动作区分调用方。
-# 2026-11-30 小欧 - 三堂会审整改: 删除仅软删除 rejected+审计, 移除物理删除通道, 保留可恢复审计链。
+# 2026-11-30 小欧 - 整改: 删除仅软删除 rejected+审计, 移除物理删除通道, 保留可恢复审计链。
 # 2026-11-30 小欧 - 提炼公用 base_filter(状态+双时态有效+scope/scope_ref/kind, 不含 TTL);
 #   检索端叠加长期 TTL, 画像端只取稳定存量不叠 TTL, 消除画像复用检索过滤导致的偏好静默消失。
 # 2026-11-30 小欧 - 三期: 提炼统一 supersede 写口(置状态+superseded_by+valid_to+审计), 供巩固去重/
 #   冲突消解与修正确认共用, 消除分散的 UPDATE 链。
-# 2026-11-30 小欧 - 三期整改 M2: 新增 archive_item 归档统一写口(active→archived+审计),
+# 2026-11-30 小欧 - 三期: 新增 archive_item 归档统一写口(active→archived+审计),
 #   供巩固归档复用, 消除归档直接 UPDATE 无审计的旁路。
+# 2026-11-30 小欧 - 复核修复: 审计写口公开为 audit_status_change 供反馈降级复用;
+#   新增 revive_item, 同身份受 UNIQUE 约束无法新建时把终结态墓碑复活为候选, 消除修正静默失败;
+#   去掉函数内重复 import json。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
@@ -92,17 +95,16 @@ def base_filter(scope: Optional[str], scope_ref: Optional[str],
     return " AND ".join(clauses), args
 
 
-def _audit_status_change(conn, item_id: str, action: str, before_row,
-                          after: dict, *, actor: str = "system",
-                          task_id: Optional[str] = None) -> None:
+def audit_status_change(conn, item_id: str, action: str, before_row,
+                        after: dict, *, actor: str = "system",
+                        task_id: Optional[str] = None) -> None:
     """状态/来源/置信度实变写 memory_audit（治理层最小集：软删+审计双时态）。"""
-    import json as _json
     conn.execute(
         "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
         " VALUES (?,?,?,?,?,?,?)",
         (item_id, action, actor or "system", task_id,
-         _json.dumps(dict(before_row), ensure_ascii=False),
-         _json.dumps(after, ensure_ascii=False), _now_iso()),
+         json.dumps(dict(before_row), ensure_ascii=False),
+         json.dumps(after, ensure_ascii=False), _now_iso()),
     )
 
 
@@ -120,7 +122,7 @@ def supersede_item(conn, old_id: str, new_id: str, *, actor: str = "system",
     conn.execute(
         "UPDATE memory_items SET status='superseded', superseded_by=?, valid_to=? WHERE id=?",
         (new_id, now, old_id))
-    _audit_status_change(
+    audit_status_change(
         conn, old_id, "supersede", old,
         {"status": "superseded", "superseded_by": new_id, "valid_to": now},
         actor=actor, task_id=task_id)
@@ -137,8 +139,36 @@ def archive_item(conn, item_id: str, *, actor: str = "consolidate",
     if not old or old["status"] != "active":
         return False
     conn.execute("UPDATE memory_items SET status='archived' WHERE id=?", (item_id,))
-    _audit_status_change(
+    audit_status_change(
         conn, item_id, "archive", old, {"status": "archived"},
+        actor=actor, task_id=task_id)
+    return True
+
+
+def revive_item(conn, item_id: str, item: MemoryItem, *, actor: str = "system",
+                task_id: Optional[str] = None) -> bool:
+    """把同身份的历史终结条目（archived/rejected/superseded）复活为新候选并覆盖为本次内容。
+
+    同身份受 UNIQUE(scope, scope_ref, kind, content_hash) 约束无法并存第二行；修正回一条已被
+    终结的正文时必须复用该行，否则 upsert 只会续期墓碑而生成不了候选。仅处理终结态，
+    active/candidate 属冲突判定范围，不在此处覆盖。
+    """
+    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    if not old or old["status"] in ("active", "candidate"):
+        return False
+    now = _now_iso()
+    conn.execute(
+        "UPDATE memory_items SET status=?, confidence=?, source_type=?, source_ref=?,"
+        " title=?, content=?, subject=?, structured=?, importance=?, valid_from=?, valid_to=?,"
+        " superseded_by=NULL, recorded_at=?, last_used_at=?, use_count=use_count+1 WHERE id=?",
+        (item.status, item.confidence, item.source_type, item.source_ref,
+         item.title, item.content, item.subject, item.structured, item.importance,
+         item.valid_from, item.valid_to, now, now, item_id))
+    audit_status_change(
+        conn, item_id, "revive", old,
+        {"status": item.status, "confidence": item.confidence,
+         "source_type": item.source_type, "title": item.title,
+         "content": item.content, "subject": item.subject},
         actor=actor, task_id=task_id)
     return True
 
@@ -194,7 +224,7 @@ def upsert_item(conn, item: MemoryItem) -> str:
             )
             # 复活是状态实变（含 confidence/source_type/正文恢复），必须留审计行：
             # 否则 store 侧成为 write_gate"状态转换唯一入口均写审计"的旁路（治理层最小集）。
-            _audit_status_change(
+            audit_status_change(
                 conn, existing["id"], "revive", existing,
                 {"status": status, "confidence": confidence, "source_type": source_type,
                  "title": item.title, "content": item.content, "subject": item.subject},
@@ -208,7 +238,7 @@ def upsert_item(conn, item: MemoryItem) -> str:
             # 非复活但状态/来源/置信度有实变（如 candidate 升置信、来源权威性变更）同样留审计。
             if (status, confidence, source_type) != (
                     existing["status"], float(existing["confidence"] or 0.0), existing["source_type"] or ""):
-                _audit_status_change(
+                audit_status_change(
                     conn, existing["id"], "renew", existing,
                     {"status": status, "confidence": confidence, "source_type": source_type},
                     actor=item.source_type or "system")

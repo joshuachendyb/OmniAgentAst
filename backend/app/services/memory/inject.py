@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-29 小欧 - 新建: 记忆注入层一期(build_memory_context), 对齐 [63] 7.1.5;
+# 2026-11-29 小欧 - 新建: 记忆注入层一期(build_memory_context), 对齐记忆注入契约;
 #   自经 db.atxn('chat') 子线程取数, 分档配额裁剪, 异常零退化; 只产出 system 消息, 不自建注入路径。
 # 2026-11-30 小欧 - 审计整改: 分档分配顺序改为全局→项目→会话, 使总量封顶时按会话→项目→全局的顺序裁剪。
 # 2026-11-30 小欧 - 整改: 程序块取步骤上移至 _collect(render_procedural_block 转纯渲染);
@@ -15,13 +15,15 @@
 #   与一期注入日志同名同义), 观测失败捕获降级不影响注入主流程。
 # 2026-11-30 小欧 - 语义块按条目实际 scope 分组渲染, 避免会话/项目事实占用 global 配额。
 # 2026-11-30 小欧 - 注入结果增块级来源清单(kind/scope/source_ref/source_refs), 观测日志据此落来源。
+# 2026-11-30 小欧 - 复核修复: 实际进入注入消息的条目做命中回写(use_count/last_used_at),
+#   为长期 TTL 续期与 usage 打分提供数据源; 回写失败只降级不影响注入。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.memory import config_keys, feedback, profile, semantic
+from app.services.memory import config_keys, feedback, profile, semantic, store
 from app.services.memory.episodic import recall_episodes, render_episodic_block
 from app.services.memory.models import InjectionResult, MemoryBlock, SignatureMatch
 from app.services.memory.procedural import find_similar_tasks, render_procedural_block
@@ -169,7 +171,15 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
         if block:
             blocks.append(block)
 
-    return _apply_budget(blocks)
+    result = _apply_budget(blocks)
+    # 命中回写：真正进入注入消息的条目累加使用次数并推进最近使用时间，供 TTL 续期与 usage 打分；
+    # 回写失败只降级，不得影响注入主流程。非记忆条目的来源 id 不匹配即无操作。
+    if result.injected_ids:
+        try:
+            store.touch_usage(conn, result.injected_ids)
+        except Exception as e:  # noqa: BLE001 - 回写失败不影响注入
+            logger.warning(f"[memory] 命中回写失败, 降级: {type(e).__name__}: {e!r}")
+    return result
 
 
 async def build_memory_context(*, signature: str = "", session_id: str = "",

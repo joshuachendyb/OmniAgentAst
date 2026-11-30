@@ -2,10 +2,11 @@
 # 编辑历史:
 # 2026-11-30 小欧 - 新建: 三期评测口径, 四项指标从 chat_tasks/token_usage/memory_injection_log 直接算;
 #   权重走配置不写死, 汇总结果可对比不同 memory.score.* 下的 precision@5。
-# 2026-11-30 小欧 - 三期整改(E5/M3/M5): 二次成本先按 task_id 聚合 SUM(total_tokens) 再比首末,
+# 2026-11-30 小欧 - 三期: 二次成本先按 task_id 聚合 SUM(total_tokens) 再比首末,
 #   不再把一任务多次 LLM 调用当多次同类任务; precision@k 改按注入条目(k 条口径)统计采纳比例;
 #   新增 calibrate 复用 retrieve.search(weights=) 对回放用例集挑最优权重; 新增 replay_cases
 #   从真实已完成任务+被采纳注入派生 20~30 回放用例, 免人工造数。
+# 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 """记忆三期评测：四项量化指标（从现有表直接算，不靠人工估算）+ 权重校准。"""
 import json
 from typing import Any, Dict, List, Optional

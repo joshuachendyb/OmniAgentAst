@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-30 小欧 - 新建: 用户画像读取与渲染(load_profile/render_profile_block), [63] 3.3/7.1.6;
+# 2026-11-30 小欧 - 新建: 用户画像读取与渲染(load_profile/render_profile_block);
 #   默认关(memory.profile.enabled), 不新建画像专用表(走 memory_items 的 preference 条目),
 #   按 importance 取全局常驻偏好, 与检索无关(画像是稳定存量, 非按词命中)。
 # 2026-11-30 小欧 - 读取补 valid_from 过滤: 未来才生效的偏好不进画像块。
-# 2026-11-30 小欧 - 三堂会审整改: 画像复用 retrieve._base_filter 统一口径,
+# 2026-11-30 小欧 - 整改: 画像复用 retrieve._base_filter 统一口径,
 #   补长期 TTL 过滤(memory.ttl_days), 与检索同一治理边界, 不另造第二套过滤(DRY)。
 # 2026-11-30 小欧 - 复核整改: 画像不再叠检索端长期 TTL(那会使长期未用偏好静默消失且无回写复活);
 #   改用 store.base_filter 只筛当前有效(active+双时态)+全局偏好, 稳定存量常驻。
+# 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 """用户画像（二期）：偏好类条目读取与 [用户画像] 块渲染。"""
 import logging
 from typing import List, Optional

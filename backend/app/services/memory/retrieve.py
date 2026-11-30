@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-30 小欧 - 新建: 混合检索 retrieve.search([63] 2.4/7.1.6);
+# 2026-11-30 小欧 - 新建: 混合检索 retrieve.search;
 #   范围过滤(status=active + valid_to 有效 + scope/scope_ref) 先于词法检索;
 #   查询分发(>=3 字 trigram, =2 字 unicode61, 未命中且候选已收敛走候选内 LIKE 兜底, 绝不全表 LIKE);
 #   打分权重走 memory.score.* 配置(不写死), 同 subject 去冗余保留信息量最大条, top_k 有界返回。
@@ -8,16 +8,17 @@
 #   LIKE 兜底候选按重要性/时间排序后再截断, 避免任意 200 条决定命中。
 # 2026-11-30 小欧 - 范围过滤补 valid_from(未来生效条目不召回)与 kind 下推;
 #   scope_ref 过滤保留 global 常驻条目, 让 relatedness 权重真正区分同引用与全局。
-# 2026-11-30 小欧 - 补 §2.4 同 subject 扩召回: 按命中条目的主题回捞同主题有效条目参与对账,
+# 2026-11-30 小欧 - 补同 subject 扩召回: 按命中条目的主题回捞同主题有效条目参与对账,
 #   subject 数与回捞条数双上限; 扩召回条目词法分记 0, 只让权威版本在去冗余中胜出, 不空降挤占直命中。
-# 2026-11-30 小欧 - 三堂会审整改: 范围过滤基座 base_filter 下沉至 store 公用(状态+双时态有效+范围),
+# 2026-11-30 小欧 - 整改: 范围过滤基座 base_filter 下沉至 store 公用(状态+双时态有效+范围),
 #   检索端在此基座上叠加长期 TTL; 画像端不叠 TTL, 二者各取所需不共用一条写死过滤。
 # 2026-11-30 小欧 - 三期增强: 检索末尾加可选向量候选合并, 增强关闭或本地模型缺失时降级为空,
 #   不影响词法结果。
-# 2026-11-30 小欧 - 三期整改(E2/M5): 接入实体两跳扩召回(_expand_graph, 关闭零影响);
+# 2026-11-30 小欧 - 三期: 接入实体两跳扩召回(_expand_graph, 关闭零影响);
 #   search 增 weights 传参供权重校准复用同一检索管道, 不传仍走 memory.score.* 配置。
 # 2026-11-30 小欧 - 三期复查修复: 向量候选合并复用检索基座 where/args, 与词法同口径按
 #   状态+双时态+scope/kind+TTL 过滤, 消除跨范围泄漏与超期复活。
+# 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 """记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 同 subject 扩召回 + 配置化打分。"""
 import logging
 import math
@@ -30,7 +31,7 @@ from app.services.memory.store import _row_to_item, base_filter, source_authorit
 
 logger = logging.getLogger(__name__)
 
-# 观测钩子（§3.6-10 验收口径）：最近一次候选内 LIKE 兜底的 EXPLAIN QUERY PLAN，
+# 观测钩子（验收口径）：最近一次候选内 LIKE 兜底的 EXPLAIN QUERY PLAN，
 # 供测试与运维核查"LIKE 只出现在 id IN (候选集) 内、无全表 SCAN"。非注入路径数据。
 last_like_plan: Optional[str] = None
 
@@ -102,7 +103,7 @@ def _like_fallback(conn, query: str, where: str, args: List[Any], limit: int) ->
 
 
 def _subject_fallback(conn, where: str, args: List[Any], query: str, limit: int) -> Dict[str, float]:
-    """FTS 不可用降级：subject 精确匹配 + 范围过滤（§7.1.8）。"""
+    """FTS 不可用降级：subject 精确匹配 + 范围过滤。"""
     rows = conn.execute(
         f"SELECT id FROM memory_items WHERE {where} AND subject = ? LIMIT ?",
         [*args, query, limit]).fetchall()
@@ -111,7 +112,7 @@ def _subject_fallback(conn, where: str, args: List[Any], query: str, limit: int)
 
 def _expand_same_subject(conn, hits: Dict[str, float], where: str,
                          args: List[Any], limit: int) -> Dict[str, float]:
-    """按命中条目的 subject 回捞同主题有效条目（§2.4），作为权威版本对账的候补。
+    """按命中条目的 subject 回捞同主题有效条目，作为权威版本对账的候补。
 
     扩召回条目无词法命中，词法分记 0：去冗余按"权威性 → 记录时间 → 得分"取同主题最优，
     故它只有在权威性/时间更高时才会取代词法命中的低权威版本，不会凭词法分挤占直命中。
@@ -202,7 +203,7 @@ def search(conn, query: str, *, scope: Optional[str] = None,
            weights: Optional[Dict[str, float]] = None) -> List[MemoryItem]:
     """混合检索：先范围过滤后词法检索，打分去冗余后返回 top_k。
 
-    任何检索异常降级为空结果（记忆层异常不得让任务失败，§7.1.8）。
+    任何检索异常降级为空结果（记忆层异常不得让任务失败）。
     weights 传参供评测权重校准使用；不传则走 memory.score.* 配置（默认生产口径）。
     """
     global last_like_plan
@@ -249,7 +250,7 @@ def search(conn, query: str, *, scope: Optional[str] = None,
 
     if not hits:
         return []
-    # §2.4 同 subject 扩召回：仅按命中条目的主题回捞兄弟条目，双上限封顶；失败不拖垮主检索。
+    # 同 subject 扩召回：仅按命中条目的主题回捞兄弟条目，双上限封顶；失败不拖垮主检索。
     try:
         for item_id, lex in _expand_same_subject(conn, hits, where, args, limit).items():
             hits.setdefault(item_id, lex)

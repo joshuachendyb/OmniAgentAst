@@ -9,15 +9,16 @@
 #   同类判定复用 task_signature 与时间窗收敛, 不自动生效。
 # 2026-11-30 小欧 - 衰减归档: 按半衰期降 importance, 低于阈值且长期未用置 archived;
 #   归档仅改状态, 检索基座过滤即生效, 不物理删除。
-# 2026-11-30 小欧 - 三堂会审整改(C1/E1/E4/M1/M2/M4/R1):
-#   C1 接任务收尾异步/启动延迟/定时空闲三触发, run_once 互斥防重入, 关闭开关即空跑;
-#   E1 衰减改增量锚点(structured._decayed_at), 同批连跑两次 importance 不再二次复利;
-#   E4 procedure 候选复用 storage.load_steps_by_task + procedural.extract_tool_steps 落可复跑步骤;
-#   M1 提炼候选上限走 config_keys.signature_candidates, 代表任务经 find_similar_tasks 同口径取;
-#   M2 归档走 store.archive_item 统一写口并落 memory_audit; M4 run 返回 elapsed_ms 供 ≤5s 探针;
-#   R1 冲突分组按 scope+scope_ref+kind+subject 收敛, 不跨项目/类型误 supersede。
+# 2026-11-30 小欧 - 整改:
+#   接任务收尾异步/启动延迟/定时空闲三触发, run_once 互斥防重入, 关闭开关即空跑;
+#   衰减改增量锚点(structured._decayed_at), 同批连跑两次 importance 不再二次复利;
+#   procedure 候选复用 storage.load_steps_by_task + procedural.extract_tool_steps 落可复跑步骤;
+#   提炼候选上限走 config_keys.signature_candidates, 代表任务经 find_similar_tasks 同口径取;
+#   归档走 store.archive_item 统一写口并落 memory_audit; run 返回 elapsed_ms 供 ≤5s 探针;
+#   冲突分组按 scope+scope_ref+kind+subject 收敛, 不跨项目/类型误 supersede。
 # 2026-11-30 小欧 - 三期复查修复: 去重/冲突消解复用 store.base_filter 有效性条件(双时态),
 #   过期条目不再参与合并或 supersede 当前有效条目; 提炼判重补 scope+scope_ref, 跨项目同内容不误抑制。
+# 2026-11-30 小欧 - 复核修复: 提炼取任务改引用 procedural.USER_SOURCE, 消除 creation_source 字面量重复。
 """记忆三期巩固作业：近重复合并→冲突消解→提炼→衰减→归档（+可选增强建边）。"""
 import asyncio
 import json
@@ -81,7 +82,7 @@ def _dedup(conn) -> Dict[str, int]:
 def _conflict(conn) -> Dict[str, int]:
     """冲突消解：同 scope+scope_ref+kind+subject 多条有效，按来源权威阶梯取最新，其余 superseded。
 
-    分组限定到四维（R1）：跨项目/跨类型的同名 subject 不互相 supersede；
+    分组限定到四维：跨项目/跨类型的同名 subject 不互相 supersede；
     权威阶梯与读时去冗同源复用 store.source_authority，不另立排序。
     """
     valid_where, valid_args = store.base_filter(None, None)
@@ -162,9 +163,9 @@ def _distill_procedures(conn) -> int:
     limit = config_keys.signature_candidates()
     rows = conn.execute(
         "SELECT task_id, user_input, error_message FROM chat_tasks "
-        "WHERE creation_source='user' AND status=? AND created_at >= ? "
+        "WHERE creation_source=? AND status=? AND created_at >= ? "
         "ORDER BY created_at DESC LIMIT ?",
-        (ChatTaskStatus.COMPLETED.value, since, limit)).fetchall()
+        (procedural.USER_SOURCE, ChatTaskStatus.COMPLETED.value, since, limit)).fetchall()
     groups: Dict[str, List] = {}
     for row in rows:
         if row["error_message"]:
