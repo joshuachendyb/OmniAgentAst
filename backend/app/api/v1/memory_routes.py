@@ -1,0 +1,88 @@
+# -*- coding: utf-8 -*-
+# 编辑历史:
+# 2026-11-30 小欧 - 新建: 记忆管理路由薄壳(候选队列读取/批量确认/批量拒绝/条目列表/软删除/反馈回写),
+#   业务全部下沉到 services.memory, 路由只做参数解包与 db.atxn 离载; 挂载走 main._mount 自动鉴权。
+"""记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
+from dataclasses import asdict
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
+
+from app.db.database import db
+from app.services.memory import feedback as feedback_service
+from app.services.memory import store, write_gate
+
+router = APIRouter()
+
+
+class ItemIdsIn(BaseModel):
+    item_ids: List[str] = Field(..., description="记忆条目 id 列表")
+    task_id: Optional[str] = Field(default=None, description="关联任务 id（可选，用于审计与观测回填）")
+
+
+class FeedbackIn(BaseModel):
+    item_ids: List[str] = Field(..., description="被标注的记忆条目 id 列表")
+    accepted: bool = Field(..., description="True=采纳，False=纠正")
+    task_id: Optional[str] = Field(default=None, description="关联任务 id（可选，用于观测回填）")
+
+
+@router.get("/memory/items")
+async def list_items(
+    status: Optional[str] = Query(default=None),
+    kind: Optional[str] = Query(default=None),
+    scope: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> Dict[str, Any]:
+    """按状态/类型/范围列出记忆条目（管理页浏览与删除）。"""
+    items = await db.atxn(
+        "chat", lambda c: store.list_items(c, status=status, kind=kind, scope=scope, limit=limit))
+    return {"items": [asdict(i) for i in items]}
+
+
+@router.get("/memory/candidates")
+async def list_candidates(limit: int = Query(default=200, ge=1, le=500)) -> Dict[str, Any]:
+    """候选队列（管理页批量通过/拒绝的数据源）。"""
+    items = await db.atxn("chat", lambda c: store.list_candidates(c, limit=limit))
+    return {"items": [asdict(i) for i in items]}
+
+
+@router.post("/memory/candidates/confirm")
+async def confirm_candidates(body: ItemIdsIn) -> Dict[str, Any]:
+    """批量通过候选：走 write_gate.confirm_items 同一入口。"""
+    changed = await db.atxn(
+        "chat", lambda c: write_gate.confirm_items(
+            c, body.item_ids, actor="admin", task_id=body.task_id))
+    return {"ok": True, "changed": changed}
+
+
+@router.post("/memory/candidates/reject")
+async def reject_candidates(body: ItemIdsIn) -> Dict[str, Any]:
+    """批量拒绝候选：走 write_gate.reject_items 同一入口。"""
+    changed = await db.atxn(
+        "chat", lambda c: write_gate.reject_items(
+            c, body.item_ids, actor="admin", task_id=body.task_id))
+    return {"ok": True, "changed": changed}
+
+
+@router.delete("/memory/items/{item_id}")
+async def delete_item(
+    item_id: str,
+    soft: bool = Query(default=True),
+    task_id: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """删除记忆条目（默认软删除，保留审计链）。"""
+    ok = await db.atxn(
+        "chat", lambda c: store.delete_item(
+            c, item_id, actor="admin", soft=soft, task_id=task_id))
+    return {"ok": ok}
+
+
+@router.post("/memory/feedback")
+async def submit_feedback(body: FeedbackIn) -> Dict[str, Any]:
+    """采纳/纠正回写：走 feedback.apply 同一入口。"""
+    changed = await db.atxn(
+        "chat", lambda c: feedback_service.apply(
+            c, item_ids=body.item_ids, accepted=body.accepted,
+            actor="user", task_id=body.task_id))
+    return {"ok": True, "changed": changed}

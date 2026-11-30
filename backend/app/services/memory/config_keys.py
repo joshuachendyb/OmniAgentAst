@@ -3,6 +3,7 @@
 # 2026-11-29 小欧 - 新建: 记忆配置键常量与默认值唯一持有处(对齐 [63] 7.1.2);
 #   读取统一经 _get(), 显式传默认值以规避 Config.get 未注册键返回 None(settings_registry 默认值不自动合并)。
 # 2026-11-30 小欧 - 二期: 增 ttl_days/tool_observed_ttl_days 读取(长期 TTL 与工具观测短 TTL)。
+# 2026-11-30 小欧 - 补齐频次提升门槛读取(write_gate.min_hits), 使隐含偏好按出现次数提升可配置。
 """记忆系统配置键与默认值（唯一解析点，逻辑代码禁止散落字面量）。"""
 from typing import Any, Dict
 
@@ -22,6 +23,7 @@ MEMORY_TTL_DAYS_DEFAULT = 90
 MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT = 7
 MEMORY_SEMANTIC_ENABLED_DEFAULT = False
 MEMORY_PROFILE_ENABLED_DEFAULT = False
+MEMORY_WRITE_GATE_MIN_HITS_DEFAULT = 3
 
 # ---- 二期打分权重（§2.4 公式初值，权重走配置不写死）----
 MEMORY_SCORE_LEXICAL_DEFAULT = 0.40
@@ -126,6 +128,13 @@ def semantic_enabled() -> bool:
 def profile_enabled() -> bool:
     return _as_bool(_get("memory.profile.enabled", MEMORY_PROFILE_ENABLED_DEFAULT),
                     MEMORY_PROFILE_ENABLED_DEFAULT)
+
+
+def write_gate_min_hits() -> int:
+    """隐含偏好提升为生效记忆所需的最少出现次数（含当次）；非法值回退默认。"""
+    raw = _as_int(_get("memory.write_gate.min_hits", MEMORY_WRITE_GATE_MIN_HITS_DEFAULT),
+                  MEMORY_WRITE_GATE_MIN_HITS_DEFAULT)
+    return raw if raw >= 2 else MEMORY_WRITE_GATE_MIN_HITS_DEFAULT
 
 
 def _as_float(value: Any, default: float) -> float:

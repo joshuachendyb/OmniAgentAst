@@ -135,6 +135,8 @@
 #   _assemble_anchor_delta 之前取数存 agent._memory_msgs(只算不注入); ②_build_injected_msgs 三分支唯一出口
 #   统一追加 _memory_msgs(不写 _injected_history_msgs, 否则锚点路径整段丢弃且不参与超窗判定);
 #   ③_maybe_compact_injected_history 判定输入拼上 _memory_msgs; 开关关时输出逐字节不变。
+# 2026-11-30 小欧 - 对话内轻确认接入: 用户纯回复「记住」时先经统一入口提升本会话候选,
+#   再把确认结果作为 system 消息并入 _memory_msgs; 受记忆总开关保护, 关闭时零行为变化。
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -760,14 +762,32 @@ async def assemble_start_step(agent, context: Optional[Dict]) -> Optional["Start
     #   放在 _build_injected_history 之后、_assemble_anchor_delta 之前(与 [63] 7.1.5 接入点一一致);
     #   异常零退化: 失败仅置空列表并告警, 不得让任务失败。 — 2026-11-29 小欧
     try:
+        from app.services.memory import config_keys, write_gate
         from app.services.memory.inject import build_memory_context
         from app.services.memory.procedural import task_signature
         _meta = getattr(agent, "_start_meta", None) or {}
+        _session_id = _meta.get("session_id", "") or ""
+        _user_input = _meta.get("user_input", "") or ""
+        # 对话内轻确认: 用户仅回复「记住」且本会话有待确认候选时, 先经同一确认入口提升。
+        #   受记忆总开关保护, 关闭时零行为变化; 失败降级为空, 不阻断任务。
+        _confirmed = []
+        if config_keys.memory_enabled() and _session_id and write_gate.is_confirm_phrase(_user_input):
+            try:
+                from app.db.database import db
+                _confirmed = await db.atxn(
+                    "chat", lambda c: write_gate.confirm_pending_for_session(
+                        c, _session_id, actor="user", task_id=getattr(agent, "task_id", None)))
+            except Exception as _ce:  # noqa: BLE001 - 确认失败降级, 不影响任务
+                logger.warning(f"[start_step] 记忆候选确认失败(降级): {type(_ce).__name__}: {_ce!r}")
         agent._memory_msgs = (await build_memory_context(
-            signature=task_signature(_meta.get("user_input", "") or ""),
-            session_id=_meta.get("session_id", "") or "",
+            signature=task_signature(_user_input),
+            session_id=_session_id,
             task_id=getattr(agent, "task_id", None),
         )).messages
+        if _confirmed:
+            _titles = "、".join(str(i.get("title") or i.get("id")) for i in _confirmed)
+            agent._memory_msgs.append(
+                {"role": "system", "content": f"用户已确认以下记忆长期生效：{_titles}。"})
     except Exception as _mem_e:  # noqa: BLE001 - 记忆是增强, 任何异常不得阻断 start 装配
         agent._memory_msgs = []
         logger.warning(f"[start_step] 记忆上下文构建失败(零退化): {type(_mem_e).__name__}: {_mem_e!r}")

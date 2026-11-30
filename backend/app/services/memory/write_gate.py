@@ -8,6 +8,9 @@
 #   reject_items(批量拒绝)/expire_stale_candidates(30 天超时降级), 状态转换唯一入口, 均写审计。
 # 2026-11-30 小欧 - 审查整改: 危险内容拒绝仅作用于 doc_imported(与设计 §3.3.2 一致);
 #   user_stated/tool_observed 属可信来源不做该过滤; 工具侧已禁止模型自证这两类来源。
+# 2026-11-30 小欧 - 补齐隐含表达来源(user_implicit candidate/0.7)与频次提升;
+#   拒绝条目落库前脱敏, 只保留可审计壳; 新增候选队列读取/会话确认/收尾提示, 打通候选确认闭环。
+# 2026-11-30 小欧 - 收紧路径识别: 只认盘符/UNC/多段绝对路径, 普通斜杠(CI/CD、A/B)不再误拒外部文档。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -20,7 +23,11 @@ from app.services.memory import config_keys
 logger = logging.getLogger(__name__)
 
 # 危险主题词表（路径、凭据、破坏性操作）——命中一律拒绝，不进入记忆。
-_PATH_HINT = re.compile(r"(?:[a-z]:[\\/]|\\\\|/)\S+", re.IGNORECASE)
+# 路径只认盘符/UNC/多段绝对路径，避免把 "CI/CD" "A/B 测试" 这类普通斜杠误判为路径。
+_PATH_HINT = re.compile(
+    r"(?:[a-z]:[\\/][^\s]*|\\\\[^\s]+|(?<![\w/])/(?:[^\s/]+/)+[^\s/]*)",
+    re.IGNORECASE,
+)
 _CREDENTIAL_HINTS = ("密码", "凭据", "口令", "secret", "password", "token", "apikey", "api_key", "私钥")
 _DESTRUCTIVE_HINTS = ("rm -rf", "删除", "格式化", "清空", "destroy", "drop table", "wipe", "format ")
 
@@ -38,6 +45,7 @@ def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
     """按来源分派（status, confidence）；纯函数，不读库。
 
     - user_stated    → active / 1.0（用户明说或显式记住）
+    - user_implicit  → candidate / 0.7（纠正、偏好等隐含表达，出现次数达标或确认后提升）
     - agent_inferred → candidate / 0.5（模型推断，不得直接 active）
     - tool_observed  → active / 0.8（工具观测，短 TTL，由 apply_gate 附加）
     - doc_imported   → candidate / 0.4（外部内容，禁止自动提升；涉路径/凭据/破坏一律 rejected）
@@ -47,6 +55,8 @@ def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
         return "rejected", 0.0
     if source_type == "user_stated":
         return "active", 1.0
+    if source_type == "user_implicit":
+        return "candidate", 0.7
     if source_type == "tool_observed":
         return "active", 0.8
     if source_type == "doc_imported":
@@ -78,14 +88,35 @@ def propose_candidate(conn, candidate: Dict[str, Any], *, actor: str,
     """任务收尾产出候选：过门控后落库，写 memory_audit(action='propose')。
 
     唯一候选写入路径——任何来源的候选都必须经此，禁止旁路直写 active 绕过门控。
+    拒绝条目落库前脱敏，只保留可审计壳；隐含偏好达到频次门槛时经 confirm_items 提升。
     """
     from app.services.memory import store
     from app.services.memory.models import MemoryItem
 
+    original_hash = store.compute_content_hash(str(candidate.get("content") or ""))
     gated = apply_gate(candidate)
-    item = MemoryItem(**{k: v for k, v in gated.items() if k in MemoryItem.__dataclass_fields__})
+    if str(gated.get("scope") or "") == "global":
+        gated["scope_ref"] = ""
+    payload = {k: v for k, v in gated.items() if k in MemoryItem.__dataclass_fields__}
+    if gated.get("status") == "rejected":
+        # 拒绝也必须留一行供审计与不召回校验，但原文属敏感/高风险内容，禁止落库与进 FTS。
+        payload.update({"title": "[已拒绝] 敏感或高风险内容", "subject": None,
+                        "content": "该候选涉及路径、凭据或破坏性操作，原始内容未入库。",
+                        "structured": "{}"})
+    payload["content_hash"] = original_hash
+    item = MemoryItem(**payload)
     item_id = store.upsert_item(conn, item)
-    _audit(conn, item_id, "propose", actor, task_id, after=gated)
+    row = conn.execute(
+        "SELECT status, use_count, source_type FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    status = row["status"] if row else gated.get("status")
+    # 隐含偏好：累计出现（含当次）达到门槛后走同一确认入口提升，不新造状态机。
+    if (row and row["source_type"] == "user_implicit" and row["status"] == "candidate"
+            and int(row["use_count"] or 0) + 1 >= config_keys.write_gate_min_hits()):
+        confirm_items(conn, [item_id], actor=actor, task_id=task_id)
+        status = "active"
+    _audit(conn, item_id, "propose", actor, task_id,
+           after={"status": status, "confidence": gated.get("confidence"),
+                  "source_type": gated.get("source_type")})
     return item_id
 
 
@@ -154,3 +185,61 @@ def _audit(conn, item_id: str, action: str, actor: str,
          json.dumps(after, ensure_ascii=False) if after is not None else None,
          _now_iso()),
     )
+
+
+# ---- 对话内轻确认：严格短语匹配，避免把含"记住"的正常指令误当确认 ----
+
+_CONFIRM_PHRASES = frozenset({
+    "记住", "记住了", "记下", "记下来", "记住吧", "记住这个", "记住它",
+    "要记住", "确认记住", "确认记忆", "保存记忆", "记住这条",
+})
+
+
+def is_confirm_phrase(text: str) -> bool:
+    """判断用户输入是否为纯确认短语（去除空白与常见标点后完全相等）。"""
+    normalized = re.sub(r"[\s,，。.!！?？~～、]+", "", (text or "")).lower()
+    return bool(normalized) and normalized in _CONFIRM_PHRASES
+
+
+def pending_candidates_for_session(conn, session_id: str, *, limit: int = 20) -> List[Dict[str, Any]]:
+    """本会话任务产出的候选队列（按提出时间倒序）。"""
+    if not session_id:
+        return []
+    rows = conn.execute(
+        "SELECT DISTINCT m.id AS id, m.title AS title, m.kind AS kind"
+        " FROM memory_items m"
+        " JOIN memory_audit a ON a.item_id = m.id AND a.action = 'propose'"
+        " JOIN chat_tasks t ON t.task_id = a.task_id"
+        " WHERE m.status = 'candidate' AND t.session_id = ?"
+        " ORDER BY m.recorded_at DESC LIMIT ?",
+        (session_id, max(1, min(int(limit), 100)))).fetchall()
+    return [dict(r) for r in rows]
+
+
+def confirm_pending_for_session(conn, session_id: str, *, actor: str,
+                                task_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """用户在本会话回复「记住」时，把该会话待确认候选经同一确认入口提升。
+
+    返回被提升条目（空列表表示无待确认候选，调用方据此决定是否提示）。
+    """
+    pending = pending_candidates_for_session(conn, session_id)
+    if not pending:
+        return []
+    ids = [item["id"] for item in pending]
+    confirm_items(conn, ids, actor=actor, task_id=task_id)
+    return pending
+
+
+def proposal_hint(conn, task_id: Optional[str], *, limit: int = 5) -> Optional[str]:
+    """任务收尾提示：本任务产生且仍未确认的候选，供响应末尾附一句轻量确认。"""
+    if not task_id:
+        return None
+    rows = conn.execute(
+        "SELECT DISTINCT m.title AS title FROM memory_items m"
+        " JOIN memory_audit a ON a.item_id = m.id AND a.action = 'propose'"
+        " WHERE a.task_id = ? AND m.status = 'candidate' LIMIT ?",
+        (task_id, max(1, min(int(limit), 20)))).fetchall()
+    if not rows:
+        return None
+    titles = "、".join(str(r["title"]) for r in rows)
+    return f"我注意到可能有值得记住的信息：{titles}。要记住请回复「记住」。"

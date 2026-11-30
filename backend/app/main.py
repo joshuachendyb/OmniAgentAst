@@ -99,6 +99,7 @@
 #   + 调 rebuild_timers_from_db 重建 timers 表 active 定时器(未到期重建/过期补触发), 失败降级不阻断启动
 # 2026-11-26 小欧 - 进程宿主: startup 预拉起宿主(ensure_host), 与打包链 run_server.py 同口径,
 #   开发 uvicorn --reload/watchfiles 下不再由首条 PS 命令在请求路径惰性创建宿主; 失败仅告警
+# 2026-11-30 小欧 - 挂载记忆管理路由; 周期清理循环补记忆候选超时降级(超 30 天未确认置 rejected)。
 import asyncio
 import sys
 import threading
@@ -153,6 +154,7 @@ from app.api.v1.file_routes import (
 # 2026-11-07 小欧 - 同机文件系统路由(磁盘列表/授权目录), 「我的电脑」自研浏览器底座 — 小欧-2026-11-07
 from app.api.v1.fs_routes import router as fs_router
 from app.api.v1.material_packs import router as material_packs_router
+from app.api.v1.memory_routes import router as memory_router
 from app.api.v1.model_routes import router as model_router
 from app.api.v1.settings_routes import router as settings_router
 from app.api.v1.task_queries import router as task_queries_router
@@ -422,6 +424,8 @@ _mount(auth_router, "auth")
 # 2026-11-04 小欧 - 附件上传/列表/详情/删除/导入 + 素材包 CRUD（重建后挂载；走 token 鉴权） — 小欧-2026-11-06
 _mount(attachments_router, "attachments")
 _mount(material_packs_router, "material-packs")
+# 2026-11-30 小欧 - 记忆管理路由(候选批量确认/拒绝、条目浏览/删除、反馈回写), 走 token 鉴权
+_mount(memory_router, "memory")
 # 2026-11-07 小欧 - 同机文件系统(磁盘/授权目录); 端点内部再判同机, 跨机 403 — 小欧-2026-11-07
 _mount(fs_router, "fs")
 # 2026-11-15 小欧 - 输入预检路由([23] 阶段A: POST /inputs/preflight, 建议性不阻断) — 小欧-2026-11-15
@@ -484,6 +488,15 @@ async def _periodic_cleanup_loop() -> None:
                 logger.info(f"清理过期会话信任 {_n} 条")
         except Exception as e:
             logger.error(f"清理过期会话信任失败: {e}")
+        # 2026-11-30 小欧 - 记忆候选超时降级: 超 30 天未确认且未再触发的候选置 rejected, 不无限堆积。
+        #   与信任清理同为周期兜底, 失败只告警不影响主循环。
+        try:
+            from app.services.memory import write_gate as _write_gate
+            _n_cand = await db.atxn("chat", lambda conn: _write_gate.expire_stale_candidates(conn))
+            if _n_cand:
+                logger.info(f"记忆候选超时降级 {_n_cand} 条")
+        except Exception as e:
+            logger.error(f"记忆候选超时降级失败: {e}")
         await asyncio.sleep(3600)
 
 

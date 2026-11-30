@@ -12,6 +12,8 @@
 #   扁平内联 schema 无 $ref；类 docstring 点明 subagent 入参，context 说明结构与有界；
 # 2026-11-29 小欧 - 去 min_length，参数名改 agent/background，与 OpenCode 一致；required=[agent, description, prompt]
 # 2026-11-28 小欧 - 长度/键数上限改从 tool_constants 导入, 与 tool 内 _normalize_params 校验同源
+# 2026-11-30 小欧 - 记忆工具入参补齐: memory_search 增 scope_ref; memory_write 增 scope/scope_ref/importance,
+#   与工具函数实际接收参数对齐(消除不可达入参), 让范围与重要性可由模型显式指定。
 """
 agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
 
@@ -106,6 +108,10 @@ class MemorySearchInput(BaseModel):
         description="范围过滤（可选）：global | project | session；不填则不限范围",
         json_schema_extra={"enum": ["global", "project", "session"]},
     )
+    scope_ref: Optional[str] = Field(
+        None,
+        description="范围引用（可选）：项目根路径或会话 id；与 scope 配合精确收敛，不填则不按引用过滤"
+    )
     top_k: Optional[int] = Field(
         None,
         description="最多返回条数（可选，默认取配置 memory.top_k=3）"
@@ -143,6 +149,19 @@ class MemoryWriteInput(BaseModel):
     subject: Optional[str] = Field(
         None,
         description="归一化主题键（可选，冲突消解与去冗余用）"
+    )
+    scope: Optional[str] = Field(
+        "global",
+        description="记忆范围：global | project | session；默认 global",
+        json_schema_extra={"enum": ["global", "project", "session"]},
+    )
+    scope_ref: Optional[str] = Field(
+        "",
+        description="范围引用（可选）：project 填项目根路径，session 留空自动用当前会话 id；global 忽略"
+    )
+    importance: Optional[float] = Field(
+        0.5,
+        description="重要性（0~1，可选，默认 0.5）；影响检索排序，不代表置信度"
     )
 
 

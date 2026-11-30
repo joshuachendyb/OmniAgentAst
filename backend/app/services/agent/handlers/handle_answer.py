@@ -63,6 +63,8 @@
 # 2026-11-24 小欧 - 空响应重试统一进 notice 信封: 独立 MetaStep(retrying) 改 notice(retrying,start)+置 _retrying_notice_active,
 #   下轮首 chunk/response 由 react_step._clear_active_notices 发 done 清除(消除位置2残留); dispatch 据 notice 置 RETRYING 保编排重试
 
+# 2026-11-30 小欧 - 记忆候选收尾提示: 正常答复末尾按本任务未确认候选追加一句轻量确认, 受记忆总开关保护。
+
 """
 answer_handler — 统一处理所有"说"类型(action以外的答案/错误/未知)
 
@@ -218,6 +220,19 @@ async def handle_answer(agent, parsed: Dict) -> dict:
         deduped = dedup_repeat(content)   # 小健 2026-09-05
         if deduped != content:
             content = deduped
+
+    # 2026-11-30 小欧 - 记忆候选收尾提示: 本任务产生且仍未确认的候选, 在答复末尾附一句轻量确认。
+    #   受记忆总开关保护; 查询失败只告警, 不得影响终态输出。
+    try:
+        from app.db.database import db
+        from app.services.memory import config_keys, write_gate
+        if config_keys.memory_enabled():
+            with db.get_conn("chat") as _mem_conn:
+                _hint = write_gate.proposal_hint(_mem_conn, getattr(agent, "task_id", None))
+            if _hint:
+                content = f"{content}\n\n{_hint}"
+    except Exception as _me:  # noqa: BLE001 - 记忆提示失败降级, 不影响答复
+        logger.warning(f"[answer] 记忆候选提示失败(降级): {type(_me).__name__}: {_me!r}")
 
     # 2026-08-30 小欧 恢复[Final]终态全文打印: 65f4de7f7(08-28)把response=全文误改为response_len, 终态正文不再上控制台; log_and_print复用07-23统一收口+08-30控制台离线化(事件循环零阻塞)
     log_and_print(f"{time.strftime('%H:%M:%S')} [Final] step={step}, response_len={len(content)}, response={content}", level="WARNING")

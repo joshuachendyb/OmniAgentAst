@@ -112,6 +112,8 @@
 # 2026-11-30 小欧 - 记忆二期落库: 幂等建 memory_items/memory_audit/memory_injection_log +
 #   双 FTS(memory_fts_tri/uni) + 六触发器; scope_ref 强制 NOT NULL DEFAULT '' 防 UNIQUE 因 NULL 失效;
 #   新表创建时 rebuild 一次 FTS 以同步存量行, 重复启动零异常零变更
+# 2026-11-30 小欧 - FTS 更新触发器改列级(UPDATE OF title/content/subject), 使用统计更新不再全量重建索引;
+#   先 DROP 再建以让存量库也生效, 语义不变仅省无谓写入
 
 """
 db_initializer — 数据库初始化
@@ -721,7 +723,8 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
           INSERT INTO memory_fts_tri(memory_fts_tri, rowid, title, content, subject)
           VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
         END;
-        CREATE TRIGGER IF NOT EXISTS memory_fts_tri_au AFTER UPDATE ON memory_items BEGIN
+        DROP TRIGGER IF EXISTS memory_fts_tri_au;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_tri_au AFTER UPDATE OF title, content, subject ON memory_items BEGIN
           INSERT INTO memory_fts_tri(memory_fts_tri, rowid, title, content, subject)
           VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
           INSERT INTO memory_fts_tri(rowid, title, content, subject)
@@ -736,7 +739,8 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
           INSERT INTO memory_fts_uni(memory_fts_uni, rowid, title, content, subject)
           VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
         END;
-        CREATE TRIGGER IF NOT EXISTS memory_fts_uni_au AFTER UPDATE ON memory_items BEGIN
+        DROP TRIGGER IF EXISTS memory_fts_uni_au;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_uni_au AFTER UPDATE OF title, content, subject ON memory_items BEGIN
           INSERT INTO memory_fts_uni(memory_fts_uni, rowid, title, content, subject)
           VALUES ('delete', old.rowid, old.title, old.content, coalesce(old.subject, ''));
           INSERT INTO memory_fts_uni(rowid, title, content, subject)

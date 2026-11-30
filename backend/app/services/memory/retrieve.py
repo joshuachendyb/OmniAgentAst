@@ -4,15 +4,17 @@
 #   范围过滤(status=active + valid_to 有效 + scope/scope_ref) 先于词法检索;
 #   查询分发(>=3 字 trigram, =2 字 unicode61, 未命中且候选已收敛走候选内 LIKE 兜底, 绝不全表 LIKE);
 #   打分权重走 memory.score.* 配置(不写死), 同 subject 去冗余保留信息量最大条, top_k 有界返回。
+# 2026-11-30 小欧 - 去冗余改按来源权威性+记录时间(与设计同口径), 范围过滤补长期 TTL,
+#   LIKE 兜底候选按重要性/时间排序后再截断, 避免任意 200 条决定命中。
 """记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 配置化打分。"""
 import logging
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from app.services.memory import config_keys
 from app.services.memory.models import MemoryItem
-from app.services.memory.store import _row_to_item
+from app.services.memory.store import _row_to_item, source_authority
 
 logger = logging.getLogger(__name__)
 
@@ -26,10 +28,6 @@ _CANDIDATE_CAP = 200
 _SCOPE_MATCH = {"session": 1.0, "project": 0.8, "global": 0.6}
 
 
-def _now_iso() -> str:
-    return datetime.now().isoformat()
-
-
 def _escape_fts(query: str) -> str:
     return '"' + query.replace('"', '""') + '"'
 
@@ -39,8 +37,11 @@ def _escape_like(query: str) -> str:
 
 
 def _base_filter(scope: Optional[str], scope_ref: Optional[str]) -> tuple:
-    clauses = ["status='active'", "(valid_to IS NULL OR valid_to > ?)"]
-    args: List[Any] = [_now_iso()]
+    now = datetime.now()
+    ttl_threshold = (now - timedelta(days=config_keys.ttl_days())).isoformat()
+    clauses = ["status='active'", "(valid_to IS NULL OR valid_to > ?)",
+               "(recorded_at >= ? OR (last_used_at IS NOT NULL AND last_used_at >= ?))"]
+    args: List[Any] = [now.isoformat(), ttl_threshold, ttl_threshold]
     if scope:
         clauses.append("scope = ?")
         args.append(scope)
@@ -71,7 +72,10 @@ def _fts_candidates(conn, table: str, query: str, where: str, args: List[Any],
 def _like_fallback(conn, query: str, where: str, args: List[Any], limit: int) -> Dict[str, float]:
     """候选内 LIKE 兜底：LIKE 仅出现在 id IN (候选集) 内，绝不全表。"""
     global last_like_plan
-    cand_sql = f"SELECT id FROM memory_items WHERE {where} LIMIT ?"
+    cand_sql = (
+        f"SELECT id FROM memory_items WHERE {where}"
+        f" ORDER BY importance DESC, recorded_at DESC LIMIT ?"
+    )
     cand_ids = [r["id"] for r in conn.execute(cand_sql, [*args, _CANDIDATE_CAP]).fetchall()]
     if not cand_ids:
         last_like_plan = "候选集为空, 未执行 LIKE"
@@ -165,14 +169,14 @@ def search(conn, query: str, *, scope: Optional[str] = None,
     scored = [(i, _score(i, hits.get(i.id, 0.0), weights, scope_ref))
               for i in (_row_to_item(r) for r in rows)]
 
-    # 去冗余（最大边际相关最小实现）：同 subject 只留信息量（长度 × 重要性）最大的一条。
+    # 去冗余：同 subject 只留来源权威性最高且最新的一条（权威性相同再比记录时间与得分）。
     best_by_subject: Dict[Any, tuple] = {}
     for item, score in scored:
         key = item.subject if item.subject else f"#{item.id}"
-        richness = len(item.content or "") * max(0.0, item.importance)
+        rank = (source_authority(item.source_type), item.recorded_at or "", score)
         cur = best_by_subject.get(key)
-        if cur is None or richness > cur[2]:
-            best_by_subject[key] = (item, score, richness)
-    picked = sorted(((it, sc) for it, sc, _ in best_by_subject.values()),
+        if cur is None or rank > cur[0]:
+            best_by_subject[key] = (rank, item, score)
+    picked = sorted(((it, sc) for _, it, sc in best_by_subject.values()),
                     key=lambda t: t[1], reverse=True)
     return [it for it, _ in picked[:_top_k]]

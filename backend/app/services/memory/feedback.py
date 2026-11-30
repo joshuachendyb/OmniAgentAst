@@ -9,15 +9,13 @@
 #   观测失败捕获降级, 不得影响注入主流程。
 # 2026-11-30 小欧 - 审查整改: 纠正降级改按"最近连续 reject"计数, 中间被采纳即中断,
 #   不再按历史累计误判; 与设计"连续被纠正两次以上"口径对齐。
+# 2026-11-30 小欧 - apply 改为同步 conn 入口(与 store 同一事务边界), 去掉 async 包装层; 清理无用 logger。
 """记忆二期观测：注入日志落表与采纳/纠正反馈回写。"""
 import json
-import logging
 from datetime import datetime
 from typing import List, Optional
 
 from app.services.memory.models import InjectionResult
-
-logger = logging.getLogger(__name__)
 
 # 反馈降权阈值：连续被纠正达到此次数即置 candidate 待复核（§7.1.6）。
 _REJECT_DOWNGRADE_THRESHOLD = 2
@@ -41,8 +39,14 @@ def log_injection(conn, *, task_id: str, result: InjectionResult) -> None:
     )
 
 
-def _apply_conn(conn, item_ids: List[str], accepted: bool, actor: str,
-                task_id: Optional[str]) -> int:
+def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
+          task_id: Optional[str] = None) -> int:
+    """采纳/纠正回写唯一入口：importance 升降、连续纠正降级并写审计。
+
+    返回受影响条目数；条目不存在不计入。调用方负责事务边界。
+    """
+    if not item_ids:
+        return 0
     now = _now_iso()
     changed = 0
     for item_id in item_ids or []:
@@ -88,19 +92,3 @@ def _apply_conn(conn, item_ids: List[str], accepted: bool, actor: str,
             conn.execute("UPDATE memory_injection_log SET accepted=? WHERE id=?",
                          (1 if accepted else 0, accepted_rows["id"]))
     return changed
-
-
-async def apply(*, item_ids: List[str], accepted: bool, actor: str = "user",
-                task_id: Optional[str] = None) -> int:
-    """采纳/纠正回写唯一入口（async）：经 db.atxn 子线程落库。
-
-    返回受影响条目数；条目不存在不计入。观测回填失败不影响主流程。
-    """
-    if not item_ids:
-        return 0
-    try:
-        from app.db.database import db
-        return await db.atxn("chat", _apply_conn, item_ids, accepted, actor, task_id)
-    except Exception as e:  # noqa: BLE001 - 反馈失败降级为 0, 不让任务失败
-        logger.warning(f"[memory] 反馈回写失败, 降级: {type(e).__name__}: {e!r}")
-        return 0

@@ -7,6 +7,8 @@
 # 2026-11-30 小欧 - 审查整改: memory_read 返回双时态等全文字段(与描述一致); 工具写入只接受
 #   agent_inferred/doc_imported 候选, 模型自证 tool_observed/user_stated 一律降级, 堵死经工具
 #   自报来源绕过候选门控直写 active 的旁路。
+# 2026-11-30 小欧 - 写入门控闭环: 写入绑定当前 task/session(来源记 task_id, 会话范围缺省填 session_id),
+#   分派 task_id 使候选能按会话确认; 去 source_ref 入参(来源改由上下文决定, 消除不可达参数)。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 from typing import Any, Dict, Optional
@@ -120,7 +122,7 @@ async def memory_read(item_id: str) -> Dict[str, Any]:
 async def memory_write(title: str, content: str, kind: str = "fact",
                        scope: str = "global", scope_ref: str = "",
                        source_type: str = "agent_inferred",
-                       source_ref: str = "", subject: Optional[str] = None,
+                       subject: Optional[str] = None,
                        importance: float = 0.5) -> Dict[str, Any]:
     """写记忆候选：走 write_gate 门控，绝不绕过确认直写 active。"""
     if not (title or "").strip() or not (content or "").strip():
@@ -130,6 +132,15 @@ async def memory_write(title: str, content: str, kind: str = "fact",
     if source_type not in _WRITABLE_SOURCE_TYPES:
         logger.warning(f"[memory] memory_write 拒绝模型自证 source_type={source_type!r}, 降级为 agent_inferred")
         source_type = "agent_inferred"
+    # 范围与来源绑定当前任务上下文：global 强制空串(UNIQUE 需要)，session 缺省用会话 id，
+    #   来源记为当前 task_id 供候选确认闭环按会话归属检索。
+    from app.tools.context import get_current_session_id, get_current_task_id
+    task_id = get_current_task_id() or ""
+    scope = (scope or "global").strip()
+    if scope == "global":
+        scope_ref = ""
+    elif scope == "session" and not (scope_ref or "").strip():
+        scope_ref = get_current_session_id() or ""
     try:
         from app.db.database import db
         from app.services.memory import write_gate
@@ -138,9 +149,9 @@ async def memory_write(title: str, content: str, kind: str = "fact",
             return write_gate.propose_candidate(
                 conn, {"title": title.strip(), "content": content.strip(), "kind": kind,
                        "scope": scope, "scope_ref": scope_ref, "source_type": source_type,
-                       "source_ref": source_ref or "tool:memory_write",
+                       "source_ref": task_id or "tool:memory_write",
                        "subject": subject, "importance": importance},
-                actor="agent")
+                actor="agent", task_id=task_id or None)
 
         item_id = await db.atxn("chat", _run)
         from app.services.memory import store as _store

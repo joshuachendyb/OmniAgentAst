@@ -3,6 +3,8 @@
 # 2026-11-30 小欧 - 新建: 记忆二期 store(upsert_item/get_item/delete_item/touch_usage/
 #   compute_content_hash), 对齐 [63] 7.1.6/3.3.4; 冲突续期(ON CONFLICT 同 hash 不重复插入,
 #   use_count 累加 + last_used_at 前进); 软删除置 rejected 并写审计, 禁止物理删除审计链。
+# 2026-11-30 小欧 - 冲突续期改为按来源权威性合并状态(生效不被降级, 用户再次明说可复活历史拒绝态),
+#   并补列表读取(list_items/list_candidates)供管理入口复用。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
@@ -39,37 +41,111 @@ def _row_to_item(row) -> MemoryItem:
     )
 
 
+# 来源权威性阶梯：冲突续期与去冗余都按此口径，避免散落第二套排序。
+_SOURCE_AUTHORITY = {
+    "user_stated": 4,
+    "user_implicit": 3,
+    "tool_observed": 2,
+    "agent_inferred": 1,
+    "doc_imported": 0,
+}
+
+
+def source_authority(source_type: str) -> int:
+    """返回来源权威性分值（高者优先）；未知来源按最低处理。"""
+    return _SOURCE_AUTHORITY.get((source_type or "").strip(), 0)
+
+
+def _merge_conflict(existing, item: MemoryItem):
+    """计算冲突续期后的 (status, confidence, source_type)。
+
+    续期语义：使用统计永远累加；生效记忆不被低权威来源降级；只有权威性不低于现有条目的
+    生效来源才能把 rejected/superseded/candidate 复活为 active。避免用户再次明说仍被历史拒绝态锁死。
+    """
+    cur_status = existing["status"] or "candidate"
+    cur_source = existing["source_type"] or ""
+    cur_conf = float(existing["confidence"] or 0.0)
+    in_source = item.source_type or ""
+    in_conf = float(item.confidence or 0.0)
+    higher = source_authority(in_source) > source_authority(cur_source)
+    if cur_status == "active":
+        return "active", max(cur_conf, in_conf), (in_source if higher else cur_source)
+    if item.status == "active" and source_authority(in_source) >= source_authority(cur_source):
+        return "active", max(cur_conf, in_conf), in_source
+    if cur_status == "candidate":
+        return "candidate", max(cur_conf, in_conf), (in_source if higher else cur_source)
+    return cur_status, max(cur_conf, in_conf), cur_source
+
+
 def upsert_item(conn, item: MemoryItem) -> str:
     """写入条目；同 (scope, scope_ref, kind, content_hash) 冲突时续期，不重复插入。
 
-    冲突视为"再次触发"：use_count + 1、last_used_at 前进，正文不覆盖（同 hash 即同义）。
+    冲突视为"再次触发"：use_count + 1、last_used_at 前进，正文不覆盖（同 hash 即同义）；
+    状态与来源按权威性阶梯合并（见 _merge_conflict）。
     """
     if not item.id:
         item.id = f"mem_{uuid.uuid4().hex[:16]}"
     if not item.content_hash:
         item.content_hash = compute_content_hash(item.content)
+    item.scope_ref = item.scope_ref or ""
     now = _now_iso()
-    recorded_at = item.recorded_at or now
-    last_used_at = item.last_used_at or now
+    existing = conn.execute(
+        "SELECT id, status, source_type, confidence FROM memory_items"
+        " WHERE scope=? AND scope_ref=? AND kind=? AND content_hash=?",
+        (item.scope, item.scope_ref, item.kind, item.content_hash),
+    ).fetchone()
+    if existing:
+        status, confidence, source_type = _merge_conflict(existing, item)
+        if status == "active" and existing["status"] != "active":
+            # 从 rejected/superseded/candidate 复活时补齐正文：拒绝态只存脱敏壳，用户再次明说需恢复原文。
+            conn.execute(
+                "UPDATE memory_items SET last_used_at=?, use_count = use_count + 1,"
+                " status=?, confidence=?, source_type=?, title=?, content=?, subject=?,"
+                " structured=?, importance=? WHERE id=?",
+                (item.last_used_at or now, status, confidence, source_type, item.title,
+                 item.content, item.subject, item.structured, item.importance, existing["id"]),
+            )
+        else:
+            conn.execute(
+                "UPDATE memory_items SET last_used_at=?, use_count = use_count + 1,"
+                " status=?, confidence=?, source_type=? WHERE id=?",
+                (item.last_used_at or now, status, confidence, source_type, existing["id"]),
+            )
+        return existing["id"]
     conn.execute(
         "INSERT INTO memory_items (id, scope, scope_ref, kind, subject, title, content, structured,"
         " source_type, source_ref, confidence, importance, valid_from, valid_to, recorded_at,"
         " superseded_by, status, last_used_at, use_count, content_hash)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-        " ON CONFLICT(scope, scope_ref, kind, content_hash) DO UPDATE SET"
-        "  last_used_at = excluded.last_used_at,"
-        "  use_count = memory_items.use_count + 1",
-        (item.id, item.scope, item.scope_ref or "", item.kind, item.subject, item.title,
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (item.id, item.scope, item.scope_ref, item.kind, item.subject, item.title,
          item.content, item.structured, item.source_type, item.source_ref, item.confidence,
-         item.importance, item.valid_from, item.valid_to, recorded_at, item.superseded_by,
-         item.status, last_used_at, item.use_count, item.content_hash),
+         item.importance, item.valid_from, item.valid_to, item.recorded_at or now,
+         item.superseded_by, item.status, item.last_used_at or now, item.use_count,
+         item.content_hash),
     )
-    # 冲突续期时 SQLite 不返回原行 id，按唯一键反查真实落库 id。
-    row = conn.execute(
-        "SELECT id FROM memory_items WHERE scope=? AND scope_ref=? AND kind=? AND content_hash=?",
-        (item.scope, item.scope_ref or "", item.kind, item.content_hash),
-    ).fetchone()
-    return row["id"] if row else item.id
+    return item.id
+
+
+def list_items(conn, *, status: Optional[str] = None, kind: Optional[str] = None,
+               scope: Optional[str] = None, limit: int = 200) -> List[MemoryItem]:
+    """按状态/类型/范围列条目，按记录时间倒序；limit 有界。"""
+    clauses: List[str] = []
+    args: List[object] = []
+    for column, value in (("status", status), ("kind", kind), ("scope", scope)):
+        if value:
+            clauses.append(f"{column} = ?")
+            args.append(value)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    capped = max(1, min(int(limit), 500))
+    rows = conn.execute(
+        f"SELECT * FROM memory_items{where} ORDER BY recorded_at DESC LIMIT ?",
+        [*args, capped]).fetchall()
+    return [_row_to_item(r) for r in rows]
+
+
+def list_candidates(conn, *, limit: int = 200) -> List[MemoryItem]:
+    """候选队列（管理页批量确认/拒绝的数据源）。"""
+    return list_items(conn, status="candidate", limit=limit)
 
 
 def get_item(conn, item_id: str) -> Optional[MemoryItem]:

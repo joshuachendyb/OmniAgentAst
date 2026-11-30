@@ -6,6 +6,7 @@
 #   (来源值 system_resume 实义为后台唤醒续跑); MemoryBlock 增 source_refs 完整记录块内来源, 供注入观测。
 # 2026-11-30 小欧 - 审计复核: ScoredItem 属二期检索预留, 无功能错误, 保留。
 # 2026-11-30 小欧 - 二期落库: 新增 MemoryItem 数据类(对齐 memory_items 表结构), 供 store/retrieve 读写。
+# 2026-11-30 小欧 - 删除无引用的 ScoredItem(检索直接产出 MemoryItem, 保留空壳违反 YAGNI)。
 """记忆系统数据类（一期，零新表）。"""
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -42,14 +43,6 @@ class Episode:
     user_input: str = ""
     created_at: str = ""
     detail: str = ""
-
-
-@dataclass
-class ScoredItem:
-    """打分后的记忆条目（二期检索用，一期预留）。"""
-    item_id: str
-    score: float
-    text: str = ""
 
 
 @dataclass

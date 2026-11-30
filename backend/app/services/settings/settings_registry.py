@@ -622,7 +622,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("tuning.content.temp_history_char_limit", "int", "临时副本字数上限", 50000, range_=[5000, 200000],
               notice="压缩过程中临时存的对话副本最多多少字，超了硬截断；正常用不到，属于防爆保险"),
     ]},
-    # 4.x 记忆（memory，一期 9 项）— 2026-11-29 小欧 [63] 7.1.2:
+    # 4.x 记忆（memory，一期 9 项 + 二期 11 项）— 2026-11-29 小欧:
     #   总开关默认关，关闭时注入结果为空、行为与未接入完全一致；配额按 scope 分档。
     "memory": {"label": "记忆", "items": [
         _item("memory.enabled", "bool", "记忆注入", False,
@@ -644,6 +644,28 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="锚定检索只回看最近多少天内的任务，避免把很久以前的陈年经验灌进来"),
         _item("memory.procedural.max_steps", "int", "程序记忆步数", 8, range_=[1, 50],
               notice="单个历史任务模板最多渲染多少个步骤"),
+        _item("memory.semantic.enabled", "bool", "语义记忆读取", False,
+              notice="开启后按关键词检索事实类记忆并注入「语义记忆」块；默认关闭，无命中不注入"),
+        _item("memory.profile.enabled", "bool", "用户画像读取", False,
+              notice="开启后把全局生效的偏好条目作为「用户画像」常驻注入；默认关闭"),
+        _item("memory.write_gate.min_hits", "int", "隐含偏好提升次数", 3, range_=[2, 10],
+              notice="用户隐含表达的偏好候选累计出现达到该次数才提升为生效记忆；调低更积极但更易误记"),
+        _item("memory.ttl_days", "int", "长期记忆有效期(天)", 90, range_=[1, 3650],
+              notice="超过该天数且长期未再使用或检索的记忆不再注入，避免陈年记忆长期占用上下文"),
+        _item("memory.tool_observed.ttl_days", "int", "工具观测记忆有效期(天)", 7, range_=[1, 365],
+              notice="工具观测到的记忆只在该天数内有效，到期自动失效；再次观测同内容可续期"),
+        _item("memory.score.lexical", "float", "检索权重·词法", 0.40, range_=[0, 1], step=0.05,
+              notice="检索打分中关键词命中程度的权重；调高更依赖字面匹配"),
+        _item("memory.score.recency", "float", "检索权重·时效", 0.20, range_=[0, 1], step=0.05,
+              notice="检索打分中记忆新鲜度的权重；调高更偏向近期记忆"),
+        _item("memory.score.importance", "float", "检索权重·重要性", 0.15, range_=[0, 1], step=0.05,
+              notice="检索打分中条目重要性的权重；采纳后重要性上升、纠正后下降"),
+        _item("memory.score.usage", "float", "检索权重·使用频次", 0.10, range_=[0, 1], step=0.05,
+              notice="检索打分中历史使用次数的权重；调高更偏向常被引用的记忆"),
+        _item("memory.score.relatedness", "float", "检索权重·范围相关", 0.10, range_=[0, 1], step=0.05,
+              notice="检索打分中范围匹配的权重（会话/项目/全局）；调高更偏向同范围记忆"),
+        _item("memory.score.scope_match", "float", "检索权重·范围层级", 0.05, range_=[0, 1], step=0.05,
+              notice="检索打分中范围层级的权重（会话优先于项目、项目优先于全局）"),
     ]},
 }
 

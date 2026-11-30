@@ -844,3 +844,19 @@ memory:
     lookback_days: 30         # 锚定检索回看天数
   procedural:
     max_steps: 8              # 单个历史任务模板最多渲染步骤数
+  semantic:
+    enabled: false            # 语义记忆读取开关；开启后按关键词检索事实类记忆并注入
+  profile:
+    enabled: false            # 用户画像读取开关；开启后把全局生效偏好作为常驻画像注入
+  write_gate:
+    min_hits: 3               # 隐含表达的偏好候选累计出现次数达到该值才提升为生效记忆
+  ttl_days: 90                # 长期记忆有效期(天)；超过且长期未用/未检索则不再注入
+  tool_observed:
+    ttl_days: 7               # 工具观测记忆有效期(天)；到期自动失效，再次观测可续期
+  score:                      # 检索打分权重；全走配置，不写死在代码里
+    lexical: 0.40             # 词法命中
+    recency: 0.20             # 时效
+    importance: 0.15          # 重要性
+    usage: 0.10               # 使用频次
+    relatedness: 0.10         # 范围相关
+    scope_match: 0.05         # 范围层级
