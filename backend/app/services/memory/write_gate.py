@@ -17,6 +17,11 @@
 #   本层单一入口, start_step 装配层不再内联领域细节(SLAP)。
 # 2026-11-30 小欧 - 记忆工具来源固定 agent_inferred 后, 危险内容拒绝由仅 doc_imported 扩到
 #   agent_inferred(模型经工具写入的凭据/路径/破坏性指令仍一票否决), 可信来源口径不变。
+# 2026-11-30 小欧 - 新增 revise_item(候选制修正)/forget_item(软遗忘); confirm 扩展 revises 链接:
+#   修正候选确认时把 structured.revises 指向的旧条目 superseded, 修正不直改 active, 双时态留链。
+# 2026-11-30 小欧 - revise 按身份/标注分流: 正文或类型变更(改变 memory 身份)走候选新版本, 仅标注
+#   (title/subject/importance)就地更新并写 amend 审计; 新身份与其它条目重合时返回 conflict_with, 不并入
+#   他人条目, 消除"纯标注改动静默成功却未落地""修正被并入别的 id"两类静默错误。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -154,6 +159,7 @@ def confirm_items(conn, item_ids: List[str], *, actor: str,
             "UPDATE memory_items SET status='active', confidence=1.0 WHERE id=?", (item_id,))
         _audit(conn, item_id, "confirm", actor, task_id,
                before=dict(row), after={"status": "active", "confidence": 1.0})
+        _supersede_revised_target(conn, row, item_id, actor, task_id)
         changed += 1
     if changed:
         logger.info(f"[memory] 候选确认提升 {changed} 条(actor={actor})")
@@ -173,6 +179,121 @@ def reject_items(conn, item_ids: List[str], *, actor: str,
                before=dict(row), after={"status": "rejected"})
         changed += 1
     return changed
+
+
+def _supersede_revised_target(conn, row, new_id: str, actor: str,
+                              task_id: Optional[str]) -> None:
+    """确认修正候选时，把其 structured.revises 指向的旧条目置 superseded（双时态留链）。
+
+    仅当旧条目仍 active/candidate 时替换；已 rejected/superseded/不存在则跳过，避免覆盖治理动作。
+    """
+    try:
+        structured = json.loads(row["structured"] or "{}")
+    except (ValueError, TypeError):
+        return
+    target = structured.get("revises") if isinstance(structured, dict) else None
+    if not target or target == new_id:
+        return
+    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (target,)).fetchone()
+    if not old or old["status"] not in ("active", "candidate"):
+        return
+    conn.execute(
+        "UPDATE memory_items SET status='superseded', superseded_by=? WHERE id=?",
+        (new_id, target))
+    _audit(conn, target, "supersede", actor, task_id,
+           before=dict(old), after={"status": "superseded", "superseded_by": new_id})
+
+
+def forget_item(conn, item_id: str, *, actor: str,
+                task_id: Optional[str] = None) -> bool:
+    """模型主动遗忘：软删除（status→rejected），检索与注入不再召回，保留审计链；返回是否命中。"""
+    return store.delete_item(conn, item_id, actor=actor, soft=True,
+                             task_id=task_id, action="forget")
+
+
+def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
+                task_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """对已存在记忆提出修正（按身份/标注两类分流，均留审计，绝不静默丢弃）。
+
+    记忆身份 = (kind, content_hash)，正文或类型变化即身份变更：
+      - 身份变更：走候选制生成新版本，旧 active 待用户确认后由 confirm 的 revises 链接 superseded；
+        若新身份已归属其它条目（正文/类型与另一条重合）返回 conflict_with，不合并、不改动原条目。
+      - 标注变更（title/subject/importance，身份不变）：就地更新并写 amend 审计，可追溯可回滚；
+        标注是同一条目上的分类标签而非事实内容，且同身份受 UNIQUE 约束无法并存第二行，故就地改并留审计。
+    返回 None=条目不存在；{'error':'empty_content'}=正文被清空；其余见各分支 dict。
+    """
+    row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    if not row:
+        return None
+    orig = dict(row)
+    new_content = str(changes["content"] if changes.get("content") is not None
+                      else orig["content"]).strip()
+    if not new_content:
+        return {"error": "empty_content"}
+    new_title = str(changes["title"] if changes.get("title") is not None
+                    else orig["title"]).strip() or new_content[:40].replace("\n", " ")
+    new_kind = str(changes.get("kind") or orig["kind"]).strip()
+    new_subject = changes["subject"] if "subject" in changes else orig["subject"]
+    if new_subject is not None:
+        new_subject = str(new_subject).strip() or None
+    new_importance = (float(changes["importance"]) if changes.get("importance") is not None
+                      else float(orig["importance"]))
+
+    # 身份以 (kind, content_hash) 为准；正文仅空白差异归一为同 hash, 视为未改内容。
+    new_hash = store.compute_content_hash(new_content)
+    identity_changed = (new_hash != (orig["content_hash"] or "")) or (new_kind != orig["kind"])
+    annotations_changed = (new_title != orig["title"]
+                           or new_subject != orig["subject"]
+                           or new_importance != float(orig["importance"]))
+    if not identity_changed and not annotations_changed:
+        return {"memory_id": item_id, "status": orig["status"],
+                "revised_from": item_id, "unchanged": True}
+
+    if identity_changed:
+        # 新身份若已归属另一条：命中即冲突，拒绝并入他人条目（否则修正会"消失"到别的 id、revises 链丢失）。
+        other = conn.execute(
+            "SELECT id FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
+            " AND content_hash=? AND id<>?",
+            (orig["scope"], orig["scope_ref"], new_kind, new_hash, item_id)).fetchone()
+        if other:
+            return {"conflict_with": other["id"], "memory_id": item_id,
+                    "revised_from": item_id}
+        try:
+            structured = json.loads(orig["structured"] or "{}")
+            if not isinstance(structured, dict):
+                structured = {}
+        except (ValueError, TypeError):
+            structured = {}
+        structured["revises"] = item_id
+        candidate = {
+            "title": new_title, "content": new_content, "kind": new_kind,
+            "scope": orig["scope"], "scope_ref": orig["scope_ref"],
+            "subject": new_subject, "importance": new_importance,
+            "structured": json.dumps(structured, ensure_ascii=False),
+            "source_type": "agent_inferred",
+            "source_ref": task_id or "tool:memory_update",
+        }
+        new_id = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
+        new_row = conn.execute("SELECT status FROM memory_items WHERE id=?", (new_id,)).fetchone()
+        new_status = new_row["status"] if new_row else "candidate"
+        if new_status != "rejected" and orig["status"] == "candidate":
+            conn.execute(
+                "UPDATE memory_items SET status='superseded', superseded_by=? WHERE id=?",
+                (new_id, item_id))
+            _audit(conn, item_id, "supersede", actor, task_id,
+                   before=orig, after={"status": "superseded", "superseded_by": new_id})
+        return {"memory_id": new_id, "status": new_status, "revised_from": item_id}
+
+    # 标注变更（身份不变）：就地更新 title/subject/importance，写 amend 审计（before/after 可回滚）。
+    conn.execute(
+        "UPDATE memory_items SET title=?, subject=?, importance=? WHERE id=?",
+        (new_title, new_subject, new_importance, item_id))
+    _audit(conn, item_id, "amend", actor, task_id,
+           before={"title": orig["title"], "subject": orig["subject"],
+                   "importance": orig["importance"]},
+           after={"title": new_title, "subject": new_subject, "importance": new_importance})
+    return {"memory_id": item_id, "status": orig["status"],
+            "revised_from": item_id, "amended": True}
 
 
 def expire_stale_candidates(conn, *, now: Optional[str] = None) -> int:

@@ -7,6 +7,7 @@
 #   并补列表读取(list_items/list_candidates)供管理入口复用。
 # 2026-11-30 小欧 - 审计补全: 复活(revive)/续期实变(renew)写 memory_audit, 消除 store 侧
 #   状态转换无审计的旁路(治理层最小集: 软删+审计双时态)。
+# 2026-11-30 小欧 - delete_item 增 action 参数(默认 delete, 模型遗忘传 forget), 审计动作区分调用方。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
@@ -183,10 +184,11 @@ def get_item(conn, item_id: str) -> Optional[MemoryItem]:
 
 
 def delete_item(conn, item_id: str, *, actor: str, soft: bool = True,
-                task_id: Optional[str] = None) -> bool:
+                task_id: Optional[str] = None, action: str = "delete") -> bool:
     """删除条目（默认软删除）；行存在返回 True，不存在返回 False。
 
     软删除置 status='rejected' 并写 memory_audit，保留行与审计链可恢复；物理删除仅治理用。
+    action 供审计区分调用方：管理页删除=delete，模型遗忘=forget。
     """
     if not item_id:
         return False
@@ -204,7 +206,7 @@ def delete_item(conn, item_id: str, *, actor: str, soft: bool = True,
     conn.execute(
         "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
         " VALUES (?,?,?,?,?,?,?)",
-        (item_id, "delete", actor or "system", task_id, before_json, after_json, now),
+        (item_id, action, actor or "system", task_id, before_json, after_json, now),
     )
     return True
 

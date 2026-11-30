@@ -16,19 +16,29 @@
 # 2026-11-30 小欧 - 描述格式对齐 question/schedule/subagent: 统一"适用于: ... 参数: 名称(含义)+..."结构。
 # 2026-11-30 小欧 - 记忆工具描述/examples 对齐业界命名: item_id→memory_id, kind→entity_type/subject→tags,
 #   title 降为可选、去 source_type; 返回语统一为 memory_id。
+# 2026-11-30 小欧 - 记忆工具扩为五件套: 注册 memory_update/memory_forget(描述/入参模型/examples/实现)。
+# 2026-11-30 小欧 - memory_update 描述补"标注就地更新/重合拒绝合并"两类语义, 与 write_gate 分流口径一致。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
 from app.logger import logger
 from app.tools.agent.agent_schema import (
     DelegateAgentInput,
+    MemoryForgetInput,
     MemoryReadInput,
     MemorySearchInput,
+    MemoryUpdateInput,
     MemoryWriteInput,
     QuestionInput,
     ScheduleInput,
 )
-from app.tools.agent.memory import memory_read, memory_search, memory_write
+from app.tools.agent.memory import (
+    memory_forget,
+    memory_read,
+    memory_search,
+    memory_update,
+    memory_write,
+)
 from app.tools.agent.plugin_loader import load_plugins
 from app.tools.agent.question import question
 from app.tools.agent.schedule import schedule
@@ -73,6 +83,16 @@ AGENT_TOOL_DESCRIPTIONS = {
         "适用于: 有值得长期留存的新信息需记录时使用; 写入为待确认候选, 涉路径/凭据/破坏性操作一律拒绝; "
         "仅查已有记忆请用 memory_search。记忆是历史参考，与当前状态冲突时以当前为准。"
     ),
+    "memory_update": (
+        "适用于: 已有记忆内容过时/有误, 或标题/标签/重要性/类型标注不准时使用; "
+        "改内容或类型生成修正候选, 用户确认后替换原记忆, 仅改标题/标签/重要性则就地更新并留审计; "
+        "不改记忆范围, 正文/类型与另一条完全重合时拒绝合并; 仅查记忆请用 memory_search。"
+        "记忆是历史参考，与当前状态冲突时以当前为准。"
+    ),
+    "memory_forget": (
+        "适用于: 用户明确要求忘掉/删除某条记忆, 或确认某条记忆已错误无用时使用; "
+        "软废弃不再召回, 不物理删除, 保留审计可恢复; 只处理单条。记忆是历史参考，与当前状态冲突时以当前为准。"
+    ),
 }
 
 AGENT_INPUT_MODELS = {
@@ -82,6 +102,8 @@ AGENT_INPUT_MODELS = {
     "memory_search": MemorySearchInput,
     "memory_read": MemoryReadInput,
     "memory_write": MemoryWriteInput,
+    "memory_update": MemoryUpdateInput,
+    "memory_forget": MemoryForgetInput,
 }
 
 AGENT_TOOL_EXAMPLES = {
@@ -138,6 +160,14 @@ AGENT_TOOL_EXAMPLES = {
         {"content": "某规范要求的命名约定", "entity_type": "fact",
          "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
+    "memory_update": [
+        {"memory_id": "mem_1a2b3c4d5e6f7890",
+         "content": "用户更习惯用 vim（已确认，替代旧说法）"},
+        {"memory_id": "mem_1a2b3c4d5e6f7890", "importance": 0.8, "tags": "编辑器偏好"},
+    ],
+    "memory_forget": [
+        {"memory_id": "mem_1a2b3c4d5e6f7890"},
+    ],
 }
 
 # 2026-11-27 小欧 - 隐藏工具清单提升为模块级常量(真源): e2e_helpers.INTERNAL_TOOLS 从此派生,
@@ -151,7 +181,9 @@ def _register_agent_tools():
                     "subagent": delegateagent,
                     "memory_search": memory_search,
                     "memory_read": memory_read,
-                    "memory_write": memory_write}
+                    "memory_write": memory_write,
+                    "memory_update": memory_update,
+                    "memory_forget": memory_forget}
     # 插件先注册：委托工具的可用 agent 列表来自运行期注册表，扫描必须早于 delegateagent 注册 — 小欧 2026-11-28
     load_plugins()
     # 2026-11-19 小欧 - 前端步骤流隐藏(非业务 tool 共性): 两者都是 agent 与用户的交互, 产出由专属 UI 呈现,

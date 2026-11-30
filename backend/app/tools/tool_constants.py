@@ -114,6 +114,7 @@
 # 2026-11-27 小欧 - stderr 截断改头尾双向: 新增 HEAD=400/TAIL=1100 两个常量,
 #   MAX 由两者相加派生(=1500), 不再独立写数字; 修 head-only 丢尾部异常类型的已知缺陷 — 小欧-2026-11-27
 # 2026-11-28 小欧 - 新增单轮并行委托上限常量, 常量单点定义, tool_runner 唯一消费方
+# 2026-11-30 小欧 - 记忆工具扩为五件套: 新增 ERR_MEMORY_UPDATE/ERR_MEMORY_FORGET 错误码
 """
 【工具层常量】— 工具函数运行时常量集中管理 — 北京老陈 2026-05-30
 
@@ -740,11 +741,13 @@ ERR_SCHEDULE = "ERR_SCHEDULE"
 # 2026-11-28 小欧 - 委托工具错误码，与 question/schedule 同属 AGENT 注册域，三态出口 status.code 复用
 ERR_DELEGATE = "ERR_DELEGATE"
 ERR_PERMISSION_DENIED = "ERR_PERMISSION_DENIED"  # 2026-11-29 小欧 - 子Agent权限ruleset拒绝，与委托工具同域
-# 2026-11-30 小欧 - 记忆工具三件套错误码，与 question/schedule/delegate 同属 AGENT 注册域
+# 2026-11-30 小欧 - 记忆工具错误码，与 question/schedule/delegate 同属 AGENT 注册域
 ERR_MEMORY_SEARCH = "ERR_MEMORY_SEARCH"
 ERR_MEMORY_READ = "ERR_MEMORY_READ"
 ERR_MEMORY_WRITE = "ERR_MEMORY_WRITE"
 ERR_MEMORY_NOT_FOUND = "ERR_MEMORY_NOT_FOUND"
+ERR_MEMORY_UPDATE = "ERR_MEMORY_UPDATE"
+ERR_MEMORY_FORGET = "ERR_MEMORY_FORGET"
 
 # --- 网络/URL类 ---
 ERR_INVALID_URL = "ERR_INVALID_URL"

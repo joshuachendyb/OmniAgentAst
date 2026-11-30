@@ -23,6 +23,8 @@
 # 2026-11-30 小欧 - 记忆工具描述分层: 工具级 AGENT_TOOL_DESCRIPTIONS 收敛为一句话路由/适用场景,
 #   能力详情(何时用/行为/字段/约束/使用顺序)下沉到三个 Schema 类 docstring(进 JSON Schema 对象 description 发给 LLM),
 #   并把参数清单从工具描述移出, 避免与字段说明重复堆叠。
+# 2026-11-30 小欧 - 新增 MemoryUpdateInput/MemoryForgetInput 入参模型, 支撑 memory_update/memory_forget 两工具。
+# 2026-11-30 小欧 - MemoryUpdateInput docstring 同步语义: 改内容/类型走候选, 仅改标注就地更新留审计, 重合拒绝合并。
 
 """
 agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
@@ -184,5 +186,54 @@ class MemoryWriteInput(BaseModel):
     )
 
 
+class MemoryUpdateInput(BaseModel):
+    """memory_update 入参：修正一条已存在的记忆（内容走候选制，标注就地更新留审计）。
+
+    何时用: 已有记忆内容过时/有误，或标题/标签/重要性/类型标注不准时使用。
+    行为: 改 content/entity_type 生成"修正候选", 用户确认后才替换原记忆; 仅改 title/tags/importance 属标注,
+          就地更新并留审计可回滚, 不改记忆内容; 正文/类型与另一条完全重合时拒绝并提示, 不合并。
+    字段: memory_id 必填; content/title/entity_type/tags/importance 可选, 仅传需要修改的项。
+    约束: 不能修改记忆范围(scope/scope_ref), 需要换范围请 forget 旧条目后重新 write; 涉路径/凭据/破坏性操作一律拒绝。
+    """
+    memory_id: str = Field(
+        ...,
+        description="要修正的记忆条目 id（必填）：来自 memory_search/memory_write/memory_read 的返回"
+    )
+    content: Optional[str] = Field(
+        None,
+        description="修正后的完整内容（可选）：提供则整段替换原正文"
+    )
+    title: Optional[str] = Field(
+        None,
+        description="修正后的标题（可选）"
+    )
+    entity_type: Optional[Literal["fact", "preference", "episode", "procedure"]] = Field(
+        None,
+        description="修正后的类型（可选，默认沿用原类型）"
+    )
+    tags: Optional[str] = Field(
+        None,
+        description="修正后的主题标签（可选，单个短词；传空串表示清除标签）"
+    )
+    importance: Optional[float] = Field(
+        None,
+        description="修正后的重要性（0~1，可选，默认沿用原值）"
+    )
+
+
+class MemoryForgetInput(BaseModel):
+    """memory_forget 入参：遗忘一条记忆（软废弃，不再召回，保留审计）。
+
+    何时用: 用户明确要求忘掉/删除某条记忆, 或确认某条记忆已错误无用时使用。
+    行为: 置为已拒绝状态, 检索与注入不再召回; 不物理删除, 审计可追溯, 管理页可恢复。
+    约束: 只处理单条, 按 memory_id 精确定位; 不可批量遗忘。
+    """
+    memory_id: str = Field(
+        ...,
+        description="要遗忘的记忆条目 id（必填）：来自 memory_search/memory_write/memory_read 的返回"
+    )
+
+
 __all__ = ["QuestionInput", "ScheduleInput", "DelegateAgentInput",
-           "MemorySearchInput", "MemoryReadInput", "MemoryWriteInput"]
+           "MemorySearchInput", "MemoryReadInput", "MemoryWriteInput",
+           "MemoryUpdateInput", "MemoryForgetInput"]
