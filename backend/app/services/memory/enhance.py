@@ -5,13 +5,16 @@
 # 2026-11-30 小欧 - 三期整改(E2/E3): 向量召回补真实实现(本地字符 n-gram 哈希向量+余弦,
 #   无需外部模型即可用, 仅开关开启时惰性建表/补索引, 关闭零影响); 新增 build_edges 按
 #   scope/scope_ref 共现与 structured.entities 建邻接边, 供 consolidate 与 retrieve 两跳接入。
+# 2026-11-30 小欧 - 三期复查修复: vector_candidates 接受调用方检索基座 where/args, 向量候选
+#   与词法同口径过滤(状态+双时态+scope/kind+TTL), 杜绝跨范围泄漏与超期复活; memory_embeddings
+#   增 text_hash 指纹, index_items 按正文指纹检测陈旧并重建, 内容更新后旧向量不再残留。
 """记忆三期可选增强：向量列与实体两跳邻接表（默认关闭，关闭时零影响）。"""
 import array
 import hashlib
 import json
 import logging
 import math
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from app.services.memory import config_keys
 from app.utils.time_utils import get_local_iso_timestamp as _now_iso
@@ -34,7 +37,11 @@ def ensure_vector_table(conn) -> None:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS memory_embeddings ("
         "item_id TEXT PRIMARY KEY, model TEXT NOT NULL, "
-        "embedding BLOB NOT NULL, created_at TEXT NOT NULL)")
+        "embedding BLOB NOT NULL, text_hash TEXT, created_at TEXT NOT NULL)")
+    # 增量迁移：旧库无 text_hash 列时补列，既有行 text_hash 为 NULL 视为陈旧，下一轮索引自愈重建。
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(memory_embeddings)").fetchall()}
+    if "text_hash" not in cols:
+        conn.execute("ALTER TABLE memory_embeddings ADD COLUMN text_hash TEXT")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_mem_emb_model ON memory_embeddings(model)")
 
@@ -96,25 +103,46 @@ def _cosine(a: array.array, b: array.array) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def _text_sig(text: str) -> str:
+    """正文指纹：变更即重建向量，保证向量与正文同步。"""
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest()
+
+
 def index_items(conn, *, limit: int = _INDEX_BATCH) -> int:
-    """为缺失向量的 active 条目补索引（有界批处理），返回本轮新增条数。"""
+    """为缺失向量或正文已变更的 active 条目重建向量（有界重建批，返回本轮重建条数）。
+
+    以正文指纹判定陈旧：内容更新过（含旁路 UPDATE）指纹不符即重建，旧向量不再残留；
+    扫描全量 active 元数据用于检测，重建写操作按 limit 封顶，跨轮渐进收敛且不退化。
+    """
     rows = conn.execute(
-        "SELECT id, title, subject, content FROM memory_items WHERE status='active' "
-        "AND id NOT IN (SELECT item_id FROM memory_embeddings WHERE model=?) LIMIT ?",
-        (_VECTOR_MODEL, max(1, int(limit)))).fetchall()
+        "SELECT m.id, m.title, m.subject, m.content, e.text_hash AS old_hash "
+        "FROM memory_items m LEFT JOIN memory_embeddings e "
+        "ON e.item_id = m.id AND e.model=? WHERE m.status='active'",
+        (_VECTOR_MODEL,)).fetchall()
+    cap = max(1, int(limit))
     indexed = 0
     for row in rows:
+        if indexed >= cap:
+            break
         text = f"{row['title'] or ''} {row['subject'] or ''} {row['content'] or ''}"
+        sig = _text_sig(text)
+        if row["old_hash"] == sig:
+            continue
         conn.execute(
-            "INSERT OR REPLACE INTO memory_embeddings (item_id, model, embedding, created_at)"
-            " VALUES (?,?,?,?)",
-            (row["id"], _VECTOR_MODEL, embed_text(text).tobytes(), _now_iso()))
+            "INSERT OR REPLACE INTO memory_embeddings"
+            " (item_id, model, embedding, text_hash, created_at) VALUES (?,?,?,?,?)",
+            (row["id"], _VECTOR_MODEL, embed_text(text).tobytes(), sig, _now_iso()))
         indexed += 1
     return indexed
 
 
-def vector_candidates(conn, query: str, limit: int) -> Dict[str, float]:
-    """向量召回：惰性补索引后按余弦取候选；开关关闭或异常时返回空（主检索不受影响）。"""
+def vector_candidates(conn, query: str, limit: int, *,
+                      where: str = "", args: Optional[List] = None) -> Dict[str, float]:
+    """向量召回：惰性补索引后按余弦取候选；开关关闭或异常时返回空（主检索不受影响）。
+
+    where/args 由调用方传入检索同一基座（状态+双时态+范围+TTL），向量候选与词法候选
+    同口径过滤，杜绝跨 scope/kind 泄漏与超期复活；调用方不传时只保证 active。
+    """
     if not config_keys.enhance_vector_enabled():
         return {}
     try:
@@ -123,11 +151,12 @@ def vector_candidates(conn, query: str, limit: int) -> Dict[str, float]:
         qvec = embed_text(query)
         if not any(qvec):
             return {}
+        scope_clause = f" AND ({where})" if where else ""
         rows = conn.execute(
             "SELECT e.item_id, e.embedding FROM memory_embeddings e "
             "JOIN memory_items m ON m.id = e.item_id "
-            "WHERE e.model=? AND m.status='active' LIMIT ?",
-            (_VECTOR_MODEL, _VECTOR_CANDIDATE_CAP)).fetchall()
+            "WHERE e.model=? AND m.status='active'" + scope_clause + " LIMIT ?",
+            [_VECTOR_MODEL, *(args or []), _VECTOR_CANDIDATE_CAP]).fetchall()
     except Exception as exc:  # noqa: BLE001 - 向量增强失败只少召回, 不得拖垮主检索
         logger.warning(f"[memory] 向量增强降级: {type(exc).__name__}: {exc}")
         return {}

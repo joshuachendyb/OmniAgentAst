@@ -16,6 +16,8 @@
 #   M1 提炼候选上限走 config_keys.signature_candidates, 代表任务经 find_similar_tasks 同口径取;
 #   M2 归档走 store.archive_item 统一写口并落 memory_audit; M4 run 返回 elapsed_ms 供 ≤5s 探针;
 #   R1 冲突分组按 scope+scope_ref+kind+subject 收敛, 不跨项目/类型误 supersede。
+# 2026-11-30 小欧 - 三期复查修复: 去重/冲突消解复用 store.base_filter 有效性条件(双时态),
+#   过期条目不再参与合并或 supersede 当前有效条目; 提炼判重补 scope+scope_ref, 跨项目同内容不误抑制。
 """记忆三期巩固作业：近重复合并→冲突消解→提炼→衰减→归档（+可选增强建边）。"""
 import asyncio
 import json
@@ -51,9 +53,10 @@ def _normalize_text(content: str) -> str:
 
 def _dedup(conn) -> Dict[str, int]:
     """近重复合并：正文归一后同组，保留信息量最大条，其余 superseded。"""
+    valid_where, valid_args = store.base_filter(None, None)
     rows = conn.execute(
-        "SELECT * FROM memory_items WHERE status='active' "
-        "ORDER BY scope, scope_ref, kind, recorded_at DESC").fetchall()
+        f"SELECT * FROM memory_items WHERE {valid_where}"
+        " ORDER BY scope, scope_ref, kind, recorded_at DESC", valid_args).fetchall()
     groups: Dict[tuple, List] = {}
     for row in rows:
         norm = _normalize_text(row["content"])
@@ -81,9 +84,10 @@ def _conflict(conn) -> Dict[str, int]:
     分组限定到四维（R1）：跨项目/跨类型的同名 subject 不互相 supersede；
     权威阶梯与读时去冗同源复用 store.source_authority，不另立排序。
     """
+    valid_where, valid_args = store.base_filter(None, None)
     rows = conn.execute(
-        "SELECT * FROM memory_items WHERE status='active' AND subject IS NOT NULL "
-        "ORDER BY scope, scope_ref, kind, subject, recorded_at DESC").fetchall()
+        f"SELECT * FROM memory_items WHERE {valid_where} AND subject IS NOT NULL "
+        "ORDER BY scope, scope_ref, kind, subject, recorded_at DESC", valid_args).fetchall()
     groups: Dict[tuple, List] = {}
     for row in rows:
         key = (row["scope"], row["scope_ref"], row["kind"], row["subject"])
@@ -113,8 +117,9 @@ def _distill_episodes(conn) -> int:
             continue
         h = store.compute_content_hash(content)
         if conn.execute(
-                "SELECT 1 FROM memory_items WHERE kind='fact' AND content_hash=? LIMIT 1",
-                (h,)).fetchone():
+                "SELECT 1 FROM memory_items WHERE kind='fact' AND scope=? AND scope_ref=?"
+                " AND content_hash=? LIMIT 1",
+                (row["scope"], row["scope_ref"], h)).fetchone():
             continue
         write_gate.propose_candidate(conn, {
             "scope": row["scope"], "scope_ref": row["scope_ref"], "kind": "fact",

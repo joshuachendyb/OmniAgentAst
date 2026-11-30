@@ -16,6 +16,8 @@
 #   不影响词法结果。
 # 2026-11-30 小欧 - 三期整改(E2/M5): 接入实体两跳扩召回(_expand_graph, 关闭零影响);
 #   search 增 weights 传参供权重校准复用同一检索管道, 不传仍走 memory.score.* 配置。
+# 2026-11-30 小欧 - 三期复查修复: 向量候选合并复用检索基座 where/args, 与词法同口径按
+#   状态+双时态+scope/kind+TTL 过滤, 消除跨范围泄漏与超期复活。
 """记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 同 subject 扩召回 + 配置化打分。"""
 import logging
 import math
@@ -239,7 +241,8 @@ def search(conn, query: str, *, scope: Optional[str] = None,
         try:
             from app.services.memory import enhance
             enhance.ensure_vector_table(conn)
-            for item_id, vec_score in enhance.vector_candidates(conn, q, limit).items():
+            for item_id, vec_score in enhance.vector_candidates(
+                    conn, q, limit, where=where, args=args).items():
                 hits[item_id] = max(hits.get(item_id, 0.0), vec_score)
         except Exception as e:  # noqa: BLE001 - 增强失败只少召回, 不得拖垮主检索
             logger.warning(f"[memory] 向量增强降级, 保留词法结果: {type(e).__name__}: {e!r}")
