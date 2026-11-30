@@ -1,3 +1,38 @@
+v1.7.18
+发布时间: 2026-11-30 16:31:20 - OmniAgent-2026-11-30
+
+## v1.7.18汇总 从上一个 tag v1.7.17(commit 01af0b8bd, 2026-11-30)以来全部 26 个 commit(feat 6 / fix 5 / refactor 1 / docs 14); 本批以 [63] 记忆与知识库一体化一期与二期全链路落地为主线(程序记忆/情景记忆只读派生、语义事实与画像、双 FTS 混合检索、写入门控候选闭环、反馈观测、前端记忆管理页、[72] 后续候补清单), 辅以记忆工具五件套出口契约对齐 [1]Tool 编写规范 V2.0、多轮三堂会审整改(删除仅软删移除物理删除通道/范围过滤基座 base_filter 分层检索叠 TTL 画像不叠修偏好静默消失/季度词边界修 seq1/q1 误归一/确认短语剥引号/auto_superseded 落 data/来源可达性说明)与打包链 CloseOmniAgent.bat 随包分发 - OmniAgent-2026-11-30
+### 1.7.18.1 新增功能
+[feat] feat:memory,inject,procedural,episodic,start_step,db_initializer,settings_registry 按[63]第9章实施记忆一期(程序与情景只读派生/分档预算/三分支统一注入/时间窗索引/零新表) - 小欧-2026-11-30
+[feat] feat:memory,db_initializer,inject,models,agent_register,agent_schema,FUNCTIONS 按[63]第7章实施记忆二期(语义事实/语义画像/混合检索/写入门控候选闭环/反馈观测/双FTS)并三堂会审整改工具读写契约与记忆写入来源门控 - 小欧-2026-11-30
+[feat] feat:memory,memory_routes,write_gate,store,retrieve,db_initializer 按[63]第10章补齐二期S1-S8闭环整改:候选确认/超时降级/频次提升/危险内容脱敏/双FTS触发器/管理API/feedback同步入口 - 小欧-2026-11-30
+[feat] feat:frontend,App,NavContent,memory.api,MemoryAdminPage,CandidateQueue,MemoryItemTable,labels,Memory 新增前端记忆管理页(/memory候选批量确认+条目筛选软删+反馈回写),设置改getGroup(memory)收窄,筛选变更仅重载条目 - 小欧-2026-11-30
+[feat] feat:memory,write_gate,agent_schema,agent_register,tool_constants,store memory_update按身份(内容/类型)与标注(title/tags/importance)分流:身份变更生成修正候选经structured.revises替换原条目,标注就地更新并写amend审计可回滚,新身份撞他条返回conflict_with拒绝合并原条目不动,空正文报参数错误/无变化返回unchanged,工具层如实分流amended/conflict/empty/unchanged不再谎报 - 小欧-2026-11-30
+[feat] feat:memory,observation_formatter,write_gate,tool_constants memory工具出口data/llm_data分配整改(记忆正文回归data主体;memory_read剔除内部content_hash与原始structured;memory_update的change_type归位data并清理散落metrics;memory_search成功hint订正);formatter _format_llm_data三态均渲染非空hint、_TARGET_KEYS_BY_TOOL补memory_*;新增memory_search/memory_read专属handler(_format_memory_results/_format_memory_item,按action.tool精确分流,正文按行×列收口,防#21 fallback把list repr成单行再截1000腰斩正文)+OBS_MEMORY_*常量;write_gate revise_item回带prev_status/auto_superseded - 小欧-2026-11-30
+### 1.7.18.2 缺陷修复
+[fix] fix:memory,db_initializer,feedback,inject,models,profile,retrieve,semantic,write_gate,agent_register,agent_schema,memory 三堂会审整改记忆二期真实问题(审计对齐/FTS中间态重建/valid_from过滤/会话绑定/拒绝改warning/Literal真校验/语义块按scope分档/kind下推/相关度权重/来源落表/反馈全日志回填) - 小欧-2026-11-30
+[fix] fix:memory,write_gate,store,retrieve,semantic,profile,episodic,feedback,inject,config_keys,handle_answer,start_step,db_initializer,memory,render 三堂会审V1-V17整改(收尾提示与轻确认收口领域层走atxn子线程/复活补审计revive/补状态与审计索引/时间源统一_now_iso/危险词改命令式正则/scope白名单守卫/检索传scope_ref/共享render_item_block去重/清死代码keyword与_episode_text/配置注释更正) - 小欧-2026-11-30
+[fix] fix:procedural,episodic,inject,models,FUNCTIONS,[63]设计文档 按真实场景用例整改记忆一期12处缺陷(签名归一/排除当前任务/来源与状态过滤/决策溯源/截断与观测口径) - 小欧-2026-11-30
+[fix] fix:memory,agent_schema,agent_register,write_gate,tool_constants 记忆三件套入参契约对齐业界命名(memory_id/entity_type/tags,title可选,去source_type入参)与描述分层(工具描述收敛一句话路由,能力详情下沉Schema类docstring),写入project缺scope_ref回落global并告警、scope_ref统一去空白、global清空收敛write_gate唯一分派 - 小欧-2026-11-30
+[fix] fix:打包链 补齐CloseOmniAgent.bat随包分发(spec datas/build_spa同步与验证/deploy_spa部署/run_server启动落地/使用说明V2.3) - 小欧-2026-11-29
+### 1.7.18.3 重构优化
+[refactor] refactor:memory,store,retrieve,profile,write_gate,procedural,memory_routes,memory.api 三堂会审整改:删除仅软删移除物理删除通道、季度词边界修seq1/q1误归一、base_filter沉淀store公用(检索叠TTL/画像不叠修偏好静默消失)、confirm推进last_used_at、确认短语剥引号、auto_superseded落data、P2-02来源可达性注释 - 小欧-2026-11-30
+### 1.7.18.4 文档
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v1.6 澄清阶段与期的层级关系并同步章节标题与回滚表 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v1.7 同步12项真实场景整改口径并将阶段与期维度对照改为Markdown表格 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v1.8 审核并修订第二阶段知识库详细设计(注入唯一出口/FTS触发器old-new拆分/codegraph本地CLI通道/KB打分与验收口径) - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v1.9 推翻codegraph前提改为零外部依赖预检分拣与文档代码双适配器统一材料图谱 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.0 补齐材料入口收件区与人工确认载体并新增后端接口及前端薄壳边界 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.1 写死材料来源理念边界:会话输入不自动进知识库仅记忆巩固候选经人工确认可跨层 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.2 按确认的六类来源与触发定案material_class分类并升级前端知识库管理页四块与配置分工 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.3 删除具体目录名示例改为未指定来源清单留空由用户在知识库页配置 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.4 全文一致性核查后修订§2.1管道总览图(注入层改与记忆共用唯一装配出口且不写_injected_history_msgs) - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.6 补齐§2.4同subject扩召回定案与实现(有界+词法分0+权威版本对账)、新增§3.3.5前端记忆管理页设计(/memory接口表四块职责边界)并同步二期实施状态 - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.7 记忆工具三件套出口契约对齐Tool编写规范(统一build_success/error/warning返回三字段,llm_data含action/status五字段/duration_ms/metrics,更正S7 {code,data,message}不实表述) - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.9 同步memory_update身份/标注分流定案(身份变更走修正候选supersede,标注就地更新写amend审计可回滚,碰撞返回conflict_with拒合并);新增[72]记忆工具后续候补清单-小欧-2026-11-30.md - 小欧-2026-11-30
+[docs] docs:[63]OmniAgent-记忆与知识库一体化设计 v2.10 依据二期落地代码复核三期设计并回填(来源枚举补user_implicit/三期冲突消解复用source_authority权威阶梯/consolidate配置键/八章节五件套/出口字段分配) - 小欧-2026-11-30
+[docs] docs:[1]Omni系统Tool编写规范-入口与出口 升V2.0 status.hint语义扩至成功态(失败/警告给纠错方向,成功给后续可做动作,无建议留空串,formatter对空串不渲染),同步3.2/3.2.1 字段表 - 小欧-2026-11-30
+
 v1.7.17
 发布时间: 2026-11-29 23:15:51 - OmniAgent-2026-11-29
 
