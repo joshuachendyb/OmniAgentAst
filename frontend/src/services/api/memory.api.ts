@@ -1,5 +1,6 @@
 // 编辑历史: 2026-11-30 小欧 - 新建: 记忆管理页 API 层(候选队列/条目列表/批量确认/批量拒绝/
 //   软删除/反馈回写), 契约对齐 api/v1/memory_routes.py, 前端只做薄壳不再判定门控与打分。
+// 2026-11-30 小欧 - 三堂会审整改: 删除仅软删除, 移除 soft 参数与物理删除通道。
 import api from './client';
 
 /** 与 memory_items 表字段一一对应的只读视图；状态/类型/范围保留后端原值，前端只做标签映射。 */
@@ -81,15 +82,14 @@ export const memoryApi = {
     return response.data;
   },
 
-  /** 软删除条目（默认 soft=true），保留审计链。 */
+  /** 软删除条目（置 rejected），保留审计链。 */
   deleteItem: async (
     itemId: string,
-    soft = true,
     taskId?: string
   ): Promise<{ ok: boolean }> => {
     const response = await api.delete(
       `/memory/items/${encodeURIComponent(itemId)}`,
-      { params: { soft, task_id: taskId } }
+      { params: { task_id: taskId } }
     );
     return response.data;
   },

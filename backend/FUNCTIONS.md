@@ -622,10 +622,11 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | **二期 store** | | | |
 | `store.upsert_item` | 写入条目；同 `(scope,scope_ref,kind,content_hash)` 冲突续期（use_count+1、last_used_at 前进），不重复插入；状态/来源按权威性合并（生效不被降级，用户再次明说可复活 rejected/superseded 并恢复正文） | conn, item: MemoryItem | str（落库 id） |
 | `store.get_item` | 按 id 读完整条目 | conn, item_id: str | Optional[MemoryItem] |
-| `store.delete_item` | 删除条目（默认软删除置 rejected 并写审计，禁止物理删除审计链） | conn, item_id, *, actor, soft=True, task_id=None | bool |
+| `store.delete_item` | 软删除条目（置 rejected 并写审计，保留行与审计链可恢复，不提供物理删除通道） | conn, item_id, *, actor, task_id=None, action="delete" | bool |
 | `store.touch_usage` | 使用命中回写：use_count+1、last_used_at 前进，不改正文 | conn, item_ids: list[str] | None |
 | `store.compute_content_hash` | 正文归一化（去全部空白小写）sha256，供 UNIQUE 去重 | content: str | str |
 | `store.list_items` / `store.list_candidates` | 按状态/类型/范围列条目（有界、记录时间倒序）；候选队列为管理页批量操作数据源 | conn, *, status/kind/scope/limit | list[MemoryItem] |
+| `store.base_filter` | 构造「当前有效且命中范围」的 WHERE 子句与参数：active + valid_to/valid_from 双时态有效 + scope/scope_ref/kind，**不含时效 TTL**；检索端在此基座叠加 TTL，画像端直接复用取稳定存量 | scope, scope_ref, kind=None | tuple[str, list] |
 | **二期门控/候选** | | | |
 | `write_gate.classify` | 按来源分派（status,confidence）：user_stated=active/1.0、user_implicit=candidate/0.7（频次达标或确认后提升）、agent_inferred=candidate/0.5、tool_observed=active/0.8（短 TTL）、doc_imported=candidate/0.4 禁自动提升；涉路径/凭据/破坏性操作一律 rejected | candidate: dict | tuple[str, float] |
 | `write_gate.apply_gate` | 候选 dict 落门控结果；工具观测附加短 TTL valid_to | candidate: dict | dict |
@@ -641,7 +642,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `retrieve.search` | 混合检索：先范围过滤（active/valid_to/valid_from/长期 TTL/kind）后词法检索；≥3 字 trigram、=2 字 unicode61，未命中且候选已收敛走候选内 LIKE 兜底（绝不全表）；scope_ref 未限 scope 时保留 global 常驻条目；权重走 `memory.score.*`；同 subject 按来源权威性+记录时间去冗余 | conn, query, *, scope=None, scope_ref=None, kind=None, top_k=None | list[MemoryItem] |
 | `semantic.recall_facts` | 语义记忆（kind=fact）按关键词检索，类型下推检索层（不再检索后过滤），命中才灌，默认关 | conn, *, keyword="", scope_ref=None, top_k=None | list[MemoryItem] |
 | `semantic.render_semantic_block` | 渲染 `[语义记忆]` 块，scope 取条目实际范围（由注入层按 scope 分组调用） | items | Optional[MemoryBlock] |
-| `profile.load_profile` | 用户画像（kind=preference）全局常驻按 importance 降序读取，默认关；不新建画像专用表 | conn, *, top_k=None | list[MemoryItem] |
+| `profile.load_profile` | 用户画像（kind=preference）全局常驻按 importance 降序读取，默认关；走 `store.base_filter` 只筛当前有效（不叠检索端 TTL，避免长期未用偏好静默消失）；不新建画像专用表 | conn, *, top_k=None | list[MemoryItem] |
 | `profile.render_profile_block` | 渲染 `[用户画像]` 块 | items | Optional[MemoryBlock] |
 | **二期观测/反馈** | | | |
 | `feedback.log_injection` | 每次注入落一行 `memory_injection_log`（含块级 `sources` JSON：kind/scope/source_ref/source_refs）；观测失败捕获降级不影响注入 | conn, *, task_id, result: InjectionResult | None |
@@ -653,7 +654,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | **二期管理入口**（`app/api/v1/memory_routes.py`，走 `main._mount` 统一 token 鉴权；路由只解包与 `db.atxn` 离载） | | | |
 | `GET /memory/candidates` / `GET /memory/items` | 候选队列 / 条目列表（状态、类型、范围、条数有界） | query 参数 | `{items:[...]}` |
 | `POST /memory/candidates/confirm` / `reject` | 批量通过 / 拒绝，走 `write_gate` 同一入口 | `{item_ids, task_id?}` | `{ok, changed}` |
-| `DELETE /memory/items/{item_id}` | 删除条目（默认软删） | `soft?`, `task_id?` | `{ok}` |
+| `DELETE /memory/items/{item_id}` | 软删除条目（置 rejected 保留审计，不提供物理删除） | `task_id?` | `{ok}` |
 | `POST /memory/feedback` | 采纳/纠正回写，走 `feedback.apply` 同一入口 | `{item_ids, accepted, task_id?}` | `{ok, changed}` |
 
 ---

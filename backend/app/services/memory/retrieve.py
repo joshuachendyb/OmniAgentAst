@@ -10,6 +10,8 @@
 #   scope_ref 过滤保留 global 常驻条目, 让 relatedness 权重真正区分同引用与全局。
 # 2026-11-30 小欧 - 补 §2.4 同 subject 扩召回: 按命中条目的主题回捞同主题有效条目参与对账,
 #   subject 数与回捞条数双上限; 扩召回条目词法分记 0, 只让权威版本在去冗余中胜出, 不空降挤占直命中。
+# 2026-11-30 小欧 - 三堂会审整改: 范围过滤基座 base_filter 下沉至 store 公用(状态+双时态有效+范围),
+#   检索端在此基座上叠加长期 TTL; 画像端不叠 TTL, 二者各取所需不共用一条写死过滤。
 """记忆二期检索：双 FTS 混合检索 + 候选内 LIKE 兜底 + 同 subject 扩召回 + 配置化打分。"""
 import logging
 import math
@@ -18,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from app.services.memory import config_keys
 from app.services.memory.models import MemoryItem
-from app.services.memory.store import _row_to_item, source_authority
+from app.services.memory.store import _row_to_item, base_filter, source_authority
 
 logger = logging.getLogger(__name__)
 
@@ -43,29 +45,11 @@ def _escape_like(query: str) -> str:
     return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _base_filter(scope: Optional[str], scope_ref: Optional[str],
-                 kind: Optional[str] = None) -> tuple:
-    now = datetime.now()
-    ttl_threshold = (now - timedelta(days=config_keys.ttl_days())).isoformat()
-    clauses = ["status='active'", "(valid_to IS NULL OR valid_to > ?)",
-               "(valid_from IS NULL OR valid_from <= ?)",
-               "(recorded_at >= ? OR (last_used_at IS NOT NULL AND last_used_at >= ?))"]
-    args: List[Any] = [now.isoformat(), now.isoformat(), ttl_threshold, ttl_threshold]
-    if scope:
-        clauses.append("scope = ?")
-        args.append(scope)
-    if scope_ref is not None:
-        # 未限定 scope 时保留 global 常驻条目; 已限定 scope 时按引用精确收敛。
-        if scope:
-            clauses.append("scope_ref = ?")
-            args.append(scope_ref)
-        else:
-            clauses.append("(scope_ref = ? OR (scope='global' AND scope_ref=''))")
-            args.append(scope_ref)
-    if kind:
-        clauses.append("kind = ?")
-        args.append(kind)
-    return " AND ".join(clauses), args
+def _ttl_clause() -> tuple:
+    """长期 TTL 子句：记录时间或最近使用时间在 memory.ttl_days 内；仅检索端叠加。"""
+    threshold = (datetime.now() - timedelta(days=config_keys.ttl_days())).isoformat()
+    clause = "(recorded_at >= ? OR (last_used_at IS NOT NULL AND last_used_at >= ?))"
+    return clause, [threshold, threshold]
 
 
 def _fts_candidates(conn, table: str, query: str, where: str, args: List[Any],
@@ -186,7 +170,10 @@ def search(conn, query: str, *, scope: Optional[str] = None,
         return []
     _top_k = config_keys.top_k() if top_k is None else max(1, int(top_k))
     last_like_plan = None
-    where, args = _base_filter(scope, scope_ref, kind)
+    where, args = base_filter(scope, scope_ref, kind)
+    ttl_clause, ttl_args = _ttl_clause()
+    where = f"{where} AND {ttl_clause}"
+    args = [*args, *ttl_args]
     limit = min(max(_top_k * 5, 5), _CANDIDATE_CAP)
 
     try:

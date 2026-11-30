@@ -8,11 +8,15 @@
 # 2026-11-30 小欧 - 审计补全: 复活(revive)/续期实变(renew)写 memory_audit, 消除 store 侧
 #   状态转换无审计的旁路(治理层最小集: 软删+审计双时态)。
 # 2026-11-30 小欧 - delete_item 增 action 参数(默认 delete, 模型遗忘传 forget), 审计动作区分调用方。
+# 2026-11-30 小欧 - 三堂会审整改: 删除仅软删除 rejected+审计, 移除物理删除通道, 保留可恢复审计链。
+# 2026-11-30 小欧 - 提炼公用 base_filter(状态+双时态有效+scope/scope_ref/kind, 不含 TTL);
+#   检索端叠加长期 TTL, 画像端只取稳定存量不叠 TTL, 消除画像复用检索过滤导致的偏好静默消失。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
 import logging
 import uuid
+from datetime import datetime
 from typing import List, Optional
 
 from app.services.memory.models import MemoryItem
@@ -53,6 +57,35 @@ _SOURCE_AUTHORITY = {
 def source_authority(source_type: str) -> int:
     """返回来源权威性分值（高者优先）；未知来源按最低处理。"""
     return _SOURCE_AUTHORITY.get((source_type or "").strip(), 0)
+
+
+def base_filter(scope: Optional[str], scope_ref: Optional[str],
+                kind: Optional[str] = None) -> tuple:
+    """构造「当前有效且命中范围」的 WHERE 子句与参数（不含时效 TTL）。
+
+    status=active + valid_to 未过期 + valid_from 已生效 + scope/scope_ref/kind。
+    检索端在此基座上叠加长期 TTL；画像端只要稳定存量，不叠 TTL，
+    避免长期未用的偏好被时效过滤静默丢弃且无回写复活路径。
+    """
+    now = datetime.now().isoformat()
+    clauses = ["status='active'", "(valid_to IS NULL OR valid_to > ?)",
+               "(valid_from IS NULL OR valid_from <= ?)"]
+    args: List[object] = [now, now]
+    if scope:
+        clauses.append("scope = ?")
+        args.append(scope)
+    if scope_ref is not None:
+        # 未限定 scope 时保留 global 常驻条目; 已限定 scope 时按引用精确收敛。
+        if scope:
+            clauses.append("scope_ref = ?")
+            args.append(scope_ref)
+        else:
+            clauses.append("(scope_ref = ? OR (scope='global' AND scope_ref=''))")
+            args.append(scope_ref)
+    if kind:
+        clauses.append("kind = ?")
+        args.append(kind)
+    return " AND ".join(clauses), args
 
 
 def _audit_status_change(conn, item_id: str, action: str, before_row,
@@ -183,11 +216,11 @@ def get_item(conn, item_id: str) -> Optional[MemoryItem]:
     return _row_to_item(row) if row else None
 
 
-def delete_item(conn, item_id: str, *, actor: str, soft: bool = True,
+def delete_item(conn, item_id: str, *, actor: str,
                 task_id: Optional[str] = None, action: str = "delete") -> bool:
-    """删除条目（默认软删除）；行存在返回 True，不存在返回 False。
+    """软删除条目；行存在返回 True，不存在返回 False。
 
-    软删除置 status='rejected' 并写 memory_audit，保留行与审计链可恢复；物理删除仅治理用。
+    置 status='rejected' 并写 memory_audit，保留行与审计链可恢复；不提供物理删除通道。
     action 供审计区分调用方：管理页删除=delete，模型遗忘=forget。
     """
     if not item_id:
@@ -197,12 +230,8 @@ def delete_item(conn, item_id: str, *, actor: str, soft: bool = True,
         return False
     now = _now_iso()
     before_json = json.dumps(dict(row), ensure_ascii=False)
-    if soft:
-        conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))
-        after_json = json.dumps({**dict(row), "status": "rejected"}, ensure_ascii=False)
-    else:
-        conn.execute("DELETE FROM memory_items WHERE id=?", (item_id,))
-        after_json = None
+    conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))
+    after_json = json.dumps({**dict(row), "status": "rejected"}, ensure_ascii=False)
     conn.execute(
         "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
         " VALUES (?,?,?,?,?,?,?)",

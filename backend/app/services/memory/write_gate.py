@@ -24,6 +24,11 @@
 #   他人条目, 消除"纯标注改动静默成功却未落地""修正被并入别的 id"两类静默错误。
 # 2026-11-30 小欧 - revise 身份变更分支回带 prev_status/auto_superseded, 供工具层区分"候选已自动替换"
 #   与"待确认替换"给出准确结果文案, 不改状态机。
+# 2026-11-30 小欧 - 三堂会审整改: 确认短语匹配剥离「」『』引号, 修复收尾提示「记住」不可确认;
+#   confirm_items 推进 last_used_at, 老候选确认后重新进入 TTL 检索窗口(KISS-DIRECT, 不另造状态机)。
+# 2026-11-30 小欧 - 来源可达性说明: 工具写入固定 agent_inferred, 生产侧暂无 user_stated/user_implicit/
+#   tool_observed/doc_imported 摄取入口, 这些分支与 write_gate.min_hits、tool_observed.ttl_days 当前不可达;
+#   保留为受信摄取预留, 严禁开放模型自证来源(否则绕过候选门控直写 active), 非死代码。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -157,10 +162,13 @@ def confirm_items(conn, item_ids: List[str], *, actor: str,
             "SELECT * FROM memory_items WHERE id=? AND status='candidate'", (item_id,)).fetchone()
         if not row:
             continue
+        confirmed_at = _now_iso()
         conn.execute(
-            "UPDATE memory_items SET status='active', confidence=1.0 WHERE id=?", (item_id,))
+            "UPDATE memory_items SET status='active', confidence=1.0, last_used_at=? WHERE id=?",
+            (confirmed_at, item_id))
         _audit(conn, item_id, "confirm", actor, task_id,
-               before=dict(row), after={"status": "active", "confidence": 1.0})
+               before=dict(row),
+               after={"status": "active", "confidence": 1.0, "last_used_at": confirmed_at})
         _supersede_revised_target(conn, row, item_id, actor, task_id)
         changed += 1
     if changed:
@@ -209,7 +217,7 @@ def _supersede_revised_target(conn, row, new_id: str, actor: str,
 def forget_item(conn, item_id: str, *, actor: str,
                 task_id: Optional[str] = None) -> bool:
     """模型主动遗忘：软删除（status→rejected），检索与注入不再召回，保留审计链；返回是否命中。"""
-    return store.delete_item(conn, item_id, actor=actor, soft=True,
+    return store.delete_item(conn, item_id, actor=actor,
                              task_id=task_id, action="forget")
 
 
@@ -338,7 +346,7 @@ _CONFIRM_PHRASES = frozenset({
 
 def is_confirm_phrase(text: str) -> bool:
     """判断用户输入是否为纯确认短语（去除空白与常见标点后完全相等）。"""
-    normalized = re.sub(r"[\s,，。.!！?？~～、]+", "", (text or "")).lower()
+    normalized = re.sub(r"[\s,，。.!！?？~～、「」『』“”‘’'\"]+", "", (text or "")).lower()
     return bool(normalized) and normalized in _CONFIRM_PHRASES
 
 

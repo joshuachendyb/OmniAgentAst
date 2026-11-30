@@ -42,6 +42,8 @@
 #   memory_update 的变更类型从 metrics 移入 data.change_type(amended/unchanged/revised/conflict),
 #   改正"改动结果散在 metrics 且 data 靠 amended 布尔孤例区分"的不一致, data 成为自洽结果主体, metrics 归零;
 #   memory_search 成功 hint 订正(结果已含正文, 说明并非"如需全文", 而是"如需来源/时态等完整字段用 read")。
+# 2026-11-30 小欧 - 三堂会审整改: memory_update auto_superseded 同时落入 data 结果主体,
+#   与 change_type 一致, 不只放 llm_data; memory_forget 移除物理删除提示, 仅保留软废弃。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 import time as _time_mod
@@ -645,6 +647,7 @@ async def memory_update(memory_id: str, content: Optional[str] = None,
                 hint="已忽略非法实体类型；其余字段已按修正候选落地"),
         )
     _auto_sup = bool(result.get("auto_superseded"))
+    data["auto_superseded"] = _auto_sup
     _revised_hint = ("已用修正版本替换原候选（旧候选自动作废），新候选待用户确认后生效"
                      if _auto_sup else
                      f"待用户确认后替换原条目 {revised_from} 生效。{_CAVEAT}")
@@ -701,7 +704,7 @@ async def memory_forget(memory_id: str) -> Dict[str, Any]:
         data={"memory_id": _id, "status": "rejected"},
         llm_data=_build_memory_forget_llm_data(
             "success", _elapsed_ms(t0), memory_id=_id,
-            hint="已软废弃并保留审计，可从审计恢复；如需彻底清除请联系管理员"),
+            hint="已软废弃并保留审计，可从审计恢复；不提供物理删除"),
     )
 
 

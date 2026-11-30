@@ -2,6 +2,7 @@
 # 编辑历史:
 # 2026-11-30 小欧 - 新建: 记忆管理路由薄壳(候选队列读取/批量确认/批量拒绝/条目列表/软删除/反馈回写),
 #   业务全部下沉到 services.memory, 路由只做参数解包与 db.atxn 离载; 挂载走 main._mount 自动鉴权。
+# 2026-11-30 小欧 - 三堂会审整改: 删除接口仅软删除, 移除 soft=false 物理删除通道。
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
@@ -68,13 +69,12 @@ async def reject_candidates(body: ItemIdsIn) -> Dict[str, Any]:
 @router.delete("/memory/items/{item_id}")
 async def delete_item(
     item_id: str,
-    soft: bool = Query(default=True),
     task_id: Optional[str] = Query(default=None),
 ) -> Dict[str, Any]:
-    """删除记忆条目（默认软删除，保留审计链）。"""
+    """软删除记忆条目（置 rejected，保留审计链）。"""
     ok = await db.atxn(
         "chat", lambda c: store.delete_item(
-            c, item_id, actor="admin", soft=soft, task_id=task_id))
+            c, item_id, actor="admin", task_id=task_id))
     return {"ok": ok}
 
 
