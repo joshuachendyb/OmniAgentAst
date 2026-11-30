@@ -617,6 +617,8 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `render_procedural_block` | 纯渲染 `[程序性记忆]` 块（工具名+关键参数+来源行），不读库；超步数/任务数截断 | entries, *, top_k=None, max_steps=None | Optional[MemoryBlock] |
 | `recall_episodes` | 情景四场景只读取数；状态词表取 `ChatTaskStatus`，排除当前任务，keyword 仅内存过滤 | conn, *, session_id=None, task_id=None, keyword=None, top_k=None | list[Episode] |
 | `render_episodic_block` | 渲染 `[情景记忆]` 块 + 来源行；每个场景各取一条，避免先追加场景占满条数 | episodes | Optional[MemoryBlock] |
+| `runtime_view.build_runtime_view` | 运行时只读快照：按会话/任务派生情景四场景 + 程序同类任务工具步骤；校验任务归属，越界返回空视图与 notice；不落库、不改状态 | conn, *, session_id, task_id=None, user_input=None | dict |
+| `since_iso` | 按 `episode.lookback_days` 计算回看时间窗下界（本地 ISO，与 `chat_tasks.created_at` 同构），注入与运行时视图共用 | — | str |
 | `build_memory_context` | 记忆注入唯一入口（async）：开关/异常/无命中返回空；内部 `db.atxn("chat")` 子线程取数并分档裁剪；有注入时在 `memory_injection_log` 落一行 | *, signature="", session_id="", task_id=None | InjectionResult |
 | `config_keys.*` | 记忆配置键常量与读取（默认值单点，显式传默认值规避 Config.get 缺键返回 None；含二期 ttl/语义/画像开关/打分权重） | — | bool/int/float/dict |
 | **二期 store** | | | |
@@ -625,7 +627,9 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `store.delete_item` | 软删除条目（置 rejected 并写审计，保留行与审计链可恢复，不提供物理删除通道） | conn, item_id, *, actor, task_id=None, action="delete" | bool |
 | `store.touch_usage` | 使用命中回写：use_count+1、last_used_at 前进，不改正文 | conn, item_ids: list[str] | None |
 | `store.compute_content_hash` | 正文归一化（去全部空白小写）sha256，供 UNIQUE 去重 | content: str | str |
-| `store.list_items` / `store.list_candidates` | 按状态/类型/范围列条目（有界、记录时间倒序）；候选队列为管理页批量操作数据源 | conn, *, status/kind/scope/limit | list[MemoryItem] |
+| `store.list_items` / `store.list_candidates` | 多条件分页列条目（状态/类型/范围/来源/关键字/记录时间窗/置信下探/临期窗口/使用上限 + 排序白名单 + limit/offset 有界）；候选队列为管理页批量操作数据源 | conn, *, status/kind/scope/source_type/q/recorded_from/recorded_to/confidence_below/expiring_days/max_use_count/sort/limit/offset | list[MemoryItem] |
+| `store.count_items` | 与 `list_items` 同口径总数，供分页显示真实总量，不受单页上限影响 | conn, 同 list_items 筛选参数 | int |
+| `store.stats` | 记忆健康度聚合：状态/类型/范围计数 + 过期/临期/低置信 | conn, *, low_confidence=0.5, expiring_days=7 | dict |
 | `store.base_filter` | 构造「当前有效且命中范围」的 WHERE 子句与参数：active + valid_to/valid_from 双时态有效 + scope/scope_ref/kind，**不含时效 TTL**；检索端在此基座叠加 TTL，画像端直接复用取稳定存量 | scope, scope_ref, kind=None | tuple[str, list] |
 | **二期门控/候选** | | | |
 | `write_gate.classify` | 按来源分派（status,confidence）：user_stated=active/1.0、user_implicit=candidate/0.7（频次达标或确认后提升）、agent_inferred=candidate/0.5、tool_observed=active/0.8（短 TTL）、doc_imported=candidate/0.4 禁自动提升；涉路径/凭据/破坏性操作一律 rejected | candidate: dict | tuple[str, float] |
@@ -656,6 +660,10 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `POST /memory/candidates/confirm` / `reject` | 批量通过 / 拒绝，走 `write_gate` 同一入口 | `{item_ids, task_id?}` | `{ok, changed}` |
 | `DELETE /memory/items/{item_id}` | 软删除条目（置 rejected 保留审计，不提供物理删除） | `task_id?` | `{ok}` |
 | `POST /memory/feedback` | 采纳/纠正回写，走 `feedback.apply` 同一入口 | `{item_ids, accepted, task_id?}` | `{ok, changed}` |
+| `GET /memory/stats` | 健康度聚合概览（状态/类型/范围计数 + 过期/临期/低置信），承接管理页概览与下钻 | low_confidence=0.5, expiring_days=7 | dict |
+| `GET /memory/runtime` | 运行时记忆只读视图（情景四场景 + 程序同类任务步骤，不落库；任务需属于该会话） | session_id, task_id?, user_input? | `{session_id, task_id, notice, episodes:[...], procedures:[...]}` |
+| `POST /memory/items/{item_id}/restore` | 恢复软删除条目（rejected→candidate，仍需确认；安全拒绝脱敏壳不可恢复） | task_id? | `{ok}` |
+| `GET /memory/items/{item_id}/audit` | 单条目审计链（最新在前），供管理页还原治理过程 | item_id, limit=50 | `{items:[...]}` |
 
 ---
 

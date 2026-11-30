@@ -3,72 +3,66 @@
 // 2026-11-30 小欧 - 状态条读开关改走 getGroup('memory'), 不再拉全量设置组, 缩小数据面。
 // 2026-11-30 opencode - 补齐治理交互: 单条通过/拒绝、恢复软删除、审计抽屉; 反馈与删除以真实 changed 判定
 //   结果; 加载成功清错误横幅; 「去设置页配置」直达 /settings2?tab=memory。
+// 2026-11-30 opencode - 体验重构: 健康度概览条(可下钻) + 工具栏搜索/快捷视图/排序 + 服务端分页;
+//   全局 busy 改为行级 pending; 条目多选批量(删除/恢复/采纳/纠正) + 删除撤销; 详情抽屉承载六区与审计。
+// 2026-11-30 opencode - 新增「运行时记忆」只读 Tab, 复用 MemoryRuntimePanel, 不改既有候选/条目逻辑。
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Badge, Button, Card, Drawer, Space, Spin, Tabs, Tag, Timeline } from 'antd';
+import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { memoryApi } from '@/services/api/memory.api';
 import type {
-  MemoryAuditEntry,
   MemoryBatchResult,
   MemoryItem,
-  MemoryListParams,
+  MemoryStats,
 } from '@/services/api/memory.api';
 import { settingsApi } from '@/services/api/settings.api';
-import { formatTimestampSec } from '@/utils/time';
 import {
   showOperationSuccess,
   showSaveError,
   showWarning,
 } from '@/utils/chatMessages';
-import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
+import { Colors, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
 import { CandidateQueue } from './CandidateQueue';
+import { MemoryItemDetailDrawer } from './MemoryItemDetailDrawer';
 import { MemoryItemTable } from './MemoryItemTable';
+import { MemoryStatsBar } from './MemoryStatsBar';
+import { MemoryToolbar } from './MemoryToolbar';
+import { MemoryRuntimePanel } from './MemoryRuntimePanel';
+import { memoryPagination } from '../constants/memoryTokens';
+import {
+  DEFAULT_MEMORY_FILTERS,
+  activeQuickFilter,
+  quickFilterParams,
+  toListParams,
+} from '../types';
+import type { MemoryFilters, MemoryTabKey, QuickFilterKey } from '../types';
 
-type TabKey = 'candidates' | 'items';
-
-/** 审计动作的中文标签；未知动作回显原值，避免吞掉后端新增动作。 */
-const AUDIT_ACTION_LABELS: Record<string, string> = {
-  propose: '提出候选',
-  confirm: '确认生效',
-  reject: '拒绝',
-  delete: '软删除',
-  forget: '模型遗忘',
-  restore: '恢复',
-  feedback: '反馈',
-  supersede: '被取代',
-  revive: '复活',
-};
-
-const summarizeAudit = (raw: string | null): string => {
-  if (!raw) return '';
-  try {
-    const obj = JSON.parse(raw) as Record<string, unknown>;
-    const keys = ['status', 'confidence', 'importance', 'accepted', 'use_count'];
-    const parts = keys
-      .filter((k) => obj[k] !== undefined && obj[k] !== null)
-      .map((k) => `${k}=${String(obj[k])}`);
-    return parts.join(' · ') || raw;
-  } catch {
-    return raw;
-  }
-};
+const unionIds = (prev: string[], ids: string[]): string[] =>
+  Array.from(new Set([...prev, ...ids]));
 
 export const MemoryAdminPage: React.FC = () => {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<TabKey>('candidates');
+  const [tab, setTab] = useState<MemoryTabKey>('candidates');
   const [candidates, setCandidates] = useState<MemoryItem[]>([]);
   const [items, setItems] = useState<MemoryItem[]>([]);
-  const [filters, setFilters] = useState<MemoryListParams>({});
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [stats, setStats] = useState<MemoryStats | null>(null);
+  const [filters, setFilters] = useState<MemoryFilters>(DEFAULT_MEMORY_FILTERS);
+  const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(memoryPagination.defaultPageSize);
+  const [total, setTotal] = useState(0);
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>(
+    []
+  );
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [pendingIds, setPendingIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [itemsLoading, setItemsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState<boolean | null>(null);
-  const [auditItem, setAuditItem] = useState<MemoryItem | null>(null);
-  const [auditEntries, setAuditEntries] = useState<MemoryAuditEntry[]>([]);
-  const [auditLoading, setAuditLoading] = useState(false);
+  const [detailItem, setDetailItem] = useState<MemoryItem | null>(null);
+
   const loadMemoryEnabled = useCallback(async () => {
     try {
       const group = await settingsApi.getGroup('memory');
@@ -83,43 +77,43 @@ export const MemoryAdminPage: React.FC = () => {
   const loadCandidates = useCallback(async () => {
     const data = await memoryApi.listCandidates();
     setCandidates(data);
-    setSelectedIds((prev) =>
-      prev.filter((id) => data.some((c) => c.id === id))
+    setSelectedCandidateIds((prev) =>
+      prev.filter((id) => data.some((item) => item.id === id))
+    );
+    setDetailItem((prev) =>
+      prev ? (data.find((item) => item.id === prev.id) ?? prev) : prev
     );
   }, []);
 
   const loadItems = useCallback(async () => {
-    const data = await memoryApi.listItems({ ...filters, limit: 500 });
-    setItems(data);
-  }, [filters]);
-
-  const loadMeta = useCallback(async () => {
-    await Promise.all([loadCandidates(), loadMemoryEnabled()]);
-  }, [loadCandidates, loadMemoryEnabled]);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      await Promise.all([loadMeta(), loadItems()]);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setLoading(false);
+    const result = await memoryApi.listItems(
+      toListParams(filters, page, pageSize)
+    );
+    setItems(result.items);
+    setTotal(result.total);
+    if (result.items.length === 0 && result.total > 0 && page > 1) {
+      // 末页被删空/筛选后越界：回退一页，避免停留在空页。
+      setPage((prev) => Math.max(1, prev - 1));
     }
-  }, [loadMeta, loadItems]);
+    setDetailItem((prev) =>
+      prev ? (result.items.find((item) => item.id === prev.id) ?? prev) : prev
+    );
+  }, [filters, page, pageSize]);
 
-  // 初次进入只拉候选队列与开关；条目由下方筛选效应独立加载。
+  const loadStats = useCallback(async () => {
+    setStats(await memoryApi.getStats());
+  }, []);
+
+  // 元数据（候选/概览/开关）与条目列表分离加载，筛选只触发条目重载。
   useEffect(() => {
     setLoadError(null);
-    loadMeta()
+    Promise.all([loadCandidates(), loadStats(), loadMemoryEnabled()])
       .catch((error) =>
         setLoadError(error instanceof Error ? error.message : String(error))
       )
       .finally(() => setLoading(false));
-  }, [loadMeta]);
+  }, [loadCandidates, loadStats, loadMemoryEnabled]);
 
-  // 筛选变化（含首次）只重载条目，不牵连候选队列与开关，避免一次筛选触发整页刷新。
   useEffect(() => {
     let alive = true;
     setItemsLoading(true);
@@ -140,19 +134,158 @@ export const MemoryAdminPage: React.FC = () => {
     };
   }, [loadItems]);
 
-  const changeFilter = (patch: Partial<MemoryListParams>) => {
+  // 搜索输入防抖落到筛选，避免逐字请求；清空即回到无关键字。
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = searchText.trim() || undefined;
+      setFilters((prev) => (prev.q === next ? prev : { ...prev, q: next }));
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
+
+  const refreshAll = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      await Promise.all([
+        loadCandidates(),
+        loadStats(),
+        loadItems(),
+        loadMemoryEnabled(),
+      ]);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }, [loadCandidates, loadStats, loadItems, loadMemoryEnabled]);
+
+  const applyFilters = (patch: Partial<MemoryFilters>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
+    setPage(1);
+    setSelectedItemIds([]);
+  };
+
+  const pickQuick = (key: QuickFilterKey) => {
+    applyFilters({
+      status: undefined,
+      expiring_days: undefined,
+      confidence_below: undefined,
+      max_use_count: undefined,
+      ...quickFilterParams(key),
+    });
+  };
+
+  const resetFilters = () => {
+    setFilters({ ...DEFAULT_MEMORY_FILTERS });
+    setSearchText('');
+    setPage(1);
+    setSelectedItemIds([]);
+  };
+
+  const handlePageChange = (nextPage: number, nextSize: number) => {
+    setPage(nextPage);
+    setPageSize(nextSize);
+    setSelectedItemIds([]);
+  };
+
+  const addPending = (ids: string[]) =>
+    setPendingIds((prev) => unionIds(prev, ids));
+  const removePending = (ids: string[]) =>
+    setPendingIds((prev) => prev.filter((id) => !ids.includes(id)));
+
+  const restoreIds = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    addPending(ids);
+    try {
+      const results = await Promise.allSettled(
+        ids.map((id) => memoryApi.restoreItem(id))
+      );
+      let restored = 0;
+      results.forEach((result) => {
+        if (result.status === 'fulfilled' && result.value.ok) restored += 1;
+      });
+      if (restored > 0) showOperationSuccess(`已恢复 ${restored} 条为候选`);
+      const failed = ids.length - restored;
+      if (failed > 0) {
+        showWarning(`${failed} 条不可恢复（安全拒绝的脱敏壳或状态已变化）`);
+      }
+      setSelectedItemIds([]);
+      await refreshAll();
+      // 状态已变的条目关闭详情，避免抽屉停留在旧状态。
+      setDetailItem((prev) => (prev && ids.includes(prev.id) ? null : prev));
+    } catch (error) {
+      showSaveError(
+        error instanceof Error ? `恢复失败：${error.message}` : '恢复失败'
+      );
+    } finally {
+      removePending(ids);
+    }
+  };
+
+  const showUndoToast = (ids: string[]) => {
+    const key = `memory-delete-${Date.now()}`;
+    message.open({
+      key,
+      type: 'success',
+      duration: 6,
+      content: (
+        <Space size={Spacing.SM}>
+          <span>{`已软删除 ${ids.length} 条记忆`}</span>
+          <Button
+            type="link"
+            size="small"
+            onClick={() => {
+              message.destroy(key);
+              void restoreIds(ids);
+            }}
+          >
+            撤销
+          </Button>
+        </Space>
+      ),
+    });
+  };
+
+  const deleteIds = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    addPending(ids);
+    try {
+      const results = await Promise.allSettled(
+        ids.map((id) => memoryApi.deleteItem(id))
+      );
+      const deletedIds: string[] = [];
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled' && result.value.ok) {
+          deletedIds.push(ids[index]);
+        }
+      });
+      if (deletedIds.length > 0) showUndoToast(deletedIds);
+      const failed = ids.length - deletedIds.length;
+      if (failed > 0) showWarning(`${failed} 条未删除（可能已不存在）`);
+      setSelectedItemIds([]);
+      await refreshAll();
+      setDetailItem((prev) => (prev && ids.includes(prev.id) ? null : prev));
+    } catch (error) {
+      showSaveError(
+        error instanceof Error ? `删除失败：${error.message}` : '删除失败'
+      );
+    } finally {
+      removePending(ids);
+    }
   };
 
   const runBatch = async (
-    selected: string[],
+    ids: string[],
     run: () => Promise<MemoryBatchResult>,
     verb: string
   ) => {
-    setBusy(true);
+    if (ids.length === 0) return;
+    addPending(ids);
     try {
       const result = await run();
-      const skipped = selected.length - result.changed;
+      const skipped = ids.length - result.changed;
       if (skipped > 0) {
         showWarning(
           `${verb} ${result.changed} 条；${skipped} 条状态已变化，未处理`
@@ -160,14 +293,16 @@ export const MemoryAdminPage: React.FC = () => {
       } else {
         showOperationSuccess(`${verb} ${result.changed} 条`);
       }
-      setSelectedIds([]);
-      await refresh();
+      setSelectedCandidateIds([]);
+      setSelectedItemIds([]);
+      await refreshAll();
+      setDetailItem((prev) => (prev && ids.includes(prev.id) ? null : prev));
     } catch (error) {
       showSaveError(
         error instanceof Error ? `${verb}失败：${error.message}` : `${verb}失败`
       );
     } finally {
-      setBusy(false);
+      removePending(ids);
     }
   };
 
@@ -185,74 +320,14 @@ export const MemoryAdminPage: React.FC = () => {
       '拒绝'
     );
 
-  const handleDelete = async (itemId: string) => {
-    setBusy(true);
-    try {
-      const result = await memoryApi.deleteItem(itemId);
-      if (result.ok) showOperationSuccess('已软删除');
-      else showWarning('未删除：条目可能已不存在');
-      await refresh();
-    } catch (error) {
-      showSaveError(
-        error instanceof Error ? `删除失败：${error.message}` : '删除失败'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleFeedback = (ids: string[], accepted: boolean) =>
+    void runBatch(
+      ids,
+      () => memoryApi.submitFeedback({ item_ids: ids, accepted }),
+      accepted ? '采纳' : '纠正'
+    );
 
-  const handleFeedback = async (itemId: string, accepted: boolean) => {
-    setBusy(true);
-    try {
-      const result = await memoryApi.submitFeedback({
-        item_ids: [itemId],
-        accepted,
-      });
-      if (result.changed > 0) {
-        showOperationSuccess(accepted ? '已标记采纳' : '已标记纠正');
-      } else {
-        showWarning('未生效：该条可能已不在生效状态');
-      }
-      await refresh();
-    } catch (error) {
-      showSaveError(
-        error instanceof Error ? `反馈失败：${error.message}` : '反馈失败'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRestore = async (itemId: string) => {
-    setBusy(true);
-    try {
-      const result = await memoryApi.restoreItem(itemId);
-      if (result.ok) showOperationSuccess('已恢复为候选，需通过后才会生效');
-      else showWarning('未恢复：该条为安全拒绝的脱敏壳，或状态已变化');
-      await refresh();
-    } catch (error) {
-      showSaveError(
-        error instanceof Error ? `恢复失败：${error.message}` : '恢复失败'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openAudit = async (itemId: string) => {
-    setAuditItem(items.find((it) => it.id === itemId) ?? null);
-    setAuditEntries([]);
-    setAuditLoading(true);
-    try {
-      setAuditEntries(await memoryApi.listItemAudit(itemId));
-    } catch (error) {
-      showSaveError(
-        error instanceof Error ? `审计加载失败：${error.message}` : '审计加载失败'
-      );
-    } finally {
-      setAuditLoading(false);
-    }
-  };
+  const batchBusy = pendingIds.length > 0;
 
   const switchTag = () => {
     if (memoryEnabled === true) return <Tag color="green">记忆注入已开启</Tag>;
@@ -277,7 +352,7 @@ export const MemoryAdminPage: React.FC = () => {
             style={{
               color: Colors.TEXT.STRONG,
               fontSize: FontSize.SUBHEAD,
-              fontWeight: 600,
+              fontWeight: FontWeight.BOLD,
             }}
           >
             记忆管理
@@ -289,7 +364,7 @@ export const MemoryAdminPage: React.FC = () => {
             size="small"
             icon={<ReloadOutlined />}
             loading={loading}
-            onClick={() => void refresh()}
+            onClick={() => void refreshAll()}
           >
             刷新
           </Button>
@@ -311,16 +386,23 @@ export const MemoryAdminPage: React.FC = () => {
           description={loadError}
           style={{ marginBottom: Spacing.SM }}
           action={
-            <Button size="small" onClick={() => void refresh()}>
+            <Button size="small" onClick={() => void refreshAll()}>
               重试
             </Button>
           }
         />
       )}
 
+      <MemoryStatsBar
+        stats={stats}
+        active={activeQuickFilter(filters)}
+        loading={loading}
+        onPick={pickQuick}
+      />
+
       <Tabs
         activeKey={tab}
-        onChange={(key) => setTab(key as TabKey)}
+        onChange={(key) => setTab(key as MemoryTabKey)}
         items={[
           {
             key: 'candidates',
@@ -338,11 +420,12 @@ export const MemoryAdminPage: React.FC = () => {
               <CandidateQueue
                 items={candidates}
                 loading={loading}
-                busy={busy}
-                selectedIds={selectedIds}
-                onSelect={setSelectedIds}
+                busy={batchBusy}
+                selectedIds={selectedCandidateIds}
+                onSelect={setSelectedCandidateIds}
                 onConfirm={handleConfirm}
                 onReject={handleReject}
+                onDetail={setDetailItem}
               />
             ),
           },
@@ -350,71 +433,68 @@ export const MemoryAdminPage: React.FC = () => {
             key: 'items',
             label: '记忆条目',
             children: (
-              <MemoryItemTable
-                items={items}
-                loading={loading || itemsLoading}
-                busy={busy}
-                filters={filters}
-                onFilterChange={changeFilter}
-                onConfirm={handleConfirm}
-                onReject={handleReject}
-                onDelete={(itemId) => void handleDelete(itemId)}
-                onRestore={(itemId) => void handleRestore(itemId)}
-                onFeedback={(itemId, accepted) =>
-                  void handleFeedback(itemId, accepted)
-                }
-                onViewAudit={(itemId) => void openAudit(itemId)}
-              />
+              <Space
+                direction="vertical"
+                size={Spacing.SM}
+                style={{ width: '100%' }}
+              >
+                <MemoryToolbar
+                  filters={filters}
+                  active={activeQuickFilter(filters)}
+                  searchText={searchText}
+                  total={total}
+                  loading={itemsLoading}
+                  onSearchTextChange={setSearchText}
+                  onFiltersChange={applyFilters}
+                  onQuickPick={pickQuick}
+                  onReset={resetFilters}
+                />
+                <MemoryItemTable
+                  items={items}
+                  loading={loading || itemsLoading}
+                  total={total}
+                  page={page}
+                  pageSize={pageSize}
+                  pendingIds={pendingIds}
+                  selectedIds={selectedItemIds}
+                  onPageChange={handlePageChange}
+                  onSelect={setSelectedItemIds}
+                  onConfirm={handleConfirm}
+                  onReject={handleReject}
+                  onDelete={(itemId) => void deleteIds([itemId])}
+                  onRestore={(itemId) => void restoreIds([itemId])}
+                  onFeedback={(itemId, accepted) =>
+                    handleFeedback([itemId], accepted)
+                  }
+                  onBatchDelete={(ids) => void deleteIds(ids)}
+                  onBatchRestore={(ids) => void restoreIds(ids)}
+                  onBatchFeedback={(ids, accepted) =>
+                    handleFeedback(ids, accepted)
+                  }
+                  onDetail={setDetailItem}
+                />
+              </Space>
             ),
+          },
+          {
+            key: 'runtime',
+            label: '运行时记忆',
+            children: <MemoryRuntimePanel />,
           },
         ]}
       />
 
-      <Drawer
-        open={auditItem !== null}
-        onClose={() => setAuditItem(null)}
-        width={460}
-        title={auditItem ? `审计链 · ${auditItem.title}` : '审计链'}
-      >
-        {auditLoading ? (
-          <Spin />
-        ) : auditEntries.length === 0 ? (
-          <Alert type="info" showIcon message="暂无审计记录" />
-        ) : (
-          <Timeline
-            items={auditEntries.map((entry) => ({
-              color: entry.action === 'restore' ? 'green' : 'blue',
-              children: (
-                <div>
-                  <Space size={Spacing.XS} wrap>
-                    <Tag>{AUDIT_ACTION_LABELS[entry.action] ?? entry.action}</Tag>
-                    <span style={{ color: Colors.TEXT.STRONG }}>
-                      {entry.actor}
-                    </span>
-                    <span
-                      style={{
-                        color: Colors.TEXT.SECONDARY,
-                        fontSize: FontSize.SECONDARY,
-                      }}
-                    >
-                      {formatTimestampSec(entry.created_at) || entry.created_at}
-                    </span>
-                  </Space>
-                  <div
-                    style={{
-                      color: Colors.TEXT.SECONDARY,
-                      fontSize: FontSize.SECONDARY,
-                      marginTop: 2,
-                    }}
-                  >
-                    {summarizeAudit(entry.after_json) || '—'}
-                  </div>
-                </div>
-              ),
-            }))}
-          />
-        )}
-      </Drawer>
+      <MemoryItemDetailDrawer
+        item={detailItem}
+        open={detailItem !== null}
+        busy={detailItem ? pendingIds.includes(detailItem.id) : false}
+        onClose={() => setDetailItem(null)}
+        onConfirm={(itemId) => handleConfirm([itemId])}
+        onReject={(itemId) => handleReject([itemId])}
+        onFeedback={(itemId, accepted) => handleFeedback([itemId], accepted)}
+        onDelete={(itemId) => void deleteIds([itemId])}
+        onRestore={(itemId) => void restoreIds([itemId])}
+      />
     </Card>
   );
 };

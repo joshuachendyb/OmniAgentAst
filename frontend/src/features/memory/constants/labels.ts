@@ -1,10 +1,15 @@
 // 编辑历史: 2026-11-30 小欧 - 新建: 记忆管理页标签映射; 状态/类型/范围原值来自后端,
 //   未知值显式回退原值, 禁止静默显示为空(YAGNI: 只做展示映射, 不做业务判定)。
+// 2026-11-30 opencode - 补状态语义色(被取代紫/归档灰可辨)、类型/范围/来源色、排序白名单与审计动作映射,
+//   派生色集中本文件, 组件不写死颜色。
+// 2026-11-30 opencode - 补情景四场景语义色, 供运行时记忆面板按场景分色展示。
+// 2026-11-30 opencode - 记忆类别标签对齐四类记忆正式术语: 事实→语义记忆、偏好→用户画像、
+//   情景→情景记忆、程序→程序记忆, 与注入块前缀[语义记忆]/[用户画像]/[情景记忆]/[程序性记忆]及设计文档口径一致。
 export const MEMORY_KIND_LABELS: Record<string, string> = {
-  fact: '事实',
-  preference: '偏好',
-  episode: '情景',
-  procedure: '程序',
+  fact: '语义记忆',
+  preference: '用户画像',
+  episode: '情景记忆',
+  procedure: '程序记忆',
 };
 
 export const MEMORY_SCOPE_LABELS: Record<string, string> = {
@@ -38,10 +43,91 @@ export const memoryLabelOf = (
 const MEMORY_STATUS_COLORS: Record<string, string> = {
   candidate: 'gold',
   active: 'green',
-  superseded: 'default',
+  // 被取代=历史变更态(紫), 归档=中性存量(灰): 原两者同 default 灰无法区分, 违反状态语义可辨。
+  superseded: 'purple',
   archived: 'default',
   rejected: 'red',
 };
 
 export const memoryStatusColor = (status: string): string =>
   MEMORY_STATUS_COLORS[status] ?? 'default';
+
+export const MEMORY_KIND_COLORS: Record<string, string> = {
+  fact: 'blue',
+  preference: 'cyan',
+  episode: 'geekblue',
+  procedure: 'orange',
+};
+
+export const MEMORY_SCOPE_COLORS: Record<string, string> = {
+  global: 'purple',
+  project: 'blue',
+  session: 'default',
+};
+
+export const MEMORY_SOURCE_COLORS: Record<string, string> = {
+  user_stated: 'green',
+  user_implicit: 'cyan',
+  agent_inferred: 'gold',
+  tool_observed: 'blue',
+  doc_imported: 'default',
+};
+
+/** 排序白名单中文名；键与后端 store._ITEM_SORT 一一对应。 */
+export const MEMORY_SORT_LABELS: Record<string, string> = {
+  recorded_desc: '记录时间 新→旧',
+  recorded_asc: '记录时间 旧→新',
+  used_desc: '使用次数 高→低',
+  confidence_desc: '置信度 高→低',
+  importance_desc: '重要性 高→低',
+};
+
+export const MEMORY_AUDIT_ACTION_LABELS: Record<string, string> = {
+  propose: '产出候选',
+  confirm: '确认生效',
+  reject: '拒绝候选',
+  delete: '管理删除',
+  forget: '模型遗忘',
+  restore: '恢复候选',
+  supersede: '被新版本取代',
+  archive: '归档',
+  revive: '复活',
+  renew: '续期',
+  feedback: '反馈回写',
+  amend: '标注修正',
+};
+
+const MEMORY_AUDIT_ACTION_COLORS: Record<string, string> = {
+  propose: 'gray',
+  confirm: 'green',
+  reject: 'red',
+  delete: 'red',
+  forget: 'volcano',
+  restore: 'blue',
+  supersede: 'purple',
+  archive: 'gray',
+  revive: 'cyan',
+  renew: 'blue',
+  feedback: 'geekblue',
+  amend: 'gold',
+};
+
+export const memoryAuditColor = (action: string): string =>
+  MEMORY_AUDIT_ACTION_COLORS[action] ?? 'gray';
+
+/** Tag 不识别 Timeline 的 gray 语义，中性动作回退为无底色标签。 */
+export const memoryAuditTagColor = (action: string): string | undefined => {
+  const color = memoryAuditColor(action);
+  return color === 'gray' ? undefined : color;
+};
+
+/** 情景记忆四场景（后端 scenario 为中文原值），未知值回退原值并给中性色。 */
+export const MEMORY_EPISODE_SCENARIO_COLORS: Record<string, string> = {
+  断点续跑: 'orange',
+  失败教训: 'red',
+  决策溯源: 'blue',
+  唤醒续跑: 'cyan',
+};
+
+export const memoryEpisodeScenarioColor = (scenario: string): string =>
+  MEMORY_EPISODE_SCENARIO_COLORS[scenario] ?? 'default';

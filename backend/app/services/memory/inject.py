@@ -17,6 +17,7 @@
 # 2026-11-30 小欧 - 注入结果增块级来源清单(kind/scope/source_ref/source_refs), 观测日志据此落来源。
 # 2026-11-30 小欧 - 复核修复: 实际进入注入消息的条目做命中回写(use_count/last_used_at),
 #   为长期 TTL 续期与 usage 打分提供数据源; 回写失败只降级不影响注入。
+# 2026-11-30 opencode - 复盘公共化: _since_iso 提升为 since_iso, 供运行时视图复用同一回看时间窗。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 _TRIM_ORDER = ("global", "project", "session")
 
 
-def _since_iso() -> str:
+def since_iso() -> str:
     """按回看天数计算时间窗下界（本地 ISO，无 Z，与 chat_tasks.created_at 同构）。"""
     return (datetime.now() - timedelta(days=config_keys.episode_lookback_days())).isoformat()
 
@@ -112,7 +113,7 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
     if signature:
         try:
             matches = find_similar_tasks(conn, signature, session_id=session_id,
-                                         since=_since_iso(), exclude_task_id=task_id or "")
+                                         since=since_iso(), exclude_task_id=task_id or "")
         except Exception as e:  # noqa: BLE001 - 程序检索失败降级为空
             logger.warning(f"[memory] 程序记忆检索失败, 降级: {type(e).__name__}: {e!r}")
             matches = []

@@ -1,25 +1,21 @@
 // 编辑历史: 2026-11-30 小欧 - 新建: 记忆候选队列(多选批量通过/拒绝 + 二次确认);
 //   通过/拒绝结果以后端 changed 为准回显, 不用前端乐观状态替代真实结果。
+// 2026-11-30 opencode - 与条目表信息对齐: 补置信/重要迷你条、scope_ref 常显、详情入口;
+//   尺寸收敛到 memoryTokens, 空态/总数用真实计数。
 import React from 'react';
-import {
-  Button,
-  Empty,
-  Popconfirm,
-  Space,
-  Table,
-  Tag,
-  Tooltip,
-  Typography,
-} from 'antd';
+import { Button, Empty, Popconfirm, Space, Table, Tag, Typography } from 'antd';
 import type { MemoryItem } from '@/services/api/memory.api';
 import { formatTimestampSec } from '@/utils/time';
-import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
+import { Colors, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
 import {
+  MEMORY_KIND_COLORS,
   MEMORY_KIND_LABELS,
   MEMORY_SCOPE_LABELS,
   MEMORY_SOURCE_LABELS,
   memoryLabelOf,
 } from '../constants/labels';
+import { memoryLayout, memoryPagination } from '../constants/memoryTokens';
+import { MetricPair } from './MemoryMetrics';
 
 interface Props {
   items: MemoryItem[];
@@ -29,6 +25,7 @@ interface Props {
   onSelect: (ids: string[]) => void;
   onConfirm: (ids: string[]) => void;
   onReject: (ids: string[]) => void;
+  onDetail: (item: MemoryItem) => void;
 }
 
 export const CandidateQueue: React.FC<Props> = ({
@@ -39,6 +36,7 @@ export const CandidateQueue: React.FC<Props> = ({
   onSelect,
   onConfirm,
   onReject,
+  onDetail,
 }) => {
   const selectedCount = selectedIds.length;
   return (
@@ -98,15 +96,19 @@ export const CandidateQueue: React.FC<Props> = ({
       </div>
       <Table<MemoryItem>
         rowKey="id"
-        size="small"
         loading={loading}
         dataSource={items}
-        scroll={{ x: 980 }}
+        scroll={{ x: memoryLayout.candidateTableMinWidth }}
         rowSelection={{
           selectedRowKeys: selectedIds,
           onChange: (keys) => onSelect(keys.map((key) => String(key))),
         }}
-        pagination={{ pageSize: 20, size: 'small', showSizeChanger: true }}
+        pagination={{
+          pageSize: memoryPagination.defaultPageSize,
+          showSizeChanger: true,
+          pageSizeOptions: memoryPagination.pageSizeOptions,
+          showTotal: (value) => `共 ${value} 条`,
+        }}
         locale={{
           emptyText: (
             <Empty description="当前无待确认候选；候选由记忆写入工具产生" />
@@ -114,21 +116,28 @@ export const CandidateQueue: React.FC<Props> = ({
         }}
       >
         <Table.Column
-          title="主题"
-          width={140}
-          render={(_, item: MemoryItem) => item.subject || '—'}
-        />
-        <Table.Column
           title="内容"
           render={(_, item: MemoryItem) => (
-            <Space direction="vertical" size={0} style={{ maxWidth: 520 }}>
-              <span style={{ color: Colors.TEXT.STRONG, fontWeight: 500 }}>
+            <Space
+              direction="vertical"
+              size={0}
+              style={{ maxWidth: memoryLayout.contentMaxWidth }}
+            >
+              <span
+                style={{
+                  color: Colors.TEXT.STRONG,
+                  fontWeight: FontWeight.MEDIUM,
+                }}
+              >
                 {item.title}
               </span>
               <Typography.Text
                 type="secondary"
                 ellipsis={{ tooltip: item.content }}
-                style={{ maxWidth: 520, fontSize: FontSize.SECONDARY }}
+                style={{
+                  maxWidth: memoryLayout.contentMaxWidth,
+                  fontSize: FontSize.SECONDARY,
+                }}
               >
                 {item.content}
               </Typography.Text>
@@ -137,33 +146,60 @@ export const CandidateQueue: React.FC<Props> = ({
         />
         <Table.Column
           title="类型"
-          width={84}
           render={(_, item: MemoryItem) => (
-            <Tag>{memoryLabelOf(MEMORY_KIND_LABELS, item.kind)}</Tag>
+            <Tag color={MEMORY_KIND_COLORS[item.kind]}>
+              {memoryLabelOf(MEMORY_KIND_LABELS, item.kind)}
+            </Tag>
           )}
         />
         <Table.Column
           title="范围"
-          width={84}
           render={(_, item: MemoryItem) => (
-            <Tooltip title={item.scope_ref || undefined}>
+            <Space direction="vertical" size={0}>
               <span>{memoryLabelOf(MEMORY_SCOPE_LABELS, item.scope)}</span>
-            </Tooltip>
+              {item.scope_ref && (
+                <Typography.Text
+                  type="secondary"
+                  ellipsis={{ tooltip: item.scope_ref }}
+                  style={{
+                    maxWidth: memoryLayout.scopeRefMaxWidth,
+                    fontSize: FontSize.SMALL,
+                  }}
+                >
+                  {item.scope_ref}
+                </Typography.Text>
+              )}
+            </Space>
           )}
         />
         <Table.Column
           title="来源"
-          width={96}
           render={(_, item: MemoryItem) =>
             memoryLabelOf(MEMORY_SOURCE_LABELS, item.source_type)
           }
         />
         <Table.Column
+          title="置信 / 重要"
+          render={(_, item: MemoryItem) => (
+            <MetricPair
+              confidence={item.confidence}
+              importance={item.importance}
+            />
+          )}
+        />
+        <Table.Column
           title="记录时间"
-          width={150}
           render={(_, item: MemoryItem) =>
             formatTimestampSec(item.recorded_at) || '—'
           }
+        />
+        <Table.Column
+          title="操作"
+          render={(_, item: MemoryItem) => (
+            <Button type="link" size="small" onClick={() => onDetail(item)}>
+              详情
+            </Button>
+          )}
         />
       </Table>
     </div>

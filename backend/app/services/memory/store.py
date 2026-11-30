@@ -20,12 +20,14 @@
 #   去掉函数内重复 import json。
 # 2026-11-30 opencode - 新增 restore_item(软删恢复: rejected→candidate, 排除安全门控脱敏壳)与
 #   list_item_audit(单条目审计链只读), 补齐管理页"可恢复"与"审计可查"两项治理能力。
+# 2026-11-30 opencode - 列表治理扩展: list_items 增来源/关键字(q,LIKE转义)/记录时间窗/排序白名单/
+#   offset 分页, 新增 count_items 同口径总数与 stats 健康度聚合(过期/临期/低置信), 支撑概览与下钻。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from app.services.memory.models import MemoryItem
@@ -259,26 +261,133 @@ def upsert_item(conn, item: MemoryItem) -> str:
     return item.id
 
 
-def list_items(conn, *, status: Optional[str] = None, kind: Optional[str] = None,
-               scope: Optional[str] = None, limit: int = 200) -> List[MemoryItem]:
-    """按状态/类型/范围列条目，按记录时间倒序；limit 有界。"""
+# 条目列表排序白名单：键→ORDER BY，前端入参只做查表，绝不拼进 SQL。
+_ITEM_SORT = {
+    "recorded_desc": "recorded_at DESC",
+    "recorded_asc": "recorded_at ASC",
+    "used_desc": "use_count DESC, last_used_at DESC",
+    "confidence_desc": "confidence DESC",
+    "importance_desc": "importance DESC",
+}
+
+
+def _items_filter(*, status: Optional[str] = None, kind: Optional[str] = None,
+                  scope: Optional[str] = None, source_type: Optional[str] = None,
+                  q: Optional[str] = None, recorded_from: Optional[str] = None,
+                  recorded_to: Optional[str] = None, confidence_below: Optional[float] = None,
+                  expiring_days: Optional[int] = None,
+                  max_use_count: Optional[int] = None) -> tuple:
+    """构造条目列表/计数的共享 WHERE 子句与参数。
+
+    覆盖状态/类型/范围/来源/关键字/记录时间窗/置信下探/临期窗口/使用次数上限，
+    所有筛选都在 SQL 侧完成，保证分页 total 与下钻结果一致。
+    """
     clauses: List[str] = []
     args: List[object] = []
-    for column, value in (("status", status), ("kind", kind), ("scope", scope)):
+    for column, value in (("status", status), ("kind", kind),
+                          ("scope", scope), ("source_type", source_type)):
         if value:
             clauses.append(f"{column} = ?")
             args.append(value)
+    text = (q or "").strip()
+    if text:
+        escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped}%"
+        clauses.append(
+            "(title LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')")
+        args.extend([like, like, like])
+    if recorded_from:
+        clauses.append("recorded_at >= ?")
+        args.append(recorded_from)
+    if recorded_to:
+        clauses.append("recorded_at <= ?")
+        args.append(recorded_to)
+    if confidence_below is not None:
+        clauses.append("confidence < ?")
+        args.append(float(confidence_below))
+    if max_use_count is not None:
+        clauses.append("use_count <= ?")
+        args.append(int(max_use_count))
+    if expiring_days is not None:
+        now = datetime.now()
+        horizon = (now + timedelta(days=max(0, int(expiring_days)))).isoformat()
+        clauses.append(
+            "status='active' AND valid_to IS NOT NULL AND valid_to > ? AND valid_to <= ?")
+        args.extend([now.isoformat(), horizon])
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    return where, args
+
+
+def list_items(conn, *, status: Optional[str] = None, kind: Optional[str] = None,
+               scope: Optional[str] = None, source_type: Optional[str] = None,
+               q: Optional[str] = None, recorded_from: Optional[str] = None,
+               recorded_to: Optional[str] = None, confidence_below: Optional[float] = None,
+               expiring_days: Optional[int] = None, max_use_count: Optional[int] = None,
+               sort: str = "recorded_desc", limit: int = 200, offset: int = 0) -> List[MemoryItem]:
+    """按筛选条件列条目，排序走白名单，limit/offset 有界，供管理页分页。"""
+    where, args = _items_filter(
+        status=status, kind=kind, scope=scope, source_type=source_type,
+        q=q, recorded_from=recorded_from, recorded_to=recorded_to,
+        confidence_below=confidence_below, expiring_days=expiring_days,
+        max_use_count=max_use_count)
     capped = max(1, min(int(limit), 500))
+    offset = max(0, int(offset))
+    order = _ITEM_SORT.get((sort or "").strip(), _ITEM_SORT["recorded_desc"])
     rows = conn.execute(
-        f"SELECT * FROM memory_items{where} ORDER BY recorded_at DESC LIMIT ?",
-        [*args, capped]).fetchall()
+        f"SELECT * FROM memory_items{where} ORDER BY {order} LIMIT ? OFFSET ?",
+        [*args, capped, offset]).fetchall()
     return [_row_to_item(r) for r in rows]
+
+
+def count_items(conn, *, status: Optional[str] = None, kind: Optional[str] = None,
+                scope: Optional[str] = None, source_type: Optional[str] = None,
+                q: Optional[str] = None, recorded_from: Optional[str] = None,
+                recorded_to: Optional[str] = None, confidence_below: Optional[float] = None,
+                expiring_days: Optional[int] = None, max_use_count: Optional[int] = None) -> int:
+    """与 list_items 同口径的总数，供分页显示真实总量（不受单页上限影响）。"""
+    where, args = _items_filter(
+        status=status, kind=kind, scope=scope, source_type=source_type,
+        q=q, recorded_from=recorded_from, recorded_to=recorded_to,
+        confidence_below=confidence_below, expiring_days=expiring_days,
+        max_use_count=max_use_count)
+    row = conn.execute(f"SELECT COUNT(*) AS c FROM memory_items{where}", args).fetchone()
+    return int(row["c"]) if row else 0
 
 
 def list_candidates(conn, *, limit: int = 200) -> List[MemoryItem]:
     """候选队列（管理页批量确认/拒绝的数据源）。"""
     return list_items(conn, status="candidate", limit=limit)
+
+
+def stats(conn, *, low_confidence: float = 0.5, expiring_days: int = 7) -> dict:
+    """记忆健康度聚合：各状态/类型/范围计数 + 过期/临期/低置信，供管理页概览与下钻。"""
+    now = datetime.now()
+    now_iso = now.isoformat()
+    horizon = (now + timedelta(days=max(0, int(expiring_days)))).isoformat()
+
+    def group(column: str) -> dict:
+        rows = conn.execute(
+            f"SELECT {column} AS k, COUNT(*) AS c FROM memory_items GROUP BY {column}").fetchall()
+        return {r["k"]: int(r["c"]) for r in rows}
+
+    def count(where: str, args: list) -> int:
+        row = conn.execute(
+            f"SELECT COUNT(*) AS c FROM memory_items WHERE {where}", args).fetchone()
+        return int(row["c"]) if row else 0
+
+    total_row = conn.execute("SELECT COUNT(*) AS c FROM memory_items").fetchone()
+    return {
+        "total": int(total_row["c"]) if total_row else 0,
+        "by_status": group("status"),
+        "by_kind": group("kind"),
+        "by_scope": group("scope"),
+        "expired": count("valid_to IS NOT NULL AND valid_to <= ?", [now_iso]),
+        "expiring_soon": count(
+            "status='active' AND valid_to IS NOT NULL AND valid_to > ? AND valid_to <= ?",
+            [now_iso, horizon]),
+        "low_confidence": count(
+            "status='active' AND confidence < ?", [float(low_confidence)]),
+    }
 
 
 def get_item(conn, item_id: str) -> Optional[MemoryItem]:

@@ -3,6 +3,10 @@
 // 2026-11-30 小欧 - 整改: 删除仅软删除, 移除 soft 参数与物理删除通道。
 // 2026-11-30 opencode - 补齐治理契约: 新增 restoreItem(rejected→候选)与 listItemAudit(单条目审计链),
 //   对接 store.restore_item / store.list_item_audit, 前端仍只回显后端真实结果。
+// 2026-11-30 opencode - 条目列表升级为多条件分页(关键字/来源/时间窗/置信下探/临期/使用次数/排序/
+//   offset, 返回 items+total), 新增 getStats 健康度聚合, 契约对齐内存管理概览与下钻。
+// 2026-11-30 opencode - 新增 getRuntime 运行时只读视图(情景四场景 + 程序同类任务步骤),
+//   契约对齐 GET /memory/runtime, 前端只回显后端实时派生结果, 不自算签名与情景。
 import api from './client';
 
 /** 与 memory_items 表字段一一对应的只读视图；状态/类型/范围保留后端原值，前端只做标签映射。 */
@@ -44,7 +48,35 @@ export interface MemoryListParams {
   status?: string;
   kind?: string;
   scope?: string;
+  source_type?: string;
+  /** 标题/主题/内容关键字。 */
+  q?: string;
+  recorded_from?: string;
+  recorded_to?: string;
+  /** 置信度下探阈值（严格小于）。 */
+  confidence_below?: number;
+  /** 临期窗口（天）：仅生效中且该窗口内到期。 */
+  expiring_days?: number;
+  max_use_count?: number;
+  sort?: string;
   limit?: number;
+  offset?: number;
+}
+
+export interface MemoryItemListResult {
+  items: MemoryItem[];
+  total: number;
+}
+
+/** 记忆健康度聚合（GET /memory/stats）。 */
+export interface MemoryStats {
+  total: number;
+  by_status: Record<string, number>;
+  by_kind: Record<string, number>;
+  by_scope: Record<string, number>;
+  expired: number;
+  expiring_soon: number;
+  low_confidence: number;
 }
 
 export interface MemoryBatchResult {
@@ -64,6 +96,37 @@ export interface MemoryAuditEntry {
   created_at: string;
 }
 
+/** 运行时情景记忆（只读派生，不落库）；scenario 为后端中文场景名。 */
+export interface MemoryRuntimeEpisode {
+  scenario: string;
+  task_id: string;
+  summary: string;
+  status: string;
+  last_step: number | null;
+  last_tool: string;
+  error_message: string;
+  user_input: string;
+  created_at: string;
+  detail: string;
+}
+
+/** 运行时程序记忆：同签名历史任务的工具步骤快照。 */
+export interface MemoryRuntimeProcedure {
+  task_id: string;
+  user_input: string;
+  created_at: string;
+  tool_steps: string[];
+}
+
+/** 运行时记忆只读快照（GET /memory/runtime）。 */
+export interface MemoryRuntimeView {
+  session_id: string;
+  task_id: string | null;
+  notice: string;
+  episodes: MemoryRuntimeEpisode[];
+  procedures: MemoryRuntimeProcedure[];
+}
+
 const readItems = (data: { items?: MemoryItem[] }): MemoryItem[] =>
   data.items ?? [];
 
@@ -74,10 +137,23 @@ export const memoryApi = {
     return readItems(response.data);
   },
 
-  /** 记忆条目：按状态/类型/范围筛选。 */
-  listItems: async (params: MemoryListParams = {}): Promise<MemoryItem[]> => {
+  /** 记忆条目：多条件分页查询，返回当前页与同口径总数。 */
+  listItems: async (
+    params: MemoryListParams = {}
+  ): Promise<MemoryItemListResult> => {
     const response = await api.get('/memory/items', { params });
-    return readItems(response.data);
+    const items = readItems(response.data);
+    const total =
+      typeof response.data?.total === 'number'
+        ? response.data.total
+        : items.length;
+    return { items, total };
+  },
+
+  /** 健康度聚合：状态/类型/范围计数与过期/临期/低置信。 */
+  getStats: async (): Promise<MemoryStats> => {
+    const response = await api.get('/memory/stats');
+    return response.data as MemoryStats;
   },
 
   /** 批量通过候选，走 write_gate.confirm_items 同一入口。 */
@@ -117,7 +193,10 @@ export const memoryApi = {
   },
 
   /** 恢复软删除条目：rejected→候选（仍需确认才生效）；ok=false 表示不可恢复（如安全拒绝壳）。 */
-  restoreItem: async (itemId: string, taskId?: string): Promise<{ ok: boolean }> => {
+  restoreItem: async (
+    itemId: string,
+    taskId?: string
+  ): Promise<{ ok: boolean }> => {
     const response = await api.post(
       `/memory/items/${encodeURIComponent(itemId)}/restore`,
       undefined,
@@ -136,5 +215,17 @@ export const memoryApi = {
       { params: { limit } }
     );
     return (response.data?.items ?? []) as MemoryAuditEntry[];
+  },
+
+  /** 运行时记忆只读视图：按会话/任务实时派生情景与程序记忆，不落库。 */
+  getRuntime: async (
+    sessionId: string,
+    taskId?: string,
+    userInput?: string
+  ): Promise<MemoryRuntimeView> => {
+    const response = await api.get('/memory/runtime', {
+      params: { session_id: sessionId, task_id: taskId, user_input: userInput },
+    });
+    return response.data as MemoryRuntimeView;
   },
 };

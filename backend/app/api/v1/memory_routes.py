@@ -5,6 +5,10 @@
 # 2026-11-30 小欧 - 整改: 删除接口仅软删除, 移除 soft=false 物理删除通道。
 # 2026-11-30 opencode - 补齐治理入口: 恢复软删除(POST /memory/items/{id}/restore, rejected→候选)与
 #   单条目审计链查询(GET /memory/items/{id}/audit), 业务下沉 store, 路由仅解包与 db.atxn 离载。
+# 2026-11-30 opencode - 条目列表升级为多条件分页(来源/关键字/时间窗/排序/offset, 返回同口径 total),
+#   新增 GET /memory/stats 健康度概览, 承接管理页概览与下钻。
+# 2026-11-30 opencode - 新增 GET /memory/runtime 运行时只读视图(情景四场景 + 程序同类任务步骤),
+#   业务下沉 runtime_view, 路由仍只解包与 db.atxn 离载。
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
@@ -14,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.db.database import db
 from app.services.memory import feedback as feedback_service
-from app.services.memory import store, write_gate
+from app.services.memory import runtime_view, store, write_gate
 
 router = APIRouter()
 
@@ -35,12 +39,57 @@ async def list_items(
     status: Optional[str] = Query(default=None),
     kind: Optional[str] = Query(default=None),
     scope: Optional[str] = Query(default=None),
+    source_type: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None, description="标题/主题/内容关键字"),
+    recorded_from: Optional[str] = Query(default=None, description="记录时间下界(ISO)"),
+    recorded_to: Optional[str] = Query(default=None, description="记录时间上界(ISO)"),
+    confidence_below: Optional[float] = Query(default=None, ge=0.0, le=1.0, description="置信度下探阈值"),
+    expiring_days: Optional[int] = Query(default=None, ge=0, le=365, description="临期窗口(天)"),
+    max_use_count: Optional[int] = Query(default=None, ge=0, description="使用次数上限"),
+    sort: str = Query(default="recorded_desc", description="排序白名单键"),
     limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> Dict[str, Any]:
-    """按状态/类型/范围列出记忆条目（管理页浏览与删除）。"""
-    items = await db.atxn(
-        "chat", lambda c: store.list_items(c, status=status, kind=kind, scope=scope, limit=limit))
-    return {"items": [asdict(i) for i in items]}
+    """按多条件分页列出记忆条目；返回同口径 total 供分页显示真实总量。"""
+    def _load(conn):
+        items = store.list_items(
+            conn, status=status, kind=kind, scope=scope, source_type=source_type,
+            q=q, recorded_from=recorded_from, recorded_to=recorded_to,
+            confidence_below=confidence_below, expiring_days=expiring_days,
+            max_use_count=max_use_count, sort=sort, limit=limit, offset=offset)
+        total = store.count_items(
+            conn, status=status, kind=kind, scope=scope, source_type=source_type,
+            q=q, recorded_from=recorded_from, recorded_to=recorded_to,
+            confidence_below=confidence_below, expiring_days=expiring_days,
+            max_use_count=max_use_count)
+        return {"items": [asdict(i) for i in items], "total": total}
+
+    return await db.atxn("chat", _load)
+
+
+@router.get("/memory/stats")
+async def memory_stats(
+    low_confidence: float = Query(default=0.5, ge=0.0, le=1.0),
+    expiring_days: int = Query(default=7, ge=0, le=365),
+) -> Dict[str, Any]:
+    """记忆健康度聚合概览：状态/类型/范围计数与过期/临期/低置信。"""
+    return await db.atxn(
+        "chat",
+        lambda c: store.stats(
+            c, low_confidence=low_confidence, expiring_days=expiring_days))
+
+
+@router.get("/memory/runtime")
+async def memory_runtime(
+    session_id: str = Query(..., description="会话锚点（必填）"),
+    task_id: Optional[str] = Query(default=None, description="任务锚点（可选，用于断点续跑/决策溯源/程序记忆）"),
+    user_input: Optional[str] = Query(default=None, description="任务输入原文（可选，缺省按 task_id 回查）"),
+) -> Dict[str, Any]:
+    """运行时记忆只读视图：按会话/任务实时派生情景四场景与程序同类任务步骤，不落库。"""
+    return await db.atxn(
+        "chat",
+        lambda c: runtime_view.build_runtime_view(
+            c, session_id=session_id, task_id=task_id, user_input=user_input))
 
 
 @router.get("/memory/candidates")
