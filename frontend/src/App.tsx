@@ -19,6 +19,7 @@
 // 编辑历史: 2026-09-26 小欧 - 实施: 引入登录页（访问口令输入）
 // 编辑历史: 2026-09-26 小欧 - 实施: 新增 /login 路由（输入访问口令）。
 // 编辑历史: 2026-10-21 小杨 - 新增 /files 路由（文件管理页，懒加载；必须排在 path="*" 兜底之前）— 小杨-2026-10-21
+// 编辑历史: 2026-11-30 小欧 - 新增 /memory 路由（记忆管理页，懒加载；置于 path="*" 之前）— 小欧-2026-11-30
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import AppLayout from './components/Layout';
@@ -36,6 +37,8 @@ const HistoryPage = lazy(() => import('./pages/History'));
 const Settings2 = lazy(() => import('./pages/Settings2')); // 2026-09-20 小强 - 设置2版（6 Tab + 模型管理）
 // 2026-10-21 小杨 - 文件管理页（项目根目录浏览 + 文本查看）
 const FilesPage = lazy(() => import('./pages/Files'));
+// 2026-11-30 小欧 - 记忆管理页（候选队列/条目浏览/反馈回写），路由 /memory
+const MemoryPage = lazy(() => import('./pages/Memory'));
 
 // 懒加载加载中组件
 const LazyLoadingFallback: React.FC = () => (
@@ -94,6 +97,8 @@ const RouterContent: React.FC = () => {
               ⚠ 必须放在 path="*" 兜底之前 —— 否则被 "*" 吞掉，点菜单回首页 */}
           <Route path="/files" element={<FilesPage />} />
           <Route path="/settings2" element={<Settings2 />} />
+          {/* 2026-11-30 小欧 - /memory 记忆管理页：候选确认与条目治理，须在 path="*" 之前 */}
+          <Route path="/memory" element={<MemoryPage />} />
           {/* 默认重定向到首页 */}
           <Route path="*" element={<ChatPage />} />
         </Routes>

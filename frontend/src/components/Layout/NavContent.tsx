@@ -14,12 +14,14 @@
 // 编辑历史: 2026-11-02 小欧 - 魔法数字收口: 43=Size.HEADER_HEIGHT, 12=Spacing.LG, 16/8/20=Spacing.XL/MD/XXL, #e8e8e8=Colors.BORDER.VERTICAL; 13px字档无同值令牌零视差保留 — 小欧-2026-11-02
 // 编辑历史: 2026-11-12 小欧 - 字号归位: 版本条 fontSize 13 → FontSize.SECONDARY(13px 档已废除, 原为无同值可替的妥协), import 同步补 FontSize — 小欧-2026-11-12
 // 编辑历史: 2026-11-16 小欧 - 底部信息区重构: 版本标签下方、折叠触发条上方新增「关闭服务」按钮(高危低频, 灰字常驻/hover 显危险红), 与设置卡共用 useShutdown — 小欧-2026-11-16
+// 编辑历史: 2026-11-30 小欧 - 新增「记忆管理」菜单入口(/memory)：置于知识库之后、历史会话之前 — 小欧-2026-11-30
 import React from 'react';
 import { Badge, Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import {
   BookOutlined,
+  DatabaseOutlined,
   FolderOutlined,
   HistoryOutlined,
   MessageOutlined,
@@ -96,6 +98,12 @@ const NavContent: React.FC<{
       icon: <BookOutlined />,
       label: <span style={{ opacity: 0.6 }}>知识库</span>,
       disabled: true,
+    },
+    // 2026-11-30 小欧 - 记忆管理入口：候选确认与条目治理集中到 /memory，设置页只留总开关与配额
+    {
+      key: '/memory',
+      icon: <DatabaseOutlined />,
+      label: <span>记忆管理</span>,
     },
     { type: 'divider' },
     {

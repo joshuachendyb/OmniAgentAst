@@ -1,0 +1,40 @@
+// 编辑历史: 2026-11-30 小欧 - 新建: 记忆管理页入口(/memory); 控件刻度复用 pageControlTokens(density),
+//   与设置页/文件页同一口径, 不另写控件规格。
+import React from 'react';
+import { ConfigProvider } from 'antd';
+import type { ThemeConfig } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
+import { MemoryAdminPage } from '@/features/memory/components/MemoryAdminPage';
+import { useAppearancePrefs } from '@/hooks/useAppearancePrefs';
+import { pageControlTokens } from '@/theme/controlScale';
+import type { AppearanceDensity } from '@/constants/appearancePrefs';
+import { Spacing } from '@/utils/stepStyles';
+
+const pageTheme = (density: AppearanceDensity): ThemeConfig => ({
+  token: pageControlTokens(density),
+});
+
+const PAGE_THEME_CACHE: Record<AppearanceDensity, ThemeConfig> = {
+  comfortable: pageTheme('comfortable'),
+  compact: pageTheme('compact'),
+};
+
+const MemoryPage: React.FC = () => {
+  const { density } = useAppearancePrefs();
+  return (
+    <ConfigProvider locale={zhCN} theme={PAGE_THEME_CACHE[density]}>
+      <div
+        style={{
+          padding: Spacing.MD,
+          height: '100%',
+          boxSizing: 'border-box',
+          overflow: 'auto',
+        }}
+      >
+        <MemoryAdminPage />
+      </div>
+    </ConfigProvider>
+  );
+};
+
+export default MemoryPage;

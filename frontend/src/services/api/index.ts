@@ -11,3 +11,4 @@ export * from './task.api';
 export * from './session.api';
 export * from './health.api';
 export * from './system.api'; // 2026-11-16 小欧 - 服务优雅停机 API
+export * from './memory.api'; // 2026-11-30 小欧 - 记忆管理页 API（候选/条目/反馈）
