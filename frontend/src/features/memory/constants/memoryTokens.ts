@@ -1,7 +1,7 @@
 // 编辑历史: 2026-11-30 opencode - 新建: 记忆管理页局部布局令牌(列宽/工具栏/抽屉/指标条/分页)。
 //   全站控件高/圆角仍取 theme/controlScale 唯一真源, 间距取 Spacing; 本文件仅收敛记忆页专属尺寸,
 //   杜绝业务组件散落魔法数字, 与 settingsTokens 的「页面级派生量」定位一致。
-// 2026-11-30 opencode - 三堂会审清理: 删除未被引用的 pageMaxWidth/accentWidth, 消除死令牌。
+// 2026-11-30 opencode - 清理: 删除未被引用的 pageMaxWidth/accentWidth, 消除死令牌。
 import { BorderWidth, Radius } from '@/utils/stepStyles';
 
 export const memoryLayout = {

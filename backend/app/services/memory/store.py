@@ -22,7 +22,7 @@
 #   list_item_audit(单条目审计链只读), 补齐管理页"可恢复"与"审计可查"两项治理能力。
 # 2026-11-30 opencode - 列表治理扩展: list_items 增来源/关键字(q,LIKE转义)/记录时间窗/排序白名单/
 #   offset 分页, 新增 count_items 同口径总数与 stats 健康度聚合(过期/临期/低置信), 支撑概览与下钻。
-# 2026-11-30 opencode - 三堂会审修复: 恢复安全壳判定改取最近一次 propose(中间 delete 审计不再绕过),
+# 2026-11-30 opencode - 修复: 恢复安全壳判定改取最近一次 propose(中间 delete 审计不再绕过),
 #   仅当原有效期已过期才重置 valid_to(未过期保留原窗口), 过期计数限定 active 与临期/低置信同口径。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib

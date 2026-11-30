@@ -222,7 +222,7 @@ async def handle_answer(agent, parsed: Dict) -> dict:
             content = deduped
 
     # 2026-11-30 小欧 - 记忆候选收尾提示: 本任务产生且仍未确认的候选, 在答复末尾附一句轻量确认。
-    #   受记忆总开关保护; 查询走 db.atxn 子线程(§0.4 检索不占事件循环), 失败只告警不影响终态输出。
+    #   受记忆总开关保护; 查询走 db.atxn 子线程(检索不占事件循环), 失败只告警不影响终态输出。
     try:
         from app.db.database import db
         from app.services.memory import config_keys, write_gate

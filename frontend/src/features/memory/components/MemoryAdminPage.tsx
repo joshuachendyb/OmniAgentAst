@@ -6,7 +6,7 @@
 // 2026-11-30 opencode - 体验重构: 健康度概览条(可下钻) + 工具栏搜索/快捷视图/排序 + 服务端分页;
 //   全局 busy 改为行级 pending; 条目多选批量(删除/恢复/采纳/纠正) + 删除撤销; 详情抽屉承载六区与审计。
 // 2026-11-30 opencode - 新增「运行时记忆」只读 Tab, 复用 MemoryRuntimePanel, 不改既有候选/条目逻辑。
-// 2026-11-30 opencode - 三堂会审修复: 条目请求加序号, 丢弃过期响应, 避免快速翻页/改筛选时旧结果覆盖新页。
+// 2026-11-30 opencode - 修复: 条目请求加序号, 丢弃过期响应, 避免快速翻页/改筛选时旧结果覆盖新页。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';

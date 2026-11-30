@@ -4,7 +4,7 @@
 //   新增「置信/重要」列暴露治理信号; 计数提示 500 条上限, 避免误以为全量。
 // 2026-11-30 opencode - 重写为服务端分页表格: 真实 total 分页、行级 pending、多选批量(删除/恢复/采纳/纠正)、
 //   置信重要改迷你条、异常信号列 + 行底色、scope_ref 常显、魔法数字收敛到 memoryTokens、操作抽公共组件。
-// 2026-11-30 opencode - 三堂会审修复: 所选行存在 pending 时禁用批量按钮, 防重复提交。
+// 2026-11-30 opencode - 修复: 所选行存在 pending 时禁用批量按钮, 防重复提交。
 import React, { useMemo } from 'react';
 import {
   Button,

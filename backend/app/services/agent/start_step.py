@@ -131,7 +131,7 @@
 #   调 LLM 前估算当前消息体积, 提示由"delta N条"改为"delta N条,约M tok", 限流时定位体积量级 — 小欧-2026-11-07
 # 2026-11-07 小欧 - 摘要提示文案顺序调整: 去逗号改"条约"连写(delta N条约X.XKtok), 裁剪发生时追加
 #   ",(裁剪前M条约Y.YYKtok)"对照(全量路记 _pre_hist/增量路复用 _pre_shrink_delta); _emit_summarizing 加 shrink_note 参数 — 小欧-2026-11-07
-# 2026-11-29 小欧 - 记忆一期接入([63] 7.1.5): ①assemble_start_step 在 _build_injected_history 之后、
+# 2026-11-29 小欧 - 记忆一期接入: ①assemble_start_step 在 _build_injected_history 之后、
 #   _assemble_anchor_delta 之前取数存 agent._memory_msgs(只算不注入); ②_build_injected_msgs 三分支唯一出口
 #   统一追加 _memory_msgs(不写 _injected_history_msgs, 否则锚点路径整段丢弃且不参与超窗判定);
 #   ③_maybe_compact_injected_history 判定输入拼上 _memory_msgs; 开关关时输出逐字节不变。
@@ -759,7 +759,7 @@ async def assemble_start_step(agent, context: Optional[Dict]) -> Optional["Start
     # ① 构建注入历史(只留存 agent._injected_history_msgs, 不写 conversation_history)
     _build_injected_history(agent, context)
     # ①-记忆 取数(只算不注入): 分档预算 + 只读派生, 结果挂 agent._memory_msgs 供 _build_injected_msgs 统一追加。
-    #   放在 _build_injected_history 之后、_assemble_anchor_delta 之前(与 [63] 7.1.5 接入点一一致);
+    #   放在 _build_injected_history 之后、_assemble_anchor_delta 之前(与记忆注入接入点一致);
     #   异常零退化: 失败仅置空列表并告警, 不得让任务失败。 — 2026-11-29 小欧
     try:
         from app.services.memory.inject import build_memory_context

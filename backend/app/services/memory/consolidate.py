@@ -38,7 +38,7 @@ _PUNCT = re.compile(r"[\s,，。.!！?？~～、「」『』“”‘’'\"()（
 # 衰减锚点写在 structured 内的保留键（不新增表/列，不影响其它 structured 内容）。
 _DECAY_ANCHOR_KEY = "_decayed_at"
 
-# C1 启动后延迟秒数（错开启动高峰，避免与主链路争用）；定时间隔走配置。
+# 启动后延迟秒数（错开启动高峰，避免与主链路争用）；定时间隔走配置。
 _STARTUP_DELAY_SECONDS = 120
 
 # run_once 互斥：同一事件循环内三触发不并发跑同一批数据。
@@ -307,7 +307,7 @@ def run(conn, *, mode: str = "incremental") -> Dict[str, Any]:
     return result
 
 
-# ---- C1 运行期三触发：任务收尾异步 / 启动延迟 / 定时空闲 ----
+# ---- 运行期三触发：任务收尾异步 / 启动延迟 / 定时空闲 ----
 
 async def run_once(mode: str = "scheduled") -> Optional[Dict[str, Any]]:
     """执行一轮巩固；开关关闭或已有在跑则跳过（互斥，避免三触发并发重入）。"""

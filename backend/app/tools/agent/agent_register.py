@@ -8,7 +8,7 @@
 # 2026-11-19 小欧 - question 工具描述字段顺序统一 header(可选)→question→options; multiple 改 single(默认true单选) — 小欧-2026-11-19
 # 2026-11-28 小欧 - 委托工具主名 delegateagent→subagent，工具描述改静态路由字符串并入参说明列全 6 参数；
 #   examples 按 description(任务描述)/prompt(执行规范)语义重写；生态别名归一见 tools_alias_mapper
-# 2026-11-30 小欧 - 注册记忆工具三件套 memory_search/memory_read/memory_write([63] 3.5, 二期开放);
+# 2026-11-30 小欧 - 注册记忆工具三件套 memory_search/memory_read/memory_write(二期开放);
 #   检索走 services.memory.retrieve 同一入口, 写入走 write_gate 门控, 描述含"历史参考"警示。
 # 2026-11-30 小欧 - 补齐三件套 examples, 与其余 agent 工具一样进入 LLM 工具定义。
 # 2026-11-30 小欧 - 记忆三件套描述由 memory.py 迁入本文件 AGENT_TOOL_DESCRIPTIONS(遵循全仓"描述入 register 字典"惯例),

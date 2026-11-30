@@ -84,7 +84,7 @@ def initialize_run_state(
     agent._injected_history_msgs = None
     agent._injected_delta_msgs = None
     agent._pending_chain_summary_cover = None
-    # 2026-11-29 小欧 - 记忆一期注入块随注入历史同批清零, 防 agent 复用跨任务残留。[63] 7.1.5
+    # 2026-11-29 小欧 - 记忆一期注入块随注入历史同批清零, 防 agent 复用跨任务残留。
     agent._memory_msgs = []
     # 2026-10-26 小欧: 新增事实状态清零 —— 防 agent 复用跨任务残留(与 _injected_delta_msgs 同款)
     agent._injected_effective_count = 0
