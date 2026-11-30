@@ -1,6 +1,7 @@
 // 编辑历史: 2026-11-30 opencode - 新建: 运行时记忆只读面板(会话/任务选择 → 情景四场景 + 程序同类任务步骤),
 //   数据全走后端 GET /memory/runtime 实时派生; 前端不落库、不改状态、不自算签名与情景。
 //   情景/程序均由后端按真实会话任务计算, 前端只做标签映射与只读回显。
+// 2026-11-30 opencode - 三堂会审修复: 清空/切换会话时清除残留错误并同步清空任务, 避免中间态越界请求。
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Card, Empty, Select, Space, Spin, Tag } from 'antd';
 import { memoryApi } from '@/services/api/memory.api';
@@ -123,6 +124,7 @@ export const MemoryRuntimePanel: React.FC = () => {
   useEffect(() => {
     if (!sessionId) {
       setView(null);
+      setError(null);
       return;
     }
     let alive = true;
@@ -195,7 +197,10 @@ export const MemoryRuntimePanel: React.FC = () => {
           style={{ width: memoryLayout.searchWidth + 120 }}
           options={sessionOptions}
           value={sessionId}
-          onChange={(value) => setSessionId(value)}
+          onChange={(value) => {
+            setTaskId(undefined);
+            setSessionId(value);
+          }}
         />
         <Select
           showSearch

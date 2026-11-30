@@ -22,6 +22,8 @@
 #   list_item_audit(单条目审计链只读), 补齐管理页"可恢复"与"审计可查"两项治理能力。
 # 2026-11-30 opencode - 列表治理扩展: list_items 增来源/关键字(q,LIKE转义)/记录时间窗/排序白名单/
 #   offset 分页, 新增 count_items 同口径总数与 stats 健康度聚合(过期/临期/低置信), 支撑概览与下钻。
+# 2026-11-30 opencode - 三堂会审修复: 恢复安全壳判定改取最近一次 propose(中间 delete 审计不再绕过),
+#   仅当原有效期已过期才重置 valid_to(未过期保留原窗口), 过期计数限定 active 与临期/低置信同口径。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
@@ -309,11 +311,11 @@ def _items_filter(*, status: Optional[str] = None, kind: Optional[str] = None,
         clauses.append("use_count <= ?")
         args.append(int(max_use_count))
     if expiring_days is not None:
-        now = datetime.now()
-        horizon = (now + timedelta(days=max(0, int(expiring_days)))).isoformat()
+        now_iso = _now_iso()
+        horizon = (datetime.now() + timedelta(days=max(0, int(expiring_days)))).isoformat()
         clauses.append(
             "status='active' AND valid_to IS NOT NULL AND valid_to > ? AND valid_to <= ?")
-        args.extend([now.isoformat(), horizon])
+        args.extend([now_iso, horizon])
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     return where, args
 
@@ -361,9 +363,8 @@ def list_candidates(conn, *, limit: int = 200) -> List[MemoryItem]:
 
 def stats(conn, *, low_confidence: float = 0.5, expiring_days: int = 7) -> dict:
     """记忆健康度聚合：各状态/类型/范围计数 + 过期/临期/低置信，供管理页概览与下钻。"""
-    now = datetime.now()
-    now_iso = now.isoformat()
-    horizon = (now + timedelta(days=max(0, int(expiring_days)))).isoformat()
+    now_iso = _now_iso()
+    horizon = (datetime.now() + timedelta(days=max(0, int(expiring_days)))).isoformat()
 
     def group(column: str) -> dict:
         rows = conn.execute(
@@ -381,7 +382,8 @@ def stats(conn, *, low_confidence: float = 0.5, expiring_days: int = 7) -> dict:
         "by_status": group("status"),
         "by_kind": group("kind"),
         "by_scope": group("scope"),
-        "expired": count("valid_to IS NOT NULL AND valid_to <= ?", [now_iso]),
+        "expired": count(
+            "status='active' AND valid_to IS NOT NULL AND valid_to <= ?", [now_iso]),
         "expiring_soon": count(
             "status='active' AND valid_to IS NOT NULL AND valid_to > ? AND valid_to <= ?",
             [now_iso, horizon]),
@@ -439,8 +441,9 @@ def restore_item(conn, item_id: str, *, actor: str = "admin",
     """软删除恢复：把 rejected 条目回到 candidate 待确认，并写审计；不可恢复返回 False。
 
     仅回 candidate 不回 active，遵守候选制（恢复仍须人工确认才会生效）。安全门控直接拒绝的
-    条目落库即脱敏壳（最近一条审计为 propose 且 after.status=rejected），无原始正文，禁止恢复，
-    避免把高风险占位重新放回候选队列造成误确认。
+    条目落库即脱敏壳，其最近一次产出(propose)审计即 status=rejected；以该审计判定而非最近一条，
+    避免中间的删除/拒绝审计覆盖后把脱敏壳重新放回候选。恢复保留原有效期，仅当有效期已过期时
+    重置为长期，交由再次确认后的生命周期接管。
     """
     if not item_id:
         return False
@@ -448,22 +451,33 @@ def restore_item(conn, item_id: str, *, actor: str = "admin",
         "SELECT * FROM memory_items WHERE id=? AND status='rejected'", (item_id,)).fetchone()
     if not row:
         return False
-    last = conn.execute(
-        "SELECT action, after_json FROM memory_audit WHERE item_id=? ORDER BY id DESC LIMIT 1",
+    last_propose = conn.execute(
+        "SELECT after_json FROM memory_audit WHERE item_id=? AND action='propose'"
+        " ORDER BY id DESC LIMIT 1",
         (item_id,)).fetchone()
-    if last and last["action"] == "propose":
+    if last_propose:
         try:
-            after = json.loads(last["after_json"] or "{}")
+            after = json.loads(last_propose["after_json"] or "{}")
         except (ValueError, TypeError):
             after = {}
         if after.get("status") == "rejected":
             return False
-    conn.execute(
-        "UPDATE memory_items SET status='candidate', superseded_by=NULL, valid_to=NULL WHERE id=?",
-        (item_id,))
+    now_iso = _now_iso()
+    valid_to = (row["valid_to"] or "").strip()
+    reset_valid_to = bool(valid_to) and valid_to <= now_iso
+    if reset_valid_to:
+        conn.execute(
+            "UPDATE memory_items SET status='candidate', superseded_by=NULL, valid_to=NULL"
+            " WHERE id=?", (item_id,))
+    else:
+        conn.execute(
+            "UPDATE memory_items SET status='candidate', superseded_by=NULL WHERE id=?",
+            (item_id,))
+    after = {"status": "candidate"}
+    if reset_valid_to:
+        after["valid_to"] = None
     audit_status_change(
-        conn, item_id, "restore", row, {"status": "candidate"},
-        actor=actor, task_id=task_id)
+        conn, item_id, "restore", row, after, actor=actor, task_id=task_id)
     return True
 
 

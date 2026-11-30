@@ -629,7 +629,9 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `store.compute_content_hash` | 正文归一化（去全部空白小写）sha256，供 UNIQUE 去重 | content: str | str |
 | `store.list_items` / `store.list_candidates` | 多条件分页列条目（状态/类型/范围/来源/关键字/记录时间窗/置信下探/临期窗口/使用上限 + 排序白名单 + limit/offset 有界）；候选队列为管理页批量操作数据源 | conn, *, status/kind/scope/source_type/q/recorded_from/recorded_to/confidence_below/expiring_days/max_use_count/sort/limit/offset | list[MemoryItem] |
 | `store.count_items` | 与 `list_items` 同口径总数，供分页显示真实总量，不受单页上限影响 | conn, 同 list_items 筛选参数 | int |
-| `store.stats` | 记忆健康度聚合：状态/类型/范围计数 + 过期/临期/低置信 | conn, *, low_confidence=0.5, expiring_days=7 | dict |
+| `store.stats` | 记忆健康度聚合：状态/类型/范围计数 + 过期/临期/低置信（三项均限 active，口径一致） | conn, *, low_confidence=0.5, expiring_days=7 | dict |
+| `store.restore_item` | 软删除恢复：rejected→candidate（仍需确认）；以最近一次 propose 审计判定安全壳不可恢复（中间删除/拒绝不绕过）；保留原有效期，仅已过期才重置为长期 | conn, item_id, *, actor="admin", task_id=None | bool |
+| `store.list_item_audit` | 单条目审计链（最新在前），limit 有界，供管理页还原治理过程 | conn, item_id, *, limit=50 | list[dict] |
 | `store.base_filter` | 构造「当前有效且命中范围」的 WHERE 子句与参数：active + valid_to/valid_from 双时态有效 + scope/scope_ref/kind，**不含时效 TTL**；检索端在此基座叠加 TTL，画像端直接复用取稳定存量 | scope, scope_ref, kind=None | tuple[str, list] |
 | **二期门控/候选** | | | |
 | `write_gate.classify` | 按来源分派（status,confidence）：user_stated=active/1.0、user_implicit=candidate/0.7（频次达标或确认后提升）、agent_inferred=candidate/0.5、tool_observed=active/0.8（短 TTL）、doc_imported=candidate/0.4 禁自动提升；涉路径/凭据/破坏性操作一律 rejected | candidate: dict | tuple[str, float] |

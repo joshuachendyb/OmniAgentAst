@@ -4,6 +4,7 @@
 //   新增「置信/重要」列暴露治理信号; 计数提示 500 条上限, 避免误以为全量。
 // 2026-11-30 opencode - 重写为服务端分页表格: 真实 total 分页、行级 pending、多选批量(删除/恢复/采纳/纠正)、
 //   置信重要改迷你条、异常信号列 + 行底色、scope_ref 常显、魔法数字收敛到 memoryTokens、操作抽公共组件。
+// 2026-11-30 opencode - 三堂会审修复: 所选行存在 pending 时禁用批量按钮, 防重复提交。
 import React, { useMemo } from 'react';
 import {
   Button,
@@ -91,6 +92,7 @@ export const MemoryItemTable: React.FC<Props> = ({
     selectedItems.length > 0 &&
     selectedItems.every((item) => item.status === 'active');
   const selectedCount = selectedIds.length;
+  const batchPending = selectedIds.some((id) => pendingSet.has(id));
 
   return (
     <div>
@@ -120,13 +122,13 @@ export const MemoryItemTable: React.FC<Props> = ({
             okButtonProps={{ danger: true }}
             onConfirm={() => onBatchDelete(selectedIds)}
           >
-            <Button size="small" danger>
+            <Button size="small" danger disabled={batchPending}>
               批量删除
             </Button>
           </Popconfirm>
           <Button
             size="small"
-            disabled={!allActive}
+            disabled={batchPending || !allActive}
             onClick={() => onBatchFeedback(selectedIds, true)}
           >
             批量采纳
@@ -134,14 +136,14 @@ export const MemoryItemTable: React.FC<Props> = ({
           <Button
             size="small"
             danger
-            disabled={!allActive}
+            disabled={batchPending || !allActive}
             onClick={() => onBatchFeedback(selectedIds, false)}
           >
             批量纠正
           </Button>
           <Button
             size="small"
-            disabled={!allRejected}
+            disabled={batchPending || !allRejected}
             onClick={() => onBatchRestore(selectedIds)}
           >
             批量恢复
