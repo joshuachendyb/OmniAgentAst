@@ -198,6 +198,8 @@
 #   原 done 仅挂 chunk 分支, 降级 Text 以终结 response 收尾时 retrying/rate_limit_wait 不清(位置2残留); 现任一正常输出皆复位
 # 2026-12-01 opencode - MEM-36: 插话(长任务中途新上下文)吸收后按新内容二次召回记忆, 复用
 #   build_memory_context 单一入口追加 system 提醒; 无插话零开销, 开关关/异常静默降级。
+# 2026-12-01 opencode - 二次召回去重改为检索层排除: 把开场已注入来源经 exclude_ids 传给
+#   build_memory_context 逐来源排除, 只追加新来源并登记, 杜绝部分重叠块整块重灌与观测重复。
 
 """react_step — 单步ReAct调度(react_cycle.py 余部改名, 拆分后专注"单步编排")
 
@@ -317,10 +319,11 @@ async def _absorb_inbox(agent) -> int:
 
 
 async def _recall_memory_on_interjection(agent) -> None:
-    """插话二次召回(MEM-36)：长任务中途出现新上下文时, 按新内容重跑记忆检索并追加 system 提醒。
+    """插话二次召回：长任务中途出现新上下文时, 按新内容重跑记忆检索并追加 system 提醒。
 
-    复用 build_memory_context 单一入口(不新建注入编排层); 无新内容/开关关/异常均静默,
-    记忆是增强, 任何失败不得影响本轮 LLM 调用。
+    复用 build_memory_context 单一入口; 开场来源已由 start_step 登记到 _memory_injected_seen,
+    二次召回把该集合经 exclude_ids 传入检索层逐来源排除, 只注入真正的新来源。
+    无新内容/开关关/异常均静默, 记忆是增强, 任何失败不得影响本轮 LLM 调用。
     """
     text = getattr(agent, "_last_inbox_text", "") or ""
     agent._last_inbox_text = ""
@@ -330,27 +333,21 @@ async def _recall_memory_on_interjection(agent) -> None:
         from app.services.memory.inject import build_memory_context
         from app.services.memory.procedural import task_signature
         _meta = getattr(agent, "_start_meta", None) or {}
-        result = await build_memory_context(
-            signature=task_signature(text),
-            session_id=_meta.get("session_id", "") or "",
-            task_id=getattr(agent, "task_id", None))
-        # 插话二次召回去重（确定性）：同一条目/任务来源已注入过就不再追加，避免长任务多次插话
-        # 把同一批记忆反复灌入 system 并重复落 injection_log 污染 precision@k。
         seen = getattr(agent, "_memory_injected_seen", None)
         if seen is None:
             seen = agent._memory_injected_seen = set()
-        fresh = []
-        for scope_id in (result.injected_ids + result.source_task_ids):
-            key = scope_id
-            if key and key not in seen:
-                seen.add(key)
-                fresh.append(key)
-        # 有真正新来源才追加整块；全重复则跳过，杜绝重复注入与观测污染。
-        if fresh:
-            for msg in result.messages:
-                content = str(msg.get("content") or "")
-                if content:
-                    agent.message_builder.add_system_message(content)
+        result = await build_memory_context(
+            signature=task_signature(text),
+            session_id=_meta.get("session_id", "") or "",
+            task_id=getattr(agent, "task_id", None),
+            exclude_ids=seen)
+        # 检索层已按 seen 排除旧来源, 返回结果只含真正新来源; 追加正文后登记新来源供后续插话继续排除。
+        for msg in result.messages:
+            content = str(msg.get("content") or "")
+            if content:
+                agent.message_builder.add_system_message(content)
+        seen.update(result.injected_ids)
+        seen.update(result.source_task_ids)
     except Exception as e:  # noqa: BLE001 - 二次召回失败静默降级, 不影响本轮任务
         logger.warning(f"[memory] 插话二次召回失败(降级): {type(e).__name__}: {e!r}")
 

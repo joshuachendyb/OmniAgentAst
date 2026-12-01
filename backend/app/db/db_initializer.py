@@ -119,6 +119,8 @@
 #   存量库 DEFAULT '[]' 补列, 来源可回表追溯而不冗余复制条目字段
 # 2026-12-01 opencode - 注入日志增 source_task_ids(MEM-39): injected_ids 只记记忆条目 id,
 #   来源任务 id 单列存放; 新建 DDL 与存量库 _ensure_column 同源, DEFAULT '[]' 存量行零退化
+# 2026-12-01 opencode - 归一迁移彻底化: chat_tasks(provider/model/display_name)与 chat_user_message(model/provider)
+#   旧分离列回灌 sessionModel/chat_model 后由 _drop_column 清理, 消除 YAGNI/backward 死列; 旧 SQLite 不支持时安全跳过。
 
 """
 db_initializer — 数据库初始化
@@ -483,7 +485,7 @@ def init_chat_db(get_conn):
         _verify_acc_columns(conn)
 
         # ===== 归一迁移(小欧 2026-08-22 报告v1.25 6.2): 三表旧分离列 → JSON 单列, 幂等(查列→补列→回灌) =====
-        # 旧 model/provider/display_name 列废弃保留不删(SQLite DROP 兼容性差, 保留无害), 读写一律走新 JSON 列
+        # 旧 model/provider/display_name 列在回灌后由 _migrate_model_ref_columns 内 _drop_column 清理(禁止 backward), 读写一律走新 JSON 列
         _migrate_model_ref_columns(conn)
         # (小欧): 三写路径(insert_task/token_usage_insert/update_user_message_final)每任务强依赖
         #   新 JSON 列, 补列失败若静默降级则全部任务落库崩溃——仿 _verify_acc_columns 先例 fail-loud 硬校验
@@ -1134,10 +1136,9 @@ def _backfill_ws_default_legacy(conn: sqlite3.Connection) -> None:
 
 def _migrate_model_ref_columns(conn: sqlite3.Connection) -> None:
     """归一迁移(小欧 2026-08-22 报告v1.25 6.2): 三表旧分离列旧行 → JSON(ModelRef) 单列, 幂等可重复执行。
-    策略: PRAGMA 查列→缺则 ALTER 补列→旧行回灌 JSON; 旧列默认废弃保留不删, 读写一律走新 JSON 列。
-    例外(小欧 2026-08-23): token_usage.model 带 NOT NULL 约束, token_usage_insert 只写 task_model 不写 model →
-    新行 model=NULL 触发 NOT NULL 约束失败, 故 token_usage 分支回灌后 DROP 旧 model/provider 列(解约束+彻底归一);
-    chat_tasks/chat_user_message 旧列本就可空, 保留不删(最小改动, YAGNI)。
+    策略: PRAGMA 查列→缺则 ALTER 补列→旧行回灌 JSON→DROP 旧列(禁止 backward, 读写一律走新 JSON 列)。
+    token_usage.model 带 NOT NULL 约束且 token_usage_insert 只写 task_model, 回灌后必须先删旧索引再 DROP 旧列;
+    chat_tasks/chat_user_message 旧列回灌后由 _drop_column 清理(列不存在/旧 SQLite 不支持时安全跳过)。
     chat_tasks: provider/model/display_name → sessionModel;
     token_usage: model/provider → task_model; chat_user_message: model/provider → chat_model。"""
     # 1) chat_tasks: 三列 → sessionModel JSON
@@ -1153,6 +1154,9 @@ def _migrate_model_ref_columns(conn: sqlite3.Connection) -> None:
                 j = _json.dumps({"provider": r["provider"], "model": r["model"],
                                  "display_name": r["display_name"]})
                 conn.execute("UPDATE chat_tasks SET sessionModel=? WHERE task_id=?", (j, r["task_id"]))
+            # 回灌完成即清理旧分离列: 读写已全部走 sessionModel, 旧列成死列(禁止 backward)。
+            for _legacy in ("provider", "model", "display_name"):
+                _drop_column(conn, "chat_tasks", _legacy)
     except Exception as e:
         logger.warning(f"[归一迁移] chat_tasks 回灌失败(降级不阻断启动): {e}")
 
@@ -1194,5 +1198,8 @@ def _migrate_model_ref_columns(conn: sqlite3.Connection) -> None:
                     "WHERE chat_model IS NULL AND (model IS NOT NULL OR provider IS NOT NULL)").fetchall():
                 j = _json.dumps({"provider": r["provider"], "model": r["model"]})
                 conn.execute("UPDATE chat_user_message SET chat_model=? WHERE id=?", (j, r["id"]))
+            # 回灌完成即清理旧分离列: 读写已全部走 chat_model, 旧列成死列(禁止 backward)。
+            for _legacy in ("model", "provider"):
+                _drop_column(conn, "chat_user_message", _legacy)
     except Exception as e:
         logger.warning(f"[归一迁移] chat_user_message 回灌失败(降级不阻断启动): {e}")

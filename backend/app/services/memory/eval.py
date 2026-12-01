@@ -11,6 +11,7 @@
 #   逐条决策而非整次注入结论, 消除"采纳1条放大k条"; 回放用例同样按条目级采纳派生, 只统计 memory id。
 # 2026-12-01 opencode - 真实场景复核: 管理页反馈可能不带 task_id, precision/replay 对缺失 task_id
 #   回退到条目全局最新决策, 避免真实反馈被静默漏统(precision 恒 0)。
+# 2026-12-01 opencode - 修复 replay 回退空实现: 全局(NULL task)采纳并入逐任务接受集, 经注入集求交后生效。
 """记忆三期评测：四项量化指标（从现有表直接算，不靠人工估算）+ 权重校准。"""
 from typing import Any, Dict, List, Optional
 
@@ -169,7 +170,8 @@ def replay_cases(conn, *, limit: int = 30) -> List[Dict[str, Any]]:
     for row in rows:
         query = row["user_input"] or ""
         tid = row["task_id"] or ""
-        accepted = accepted_by_task.get(tid, set())
+        # 缺失 task_id 的全局采纳并入本任务候选；第 175 行再与注入集求交, 仅保留确被本任务注入的条目。
+        accepted = accepted_by_task.get(tid, set()) | accepted_by_task.get("", set())
         injected = injected_by_task.get(tid, set())
         # 确定性：set 推导的列表顺序不稳定，排序后回放基线可复现。
         expected = sorted(item_id for item_id in accepted if item_id in injected)

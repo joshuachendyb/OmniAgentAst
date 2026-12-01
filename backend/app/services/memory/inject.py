@@ -24,11 +24,13 @@
 #   无 active 条目时回落一期实时派生(零退化), 不再以实时视图作并列第二数据源。
 # 2026-12-01 opencode - MEM-39: 注入观测按块来源 id 空间分流, injected_ids 只记记忆条目 id,
 #   任务 id 归 source_task_ids; 命中回写只作用于记忆条目, 避免 task_id 混入污染 precision@k 口径。
+# 2026-12-01 opencode - 插话二次召回去重: 新增 exclude_ids 参数, 在检索层逐来源排除已注入条目/任务,
+#   彻底消除部分重叠块整块重灌与重复落观测; 默认空集不影响开场注入。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.services.memory import config_keys, feedback, profile, semantic, store
 from app.services.memory.episodic import recall_episodes, render_episodic_block
@@ -133,7 +135,8 @@ _ITEMS_PREFIX = {"procedure": _PROCEDURE_ITEMS_PREFIX, "episode": _EPISODE_ITEMS
 _ITEMS_SCOPE = {"procedure": "global", "episode": "session"}
 
 
-def _items_block(conn, kind: str, session_id: str) -> Optional[MemoryBlock]:
+def _items_block(conn, kind: str, session_id: str,
+                 exclude: Optional[Set[str]] = None) -> Optional[MemoryBlock]:
     """读取已沉淀的 memory_items(procedure/episode, active)渲染成注入块；无条目返回 None。
 
     episode 严格按当前会话收敛（scope='session' AND scope_ref=session_id），杜绝把其它会话的
@@ -158,16 +161,24 @@ def _items_block(conn, kind: str, session_id: str) -> Optional[MemoryBlock]:
     items = [store.row_to_item(r) for r in rows]
     if not items:
         return None
+    if exclude:
+        items = [it for it in items if it.id not in exclude]
+        if not items:
+            # 有沉淀条目但本次全已注入: 返回空块占位, 阻止 _collect 回落实时派生造成跨 id 空间重复;
+            # _apply_budget 对空文本直接跳过, 不注入/不记来源。
+            return MemoryBlock(scope=scope, kind=kind, text="", ref_kind="item")
     return render_item_block(items, prefix=_ITEMS_PREFIX[kind], kind=kind)
 
 
-def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -> InjectionResult:
+def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str],
+             exclude_ids: Optional[Set[str]] = None) -> InjectionResult:
     """子线程内执行：收集程序/情景/语义/画像块并裁剪预算。单块失败不影响其它块。"""
+    exclude_ids = exclude_ids or set()
     blocks: List[MemoryBlock] = []
 
     # MEM-01/06: 程序/情景记忆以 memory_items 沉淀条目(active)为单一真源；
     # 无 active 条目时回落一期实时派生，保证零退化。
-    proc_block = _items_block(conn, "procedure", session_id)
+    proc_block = _items_block(conn, "procedure", session_id, exclude_ids)
     if proc_block:
         blocks.append(proc_block)
     elif signature:
@@ -177,6 +188,8 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
         except Exception as e:  # noqa: BLE001 - 程序检索失败降级为空
             logger.warning(f"[memory] 程序记忆检索失败, 降级: {type(e).__name__}: {e!r}")
             matches = []
+        if exclude_ids:
+            matches = [m for m in matches if m.task_id not in exclude_ids]
         if matches:
             try:
                 from app.services.chat.storage import load_steps_by_task
@@ -193,7 +206,7 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
             if block:
                 blocks.append(block)
 
-    ep_block = _items_block(conn, "episode", session_id)
+    ep_block = _items_block(conn, "episode", session_id, exclude_ids)
     if ep_block:
         blocks.append(ep_block)
     else:
@@ -203,6 +216,8 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
         except Exception as e:  # noqa: BLE001 - 情景检索失败降级为空
             logger.warning(f"[memory] 情景记忆检索失败, 降级: {type(e).__name__}: {e!r}")
             episodes = []
+        if exclude_ids:
+            episodes = [e for e in episodes if e.task_id not in exclude_ids]
         if episodes:
             try:
                 block = render_episodic_block(episodes)
@@ -218,6 +233,8 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
     if config_keys.semantic_enabled() and session_id:
         try:
             facts = semantic.recall_facts(conn, keyword=signature or "", scope_ref=session_id)
+            if exclude_ids:
+                facts = [f for f in facts if f.id not in exclude_ids]
             grouped: Dict[str, List[Any]] = {}
             for fact in facts:
                 grouped.setdefault(fact.scope or "global", []).append(fact)
@@ -237,6 +254,8 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
             project_ref = ""
         try:
             items = profile.load_profile(conn, scope_ref=project_ref or None)
+            if exclude_ids:
+                items = [it for it in items if it.id not in exclude_ids]
             grouped: Dict[str, List[Any]] = {}
             for item in items:
                 grouped.setdefault(item.scope or "global", []).append(item)
@@ -259,8 +278,13 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
 
 
 async def build_memory_context(*, signature: str = "", session_id: str = "",
-                               task_id: Optional[str] = None) -> InjectionResult:
-    """构建记忆上下文（一期唯一入口）：开关关/异常/无命中一律返回空结果，零退化。"""
+                               task_id: Optional[str] = None,
+                               exclude_ids: Optional[Iterable[str]] = None) -> InjectionResult:
+    """构建记忆上下文（一期唯一入口）：开关关/异常/无命中一律返回空结果，零退化。
+
+    exclude_ids: 已注入来源 id（记忆条目 id + 来源任务 id）；插话二次召回传入开场已注入来源，
+    在检索层逐来源排除，避免同一批记忆重复灌入 system 与重复落 injection_log 污染 precision@k。
+    """
     started = time.perf_counter()
     if not config_keys.memory_enabled():
         return InjectionResult(retrieval_ms=(time.perf_counter() - started) * 1000.0)
@@ -268,7 +292,8 @@ async def build_memory_context(*, signature: str = "", session_id: str = "",
     try:
         from app.db.database import db
         result = await db.atxn("chat", _collect, signature=signature or "",
-                               session_id=session_id or "", task_id=task_id)
+                               session_id=session_id or "", task_id=task_id,
+                               exclude_ids=set(exclude_ids or ()))
     except Exception as e:  # noqa: BLE001 - 任何 DB/检索异常都零退化
         logger.warning(f"[memory] 记忆上下文构建失败, 零退化(task={task_id}): {type(e).__name__}: {e!r}")
         return InjectionResult(retrieval_ms=(time.perf_counter() - started) * 1000.0)
