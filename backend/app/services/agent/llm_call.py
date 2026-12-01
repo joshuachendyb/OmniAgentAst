@@ -89,6 +89,8 @@
 
 # 2026-11-24 小欧 - 摘要重试补 done: call_llm_text_task 原只发 summarizing start 无配对 done(前端死转圈);
 #   跟踪 _summarizing_started, 流程结束(成功/失败)统一 emit_notice(summarizing, done) 复位
+# 2026-12-01 opencode - 重试通知解耦(SRP): call_llm_text_task 新增 notice_kind 参数, None=不发通知;
+#   仅 summary 显式传 summarizing 保持可见, fetchpage/记忆摄取复用不再冒充"摘要"文案; 桩 _notice_started 复位。
 
 """
 llm_call — LLM流式调用入口(从llm_stream改名, 8.5拆分后专注"发起调用+重试+降级")
@@ -477,7 +479,7 @@ async def call_llm_with_fallback(agent, messages, openai_tools, max_response_ret
         yield _yield_error_response(error_msg, agent)
 
 
-async def call_llm_text_task(llm_agent, feed: list) -> str:
+async def call_llm_text_task(llm_agent, feed: list, *, notice_kind: Optional[str] = None) -> str:
     """通用「纯文本任务」LLM 调用公用函数 — 小欧 2026-10-20 15:45 (2026-10-20 16:2x 自 compaction/summary.py 迁入本模块)
 
     职责归属: 本模块是全系统「发起LLM调用」唯一入口层, 该函数与其成员 call_llm_stream/call_llm_with_fallback
@@ -489,6 +491,8 @@ async def call_llm_text_task(llm_agent, feed: list) -> str:
       - 不接管(返回 None) → 走下方既有 call_llm_with_fallback, 行为与升格前完全一致
     输入: llm_agent Agent 对象(须含 .llm_client / _task_llm_model); feed 任意 role 消息列表(system/user/tool均可)。
     输出: str LLM 最终正文; 失败/错误响应返回空串(零退化语义同摘要主链)。
+    通知: notice_kind 非空时, 限流重试经 _step_emitter 以该 kind 发 start/done 事件(供摘要等需要可见重试的场景);
+          默认 None 则不发任何通知, 避免工具/记忆摄取等复用方冒充特定用途文案。
     前置条件: 仅要求传入含 .llm_client 的 agent 对象, 不绑定会话上下文; openai_tools 恒 None(纯文本, 不触发工具)。
     """
     try:
@@ -504,7 +508,7 @@ async def call_llm_text_task(llm_agent, feed: list) -> str:
         logger.warning(f"[llm_call] 定制调用钩子异常, 回落通用路径: {type(e).__name__}: {e}")
 
     content = ""
-    _summarizing_started = False
+    _notice_started = False
     async for item in call_llm_with_fallback(agent=llm_agent, messages=feed, openai_tools=None,
                                              max_response_retries=_SUMMARY_MAX_RETRIES):
         _p = getattr(item, "payload", None)
@@ -513,22 +517,23 @@ async def call_llm_text_task(llm_agent, feed: list) -> str:
             if _ptype == "retrying":
                 # 2026-11-07 小欧 透传重试事件给前端(摘要限流可见): 原只取 answer, retrying 被吞
                 #   → 摘要重试前端无感知(死转圈); 经 _step_emitter.emit_notice 转发 content(含重试次数/退避秒/错误)
+                # 2026-12-01 opencode 通知解耦: 仅调用方显式指定 notice_kind 才发, 默认不发以避工具/摄取冒充摘要文案
                 _emitter = getattr(llm_agent, "_step_emitter", None)
-                if _emitter is not None:
+                if notice_kind and _emitter is not None:
                     with contextlib.suppress(Exception):
-                        await _emitter.emit_notice("summarizing", "start",
-                            f"摘要重试({_p.get('content', '')})")
-                    _summarizing_started = True
+                        await _emitter.emit_notice(notice_kind, "start",
+                            f"重试中({_p.get('content', '')})")
+                    _notice_started = True
                 continue
             if _ptype == "answer":
                 c = str(_p.get("content") or "").strip()
                 if c:
                     content = c
     # 2026-11-24 小欧 补 done: 原只发 start 无配对 done → 前端摘要重试死转圈; 流程结束(成功/失败)统一 done 复位
-    if _summarizing_started:
+    if _notice_started:
         _emitter = getattr(llm_agent, "_step_emitter", None)
         if _emitter is not None:
             with contextlib.suppress(Exception):
-                await _emitter.emit_notice("summarizing", "done", "摘要完成")
+                await _emitter.emit_notice(notice_kind, "done", "重试完成")
     return content
 

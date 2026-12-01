@@ -37,6 +37,7 @@
 #   (Goal→Previous Task Goal, Key Decisions→Task Plan and Decisions, 新增 Important Context 段, 顺序随模板定音);
 #   _SUMMARY_TAIL_USER 文案「六段」→「七段」(语言保持中文不动, 10-07 实测背景在案) — 小欧-2026-11-01
 # 2026-11-03 小欧 - log_and_print 增 level 参数: 摘要结构校验未过(丢弃用原历史)显式传 level="WARNING" — 小欧-2026-11-03
+# 2026-12-01 opencode - 两摘要函数调用 call_llm_text_task 显式传 notice_kind="summarizing": 重试通知解耦后仅摘要需可见重试 — opencode-2026-12-01
 """compaction.summary — C4: 锚定摘要压缩 + 增量块式锚定摘要(降本变体) — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「锚定/增量块摘要引擎」(调 LLM, 产出摘要文本, 不破坏原库)。
@@ -181,7 +182,7 @@ async def generate_anchored_summary(llm_agent, messages: List[Dict]) -> str:
     feed = _build_feed(messages, _feed_max)
     feed = [{"role": "system", "content": SUMMARY_TEMPLATE}, *feed, {"role": "user", "content": _SUMMARY_TAIL_USER}]
     _src_len = sum(len(str(m.get("content") or "")) for m in messages)
-    return _valid_summary_or_empty(await call_llm_text_task(llm_agent, feed), _src_len)
+    return _valid_summary_or_empty(await call_llm_text_task(llm_agent, feed, notice_kind="summarizing"), _src_len)
 
 
 async def generate_chunked_summary(llm_agent, new_block: List[Dict],
@@ -206,4 +207,4 @@ async def generate_chunked_summary(llm_agent, new_block: List[Dict],
     _src_len = sum(len(str(m.get("content") or "")) for m in new_block)
     if previous_summary:
         _src_len += len(previous_summary)
-    return _valid_summary_or_empty(await call_llm_text_task(llm_agent, feed), _src_len)
+    return _valid_summary_or_empty(await call_llm_text_task(llm_agent, feed, notice_kind="summarizing"), _src_len)
