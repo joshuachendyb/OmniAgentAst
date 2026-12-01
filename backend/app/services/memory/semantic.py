@@ -35,7 +35,7 @@ def _facts_by_importance(conn, *, scope_ref: Optional[str],
     except Exception as e:  # noqa: BLE001 - 兜底读取失败降级为空
         logger.warning(f"[memory] 语义兜底召回失败, 降级: {type(e).__name__}: {e!r}")
         return []
-    return [store._row_to_item(r) for r in rows]
+    return [store.row_to_item(r) for r in rows]
 
 
 def recall_facts(conn, *, keyword: str = "", scope_ref: Optional[str] = None,

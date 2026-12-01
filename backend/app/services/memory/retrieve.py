@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 
 from app.services.memory import config_keys
 from app.services.memory.models import MemoryItem
-from app.services.memory.store import _row_to_item, base_filter, source_authority
+from app.services.memory.store import base_filter, row_to_item, source_authority
 
 logger = logging.getLogger(__name__)
 
@@ -267,7 +267,7 @@ def search(conn, query: str, *, scope: Optional[str] = None,
         list(hits)).fetchall()
     _weights = config_keys.score_weights() if weights is None else weights
     scored = [(i, _score(i, hits.get(i.id, 0.0), _weights, scope_ref))
-              for i in (_row_to_item(r) for r in rows)]
+              for i in (row_to_item(r) for r in rows)]
 
     # 去冗余：同 subject 只留来源权威性最高且最新的一条（权威性相同再比记录时间与得分）。
     best_by_subject: Dict[Any, tuple] = {}

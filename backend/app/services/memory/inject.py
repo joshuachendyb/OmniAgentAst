@@ -99,10 +99,14 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
             used += len(text)
             refs = [r for r in (block.source_refs or [block.source_ref]) if r]
             # 按来源 id 空间分流：条目块记 memory_items.id，任务块记 chat_tasks.task_id。
+            # ref_kind 必填：空值属构造缺陷，fail-closed 丢弃该块来源而非误归任务空间。
             if block.ref_kind == "item":
                 injected_ids.extend(refs)
-            else:
+            elif block.ref_kind == "task":
                 source_task_ids.extend(refs)
+            else:
+                logger.warning(f"[memory] 块 ref_kind 缺失(kind={block.kind}), 丢弃来源观测")
+                refs = []
             sources.append({"kind": block.kind, "scope": block.scope,
                             "ref_kind": block.ref_kind,
                             "source_ref": block.source_ref, "source_refs": refs})
@@ -124,10 +128,26 @@ _PROCEDURE_ITEMS_PREFIX = "[程序性记忆] 已沉淀的同类任务可复跑�
 _EPISODE_ITEMS_PREFIX = "[情景记忆] 已沉淀的历史任务情景（历史参考，与当前状态冲突时以当前为准）："
 
 
-def _items_block(conn, kind: str) -> Optional[MemoryBlock]:
-    """读取已沉淀的 memory_items(procedure/episode, active)渲染成注入块；无条目返回 None。"""
+_ITEMS_PREFIX = {"procedure": _PROCEDURE_ITEMS_PREFIX, "episode": _EPISODE_ITEMS_PREFIX}
+# 沉淀条目的 scope 语义：episode 一律会话级（严禁跨会话串味），procedure 全局可复用。
+_ITEMS_SCOPE = {"procedure": "global", "episode": "session"}
+
+
+def _items_block(conn, kind: str, session_id: str) -> Optional[MemoryBlock]:
+    """读取已沉淀的 memory_items(procedure/episode, active)渲染成注入块；无条目返回 None。
+
+    episode 严格按当前会话收敛（scope='session' AND scope_ref=session_id），杜绝把其它会话的
+    任务摘要/用户输入注入本任务；procedure 为 global 常驻，跨任务复用属设计意图。
+    """
+    if kind not in _ITEMS_SCOPE:  # fail-closed：未知 kind 不渲染，不静默套默认前缀
+        logger.warning(f"[memory] 未知沉淀条目 kind={kind!r}, 跳过注入")
+        return None
+    scope = _ITEMS_SCOPE[kind]
+    scope_ref = session_id if scope == "session" else ""
+    if scope == "session" and not scope_ref:
+        return None  # 无会话锚点不取会话级沉淀，避免退化为全范围拉取
     try:
-        where, args = store.base_filter(None, None, kind)
+        where, args = store.base_filter(scope, scope_ref, kind)
         rows = conn.execute(
             f"SELECT * FROM memory_items WHERE {where}"
             " ORDER BY importance DESC, recorded_at DESC LIMIT ?",
@@ -135,11 +155,10 @@ def _items_block(conn, kind: str) -> Optional[MemoryBlock]:
     except Exception as e:  # noqa: BLE001 - 读取失败降级为无块
         logger.warning(f"[memory] {kind} 沉淀条目读取失败, 降级: {type(e).__name__}: {e!r}")
         return None
-    items = [store._row_to_item(r) for r in rows]
+    items = [store.row_to_item(r) for r in rows]
     if not items:
         return None
-    prefix = _PROCEDURE_ITEMS_PREFIX if kind == "procedure" else _EPISODE_ITEMS_PREFIX
-    return render_item_block(items, prefix=prefix, kind=kind)
+    return render_item_block(items, prefix=_ITEMS_PREFIX[kind], kind=kind)
 
 
 def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -> InjectionResult:
@@ -148,7 +167,7 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
 
     # MEM-01/06: 程序/情景记忆以 memory_items 沉淀条目(active)为单一真源；
     # 无 active 条目时回落一期实时派生，保证零退化。
-    proc_block = _items_block(conn, "procedure")
+    proc_block = _items_block(conn, "procedure", session_id)
     if proc_block:
         blocks.append(proc_block)
     elif signature:
@@ -174,7 +193,7 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
             if block:
                 blocks.append(block)
 
-    ep_block = _items_block(conn, "episode")
+    ep_block = _items_block(conn, "episode", session_id)
     if ep_block:
         blocks.append(ep_block)
     else:

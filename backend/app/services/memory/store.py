@@ -45,6 +45,15 @@ def compute_content_hash(content: str) -> str:
 
 
 def _row_to_item(row) -> MemoryItem:
+    return _build_item(row)
+
+
+def row_to_item(row) -> MemoryItem:
+    """行→MemoryItem 的公开入口（跨模块统一用此函数，禁止直接引用 _row_to_item）。"""
+    return _build_item(row)
+
+
+def _build_item(row) -> MemoryItem:
     return MemoryItem(
         id=row["id"], scope=row["scope"], scope_ref=row["scope_ref"], kind=row["kind"],
         subject=row["subject"], title=row["title"], content=row["content"],

@@ -334,10 +334,23 @@ async def _recall_memory_on_interjection(agent) -> None:
             signature=task_signature(text),
             session_id=_meta.get("session_id", "") or "",
             task_id=getattr(agent, "task_id", None))
-        for msg in result.messages:
-            content = str(msg.get("content") or "")
-            if content:
-                agent.message_builder.add_system_message(content)
+        # 插话二次召回去重（确定性）：同一条目/任务来源已注入过就不再追加，避免长任务多次插话
+        # 把同一批记忆反复灌入 system 并重复落 injection_log 污染 precision@k。
+        seen = getattr(agent, "_memory_injected_seen", None)
+        if seen is None:
+            seen = agent._memory_injected_seen = set()
+        fresh = []
+        for scope_id in (result.injected_ids + result.source_task_ids):
+            key = scope_id
+            if key and key not in seen:
+                seen.add(key)
+                fresh.append(key)
+        # 有真正新来源才追加整块；全重复则跳过，杜绝重复注入与观测污染。
+        if fresh:
+            for msg in result.messages:
+                content = str(msg.get("content") or "")
+                if content:
+                    agent.message_builder.add_system_message(content)
     except Exception as e:  # noqa: BLE001 - 二次召回失败静默降级, 不影响本轮任务
         logger.warning(f"[memory] 插话二次召回失败(降级): {type(e).__name__}: {e!r}")
 

@@ -409,6 +409,9 @@ async def run_agent_in_background(
     若 agent 在 handler 内运行，断线即终止 agent。解耦后 agent 在
     独立后台任务运行，断线不影响，前端可重连读取同一 event_log。 — 小欧 2026-07-12
     """
+    # 记忆收尾幂等标志重置：agent 对象可能被复用，进入本轮先清零，防上一轮的 True 让本轮
+    # finally 的规则化兜底被错误跳过（确定性：每轮独立结算，不继承历史运行状态）。
+    agent._memory_ingested = False
     # 强引用自身任务, 防止 SSE 消费者断开后任务被 GC 回收→取消→打断 finally 的 DB 保存
     # (功能退化修复: 升级前 LLM 正常/异常结束 DB 均落库, 升级后断流导致任务被回收而丢失结果)
     # 与 openai.py 声明的"断线不影响 agent"解耦设计一致 — 小欧 2026-07-13
@@ -764,13 +767,10 @@ async def run_agent_in_background(
         try:
             from app.services.memory import ingest as _mem_ingest
             if getattr(agent, "llm_client", None) is not None:
-                _st_override = {
-                    AgentStatus.COMPLETED: "completed",
-                    AgentStatus.FAILED: "failed",
-                    AgentStatus.CANCELLED: "cancelled",
-                    AgentStatus.SUSPENDED: "paused",
-                }.get(getattr(agent, "status", None), "")
-                _saved = await _mem_ingest.ingest_after_task(
+                # 状态映射收口到 status_table 唯一真源，禁止在编排层再硬编码第四份词表。
+                from app.services.agent.status_table import ui_terminal_status
+                _st_override = ui_terminal_status(getattr(agent, "status", None))
+                _saved = await _mem_ingest.extract_from_task(
                     task_id, llm_agent=agent, status_override=_st_override)
                 if agent is not None and _saved:
                     agent._memory_ingested = True
@@ -872,7 +872,7 @@ async def run_agent_in_background(
         try:
             if not getattr(agent, "_memory_ingested", False):
                 from app.services.memory import ingest as _mem_ingest
-                await _mem_ingest.ingest_after_task(task_id)
+                await _mem_ingest.extract_from_task(task_id)
         except Exception as _mem_exc:
             logger.warning(f"[Runner] 记忆摄取失败(task={task_id}): {_mem_exc}")
 

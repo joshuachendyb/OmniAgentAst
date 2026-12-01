@@ -83,7 +83,7 @@ _VALID_FROM_PATTERNS = (
 )
 
 
-def _match_date(patterns: tuple, text: str) -> Optional[datetime]:
+def _match_date(patterns: Tuple["re.Pattern", ...], text: str) -> Optional[datetime]:
     """按给定模式解析首个合法日期；非法日期直接跳过，不抛异常。"""
     for pattern in patterns:
         match = pattern.search(text or "")
@@ -103,19 +103,31 @@ def _looks_dangerous(candidate: Dict[str, Any]) -> bool:
         return True
     if any(h in text for h in _CREDENTIAL_HINTS):
         return True
+    if _BARE_TOKEN_HINT.search(text):
+        return True
     return bool(_DESTRUCTIVE_PATTERN.search(text))
+
+
+# 敏感 token 形态（裸凭据，无提示词前缀也必须拦截）：常见 API key / 令牌前缀 + 长随机串。
+# 与 _looks_dangerous 同级 fail-closed：裸 token 既不脱敏也无法靠词表识别时，仍须整条拒绝。
+_BARE_TOKEN_HINT = re.compile(
+    r"(?i)\b(?:gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9]{16,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b")
 
 
 def redact_dangerous(text: str) -> str:
     """把路径/凭据类敏感片段替换为占位，保留结构与工具序列，供系统提炼/摄取产物安全入库。
 
-    与 _looks_dangerous 同一识别口径；只脱敏不放行——脱敏后仍走 classify 全来源拦截。
+    与 _looks_dangerous 同一识别口径（凭据词表的分隔符含全角：：=，覆盖了裸 token 形态）；
+    只脱敏不放行——脱敏后仍走 classify 全来源拦截。
     """
     if not text:
         return text
     redacted = _PATH_HINT.sub("<path>", str(text))
+    # 凭据词表：分隔符兼容半角/全角冒号与等号；值可为非空白串或带空格的短串。
     credential_alt = "|".join(re.escape(h) for h in _CREDENTIAL_HINTS)
-    redacted = re.sub(rf"(?i)({credential_alt})(\s*[:=]\s*)\S+", r"\1\2<redacted>", redacted)
+    redacted = re.sub(rf"(?i)({credential_alt})(\s*[:：=]\s*)[^\s；;，,]+", r"\1\2<redacted>", redacted)
+    # 裸 token（无提示词前缀）：整段替换为占位，避免原文入库。
+    redacted = _BARE_TOKEN_HINT.sub("<redacted>", redacted)
     return redacted
 
 
@@ -231,11 +243,9 @@ def confirm_items(conn, item_ids: List[str], *, actor: str,
         if not row:
             continue
         # 提升前二次校验（纵深防御）：防入队后篡改或历史遗留裸条突破门控写入敏感原文。
+        # 拒绝走 reject_items 唯一入口，不手写 UPDATE+审计第二套链（状态转换单一真源）。
         if _looks_dangerous(dict(row)):
-            conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))
-            _audit(conn, item_id, "reject", actor, task_id,
-                   before=dict(row),
-                   after={"status": "rejected", "reason": "dangerous_on_confirm"})
+            reject_items(conn, [item_id], actor=actor, task_id=task_id)
             continue
         confirmed_at = _now_iso()
         conn.execute(

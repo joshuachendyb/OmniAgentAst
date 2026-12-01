@@ -160,7 +160,7 @@ def _render_procedure_content(success_count: int, sig: str, steps: List[str]) ->
 
 
 def _distill_procedures(conn) -> int:
-    """同类任务成功≥3次升 procedure 候选（复用签名与时间窗，正文含真实可复跑步骤）。"""
+    """同类任务成功≥3次升 procedure 可信条目（tool_observed，经门控按来源权威生效；复用签名与时间窗）。"""
     since = (datetime.now() - timedelta(days=config_keys.episode_lookback_days())).isoformat()
     limit = config_keys.signature_candidates()
     rows = conn.execute(
@@ -209,7 +209,8 @@ def _distill_procedures(conn) -> int:
 
 
 def _distill(conn) -> Dict[str, int]:
-    """提炼：episode 升 fact 候选、同类成功任务升 procedure 候选，均不自动生效。"""
+    """提炼：episode 升 fact 候选（agent_inferred）；同类成功任务升 procedure 可信条目
+    （tool_observed，经门控按来源权威直接生效并可注入）。两者来源口径不同，见各子函数。"""
     return {
         "fact_candidates": _distill_episodes(conn),
         "procedure_candidates": _distill_procedures(conn),

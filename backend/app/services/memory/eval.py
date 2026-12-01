@@ -19,6 +19,15 @@ from app.constants import ChatTaskStatus
 from app.services.memory import config_keys, procedural
 
 
+def _parse_id_list(raw: Any) -> List[str]:
+    """解析 injected_ids JSON 列为 id 列表；非 list/异常一律空（单一口径，消除重复 try/except）。"""
+    try:
+        ids = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [str(x) for x in ids] if isinstance(ids, list) else []
+
+
 def repeat_error_rate(conn, *, since: str = "", limit: int = 50) -> Dict[str, Any]:
     """重复犯错率：同类任务重复出现同一 error_type 的比例。"""
     clauses: List[str] = []
@@ -115,11 +124,8 @@ def precision_at_k(conn, *, k: int = 5) -> Dict[str, Any]:
     total_entries = 0
     limit = max(1, int(k))
     for row in rows:
-        try:
-            ids = json.loads(row["injected_ids"] or "[]")
-        except (TypeError, ValueError):
-            ids = []
-        if not isinstance(ids, list) or not ids:
+        ids = _parse_id_list(row["injected_ids"])
+        if not ids:
             continue
         tid = row["task_id"] or ""
         paced = [(item_id, _verdict(tid, item_id)) for item_id in ids[:limit]]
@@ -141,29 +147,32 @@ def replay_cases(conn, *, limit: int = 30) -> List[Dict[str, Any]]:
         "SELECT task_id, user_input FROM chat_tasks "
         "WHERE status=? AND creation_source='user' ORDER BY created_at DESC LIMIT ?",
         (ChatTaskStatus.COMPLETED.value, max(1, int(limit)))).fetchall()
+    if not rows:
+        return []
+    task_ids = [r["task_id"] for r in rows]
+    ph = ",".join("?" for _ in task_ids)
+    # 批量取数替代逐任务往返（N+1）：一次取全部采纳决策、一次取全部注入日志，内存建索引。
+    accepted_by_task: Dict[str, set] = {}
+    for r in conn.execute(
+            "SELECT task_id, item_id FROM memory_audit WHERE action='feedback'"
+            f" AND (task_id IN ({ph}) OR task_id IS NULL)"
+            " AND json_extract(after_json, '$.accepted')=1", task_ids).fetchall():
+        accepted_by_task.setdefault(r["task_id"] or "", set()).add(r["item_id"])
+    injected_by_task: Dict[str, set] = {}
+    for r in conn.execute(
+            f"SELECT task_id, injected_ids FROM memory_injection_log WHERE task_id IN ({ph})",
+            task_ids).fetchall():
+        injected_by_task.setdefault(r["task_id"] or "", set()).update(
+            _parse_id_list(r["injected_ids"]))
     cases: List[Dict[str, Any]] = []
     for row in rows:
         query = row["user_input"] or ""
-        if not query:
-            continue
-        accepted = {r["item_id"] for r in conn.execute(
-            "SELECT item_id FROM memory_audit WHERE action='feedback'"
-            " AND (task_id=? OR task_id IS NULL)"
-            " AND json_extract(after_json, '$.accepted')=1", (row["task_id"],)).fetchall()}
-        if not accepted:
-            continue
-        injected: set = set()
-        for log_row in conn.execute(
-                "SELECT injected_ids FROM memory_injection_log WHERE task_id=?",
-                (row["task_id"],)).fetchall():
-            try:
-                ids = json.loads(log_row["injected_ids"] or "[]")
-            except (TypeError, ValueError):
-                ids = []
-            if isinstance(ids, list):
-                injected.update(ids)
-        expected = [item_id for item_id in accepted if item_id in injected]
-        if expected:
+        tid = row["task_id"] or ""
+        accepted = accepted_by_task.get(tid, set())
+        injected = injected_by_task.get(tid, set())
+        # 确定性：set 推导的列表顺序不稳定，排序后回放基线可复现。
+        expected = sorted(item_id for item_id in accepted if item_id in injected)
+        if query and expected:
             cases.append({"query": query, "expected": expected})
     return cases
 

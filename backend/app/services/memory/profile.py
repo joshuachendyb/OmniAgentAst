@@ -18,7 +18,7 @@ from typing import List, Optional
 from app.services.memory import config_keys
 from app.services.memory.models import MemoryBlock, MemoryItem
 from app.services.memory.render import render_item_block
-from app.services.memory.store import _row_to_item, base_filter
+from app.services.memory.store import base_filter, row_to_item
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ def load_profile(conn, *, scope_ref: Optional[str] = None,
     except Exception as e:  # noqa: BLE001 - 读取失败降级为空
         logger.warning(f"[memory] 用户画像读取失败, 降级: {type(e).__name__}: {e!r}")
         return []
-    return [_row_to_item(r) for r in rows]
+    return [row_to_item(r) for r in rows]
 
 
 def render_profile_block(items: List[MemoryItem], *,

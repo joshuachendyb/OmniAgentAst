@@ -15,6 +15,8 @@
 # 2026-11-30 小欧 - 复核修复: 连续纠正触发 active→candidate 时补 downgrade 审计, 状态实变不留审计旁路。
 # 2026-12-01 opencode - MEM-39: 观测落表增 source_task_ids 列, 与 injected_ids(记忆条目id)分属两个
 #   id 空间; 回填 accepted 只匹配 injected_ids, 纯程序/情景(任务id)注入不再恒不命中。
+# 2026-12-01 小欧 - 单一真源: 采纳结论唯一写入 memory_audit(action='feedback'),
+#   移除对 memory_injection_log.accepted 的第二套回填(eval 已改读 audit); accepted 列保留仅兼容旧库。
 """记忆二期观测：注入日志落表与采纳/纠正反馈回写。"""
 import json
 from typing import List, Optional
@@ -96,11 +98,6 @@ def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
                 store.audit_status_change(
                     conn, item_id, "downgrade", row, {"status": "candidate"},
                     actor=actor, task_id=task_id)
-    # 观测日志 accepted 由同一入口回填：所有包含该条目的注入日志都写结论，禁止前端直接 UPDATE。
-    if task_id:
-        for item_id in item_ids or []:
-            conn.execute(
-                "UPDATE memory_injection_log SET accepted=? WHERE task_id=?"
-                " AND EXISTS (SELECT 1 FROM json_each(injected_ids) WHERE value=?)",
-                (1 if accepted else 0, task_id, item_id))
+    # 采纳结论唯一真源 = memory_audit(action='feedback') 逐条决策（上方已写），
+    # 不再回填 memory_injection_log.accepted：避免整次结论与条目级结论双轨并存（eval 已改读 audit）。
     return changed

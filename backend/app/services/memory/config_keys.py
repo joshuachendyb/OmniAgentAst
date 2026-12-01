@@ -166,7 +166,8 @@ def ingest_llm_timeout_seconds() -> int:
     raw = _as_int(
         _get("memory.ingest.llm_timeout_seconds", MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT),
         MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT)
-    return raw if raw >= 3 else MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT
+    # 下限与 settings_registry 的 range_=[5,120] 同源，禁止两套边界漂移。
+    return raw if raw >= 5 else MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT
 
 
 def ingest_max_items() -> int:

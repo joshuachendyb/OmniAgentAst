@@ -780,11 +780,14 @@ async def assemble_start_step(agent, context: Optional[Dict]) -> Optional["Start
                 _user_input, _session_id, getattr(agent, "task_id", None))
         except Exception as _ce:  # noqa: BLE001 - 确认失败降级, 不影响任务
             logger.warning(f"[start_step] 记忆候选确认失败(降级): {type(_ce).__name__}: {_ce!r}")
-        agent._memory_msgs = (await build_memory_context(
+        _mem_ctx = await build_memory_context(
             signature=task_signature(_user_input),
             session_id=_session_id,
             task_id=getattr(agent, "task_id", None),
-        )).messages
+        )
+        agent._memory_msgs = _mem_ctx.messages
+        # 记忆来源去重基线：开场已注入的来源登记到 agent，供插话二次召回跳过重复注入。
+        agent._memory_injected_seen = set(_mem_ctx.injected_ids + _mem_ctx.source_task_ids)
         if _confirmed:
             _titles = "、".join(str(i.get("title") or i.get("id")) for i in _confirmed)
             agent._memory_msgs.append(

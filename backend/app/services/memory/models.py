@@ -24,7 +24,7 @@ class MemoryBlock:
     text: str           # 已渲染的注入正文
     source_ref: str = ""    # 首来源标识（单值读取用）
     source_refs: List[str] = field(default_factory=list)  # 块内全部来源标识（观测用）
-    ref_kind: str = "task"  # 来源 id 空间：task=chat_tasks.task_id，item=memory_items.id
+    ref_kind: str = ""      # 来源 id 空间：task=chat_tasks.task_id，item=memory_items.id；必填，空=构造缺陷
     source_time: str = ""
     char_count: int = 0
     prefix: str = ""     # 首行前缀（超配额截断时保留）

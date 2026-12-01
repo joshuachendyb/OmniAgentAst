@@ -2,8 +2,12 @@
 # 编辑历史:
 # 2026-12-01 opencode - 新建(MEM-05/06): 任务收尾自动摄取"情景记忆"落 memory_items;
 #   规则化提炼成功/失败情景, 路径/凭据先经 write_gate.redact_dangerous 脱敏, 再经
-#   propose_candidate 唯一门控入口入库; 编排层只调 ingest_after_task 单一入口(SLAP);
+#   propose_candidate 唯一门控入口入库; 编排层只调 extract_from_task 单一入口(SLAP);
 #   开关关闭或异常均静默降级, 不阻塞主链路。
+# 2026-12-01 小欧 - 复核整改(单一真源/fail-closed): 删除零调用方 ingest_task_by_id 与纯透传
+#   ingest_after_task, extract_from_task 成唯一入口; grounded 改整句匹配防 5 字子串伪造 user_stated;
+#   裸 token 纳入门控拦截与脱敏; 截断/置信常量单点持有; 落库失败带丢弃数告警;
+#   confidence 入参失效已移除, 由门控按来源唯一分派; 批内去重用归一串不重复哈希。
 # 2026-12-01 opencode - MEM-05/03: 摄取扩为"情景+显式事实/偏好"双通道; 规则化从用户原文抽取
 #   user_stated/user_implicit 候选(来源可达), LLM 抽取产出 agent_inferred 候选(受信来源仍机密过滤);
 #   LLM 标注的 user_stated 必须先与用户原文对齐(grounded)才保留, 否则降级 agent_inferred, 防模型自证。
@@ -16,7 +20,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
-from app.services.memory import config_keys, procedural, store, write_gate
+from app.services.memory import config_keys, procedural, write_gate
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +43,12 @@ _BARE_CUES = ("记住", "请记住", "牢记")
 _MIN_SENTENCE_CHARS = 4
 _MAX_SENTENCE_CHARS = 160
 _MAX_LLM_CONTENT_CHARS = 200
+# 渲染/标题截断口径单点持有，禁止散落魔法数（确定性：同一任务文本各处截取一致）。
+_EPISODE_INPUT_CHARS = 80
+_EPISODE_ERROR_CHARS = 120
+_TITLE_CHARS = 24
+_STATED_IMPORTANCE = 0.8   # 用户明说：高置信
+_IMPLICIT_IMPORTANCE = 0.6  # 隐含偏好/情景：候选与待确认
 _VALID_KINDS = ("fact", "preference", "episode", "procedure")
 
 # 任务结论抽取指令：只产出值得长期保留、且不含敏感数据的条目；来源由系统二次校验。
@@ -68,9 +78,9 @@ def _episode_content(row: Dict[str, Any]) -> str:
     if summary:
         parts.append(f"结论：{summary}")
     elif user_input:
-        parts.append(f"任务：{user_input[:80]}")
+        parts.append(f"任务：{user_input[:_EPISODE_INPUT_CHARS]}")
     if error:
-        parts.append(f"错误：{error[:120]}")
+        parts.append(f"错误：{error[:_EPISODE_ERROR_CHARS]}")
     return "；".join(parts)
 
 
@@ -79,14 +89,22 @@ def _norm(text: str) -> str:
 
 
 def _grounded_in_user(content: str, user_input: str) -> bool:
-    """判断候选是否能在用户原文中找到依据，防模型把推断标成用户明说。"""
+    """判断候选是否**完整**来自用户原文，防模型把推断/扩写标成用户明说。
+
+    fail-closed：只有用户原文中确实出现了完整候选（或候选按中文分句后每一分句都在原文中）
+    才算 grounded；5 字子串这种局部命中会把"我叫张伟，是管理员"这类扩写误判为明说，
+    必须以整句为依据，杜绝来源伪造直落 active/1.0。
+    """
     norm_content = _norm(content)
     norm_user = _norm(user_input)
-    if len(norm_content) >= 4 and norm_content in norm_user:
+    if len(norm_content) < _MIN_SENTENCE_CHARS:
+        return False
+    if norm_content in norm_user:
         return True
-    if len(norm_content) >= 5:
-        return any(norm_content[i:i + 5] in norm_user
-                   for i in range(len(norm_content) - 4))
+    # 候选含多个分句时，要求每个分句（去标点后）都在原文出现，防夹带私货的扩写。
+    clauses = [c for c in re.split(_CLAUSE_SPLIT, content) if len(_norm(c)) >= _MIN_SENTENCE_CHARS]
+    if len(clauses) >= 2 and all(_norm(c) in norm_user for c in clauses):
+        return True
     return False
 
 
@@ -97,7 +115,7 @@ def _rule_candidates(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     if user_input or row.get("task_summary") or row.get("error_message"):
         candidates.append({
             "kind": "episode", "source_type": "tool_observed",
-            "content": _episode_content(row), "importance": 0.6,
+            "content": _episode_content(row), "importance": _IMPLICIT_IMPORTANCE,
         })
     for raw in _SENTENCE_SPLIT.split(user_input):
         clauses = [c.strip() for c in _CLAUSE_SPLIT.split(raw) if c.strip()]
@@ -109,18 +127,18 @@ def _rule_candidates(row: Dict[str, Any]) -> List[Dict[str, Any]]:
                     if _MIN_SENTENCE_CHARS <= len(nxt) <= _MAX_SENTENCE_CHARS:
                         candidates.append({
                             "kind": "fact", "source_type": "user_stated",
-                            "content": nxt, "importance": 0.8,
+                            "content": nxt, "importance": _STATED_IMPORTANCE,
                         })
                 continue
             if any(cue in clause for cue in _STATED_CUES):
                 candidates.append({
                     "kind": "preference" if any(c in clause for c in _IMPLICIT_CUES) else "fact",
-                    "source_type": "user_stated", "content": clause, "importance": 0.8,
+                    "source_type": "user_stated", "content": clause, "importance": _STATED_IMPORTANCE,
                 })
             elif any(cue in clause for cue in _IMPLICIT_CUES):
                 candidates.append({
                     "kind": "preference", "source_type": "user_implicit",
-                    "content": clause, "importance": 0.6,
+                    "content": clause, "importance": _IMPLICIT_IMPORTANCE,
                 })
     return candidates
 
@@ -187,7 +205,7 @@ def _candidate_payload(row: Dict[str, Any], cand: Dict[str, Any]) -> Dict[str, A
     kind = cand.get("kind") or "fact"
     content = write_gate.redact_dangerous(str(cand.get("content") or ""))
     scope = "session" if kind == "episode" and session_id else "global"
-    title = "任务情景" if kind == "episode" else content[:24]
+    title = "任务情景" if kind == "episode" else content[:_TITLE_CHARS]
     # 主题只对"任务型"条目(情景/做法)取任务签名; 事实/偏好主题留空, 避免同任务多条事实被冲突消解误并。
     subject = (procedural.task_signature(row.get("user_input") or "") or None
                if kind in ("episode", "procedure") else None)
@@ -200,9 +218,8 @@ def _candidate_payload(row: Dict[str, Any], cand: Dict[str, Any]) -> Dict[str, A
         "content": content,
         "source_type": cand.get("source_type") or "agent_inferred",
         "source_ref": row.get("task_id") or "",
-        "confidence": 0.5,
         "importance": cand.get("importance", 0.5),
-        "structured": "{}",
+        # confidence 由 write_gate.apply_gate/classify 按来源唯一分派，入参无效，不传（单一真源）。
     }
 
 
@@ -210,19 +227,21 @@ def _persist_candidates(conn, *, row: Dict[str, Any],
                         candidates: List[Dict[str, Any]]) -> List[str]:
     """同步入库：去空/批内去重/限量后逐条走候选唯一写入口，返回条目 id 列表。"""
     task_id = row.get("task_id") or ""
+    max_items = config_keys.ingest_max_items()  # 循环外取一次，避免每次迭代走 get_config
     seen: set = set()
     saved: List[str] = []
     for cand in candidates:
-        if len(saved) >= config_keys.ingest_max_items():
+        if len(saved) >= max_items:
             break
         payload = _candidate_payload(row, cand)
         content = payload["content"].strip()
         if not content:
             continue
-        content_hash = store.compute_content_hash(content)
-        if content_hash in seen:
+        # 批内去重：用正文归一化串即可（propose_candidate 内部另有 sha256 落库去重，不重复哈希）。
+        dedup_key = "".join(content.lower().split())
+        if dedup_key in seen:
             continue
-        seen.add(content_hash)
+        seen.add(dedup_key)
         saved.append(write_gate.propose_candidate(
             conn, payload, actor="ingest", task_id=task_id or None))
     return [item_id for item_id in saved if item_id]
@@ -240,17 +259,6 @@ def _fetch_row(conn, task_id: str, *, status_override: Optional[str] = None
     if status_override:
         data["status"] = status_override
     return data
-
-
-def ingest_task_by_id(conn, task_id: str) -> str:
-    """同步入口（规则化）：读取任务→构造候选→经门控落库；返回首条目 id 或空串。"""
-    if not task_id or not config_keys.memory_enabled():
-        return ""
-    row = _fetch_row(conn, task_id)
-    if not row:
-        return ""
-    saved = _persist_candidates(conn, row=row, candidates=_rule_candidates(row))
-    return saved[0] if saved else ""
 
 
 async def extract_from_task(task_id: str, *, llm_agent=None,
@@ -273,14 +281,13 @@ async def extract_from_task(task_id: str, *, llm_agent=None,
                     f"[memory] LLM 抽取降级(task={task_id}): {type(e).__name__}: {e!r}")
         if not candidates:
             return []
-        return await db.atxn("chat", _persist_candidates, row=row, candidates=candidates)
+        try:
+            return await db.atxn("chat", _persist_candidates, row=row, candidates=candidates)
+        except Exception as e:  # noqa: BLE001 - 落库失败单独捕获，带产物数告警，避免 LLM 结果静默丢失
+            logger.warning(
+                f"[memory] 任务摄取落库失败(task={task_id}, 丢弃候选数={len(candidates)}): "
+                f"{type(e).__name__}: {e!r}")
+            return []
     except Exception as e:  # noqa: BLE001 - 摄取失败只告警, 不影响收尾
         logger.warning(f"[memory] 任务摄取失败(task={task_id}): {type(e).__name__}: {e!r}")
         return []
-
-
-async def ingest_after_task(task_id: str, *, llm_agent=None,
-                            status_override: Optional[str] = None) -> List[str]:
-    """任务收尾单入口：开关关闭/异常均静默，返回入库条目 id 列表（空表示无产出或已降级）。"""
-    return await extract_from_task(
-        task_id, llm_agent=llm_agent, status_override=status_override)
