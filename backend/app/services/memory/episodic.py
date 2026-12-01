@@ -9,7 +9,9 @@
 # 2026-11-30 小欧 - 真实场景整改: 决策线索去掉"先/再"泛词防普通思考误判; 决策溯源改从同会话既往任务取,
 #   不再读当前任务自身思考; 两处均由真库场景用例验证。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
-"""情景记忆（一期）：断点续跑/失败教训/决策溯源/唤醒续跑四场景只读派生。"""
+# 2026-12-01 opencode - MEM-02/07: 失败教训改同会话优先、缺省跨会话召回(会话作排序权重);
+#   新增"成功经验"场景(已完成且有摘要的任务作为可复用做法), 五场景只读派生。
+"""情景记忆（一期）：断点续跑/失败教训/决策溯源/唤醒续跑/成功经验五场景只读派生。"""
 import json
 import logging
 from typing import Any, Dict, List, Optional
@@ -96,14 +98,20 @@ def _recall_resume(conn, session_id: str, task_id: str, top_k: int) -> List[Epis
     return out
 
 
-def _recall_failures(conn, session_id: str, task_id: Optional[str], top_k: int) -> List[Episode]:
-    sql = ("SELECT task_id, task_summary, user_input, error_type, error_message, created_at "
-           "FROM chat_tasks WHERE session_id = ? AND error_message IS NOT NULL AND error_message <> ''")
-    args: List[Any] = [session_id]
+def _recall_failures(conn, session_id: Optional[str], task_id: Optional[str],
+                     top_k: int) -> List[Episode]:
+    """失败教训：同会话优先、缺省允许跨会话召回（会话作排序权重而非硬过滤）。"""
+    clauses = ["error_message IS NOT NULL", "error_message <> ''"]
+    args: List[Any] = []
     if task_id:
-        sql += " AND task_id <> ?"
+        clauses.append("task_id <> ?")
         args.append(task_id)
-    sql += " ORDER BY created_at DESC LIMIT ?"
+    order = "created_at DESC"
+    if session_id:
+        order = "(session_id = ?) DESC, created_at DESC"
+        args.append(session_id)
+    sql = ("SELECT task_id, task_summary, user_input, error_type, error_message, created_at "
+           f"FROM chat_tasks WHERE {' AND '.join(clauses)} ORDER BY {order} LIMIT ?")
     args.append(top_k)
     rows = conn.execute(sql, args).fetchall()
     return [Episode(
@@ -165,10 +173,35 @@ def _recall_wakeup(conn, session_id: str, task_id: Optional[str], top_k: int) ->
     ) for r in rows]
 
 
+def _recall_successes(conn, session_id: Optional[str], task_id: Optional[str],
+                      top_k: int) -> List[Episode]:
+    """成功经验：已完成且有摘要的任务，同会话优先、缺省跨会话，作为可复用做法被召回。"""
+    clauses = ["status = ?", "task_summary IS NOT NULL", "task_summary <> ''"]
+    args: List[Any] = [ChatTaskStatus.COMPLETED.value]
+    if task_id:
+        clauses.append("task_id <> ?")
+        args.append(task_id)
+    order = "created_at DESC"
+    if session_id:
+        order = "(session_id = ?) DESC, created_at DESC"
+        args.append(session_id)
+    sql = ("SELECT task_id, task_summary, user_input, created_at FROM chat_tasks "
+           f"WHERE {' AND '.join(clauses)} ORDER BY {order} LIMIT ?")
+    args.append(top_k)
+    rows = conn.execute(sql, args).fetchall()
+    return [Episode(
+        scenario="成功经验",
+        task_id=r["task_id"],
+        summary=r["task_summary"] or "",
+        user_input=r["user_input"] or "",
+        created_at=r["created_at"] or "",
+    ) for r in rows]
+
+
 def recall_episodes(conn, *, session_id: Optional[str] = None,
                     task_id: Optional[str] = None,
                     top_k: Optional[int] = None) -> List[Episode]:
-    """四场景取数（至少需 session_id 或 task_id 锚定）。"""
+    """五场景取数：前四场景需会话锚定，成功经验同会话优先、缺省跨会话。"""
     _top_k = config_keys.top_k() if top_k is None else int(top_k)
     episodes: List[Episode] = []
     if session_id and task_id:
@@ -179,6 +212,8 @@ def recall_episodes(conn, *, session_id: Optional[str] = None,
         episodes.extend(_recall_decisions(conn, session_id, task_id, _top_k))
     if session_id:
         episodes.extend(_recall_wakeup(conn, session_id, task_id, _top_k))
+    if session_id:
+        episodes.extend(_recall_successes(conn, session_id, task_id, _top_k))
     return episodes
 
 
@@ -218,6 +253,8 @@ def render_episodic_block(episodes: List[Episode]) -> Optional[MemoryBlock]:
             part = f"延续此前决策：{_short(e.detail, _MAX_DECISION_CHARS * 2)}"
         elif e.scenario == "唤醒续跑":
             part = f"后台唤醒续跑任务「{_short(name, 40)}」"
+        elif e.scenario == "成功经验":
+            part = f"任务「{_short(name, 40)}」成功做法：{_short(e.summary, 80)}"
         else:
             part = e.detail or e.summary or ""
         if not part.strip():

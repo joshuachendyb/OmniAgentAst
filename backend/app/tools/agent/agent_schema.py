@@ -24,6 +24,8 @@
 #   能力详情(何时用/行为/字段/约束/使用顺序)下沉到三个 Schema 类 docstring(进 JSON Schema 对象 description 发给 LLM),
 #   并把参数清单从工具描述移出, 避免与字段说明重复堆叠。
 # 2026-11-30 小欧 - 新增 MemoryUpdateInput/MemoryForgetInput 入参模型, 支撑 memory_update/memory_forget 两工具。
+# 2026-12-01 opencode - MEM-12: memory_write.tags 文案改为"实体+属性主题, 留空按标题自动生成",
+#   与工具侧 subject 自动生成一致, 让模型优先提供可冲突消解/扩召回的主题。
 # 2026-11-30 小欧 - MemoryUpdateInput docstring 同步语义: 改内容/类型走候选, 仅改标注就地更新留审计, 重合拒绝合并。
 
 """
@@ -153,7 +155,7 @@ class MemoryWriteInput(BaseModel):
 
     何时用: 有值得长期留存的新信息(用户偏好/事实/可复用操作流程/事件摘要)需记录时使用; 仅查已有记忆请用 memory_search。
     行为: 写入为待确认候选, 用户确认后才成为生效记忆; 返回的 memory_id 可再用 memory_read 核对。
-    字段: content 必填, title 不填自动取内容开头片段; entity_type 用 fact/preference/episode/procedure; tags 为单个主题短词, 用于同主题去重; scope 默认 global; importance 影响检索排序(非置信度)。
+    字段: content 必填, title 不填自动取内容开头片段; entity_type 用 fact/preference/episode/procedure; tags 为实体+属性主题(留空按标题生成), 用于冲突消解与同主题去重; scope 默认 global; importance 影响检索排序(非置信度)。
     约束: 涉路径、凭据、破坏性操作的内容一律拒绝写入; 记忆是历史参考, 与当前状态冲突时以当前为准。
     """
     content: str = Field(
@@ -170,7 +172,7 @@ class MemoryWriteInput(BaseModel):
     )
     tags: Optional[str] = Field(
         None,
-        description="主题标签（可选，单个短标签）：同一主题用固定短词（如「编辑器偏好」「构建命令」），用于同主题检索对账与去重"
+        description="主题标签（可选，单值主题）：写成「实体+属性」（如「编辑器偏好」「Python 版本」），用于冲突消解与同主题扩召回；留空则由标题自动生成"
     )
     scope: Optional[Literal["global", "project", "session"]] = Field(
         "global",

@@ -18,6 +18,10 @@
 # 2026-11-30 小欧 - 复核修复: 实际进入注入消息的条目做命中回写(use_count/last_used_at),
 #   为长期 TTL 续期与 usage 打分提供数据源; 回写失败只降级不影响注入。
 # 2026-11-30 opencode - 复盘公共化: _since_iso 提升为 since_iso, 供运行时视图复用同一回看时间窗。
+# 2026-12-01 opencode - MEM-10/17: 语义召回依赖 recall_facts 兜底(空/未命中关键词不再空手);
+#   画像由全局拓展为全局+当前项目(base_filter 多 scope), 按条目实际 scope 分组注入。
+# 2026-12-01 opencode - MEM-01/06: 程序/情景记忆优先读 memory_items 沉淀条目(active)单一真源,
+#   无 active 条目时回落一期实时派生(零退化), 不再以实时视图作并列第二数据源。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
@@ -28,6 +32,7 @@ from app.services.memory import config_keys, feedback, profile, semantic, store
 from app.services.memory.episodic import recall_episodes, render_episodic_block
 from app.services.memory.models import InjectionResult, MemoryBlock, SignatureMatch
 from app.services.memory.procedural import find_similar_tasks, render_procedural_block
+from app.services.memory.render import render_item_block
 
 logger = logging.getLogger(__name__)
 
@@ -106,11 +111,38 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
     )
 
 
+_PROCEDURE_ITEMS_PREFIX = "[程序性记忆] 已沉淀的同类任务可复跑步骤（仅供参照，需按当前情况核验）："
+_EPISODE_ITEMS_PREFIX = "[情景记忆] 已沉淀的历史任务情景（历史参考，与当前状态冲突时以当前为准）："
+
+
+def _items_block(conn, kind: str) -> Optional[MemoryBlock]:
+    """读取已沉淀的 memory_items(procedure/episode, active)渲染成注入块；无条目返回 None。"""
+    try:
+        where, args = store.base_filter(None, None, kind)
+        rows = conn.execute(
+            f"SELECT * FROM memory_items WHERE {where}"
+            " ORDER BY importance DESC, recorded_at DESC LIMIT ?",
+            [*args, config_keys.top_k()]).fetchall()
+    except Exception as e:  # noqa: BLE001 - 读取失败降级为无块
+        logger.warning(f"[memory] {kind} 沉淀条目读取失败, 降级: {type(e).__name__}: {e!r}")
+        return None
+    items = [store._row_to_item(r) for r in rows]
+    if not items:
+        return None
+    prefix = _PROCEDURE_ITEMS_PREFIX if kind == "procedure" else _EPISODE_ITEMS_PREFIX
+    return render_item_block(items, prefix=prefix, kind=kind)
+
+
 def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -> InjectionResult:
-    """子线程内执行：收集程序块与情景块并裁剪预算。单块失败不影响另一块。"""
+    """子线程内执行：收集程序/情景/语义/画像块并裁剪预算。单块失败不影响其它块。"""
     blocks: List[MemoryBlock] = []
 
-    if signature:
+    # MEM-01/06: 程序/情景记忆以 memory_items 沉淀条目(active)为单一真源；
+    # 无 active 条目时回落一期实时派生，保证零退化。
+    proc_block = _items_block(conn, "procedure")
+    if proc_block:
+        blocks.append(proc_block)
+    elif signature:
         try:
             matches = find_similar_tasks(conn, signature, session_id=session_id,
                                          since=since_iso(), exclude_task_id=task_id or "")
@@ -133,20 +165,24 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
             if block:
                 blocks.append(block)
 
-    try:
-        episodes = recall_episodes(conn, session_id=session_id or None, task_id=task_id,
-                                   top_k=config_keys.top_k())
-    except Exception as e:  # noqa: BLE001 - 情景检索失败降级为空
-        logger.warning(f"[memory] 情景记忆检索失败, 降级: {type(e).__name__}: {e!r}")
-        episodes = []
-    if episodes:
+    ep_block = _items_block(conn, "episode")
+    if ep_block:
+        blocks.append(ep_block)
+    else:
         try:
-            block = render_episodic_block(episodes)
-        except Exception as e:  # noqa: BLE001 - 渲染失败降级为空
-            logger.warning(f"[memory] 情景记忆渲染失败, 降级: {type(e).__name__}: {e!r}")
-            block = None
-        if block:
-            blocks.append(block)
+            episodes = recall_episodes(conn, session_id=session_id or None, task_id=task_id,
+                                       top_k=config_keys.top_k())
+        except Exception as e:  # noqa: BLE001 - 情景检索失败降级为空
+            logger.warning(f"[memory] 情景记忆检索失败, 降级: {type(e).__name__}: {e!r}")
+            episodes = []
+        if episodes:
+            try:
+                block = render_episodic_block(episodes)
+            except Exception as e:  # noqa: BLE001 - 渲染失败降级为空
+                logger.warning(f"[memory] 情景记忆渲染失败, 降级: {type(e).__name__}: {e!r}")
+                block = None
+            if block:
+                blocks.append(block)
 
     # 二期：语义记忆（按关键词检索，命中才灌）与用户画像（全局常驻偏好），默认关。
     # 语义检索按当前会话收敛（scope_ref=session_id → 会话 + 全局常驻），杜绝跨会话召回；
@@ -164,13 +200,24 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str]) -
         except Exception as e:  # noqa: BLE001 - 语义记忆失败降级为空
             logger.warning(f"[memory] 语义记忆读取失败, 降级: {type(e).__name__}: {e!r}")
     if config_keys.profile_enabled():
+        # 画像 = 全局常驻偏好 + 当前项目偏好，无需关键词命中；按条目实际 scope 分组注入。
         try:
-            block = profile.render_profile_block(profile.load_profile(conn))
+            from app.config import get_config
+            project_ref = (get_config().get_project_root() or "").strip()
+        except Exception as e:  # noqa: BLE001 - 项目根不可得时仅取全局画像
+            logger.warning(f"[memory] 项目根读取失败, 画像仅取全局: {type(e).__name__}: {e!r}")
+            project_ref = ""
+        try:
+            items = profile.load_profile(conn, scope_ref=project_ref or None)
+            grouped: Dict[str, List[Any]] = {}
+            for item in items:
+                grouped.setdefault(item.scope or "global", []).append(item)
+            for scope, group_items in grouped.items():
+                block = profile.render_profile_block(group_items, scope=scope)
+                if block:
+                    blocks.append(block)
         except Exception as e:  # noqa: BLE001 - 画像读取失败降级为空
             logger.warning(f"[memory] 用户画像读取失败, 降级: {type(e).__name__}: {e!r}")
-            block = None
-        if block:
-            blocks.append(block)
 
     result = _apply_budget(blocks)
     # 命中回写：真正进入注入消息的条目累加使用次数并推进最近使用时间，供 TTL 续期与 usage 打分；

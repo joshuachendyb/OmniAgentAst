@@ -36,6 +36,11 @@
 #   冲突查重只认 active/candidate, 同身份墓碑复用 store.revive_item 复活为候选, 消除修正静默失败。
 # 2026-11-30 opencode - 复核修复: reject_items 补 status='candidate' 守卫, 与 confirm_items 对称,
 #   避免批量拒绝/超时降级误伤并发已确认成 active 的条目; 非候选一律跳过并计入真实 changed。
+# 2026-12-01 opencode - MEM-44: 危险内容拦截由 doc_imported/agent_inferred 扩到全部来源
+#   (user_stated/user_implicit/tool_observed 同样一票否决), confirm_items 提升前二次校验,
+#   防敏感原文经可信来源或确认链路绕过写入。
+# 2026-12-01 opencode - MEM-05/06 配套: 新增 redact_dangerous, 供系统提炼/摄取产物先脱敏
+#   路径/凭据(保留结构)再入库, 脱敏后仍走 classify 全来源拦截, 不放行敏感原文。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -74,6 +79,19 @@ def _looks_dangerous(candidate: Dict[str, Any]) -> bool:
     return bool(_DESTRUCTIVE_PATTERN.search(text))
 
 
+def redact_dangerous(text: str) -> str:
+    """把路径/凭据类敏感片段替换为占位，保留结构与工具序列，供系统提炼/摄取产物安全入库。
+
+    与 _looks_dangerous 同一识别口径；只脱敏不放行——脱敏后仍走 classify 全来源拦截。
+    """
+    if not text:
+        return text
+    redacted = _PATH_HINT.sub("<path>", str(text))
+    credential_alt = "|".join(re.escape(h) for h in _CREDENTIAL_HINTS)
+    redacted = re.sub(rf"(?i)({credential_alt})(\s*[:=]\s*)\S+", r"\1\2<redacted>", redacted)
+    return redacted
+
+
 def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
     """按来源分派（status, confidence）；纯函数，不读库。
 
@@ -84,8 +102,9 @@ def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
     - doc_imported   → candidate / 0.4（外部内容，禁止自动提升；涉路径/凭据/破坏一律 rejected）
     """
     source_type = str(candidate.get("source_type") or "").strip()
-    # 工具写入固定 agent_inferred 后, 仍需与 doc_imported 同等拦截凭据/路径/破坏性指令。
-    if source_type in ("doc_imported", "agent_inferred") and _looks_dangerous(candidate):
+    # 危险内容（路径/凭据/破坏性操作）对全部来源一票否决：可信来源（用户明说/工具观测）也不得
+    # 把敏感原文写入记忆；确认链路 confirm_items 提升时同样校验，形成纵深防线。
+    if _looks_dangerous(candidate):
         return "rejected", 0.0
     if source_type == "user_stated":
         return "active", 1.0
@@ -168,6 +187,13 @@ def confirm_items(conn, item_ids: List[str], *, actor: str,
         row = conn.execute(
             "SELECT * FROM memory_items WHERE id=? AND status='candidate'", (item_id,)).fetchone()
         if not row:
+            continue
+        # 提升前二次校验（纵深防御）：防入队后篡改或历史遗留裸条突破门控写入敏感原文。
+        if _looks_dangerous(dict(row)):
+            conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))
+            _audit(conn, item_id, "reject", actor, task_id,
+                   before=dict(row),
+                   after={"status": "rejected", "reason": "dangerous_on_confirm"})
             continue
         confirmed_at = _now_iso()
         conn.execute(

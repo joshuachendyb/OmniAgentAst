@@ -45,6 +45,8 @@
 # 2026-11-30 小欧 - 整改: memory_update auto_superseded 同时落入 data 结果主体,
 #   与 change_type 一致, 不只放 llm_data; memory_forget 移除物理删除提示, 仅保留软废弃。
 # 2026-11-30 小欧 - 复核修复: 修正内容命中危险门控时返回 rejected 警告, 与写入侧安全口径一致。
+# 2026-12-01 opencode - MEM-12: 写入 subject 未给时由标题自动生成(实体+属性主题), 不再默认 None,
+#   使冲突消解/同主题扩召回/实体索引基于 subject 真正生效; 工具契约同步为"留空按标题生成"。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 import time as _time_mod
@@ -417,7 +419,9 @@ async def memory_write(content: str, title: Optional[str] = None, entity_type: s
     if kind not in _VALID_KINDS:
         warnings.append(f"entity_type={kind!r} 非法，已回落为 fact")
         kind = "fact"
-    subject = (tags or "").strip() or None
+    # subject 提升为一等公民：未给 tags 时由标题自动生成主题，供冲突消解/同主题扩召回/实体索引生效；
+    # 模型显式给 tags 优先，避免默认 None 使 subject 相关能力整体空转。
+    subject = (tags or "").strip() or _title[:60]
     # 工具写入来源固定 agent_inferred：不接受模型自证，杜绝经工具直写 active。
     source_type = "agent_inferred"
     scope = (scope or "global").strip()

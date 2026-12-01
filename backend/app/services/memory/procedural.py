@@ -14,6 +14,8 @@
 # 2026-11-30 小欧 - 三期: _extract_tool_steps 提升为公开 extract_tool_steps,
 #   供巩固提炼做法模板复用同一「工具名+关键参数」渲染口径, 不另造第二套。
 # 2026-11-30 小欧 - 复核修复: 用户来源常量改公开 USER_SOURCE, 供巩固提炼复用同一真源。
+# 2026-12-01 opencode - MEM-02/43: 锚定检索改同会话优先、缺省跨会话召回(会话作排序权重而非硬过滤);
+#   task_signature 保留数值以区分不同对象, 仅归一日期/季度/路径, 消除空格写法差异导致的漏召回。
 """程序记忆（一期）：任务签名归一、锚定检索、步骤提取与程序块渲染。"""
 import logging
 import re
@@ -31,8 +33,6 @@ _NON_WORD_RE = re.compile(r"[^0-9a-z\u4e00-\u9fff\s]")
 _PATH_RE = re.compile(r"(?:[a-z]:[\\/]|\\\\|/)\S+|(?:[^\s\\/]+[\\/]){2,}[^\s\\/]+")
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _QUARTER_RE = re.compile(r"(?<![a-z0-9_])q[1-4](?![a-z0-9_])")
-# 只去独立数字串，保留 python3、v2 这类标识符内的数字。
-_DIGITS_RE = re.compile(r"(?<!\w)\d+(?!\w)")
 _QUOTE_RE = re.compile(r"\"([^\"]*)\"|'([^']*)'|“([^”]*)”|‘([^’]*)’")
 USER_SOURCE = "user"  # 与 storage.insert_task 的 creation_source 默认值同源（跨模块共用）
 
@@ -45,9 +45,10 @@ _PROCEDURAL_PREFIX = "[程序性记忆] 同类历史任务的可复跑步骤（�
 
 
 def task_signature(user_input: str) -> str:
-    """把任务输入归一为签名：去路径/日期/季度/独立数字，保动作与对象。
+    """把任务输入归一为签名：去路径/日期/季度，保留数值以区分不同对象（金额、版本等）。
 
-    引号只去掉符号、保留内部对象，避免不同文件被归一成同一签名；
+    引号只去掉符号、保留内部对象，避免不同文件被归一成同一签名；保留数值使
+    "转账 1000 元"与"转账1000元"归一为同一签名，而与"转账 2000 元"签名不同；
     末尾去全部空白，使"整理报告"与"整理 报告"同签名。纯函数，不读库。
     """
     if not user_input:
@@ -57,7 +58,6 @@ def task_signature(user_input: str) -> str:
     s = _PATH_RE.sub(" ", s)
     s = _DATE_RE.sub(" ", s)
     s = _QUARTER_RE.sub(" ", s)
-    s = _DIGITS_RE.sub(" ", s)
     s = _NON_WORD_RE.sub(" ", s)
     return "".join(s.split())
 
@@ -79,9 +79,6 @@ def find_similar_tasks(conn, signature: str, *, session_id: str = "",
 
     clauses: List[str] = ["creation_source = ?", "status = ?"]
     args: List[Any] = [USER_SOURCE, ChatTaskStatus.COMPLETED.value]
-    if session_id:
-        clauses.append("session_id = ?")
-        args.append(session_id)
     if since:
         clauses.append("created_at >= ?")
         args.append(since)
@@ -89,7 +86,13 @@ def find_similar_tasks(conn, signature: str, *, session_id: str = "",
         clauses.append("task_id <> ?")
         args.append(exclude_task_id)
     where = " WHERE " + " AND ".join(clauses)
-    sql = f"SELECT task_id, user_input, created_at FROM chat_tasks{where} ORDER BY created_at DESC LIMIT ?"
+    # 同会话优先、缺省允许跨会话召回：会话作排序权重而非硬过滤，长期记忆才能跨会话复用。
+    order_sql = "created_at DESC"
+    if session_id:
+        order_sql = "(session_id = ?) DESC, created_at DESC"
+        args.append(session_id)
+    sql = (f"SELECT task_id, user_input, created_at FROM chat_tasks{where}"
+           f" ORDER BY {order_sql} LIMIT ?")
     args.append(_cand)
 
     rows = conn.execute(sql, args).fetchall()

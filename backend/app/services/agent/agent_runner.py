@@ -846,6 +846,13 @@ async def run_agent_in_background(
         #   消费者提前退出会致其 join 永久挂起(2026-10-01 实测卡死, 哨兵已移至 done.set 前)
         await _persist_final(_flush_steps())
 
+        # 记忆摄取: 任务收尾把关键情景沉淀为 memory_items（开关关闭即跳过，异常只告警不阻塞收尾）
+        try:
+            from app.services.memory import ingest as _mem_ingest
+            await _mem_ingest.ingest_after_task(task_id)
+        except Exception as _mem_exc:
+            logger.warning(f"[Runner] 记忆摄取失败(task={task_id}): {_mem_exc}")
+
         # 三期记忆巩固: 任务收尾后异步触发记忆巩固（开关关闭即跳过，异常只告警不阻塞收尾）
         try:
             from app.services.memory import consolidate as _mem_consolidate

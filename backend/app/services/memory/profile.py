@@ -9,6 +9,8 @@
 # 2026-11-30 小欧 - 复核整改: 画像不再叠检索端长期 TTL(那会使长期未用偏好静默消失且无回写复活);
 #   改用 store.base_filter 只筛当前有效(active+双时态)+全局偏好, 稳定存量常驻。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
+# 2026-12-01 opencode - MEM-17: load_profile 增 scope_ref, 画像由"仅全局"拓展为
+#   全局常驻 + 当前项目偏好可配置多 scope; 注入层按条目实际 scope 分组渲染。
 """用户画像（二期）：偏好类条目读取与 [用户画像] 块渲染。"""
 import logging
 from typing import List, Optional
@@ -23,10 +25,19 @@ logger = logging.getLogger(__name__)
 _PROFILE_PREFIX = "[用户画像] 用户长期偏好（历史参考，与当前状态冲突时以当前为准）："
 
 
-def load_profile(conn, *, top_k: Optional[int] = None) -> List[MemoryItem]:
-    """读取全局常驻偏好画像：active preference 条目按 importance 降序取 top_k。"""
+def load_profile(conn, *, scope_ref: Optional[str] = None,
+                 top_k: Optional[int] = None) -> List[MemoryItem]:
+    """读取常驻偏好画像：全局偏好 + 当前项目偏好（scope_ref 给定时），按 importance 降序。
+
+    项目偏好与全局偏好同属稳定存量、无需关键词命中，随画像常驻注入；
+    复用 base_filter：scope_ref 给定时保留 global 常驻条目并纳入同引用的项目偏好。
+    """
     _top_k = config_keys.top_k() if top_k is None else int(top_k)
-    where, args = base_filter("global", "", "preference")
+    scope_ref = (scope_ref or "").strip()
+    if scope_ref:
+        where, args = base_filter(None, scope_ref, "preference")
+    else:
+        where, args = base_filter("global", "", "preference")
     try:
         rows = conn.execute(
             f"SELECT * FROM memory_items WHERE {where}"
@@ -38,6 +49,8 @@ def load_profile(conn, *, top_k: Optional[int] = None) -> List[MemoryItem]:
     return [_row_to_item(r) for r in rows]
 
 
-def render_profile_block(items: List[MemoryItem]) -> Optional[MemoryBlock]:
-    """把画像条目渲染成 [用户画像] 块；无条目返回 None。"""
-    return render_item_block(items, prefix=_PROFILE_PREFIX, kind="preference", scope="global")
+def render_profile_block(items: List[MemoryItem], *,
+                         scope: Optional[str] = None) -> Optional[MemoryBlock]:
+    """把画像条目渲染成 [用户画像] 块；scope 取实际范围（global/project）。"""
+    return render_item_block(items, prefix=_PROFILE_PREFIX, kind="preference",
+                             scope=scope or "global")
