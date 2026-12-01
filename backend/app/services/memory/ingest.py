@@ -20,7 +20,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
-from app.services.memory import config_keys, procedural, write_gate
+from app.services.memory import config_keys, procedural, store, write_gate
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,8 @@ def _episode_content(row: Dict[str, Any]) -> str:
 
 
 def _norm(text: str) -> str:
-    return "".join((text or "").lower().split())
+    # 归一化唯一真源收口 store.normalize_text（DRY），此处仅薄封装兼容既有调用名。
+    return store.normalize_text(text)
 
 
 def _grounded_in_user(content: str, user_input: str) -> bool:
@@ -237,8 +238,8 @@ def _persist_candidates(conn, *, row: Dict[str, Any],
         content = payload["content"].strip()
         if not content:
             continue
-        # 批内去重：用正文归一化串即可（propose_candidate 内部另有 sha256 落库去重，不重复哈希）。
-        dedup_key = "".join(content.lower().split())
+        # 批内去重：复用 store.normalize_text 唯一归一化真源（propose_candidate 内部另有 sha256 落库去重，不重复哈希）。
+        dedup_key = store.normalize_text(content)
         if dedup_key in seen:
             continue
         seen.add(dedup_key)

@@ -38,22 +38,18 @@ from app.utils.time_utils import get_local_iso_timestamp as _now_iso
 logger = logging.getLogger(__name__)
 
 
+def normalize_text(content: str) -> str:
+    """正文归一化（去全部空白、小写）单一真源；供 hash、去重、grounded 匹配复用，禁止各处重写。"""
+    return "".join((content or "").lower().split())
+
+
 def compute_content_hash(content: str) -> str:
-    """正文归一化（去全部空白、小写）后取 sha256；同义空白变体归同 hash，供 UNIQUE 去重。"""
-    normalized = "".join((content or "").lower().split())
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-
-
-def _row_to_item(row) -> MemoryItem:
-    return _build_item(row)
+    """正文归一化后取 sha256；同义空白变体归同 hash，供 UNIQUE 去重。"""
+    return hashlib.sha256(normalize_text(content).encode("utf-8")).hexdigest()
 
 
 def row_to_item(row) -> MemoryItem:
-    """行→MemoryItem 的公开入口（跨模块统一用此函数，禁止直接引用 _row_to_item）。"""
-    return _build_item(row)
-
-
-def _build_item(row) -> MemoryItem:
+    """行→MemoryItem 的唯一公开入口（禁止再造别名/私有重复，遵循 DRY + 禁止 backward）。"""
     return MemoryItem(
         id=row["id"], scope=row["scope"], scope_ref=row["scope_ref"], kind=row["kind"],
         subject=row["subject"], title=row["title"], content=row["content"],
@@ -347,7 +343,7 @@ def list_items(conn, *, status: Optional[str] = None, kind: Optional[str] = None
     rows = conn.execute(
         f"SELECT * FROM memory_items{where} ORDER BY {order} LIMIT ? OFFSET ?",
         [*args, capped, offset]).fetchall()
-    return [_row_to_item(r) for r in rows]
+    return [row_to_item(r) for r in rows]
 
 
 def count_items(conn, *, status: Optional[str] = None, kind: Optional[str] = None,
@@ -406,7 +402,7 @@ def get_item(conn, item_id: str) -> Optional[MemoryItem]:
     if not item_id:
         return None
     row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
-    return _row_to_item(row) if row else None
+    return row_to_item(row) if row else None
 
 
 def delete_item(conn, item_id: str, *, actor: str,

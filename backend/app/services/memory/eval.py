@@ -12,19 +12,20 @@
 # 2026-12-01 opencode - 真实场景复核: 管理页反馈可能不带 task_id, precision/replay 对缺失 task_id
 #   回退到条目全局最新决策, 避免真实反馈被静默漏统(precision 恒 0)。
 """记忆三期评测：四项量化指标（从现有表直接算，不靠人工估算）+ 权重校准。"""
-import json
 from typing import Any, Dict, List, Optional
 
 from app.constants import ChatTaskStatus
 from app.services.memory import config_keys, procedural
+from app.utils.json_utils import parse_json
 
 
 def _parse_id_list(raw: Any) -> List[str]:
-    """解析 injected_ids JSON 列为 id 列表；非 list/异常一律空（单一口径，消除重复 try/except）。"""
-    try:
-        ids = json.loads(raw or "[]")
-    except (TypeError, ValueError):
-        return []
+    """解析 injected_ids JSON 列为 id 列表；非 list/异常一律空（单一口径，消除重复 try/except）。
+
+    复用 `app.utils.json_utils.parse_json` 唯一 JSON 解析入口（禁止重造轮子）；
+    `or "[]"` 规避其对 None/空串返回 None，`isinstance` 兜底非 list。
+    """
+    ids = parse_json(raw or "[]")
     return [str(x) for x in ids] if isinstance(ids, list) else []
 
 

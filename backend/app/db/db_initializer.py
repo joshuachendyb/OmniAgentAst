@@ -704,7 +704,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
           retrieval_ms  REAL NOT NULL,
           omitted_ids   TEXT NOT NULL,
           sources       TEXT NOT NULL DEFAULT '[]',
-          accepted      INTEGER,
+          accepted      INTEGER,  -- 兼容旧库保留，v1.1 起采纳结论唯一真源为 memory_audit，本列不再读写
           created_at    TEXT NOT NULL
         );
     ''')
