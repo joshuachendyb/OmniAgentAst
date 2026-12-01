@@ -13,6 +13,7 @@
 #   LLM 标注的 user_stated 必须先与用户原文对齐(grounded)才保留, 否则降级 agent_inferred, 防模型自证。
 # 2026-12-01 opencode - 真实场景复核: 规则抽取改按中文逗号再切子句, 修复"事实，偏好"复句被整条
 #   误判为单一偏好(名字事实丢失); "记住，X"省略式引导语取后继子句为用户明说事实。
+# 2026-12-01 小欧 - 10大规范复查: 移除 _norm 透传函数, 归一化唯一真源直接用 store.normalize_text(KISS-DIRECT/DRY)。
 """任务收尾记忆摄取：把关键情景与稳定事实/偏好沉淀为 memory_items（经门控脱敏，非模型自证来源）。"""
 import asyncio
 import json
@@ -84,11 +85,6 @@ def _episode_content(row: Dict[str, Any]) -> str:
     return "；".join(parts)
 
 
-def _norm(text: str) -> str:
-    # 归一化唯一真源收口 store.normalize_text（DRY），此处仅薄封装兼容既有调用名。
-    return store.normalize_text(text)
-
-
 def _grounded_in_user(content: str, user_input: str) -> bool:
     """判断候选是否**完整**来自用户原文，防模型把推断/扩写标成用户明说。
 
@@ -96,15 +92,16 @@ def _grounded_in_user(content: str, user_input: str) -> bool:
     才算 grounded；5 字子串这种局部命中会把"我叫张伟，是管理员"这类扩写误判为明说，
     必须以整句为依据，杜绝来源伪造直落 active/1.0。
     """
-    norm_content = _norm(content)
-    norm_user = _norm(user_input)
+    norm_content = store.normalize_text(content)
+    norm_user = store.normalize_text(user_input)
     if len(norm_content) < _MIN_SENTENCE_CHARS:
         return False
     if norm_content in norm_user:
         return True
     # 候选含多个分句时，要求每个分句（去标点后）都在原文出现，防夹带私货的扩写。
-    clauses = [c for c in re.split(_CLAUSE_SPLIT, content) if len(_norm(c)) >= _MIN_SENTENCE_CHARS]
-    if len(clauses) >= 2 and all(_norm(c) in norm_user for c in clauses):
+    clauses = [c for c in re.split(_CLAUSE_SPLIT, content)
+               if len(store.normalize_text(c)) >= _MIN_SENTENCE_CHARS]
+    if len(clauses) >= 2 and all(store.normalize_text(c) in norm_user for c in clauses):
         return True
     return False
 

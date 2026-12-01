@@ -704,7 +704,6 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
           retrieval_ms  REAL NOT NULL,
           omitted_ids   TEXT NOT NULL,
           sources       TEXT NOT NULL DEFAULT '[]',
-          accepted      INTEGER,  -- 兼容旧库保留，v1.1 起采纳结论唯一真源为 memory_audit，本列不再读写
           created_at    TEXT NOT NULL
         );
     ''')
@@ -772,6 +771,8 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         _ensure_column(conn, "memory_items", col, col_type)
     _ensure_column(conn, "memory_injection_log", "sources", "TEXT NOT NULL DEFAULT '[]'")
     _ensure_column(conn, "memory_injection_log", "source_task_ids", "TEXT NOT NULL DEFAULT '[]'")
+    # 禁止 backward：采纳结论唯一真源 = memory_audit，移除 memory_injection_log.accepted 死列。
+    _drop_column(conn, "memory_injection_log", "accepted")
 
     if not existed_tri or missing_fts_trigger:
         conn.execute("INSERT INTO memory_fts_tri(memory_fts_tri) VALUES('rebuild')")
@@ -1005,6 +1006,20 @@ def _create_attachment_indexes(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_attachments_scope_used "
         "ON attachments(scope, last_used_at DESC)")
+
+
+def _drop_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    """删除已废弃字段（禁止 backward 兼容，移除死列）；列不存在或库不支持时安全跳过。"""
+    try:
+        col_names = {r["name"].lower() for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column.lower() not in col_names:
+            return False
+        conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        logger.info(f"Dropped column {column} from table {table}")
+        return True
+    except Exception as e:  # noqa: BLE001 - 旧 SQLite 不支持 DROP COLUMN 或迁移失败不阻断启动
+        logger.warning(f"Drop column failed [{table}.{column}]: {e}")
+        return False
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_type: str) -> bool:
