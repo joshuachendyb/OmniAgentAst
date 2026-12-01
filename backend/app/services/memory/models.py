@@ -11,6 +11,8 @@
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 # 2026-12-01 opencode - MemoryBlock 增 ref_kind 区分来源 id 空间(记忆条目id/任务id),
 #   InjectionResult 增 source_task_ids; 注入观测只把记忆条目 id 计入 injected_ids, 任务 id 另立字段。
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变), 注释与默认值同步。
 """记忆系统数据类（一期，零新表）。"""
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -20,7 +22,7 @@ from typing import Any, Dict, List, Optional
 class MemoryBlock:
     """一个可注入记忆块：正文已渲染（含类型前缀与来源行）。"""
     scope: str          # global | project | session
-    kind: str           # fact | preference | episode | procedure
+    kind: str           # 注入块类型：semantic | preference | episodic | procedural（前两类落库，后两类实时派生）
     text: str           # 已渲染的注入正文
     source_ref: str = ""    # 首来源标识（单值读取用）
     source_refs: List[str] = field(default_factory=list)  # 块内全部来源标识（观测用）
@@ -66,7 +68,7 @@ class MemoryItem:
     id: str = ""
     scope: str = "global"     # global | project | session
     scope_ref: str = ""       # global 写空串；SQLite UNIQUE 不约束 NULL，禁止 NULL
-    kind: str = "fact"        # fact | preference | episode | procedure
+    kind: str = "semantic"    # semantic | preference（落库只此两类；情景/步骤为实时派生不落库）
     subject: Optional[str] = None
     title: str = ""
     content: str = ""

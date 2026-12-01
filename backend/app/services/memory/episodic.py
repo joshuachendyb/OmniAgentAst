@@ -11,6 +11,10 @@
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 # 2026-12-01 opencode - 失败教训改同会话优先、缺省跨会话召回(会话作排序权重);
 #   新增"成功经验"场景(已完成且有摘要的任务作为可复用做法), 五场景只读派生。
+
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变); 派生块的 kind 字面量同步, 存量由 db_initializer 一次性迁移。
+
 """情景记忆（一期）：断点续跑/失败教训/决策溯源/唤醒续跑/成功经验五场景只读派生。"""
 import json
 import logging
@@ -269,7 +273,7 @@ def render_episodic_block(episodes: List[Episode]) -> Optional[MemoryBlock]:
     text = _EPISODIC_PREFIX + "\n" + "\n".join(lines) + "\n" + source_line
     return MemoryBlock(
         scope="session",
-        kind="episode",
+        kind="episodic",
         text=text,
         source_ref=source_refs[0],
         source_refs=source_refs,

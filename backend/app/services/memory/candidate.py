@@ -5,20 +5,22 @@
 #   写入方 memory_write/ingest/consolidate 只传原始语义, 由 build_candidate 统一补齐,
 #   消除各场景各自拼 dict 导致字段跑偏(会话级死 fact、procedure 套短 TTL 等);
 #   读侧 inject 复用 KIND_POLICY 的 inject_scope, 写读同一口径, 不再各写一套。
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变), 不独创前缀、归属交给 scope; KIND_POLICY 键与兜底同步, 存量由 db_initializer 一次性迁移。
+
+# 2026-12-01 opencode - 双轨收敛: KIND_POLICY 仅留 semantic/preference, 去 inject_scope 字段; 情景/步骤不落库不走本表。
+
 """记忆候选归一化：kind 策略表单一真源 + build_candidate 单口（写读共用）。"""
 from typing import Any, Dict, Optional
 
-# kind 策略单一真源：字段规则的唯一出处，写侧(build_candidate)与读侧(inject)共用，
-# 杜绝各写入场景各拼一套字段导致口径分裂。
-# - default_scope: 缺省范围; episode 会话级其余全局, 会话级无 scope_ref 时由 build 回落 global
+# kind 策略单一真源：落库条目只有 semantic/preference 两类，字段规则的唯一出处；
+# 情景事件/操作步骤为实时派生(episodic/procedural.py)，不落库、不走本表。
+# - default_scope: 缺省范围; 两类均全局, 会话级无 scope_ref 时由 build 回落 global
 # - title: 固定标题模板; None 表示取正文开头片段
 # - ttl: "long"=长期有效(不写 valid_to), "short"=按工具观测短 TTL 过期
-# - inject_scope: 读侧沉淀条目注入范围; None=不走沉淀注入(fact/preference 走语义/画像通道)
 KIND_POLICY: Dict[str, Dict[str, Any]] = {
-    "fact":       {"default_scope": "global",  "title": None,             "ttl": "long", "inject_scope": None},
-    "preference": {"default_scope": "global",  "title": None,             "ttl": "long", "inject_scope": None},
-    "episode":    {"default_scope": "session", "title": "任务情景",       "ttl": "long", "inject_scope": "session"},
-    "procedure":  {"default_scope": "global",  "title": "同类任务可复跑步骤", "ttl": "long", "inject_scope": "global"},
+    "semantic":   {"default_scope": "global", "title": None, "ttl": "long"},
+    "preference": {"default_scope": "global", "title": None, "ttl": "long"},
 }
 
 # 标题/正文开头片段截断口径单点持有，禁止散落魔法数。
@@ -26,8 +28,8 @@ _TITLE_CHARS = 24
 
 
 def policy(kind: str) -> Dict[str, Any]:
-    """取 kind 策略；未知 kind 回落 fact，保持门控口径一致。"""
-    return KIND_POLICY.get((kind or "").strip(), KIND_POLICY["fact"])
+    """取 kind 策略；未知 kind 回落 semantic，保持门控口径一致。"""
+    return KIND_POLICY.get((kind or "").strip(), KIND_POLICY["semantic"])
 
 
 def default_scope(kind: str) -> str:
@@ -65,7 +67,7 @@ def build_candidate(kind: str, *, content: str, source_type: str,
     cand: Dict[str, Any] = {
         "scope": eff_scope,
         "scope_ref": eff_ref,
-        "kind": (kind or "").strip() or "fact",
+        "kind": (kind or "").strip() or "semantic",
         "subject": (subject or "").strip() or None,
         "title": eff_title,
         "content": text,

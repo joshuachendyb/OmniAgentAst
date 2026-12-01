@@ -9,6 +9,10 @@
 # 2026-11-30 小欧 - 三期增强: 补向量开关/模型路径/两跳开关配置键读取, 默认关闭。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
 # 2026-12-01 opencode - 新增收尾抽取三键(LLM开关/超时/条数上限), 默认单点持有。
+
+# 2026-12-01 opencode - 修复半成品改名断裂: episode_lookback_days→episodic_lookback_days(常量 MEMORY_EPISODIC_*),
+#   profile_enabled→preference_enabled(key memory.preference.enabled), 与结局/偏好语义统一。
+
 """记忆系统配置键与默认值（唯一解析点，逻辑代码禁止散落字面量）。"""
 from typing import Any, Dict
 
@@ -20,7 +24,7 @@ MEMORY_BUDGET_SESSION_DEFAULT = 400
 MEMORY_TOTAL_BUDGET_DEFAULT = 2200
 MEMORY_SIGNATURE_CANDIDATES_DEFAULT = 20
 MEMORY_TOP_K_DEFAULT = 3
-MEMORY_EPISODE_LOOKBACK_DAYS_DEFAULT = 30
+MEMORY_EPISODIC_LOOKBACK_DAYS_DEFAULT = 30
 MEMORY_PROCEDURAL_MAX_STEPS_DEFAULT = 8
 
 # ---- 二期默认值（已登记 settings_registry，下列常量须与 registry 逐项相等；读取经 _get 兜底）----
@@ -30,7 +34,7 @@ MEMORY_INGEST_MAX_ITEMS_DEFAULT = 5
 MEMORY_TTL_DAYS_DEFAULT = 90
 MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT = 7
 MEMORY_SEMANTIC_ENABLED_DEFAULT = False
-MEMORY_PROFILE_ENABLED_DEFAULT = False
+MEMORY_PREFERENCE_ENABLED_DEFAULT = False
 MEMORY_WRITE_GATE_MIN_HITS_DEFAULT = 3
 
 # ---- 三期巩固作业默认值（已登记 settings_registry，读取经 _get 兜底）----
@@ -115,10 +119,10 @@ def top_k() -> int:
     return raw if raw >= 1 else MEMORY_TOP_K_DEFAULT
 
 
-def episode_lookback_days() -> int:
-    raw = _as_int(_get("memory.episode.lookback_days", MEMORY_EPISODE_LOOKBACK_DAYS_DEFAULT),
-                  MEMORY_EPISODE_LOOKBACK_DAYS_DEFAULT)
-    return raw if raw >= 1 else MEMORY_EPISODE_LOOKBACK_DAYS_DEFAULT
+def episodic_lookback_days() -> int:
+    raw = _as_int(_get("memory.episodic.lookback_days", MEMORY_EPISODIC_LOOKBACK_DAYS_DEFAULT),
+                  MEMORY_EPISODIC_LOOKBACK_DAYS_DEFAULT)
+    return raw if raw >= 1 else MEMORY_EPISODIC_LOOKBACK_DAYS_DEFAULT
 
 
 def procedural_max_steps() -> int:
@@ -143,9 +147,9 @@ def semantic_enabled() -> bool:
                     MEMORY_SEMANTIC_ENABLED_DEFAULT)
 
 
-def profile_enabled() -> bool:
-    return _as_bool(_get("memory.profile.enabled", MEMORY_PROFILE_ENABLED_DEFAULT),
-                    MEMORY_PROFILE_ENABLED_DEFAULT)
+def preference_enabled() -> bool:
+    return _as_bool(_get("memory.preference.enabled", MEMORY_PREFERENCE_ENABLED_DEFAULT),
+                    MEMORY_PREFERENCE_ENABLED_DEFAULT)
 
 
 def write_gate_min_hits() -> int:

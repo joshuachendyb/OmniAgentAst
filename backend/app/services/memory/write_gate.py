@@ -48,6 +48,10 @@
 #   _BARE_TOKEN_HINT 常量前移消除函数前向引用; 更正来源可达性失实注释(user_stated/user_implicit/tool_observed 经 ingest 可达)。
 # 2026-12-01 opencode - 短 TTL 兜底改按 kind 策略(ttl_is_short)分派, 与分类/scope 同表同源;
 #   实质所有 kind 均 long 不再设 valid_to, 避免 future-dated 噪声且不误清稳定知识。
+
+# 2026-12-01 opencode - 有效期注释同步: 落库仅 semantic/preference 两类(ttl=long)。
+
+# 2026-12-01 opencode - 记忆工具改名同步: 审计 source_ref 口径 memory_update 改为 update_memory, 与工具注册键一致。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -169,8 +173,7 @@ def apply_gate(candidate: Dict[str, Any]) -> Dict[str, Any]:
     """在候选 dict 上落门控结果：status/confidence，并补齐业务有效期双时态字段。
 
     有效期优先级：候选显式传入 > 正文显式声明（"有效期至…/自…起"）> kind 策略短 TTL 兜底。
-    策略 ttl=long 的 kind(当前 fact/preference/episode/procedure 全部)不设 valid_to，保持长期有效，
-    避免稳定知识/可复用步骤被短 TTL 静默清除。
+    落库种类 semantic/preference 策略 ttl=long，不设 valid_to，保持长期有效，避免稳定知识被短 TTL 静默清除。
     """
     status, confidence = classify(candidate)
     gated = dict(candidate)
@@ -406,7 +409,7 @@ def _revise_identity(conn, item_id: str, orig: Dict[str, Any], plan: Dict[str, A
         "subject": new_subject, "importance": new_importance,
         "structured": json.dumps(structured, ensure_ascii=False),
         "source_type": "agent_inferred",
-        "source_ref": task_id or "tool:memory_update",
+        "source_ref": task_id or "tool:update_memory",
     }
     # 同身份墓碑占位时复用该行复活为候选；否则 UNIQUE 约束会让 upsert 只续期墓碑、生成不了候选。
     tomb = conn.execute(

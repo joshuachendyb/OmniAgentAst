@@ -18,26 +18,35 @@
 #   title 降为可选、去 source_type; 返回语统一为 memory_id。
 # 2026-11-30 小欧 - 记忆工具扩为五件套: 注册 memory_update/memory_forget(描述/入参模型/examples/实现)。
 # 2026-11-30 小欧 - memory_update 描述补"标注就地更新/重合拒绝合并"两类语义, 与 write_gate 分流口径一致。
+# 2026-12-01 opencode - memory_search/memory_write 描述补写入引导: 候选不进检索域故写前 search 无收益,
+#   写入自带内容哈希去重无需先查, 涉路径/commit 的运维叙述须改写为不含路径的说明性文字, 消除空转查重与危险正文被拒的误用。
+# 2026-12-01 opencode - 工具改名: memory_search/read/write/update/forget → search_memory/get_memory/create_memory/update_memory/delete_memory,
+#   全仓同步注册键、输入模型、examples、描述文案与 Schema 类名。
+# 2026-12-01 opencode - 工具介绍校正为纯功能文字(去"内容哈希"等实现细节); 记忆工具族关系与推荐调用顺序
+#   以 _MEMORY_TOOL_ORDER_HINT 单一真源统一追加到五工具介绍; 移除 Schema docstring 的「功能」与「工具族与顺序」段,
+#   工具介绍单一真源归本文件描述字典, Schema docstring 只保留参数/返回。
+# 2026-12-01 opencode - 记忆工具描述复核修正: 使用顺序改为①创建②使用③更新; 去掉 hint 与个体描述重复的"历史参考"句(仅留 hint);
+#   get_memory 补 memory_id 可源自 update_memory; search_memory 补指向 get_memory 并去重; ①创建去"自动创建"易误导表述。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
 from app.logger import logger
 from app.tools.agent.agent_schema import (
+    CreateMemoryInput,
     DelegateAgentInput,
-    MemoryForgetInput,
-    MemoryReadInput,
-    MemorySearchInput,
-    MemoryUpdateInput,
-    MemoryWriteInput,
+    DeleteMemoryInput,
+    GetMemoryInput,
     QuestionInput,
     ScheduleInput,
+    SearchMemoryInput,
+    UpdateMemoryInput,
 )
 from app.tools.agent.memory import (
-    memory_forget,
-    memory_read,
-    memory_search,
-    memory_update,
-    memory_write,
+    create_memory,
+    delete_memory,
+    get_memory,
+    search_memory,
+    update_memory,
 )
 from app.tools.agent.plugin_loader import load_plugins
 from app.tools.agent.question import question
@@ -70,40 +79,49 @@ AGENT_TOOL_DESCRIPTIONS = {
         "[不建议] 在并行执行中使用本tool工具。"
     ),
     # 2026-11-30 小欧: 记忆三件套描述收敛为一句话路由(对齐 question/schedule/subagent); 能力详情(何时用/行为/字段/约束)下沉到 Schema 类 docstring。
-    "memory_search": (
+    "search_memory": (
         "适用于: 回答或决策前需查找已有记忆(用户偏好/历史事实/过往经验或操作流程)时使用; "
-        "仅检索已生效记忆, 详情见入参说明。记忆是历史参考，与当前状态冲突时以当前为准。"
+        "仅检索已有记忆条目(摘要), 需要单条全文用 get_memory。"
     ),
-    "memory_read": (
+    "get_memory": (
         "适用于: 已知 memory_id、需查看单条记忆全文(含来源、置信度、状态与生效/失效时间)时使用; 本工具不检索。"
-        "记忆是历史参考，与当前状态冲突时以当前为准。"
-        "来源: memory_id 只能取自 memory_search 或 memory_write 的返回, 不可凭空构造"
+        "memory_id 取自 search_memory/create_memory/update_memory 的返回，不可凭空构造。"
     ),
-    "memory_write": (
-        "适用于: 有值得长期留存的新信息需记录时使用; 写入为待确认候选, 涉路径/凭据/破坏性操作一律拒绝; "
-        "仅查已有记忆请用 memory_search。记忆是历史参考，与当前状态冲突时以当前为准。"
+    "create_memory": (
+        "适用于: 将值得长期留存的新信息记录时使用; 写入自带内容去重, 写前无需先 search_memory 查重; "
+        "涉路径/凭据/破坏性操作一律拒绝, 涉路径或commit的运维叙述请改写为不含路径的说明性文字; "
+        "仅查已有记忆请用 search_memory。"
     ),
-    "memory_update": (
+    "update_memory": (
         "适用于: 已有记忆内容过时/有误, 或标题/标签/重要性/类型标注不准时使用; "
-        "改内容或类型生成修正候选, 用户确认后替换原记忆, 仅改标题/标签/重要性则就地更新并留审计; "
-        "不改记忆范围, 正文/类型与另一条完全重合时拒绝合并; 仅查记忆请用 memory_search。"
-        "记忆是历史参考，与当前状态冲突时以当前为准。"
-    ),
-    "memory_forget": (
-        "适用于: 用户明确要求忘掉/删除某条记忆, 或确认某条记忆已错误无用时使用; "
-        "软废弃不再召回, 不物理删除, 保留审计可恢复; 只处理单条。记忆是历史参考，与当前状态冲突时以当前为准。"
+        "改内容或类型生成修正候选, 用户确认后替换原记忆, 仅改标题/标签/重要性则直接更新并保留修订记录; "
+        "不改记忆范围, 正文/类型与另一条完全重合时拒绝合并; 仅查记忆请用 search_memory。"
+       ),
+    "delete_memory": (
+        "适用于: 需要忘掉/删除某条记忆条目, 或确认某条记忆已错误无用时使用; "
+        "软废弃不再召回, 不物理删除, 保留审计可恢复; 只处理单条。"
     ),
 }
+
+# 2026-12-01 opencode - 记忆工具族关系与推荐调用顺序(单一真源): 五个记忆工具描述末尾统一追加,
+#   让 LLM 在任一工具的工具介绍里看清彼此分工与调用次序。
+_MEMORY_TOOL_NAMES = {"search_memory", "get_memory", "create_memory", "update_memory", "delete_memory"}
+_MEMORY_TOOL_ORDER_HINT = (
+    "\n记忆是历史参考，与当前状态冲突时以当前为准。记忆工具使用顺序:"
+    "\n①创建：需长期留存的新信息时调用 create_memory 新建（自带内容去重）；"
+    "\n②使用 search_memory(检索定位) → get_memory(需要时取单条全文); "
+    "\n③更新 update_memory(修正内容/标注, 须先有 memory_id), 整条不再需要时用 delete_memory 废弃。"
+)
 
 AGENT_INPUT_MODELS = {
     "question": QuestionInput,
     "schedule": ScheduleInput,
     "subagent": DelegateAgentInput,
-    "memory_search": MemorySearchInput,
-    "memory_read": MemoryReadInput,
-    "memory_write": MemoryWriteInput,
-    "memory_update": MemoryUpdateInput,
-    "memory_forget": MemoryForgetInput,
+    "search_memory": SearchMemoryInput,
+    "get_memory": GetMemoryInput,
+    "create_memory": CreateMemoryInput,
+    "update_memory": UpdateMemoryInput,
+    "delete_memory": DeleteMemoryInput,
 }
 
 AGENT_TOOL_EXAMPLES = {
@@ -146,27 +164,27 @@ AGENT_TOOL_EXAMPLES = {
             "background": True,
         },
     ],
-    "memory_search": [
+    "search_memory": [
         {"query": "用户偏好", "scope": "global"},
         {"query": "上次任务的错误处理", "scope": "session"},
         {"query": "项目构建命令", "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
-    "memory_read": [
-        {"memory_id": "mem_1a2b3c4d5e6f7890"},
+    "get_memory": [
+        {"memory_id": "pref-用户偏好"},
     ],
-    "memory_write": [
+    "create_memory": [
         {"title": "用户偏好", "content": "用户更习惯用 vim 而不是 nano",
          "entity_type": "preference", "tags": "编辑器偏好"},
-        {"content": "某规范要求的命名约定", "entity_type": "fact",
+        {"content": "某规范要求的命名约定", "entity_type": "semantic",
          "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
-    "memory_update": [
-        {"memory_id": "mem_1a2b3c4d5e6f7890",
+    "update_memory": [
+        {"memory_id": "pref-用户偏好",
          "content": "用户更习惯用 vim（已确认，替代旧说法）"},
-        {"memory_id": "mem_1a2b3c4d5e6f7890", "importance": 0.8, "tags": "编辑器偏好"},
+        {"memory_id": "pref-用户偏好", "importance": 0.8, "tags": "编辑器偏好"},
     ],
-    "memory_forget": [
-        {"memory_id": "mem_1a2b3c4d5e6f7890"},
+    "delete_memory": [
+        {"memory_id": "pref-用户偏好"},
     ],
 }
 
@@ -179,11 +197,11 @@ def _register_agent_tools():
     """注册 question/schedule 与委托工具 — 商量 2026-11-18 / 小欧 2026-11-28"""
     tool_methods = {"question": question, "schedule": schedule,
                     "subagent": delegateagent,
-                    "memory_search": memory_search,
-                    "memory_read": memory_read,
-                    "memory_write": memory_write,
-                    "memory_update": memory_update,
-                    "memory_forget": memory_forget}
+                    "search_memory": search_memory,
+                    "get_memory": get_memory,
+                    "create_memory": create_memory,
+                    "update_memory": update_memory,
+                    "delete_memory": delete_memory}
     # 插件先注册：委托工具的可用 agent 列表来自运行期注册表，扫描必须早于 delegateagent 注册 — 小欧 2026-11-28
     load_plugins()
     # 2026-11-19 小欧 - 前端步骤流隐藏(非业务 tool 共性): 两者都是 agent 与用户的交互, 产出由专属 UI 呈现,
@@ -199,10 +217,13 @@ def _register_agent_tools():
             if (cfg := get_subagent_registry().get(aid)) is not None
         )
     for name, method in tool_methods.items():
+        base_desc = (_subagent_desc if name == "subagent"
+                     else AGENT_TOOL_DESCRIPTIONS.get(name, ""))
+        if name in _MEMORY_TOOL_NAMES:
+            base_desc += _MEMORY_TOOL_ORDER_HINT
         tool_registry.register(
             name=name,
-            description=(_subagent_desc if name == "subagent"
-                         else AGENT_TOOL_DESCRIPTIONS.get(name, "")),
+            description=base_desc,
             category=ToolCategory.AGENT,
             implementation=method,
             version="1.0.0",

@@ -115,6 +115,7 @@
 #   MAX 由两者相加派生(=1500), 不再独立写数字; 修 head-only 丢尾部异常类型的已知缺陷 — 小欧-2026-11-27
 # 2026-11-28 小欧 - 新增单轮并行委托上限常量, 常量单点定义, tool_runner 唯一消费方
 # 2026-11-30 小欧 - 记忆工具扩为五件套: 新增 ERR_MEMORY_UPDATE/ERR_MEMORY_FORGET 错误码
+# 2026-12-01 opencode - 记忆工具改名同步: OBS_MEMORY_SEARCH_ROW_LINES 注释里的 memory_read 改为 get_memory。
 """
 【工具层常量】— 工具函数运行时常量集中管理 — 北京老陈 2026-05-30
 
@@ -286,7 +287,7 @@ OBS_READ_MAX_ROW_CHARS: int = 2000  # 【系统级】使用对象: observation_f
 # —— memory 专属观察截断常量（显示域行×列；记忆正文是结果主体, 不走 fallback 单值 1000 盲截） —— 小欧 2026-11-30
 OBS_MEMORY_MAX_ROWS: int = 100          # 【系统级】使用对象: observation_formatter.py(_format_memory_results 检索命中条目数上限)
 OBS_MEMORY_MAX_ROW_CHARS: int = 2000    # 【系统级】使用对象: observation_formatter.py(memory 单条/单行正文上限, 对齐 OBS_READ_MAX_ROW_CHARS)
-OBS_MEMORY_SEARCH_ROW_LINES: int = 20   # 【系统级】使用对象: observation_formatter.py(_format_memory_results 单条正文行数上限, 摘要场景, 超限提示 memory_read 看全文)
+OBS_MEMORY_SEARCH_ROW_LINES: int = 20   # 【系统级】使用对象: observation_formatter.py(_format_memory_results 单条正文行数上限, 摘要场景, 超限提示 get_memory 看全文)
 
 # —— edit 专属观察截断常量（显示域行×列；diff 为大文本, Tool 输出不截断, 仅显示域按行×列收口） ——
 OBS_EDIT_MAX_ROWS: int = 200        # 【系统级】使用对象: observation_formatter.py(_format_edit_result edit 行数上限)

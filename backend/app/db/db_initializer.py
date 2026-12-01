@@ -122,6 +122,17 @@
 # 2026-12-01 opencode - 归一迁移彻底化: chat_tasks(provider/model/display_name)与 chat_user_message(model/provider)
 #   旧分离列回灌 sessionModel/chat_model 后由 _drop_column 清理, 消除 YAGNI/backward 死列; 旧 SQLite 不支持时安全跳过。
 
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变); _init_memory_tables 建表后加幂等 UPDATE 一次性迁移存量行, 重复启动无副作用。
+# 2026-12-01 opencode - 存量 id 迁语义句柄: _init_memory_tables 末尾接 _migrate_memory_ids, 把旧 mem_<hex>
+#   重算为 <kind前缀>-<slug>, 级联同步 superseded_by/structured.revises/memory_audit.item_id 及审计快照
+#   id/superseded_by/注入日志 injected_ids/omitted_ids; 仅处理非语义前缀 id, 幂等。
+
+# 2026-12-01 opencode - _migrate_memory_ids 级联补向量表: 主键迁移后同步 memory_embeddings.item_id,
+#   先探 sqlite_master 表存在性再更新(增强关闭态库内无此表), 消除向量表指向旧 id 的悬空引用。
+
+
+
 """
 db_initializer — 数据库初始化
 
@@ -710,6 +721,17 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         );
     ''')
 
+    # kind 存量对齐与清理：
+    # 1) 旧标识 fact → semantic；
+    # 2) 情景事件/操作步骤改为实时派生、不再落库，清历史冗余行(可从 chat_tasks 实时重算)，
+    #    memory_items 只保留 semantic/preference。幂等，重复启动无副作用；FTS 不含 kind 无需重建。
+    conn.executescript('''
+        UPDATE memory_items SET kind='semantic' WHERE kind='fact';
+        DELETE FROM memory_items WHERE kind IN ('episodic', 'procedural', 'episode', 'procedure');
+    ''')
+
+    _migrate_memory_ids(conn)
+
     existed_tri = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_fts_tri'").fetchone()
     existed_uni = conn.execute(
@@ -780,6 +802,100 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO memory_fts_tri(memory_fts_tri) VALUES('rebuild')")
     if not existed_uni or missing_fts_trigger:
         conn.execute("INSERT INTO memory_fts_uni(memory_fts_uni) VALUES('rebuild')")
+
+
+def _migrate_memory_ids(conn: sqlite3.Connection) -> None:
+    """一次性把旧随机 id(如 mem_<hex>) 重算为语义句柄 <kind前缀>-<slug>，并级联同步全部 id 引用。
+
+    幂等：仅处理非语义前缀 id，已是 <fact|pref|epi|proc>- 的跳过，重复启动零变更；mapping 为空即早退，
+    后续级联扫描只在首次迁移发生，稳态启动恒定开销。逐条「生成即 UPDATE」使 _make_handle_id 查表能看到
+    已落地新 id、避免同批撞车;改 id 不触发 FTS(触发器仅 OF title/content/subject)，external-content 以
+    rowid 关联也不受 id 变化影响。级联覆盖 superseded_by、structured.revises、memory_audit.item_id 与其
+    before/after 快照的 id/superseded_by、注入日志 injected_ids/omitted_ids、向量表 memory_embeddings.item_id
+    （仅在向量表存在时处理，增强关闭态库内无此表），确保全库无指向旧 id 的悬空引用。
+    """
+    from app.services.memory.store import KIND_ID_PREFIX, _make_handle_id
+
+    semantic_prefixes = tuple(f"{p}-" for p in KIND_ID_PREFIX.values())
+    rows = conn.execute("SELECT id, kind, title, content FROM memory_items").fetchall()
+    mapping: dict = {}
+    for row in rows:
+        old_id = row["id"]
+        if old_id.startswith(semantic_prefixes):
+            continue
+        new_id = _make_handle_id(conn, row["kind"], row["title"], row["content"])
+        conn.execute("UPDATE memory_items SET id=? WHERE id=?", (new_id, old_id))
+        mapping[old_id] = new_id
+    if not mapping:
+        return
+
+    # 向量表按需建（enhance 开关控制），关闭态库内无此表，先探存在再级联。
+    has_mem_emb = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_embeddings'"
+    ).fetchone() is not None
+
+    # structured.revises：修正候选指向的被修正旧条目 id，随主键同迁。
+    for row in conn.execute(
+            "SELECT id, structured FROM memory_items WHERE structured LIKE '%revises%'"
+    ).fetchall():
+        try:
+            data = _json.loads(row["structured"] or "{}")
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, dict) and data.get("revises") in mapping:
+            data["revises"] = mapping[data["revises"]]
+            conn.execute("UPDATE memory_items SET structured=? WHERE id=?",
+                         (_json.dumps(data, ensure_ascii=False), row["id"]))
+
+    for old_id, new_id in mapping.items():
+        conn.execute("UPDATE memory_items SET superseded_by=? WHERE superseded_by=?",
+                     (new_id, old_id))
+        conn.execute("UPDATE memory_audit SET item_id=? WHERE item_id=?",
+                     (new_id, old_id))
+        if has_mem_emb:
+            conn.execute("UPDATE memory_embeddings SET item_id=? WHERE item_id=?",
+                         (new_id, old_id))
+
+    # 审计快照的 id/superseded_by 字段同迁，避免快照与 item_id 列指向割裂。
+    for row in conn.execute(
+            "SELECT id, before_json, after_json FROM memory_audit").fetchall():
+        patch: dict = {}
+        for col in ("before_json", "after_json"):
+            try:
+                snap = _json.loads(row[col] or "")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(snap, dict):
+                continue
+            changed = False
+            for key in ("id", "superseded_by"):
+                if snap.get(key) in mapping:
+                    snap[key] = mapping[snap[key]]
+                    changed = True
+            if changed:
+                patch[col] = _json.dumps(snap, ensure_ascii=False)
+        if patch:
+            assigns = ", ".join(f"{col}=?" for col in patch)
+            conn.execute(f"UPDATE memory_audit SET {assigns} WHERE id=?",
+                         (*patch.values(), row["id"]))
+
+    for row in conn.execute(
+            "SELECT id, injected_ids, omitted_ids FROM memory_injection_log").fetchall():
+        patch = {}
+        for col in ("injected_ids", "omitted_ids"):
+            try:
+                ids = _json.loads(row[col] or "[]")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(ids, list):
+                continue
+            remapped = [mapping.get(x, x) for x in ids]
+            if remapped != ids:
+                patch[col] = _json.dumps(remapped, ensure_ascii=False)
+        if patch:
+            assigns = ", ".join(f"{col}=?" for col in patch)
+            conn.execute(f"UPDATE memory_injection_log SET {assigns} WHERE id=?",
+                         (*patch.values(), row["id"]))
 
 
 def init_operations_db(get_conn):

@@ -16,6 +16,10 @@
 # 2026-11-30 小欧 - 复核修复: 用户来源常量改公开 USER_SOURCE, 供巩固提炼复用同一真源。
 # 2026-12-01 opencode - 锚定检索改同会话优先、缺省跨会话召回(会话作排序权重而非硬过滤);
 #   task_signature 保留数值以区分不同对象, 仅归一日期/季度/路径, 消除空格写法差异导致的漏召回。
+
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变); 派生块 kind 字面量同步, 存量由 db_initializer 一次性迁移。
+
 """程序记忆（一期）：任务签名归一、锚定检索、步骤提取与程序块渲染。"""
 import logging
 import re
@@ -177,7 +181,7 @@ def render_procedural_block(entries: List[Tuple[SignatureMatch, List[Dict[str, A
     text = _PROCEDURAL_PREFIX + "\n" + "\n".join(body_lines) + "\n" + source_line
     return MemoryBlock(
         scope="project",
-        kind="procedure",
+        kind="procedural",
         text=text,
         source_ref=source_refs[0],
         source_refs=source_refs,

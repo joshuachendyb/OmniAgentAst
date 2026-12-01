@@ -27,13 +27,17 @@
 # 2026-12-01 opencode - 10大规范整改: memory_audit 写口统一为 audit_log(原 audit_status_change 通用化),
 #   delete_item/feedback 内联 INSERT 全部改调 audit_log(DRY 单写口); delete_item 补 status 守卫防重复软删;
 #   _items_filter 临期筛选与 status 互斥(临期语义隐含 active, 忽略冲突 status 防恒空)。
+# 2026-12-01 opencode - 语义句柄 id: 新条目 id 由无意义 mem_<hex> 随机串改为 <kind前缀>-<标题slug>,
+#   模型可理解/可回传、可语义自纠错, 降低 identifier hallucination; 撞车按 -2/-3 取空闲序号。
+#   id 仅对外句柄, 内部身份仍以 (kind, content_hash) 判定, 改 id 不动去重/冲突链; episodic/procedural 派生不落库, 前缀预留。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
+import difflib
 import hashlib
 import json
 import logging
 import uuid
 from datetime import datetime, timedelta
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 from app.services.memory.models import MemoryItem
 from app.utils.time_utils import get_local_iso_timestamp as _now_iso
@@ -49,6 +53,79 @@ def normalize_text(content: str) -> str:
 def compute_content_hash(content: str) -> str:
     """正文归一化后取 sha256；同义空白变体归同 hash，供 UNIQUE 去重。"""
     return hashlib.sha256(normalize_text(content).encode("utf-8")).hexdigest()
+
+
+# 语义句柄 id：<kind前缀>-<标题slug>[-序号]。落库仅 semantic/preference 两类有持久 id；
+# episodic/procedural 实时派生不落库，前缀预留将来落库直接复用。
+KIND_ID_PREFIX: Dict[str, str] = {
+    "semantic": "fact",
+    "preference": "pref",
+    "episodic": "epi",
+    "procedural": "proc",
+}
+_ID_SLUG_CHARS = 16
+
+
+def _id_slug(text: str) -> str:
+    """提取 id slug：仅留中文/字母/数字并转小写（str.isalnum 覆盖汉字），删空白与标点，截断定长。"""
+    kept = "".join(ch for ch in (text or "") if ch.isalnum()).lower()
+    return kept[:_ID_SLUG_CHARS]
+
+
+def _make_handle_id(conn, kind: str, title: str, content: str) -> str:
+    """生成语义句柄 id：<前缀>-<slug>[-序号]。
+
+    slug 优先取 title、再退正文；均无可用字符时退回 hex 尾段防纯编号无意义。
+    撞车由 DB 主键唯一性兜底：按 -2/-3 递增取首个空闲 id。
+    """
+    prefix = KIND_ID_PREFIX.get((kind or "").strip(), "mem")
+    slug = _id_slug(title) or _id_slug(content) or uuid.uuid4().hex[:8]
+    base = f"{prefix}-{slug}"
+    candidate, n = base, 2
+    while conn.execute("SELECT 1 FROM memory_items WHERE id=?", (candidate,)).fetchone():
+        candidate = f"{base}-{n}"
+        n += 1
+    return candidate
+
+
+# 自纠错候选上限：多命中全返回，零命中只给最近似的若干条供模型改用。
+_RESOLVE_SUGGEST_LIMIT = 5
+
+
+def resolve_item_id(conn, raw: str) -> Dict[str, Any]:
+    """把模型给的 id 或语义描述解析为真实条目 id（get/update/delete 唯一解析入口）。
+
+    精确命中直接返回；否则按归一化(去空白小写)与语义片段(中英文数字子串)匹配 id 与标题：
+    唯一命中即自动纠正(exact=False)、多命中返回候选交模型择一、零命中按字符相似度给最近似。
+    记忆规模小，整表扫描一次完成，不拼多轮模糊 SQL。
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return {"id": None, "exact": False, "candidates": []}
+    exact = conn.execute("SELECT id FROM memory_items WHERE id=?", (raw,)).fetchone()
+    if exact:
+        return {"id": exact["id"], "exact": True, "candidates": []}
+    rows = conn.execute("SELECT id, title FROM memory_items").fetchall()
+    norm_raw = normalize_text(raw)
+    slug_raw = _id_slug(raw)
+    hits: List[str] = []
+    for row in rows:
+        rid = row["id"]
+        if norm_raw == normalize_text(rid) or (slug_raw and (
+                slug_raw in _id_slug(rid) or slug_raw in _id_slug(row["title"] or ""))):
+            hits.append(rid)
+    hits = list(dict.fromkeys(hits))
+    if len(hits) == 1:
+        return {"id": hits[0], "exact": False, "candidates": hits}
+    if len(hits) > 1:
+        return {"id": None, "exact": False, "candidates": hits}
+    scored = sorted(
+        rows,
+        key=lambda r: difflib.SequenceMatcher(
+            None, norm_raw, normalize_text(f"{r['id']} {r['title'] or ''}")).ratio(),
+        reverse=True)
+    return {"id": None, "exact": False,
+            "candidates": [r["id"] for r in scored[:_RESOLVE_SUGGEST_LIMIT]]}
 
 
 def row_to_item(row) -> MemoryItem:
@@ -219,7 +296,7 @@ def upsert_item(conn, item: MemoryItem) -> str:
     状态与来源按权威性阶梯合并（见 _merge_conflict）。
     """
     if not item.id:
-        item.id = f"mem_{uuid.uuid4().hex[:16]}"
+        item.id = _make_handle_id(conn, item.kind, item.title, item.content)
     if not item.content_hash:
         item.content_hash = compute_content_hash(item.content)
     item.scope_ref = item.scope_ref or ""

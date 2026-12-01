@@ -23,6 +23,15 @@
 #   tool_observed 落 active(短 TTL)可被注入; episode 升 fact 仍脱敏且走候选, 不放行敏感原文。
 # 2026-12-01 opencode - 删除 episode 纯规则升 fact(任务事件非事实, 只产失真全球事实, 死路径);
 #   _distill 仅保留 procedure 提炼, 且经 kind 策略归一化单口(build_candidate)组装。
+# 2026-12-01 opencode - 记忆工具改名同步: 注释里的 memory_write 改为 create_memory, 与工具注册键口径一致。
+
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变); 提炼判重 SQL 与 build_candidate 入参同步, 存量由 db_initializer 一次性迁移。
+
+# 2026-12-01 opencode - 双轨收敛: 删除 procedural 提炼落库(_distill/_distill_procedures/_load_tool_steps/
+#   _render_procedure_content), run 去 distill 步, 去 procedural/write_gate/kind_policy/ChatTaskStatus 依赖。
+
+
 """记忆三期巩固作业：近重复合并→冲突消解→提炼→衰减→归档（+可选增强建边）。"""
 import asyncio
 import json
@@ -32,9 +41,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from app.constants import ChatTaskStatus
-from app.services.memory import candidate as kind_policy
-from app.services.memory import config_keys, procedural, store, write_gate
+from app.services.memory import config_keys, store
 
 logger = logging.getLogger(__name__)
 
@@ -112,87 +119,8 @@ def _conflict(conn) -> Dict[str, int]:
     return {"resolved": resolved}
 
 
-def _load_tool_steps(conn, task_id: str) -> List[str]:
-    """复用 storage.load_steps_by_task + procedural.extract_tool_steps 取可复跑步骤。"""
-    if not task_id:
-        return []
-    from app.services.chat import storage
-    try:
-        steps = storage.load_steps_by_task(conn, task_id)
-    except Exception as exc:  # noqa: BLE001 - 取步骤失败不阻断提炼, 退化为签名模板
-        logger.warning(f"[memory] 提炼读取任务步骤失败(task={task_id}): {exc}")
-        return []
-    return procedural.extract_tool_steps(steps, config_keys.procedural_max_steps())
-
-
-def _render_procedure_content(success_count: int, sig: str, steps: List[str]) -> str:
-    """渲染做法模板正文：成功次数 + 签名 + 可复跑步骤（无步骤时明示）。"""
-    lines = [f"同类任务成功完成 {success_count} 次（签名：{sig}）"]
-    if steps:
-        lines.append("可复跑步骤：")
-        lines.extend(f"{i + 1}. {s}" for i, s in enumerate(steps))
-    else:
-        lines.append("暂无可复跑步骤记录")
-    return "\n".join(lines)
-
-
-def _distill_procedures(conn) -> int:
-    """同类任务成功≥3次升 procedure 可信条目（tool_observed，经门控按来源权威生效；复用签名与时间窗）。"""
-    since = (datetime.now() - timedelta(days=config_keys.episode_lookback_days())).isoformat()
-    limit = config_keys.signature_candidates()
-    rows = conn.execute(
-        "SELECT task_id, user_input, error_message FROM chat_tasks "
-        "WHERE creation_source=? AND status=? AND created_at >= ? "
-        "ORDER BY created_at DESC LIMIT ?",
-        (procedural.USER_SOURCE, ChatTaskStatus.COMPLETED.value, since, limit)).fetchall()
-    groups: Dict[str, List] = {}
-    for row in rows:
-        if row["error_message"]:
-            continue
-        sig = procedural.task_signature(row["user_input"] or "")
-        if sig:
-            groups.setdefault(sig, []).append(row)
-    made = 0
-    for sig, tasks in groups.items():
-        if len(tasks) < 3:
-            continue
-        # 已存在同签名做法且未过期才跳过；已过期条目允许重新提炼，避免旧短 TTL 行挡住重生
-        # （有效中/被拒绝的条目仍跳过，尊重拒绝态）。
-        if conn.execute(
-                "SELECT 1 FROM memory_items WHERE kind='procedure' AND subject=?"
-                " AND (valid_to IS NULL OR valid_to >= ?) LIMIT 1",
-                (sig, datetime.now().isoformat())).fetchone():
-            continue
-        # 代表任务走 find_similar_tasks 同口径取最新，且必须是本组无错误任务，保证步骤来源成功。
-        matches = procedural.find_similar_tasks(
-            conn, sig, since=since, top_k=max(1, len(tasks)))
-        success_ids = {t["task_id"] for t in tasks}
-        source_task_id = next(
-            (m.task_id for m in matches if m.task_id in success_ids), tasks[0]["task_id"])
-        # 路径/凭据先脱敏再入库：系统提炼产物按可信来源(tool_observed)落 active，
-        # 既满足全来源安全拦截，又让程序模板可被注入（提炼产物闭环）。
-        steps = [write_gate.redact_dangerous(s)
-                 for s in _load_tool_steps(conn, source_task_id)]
-        content = _render_procedure_content(len(tasks), sig, steps)
-        write_gate.propose_candidate(conn, kind_policy.build_candidate(
-            "procedure", content=content, source_type="tool_observed",
-            scope="global", scope_ref="", subject=sig, importance=0.5,
-            source_ref=source_task_id,
-            structured=json.dumps({
-                "signature": sig, "success_count": len(tasks),
-                "source_task_id": source_task_id, "steps": steps})),
-            actor="consolidate")
-        made += 1
-    return made
-
-
-def _distill(conn) -> Dict[str, int]:
-    """提炼：同类成功任务升 procedure 可信条目（tool_observed，经门控按来源权威直接生效并可注入）。
-
-    episode 是任务事件摘要而非事实，纯规则升 fact 只能产出失真的全球事实，故不再搬运；
-    真正持久事实由 ingest 抽取用户原文、memory_write 由模型显式记录，来源可达且语义正确。
-    """
-    return {"procedure_candidates": _distill_procedures(conn)}
+# 记忆条目只保留 semantic/preference 两类(落库)；情景事件/操作步骤均为实时派生，本作业不再提炼落库，
+# 从根上消除「落库 procedural」与「实时派生 procedural」的双轨。
 
 
 def _decay_anchor(row) -> Optional[datetime]:
@@ -276,10 +204,10 @@ def _enhance(conn) -> Dict[str, int]:
 
 
 def run(conn, *, mode: str = "incremental") -> Dict[str, Any]:
-    """巩固作业五步 + 可选增强，每步独立 try/except，单步失败记录原因继续；返回含耗时。"""
+    """巩固作业四步 + 可选增强，每步独立 try/except，单步失败记录原因继续；返回含耗时。"""
     t0 = time.perf_counter()
     result: Dict[str, Any] = {"mode": mode}
-    steps = (("dedup", _dedup), ("conflict", _conflict), ("distill", _distill),
+    steps = (("dedup", _dedup), ("conflict", _conflict),
              ("decay", _decay), ("archive", _archive), ("enhance", _enhance))
     for name, fn in steps:
         try:

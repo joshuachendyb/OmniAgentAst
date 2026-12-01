@@ -79,8 +79,8 @@ format_llm_observation 改为 (data, llm_data) 签名，三段式输出
   find            {matches}                      #9b _format_find_results 项: OBS_FIND_MAX_ROWS=200        返回全部匹配(deadline超时保护), 显示域行×列收口
   grep            {matches}                      #9 _format_matches       项: OBS_MAX_DISPLAY_ITEMS=200         上限500(=OBS_MAX_DISPLAY_ITEMS,条目数)
   searchweb       {items}                        #4 _format_items         项: OBS_SEARCHWEB_MAX_ROWS=100     返回全部(num_results≤50); 显示域行×列(snippet 500字符)
-  memory_search   {results}                         _format_memory_results 条: OBS_MEMORY_MAX_ROWS=100      top_k(工具侧); 显示域条目×正文行×列(OBS_MEMORY_*)
-  memory_read     {item}                            _format_memory_item     正文: OBS_READ_MAX_ROWS=1000/OBS_MEMORY_MAX_ROW_CHARS=2000  单条全文, 显示域行×列收口
+  search_memory   {results}                         _format_memory_results 条: OBS_MEMORY_MAX_ROWS=100      top_k(工具侧); 显示域条目×正文行×列(OBS_MEMORY_*)
+  get_memory      {item}                            _format_memory_item     正文: OBS_READ_MAX_ROWS=1000/OBS_MEMORY_MAX_ROW_CHARS=2000  单条全文, 显示域行×列收口
   event_log       {events}                       #8 _format_events        条: OBS_MAX_DISPLAY_ITEMS=200         max_events=50
   searchtool      {matches}                      #9c _format_searchtool   项: OBS_MAX_DISPLAY_ITEMS=200         small(内置)
   get_db_schema   {tables}                       #6 _format_schema        张表: OBS_MAX_DISPLAY_ITEMS=200       不限
@@ -101,11 +101,16 @@ format_llm_observation 改为 (data, llm_data) 签名，三段式输出
   find 自 2026-07-20 起返回全部匹配(offset 仅作跳过, 无条数上限), formatter 按 OBS_FIND_MAX_ROWS 行×列收口。
 
 Author: 小欧 2026-06-21; 小欧 2026-07-04 更新映射表; 小欧 2026-07-05 修复4个Bug, 新增专用handler分组; 小欧 2026-07-05 拆分compress/httpget/analyze_data专用handler
+
   小欧 2026-07-20 章12 edit 专属handler(#24 _format_edit_result + OBS_EDIT_MAX_ROWS/CHARS + 两态说明); edit 由#21 fallback移出为专属handler; 映射表/截断对照表同步
   小欧 2026-07-20 章13 readmedia 专属handler(#13 _format_readmedia_result); base64 为二进制编码非可读文本, 用户裁定不按文本行×列处理, 回退为仅元数据+base64字符数摘要(原行为), 不新增 OBS_READMEDIA_*(避免死代码); INER_READMEDIA_READ_SIZE 保留3.4硬安全网
    小欧 2026-07-20 章14 用户裁定回退: write 恢复 Tool 层 content_preview 预览(文首50+文末50, _build_content_preview), #23 专属简单拼接 "已写入内容\n"+preview(无 OBS_WRITE_* 截断/无死代码); OBS_WRITE_* 删除; WRITE_TEXT_MAX_CHARS 仍依3.6删除(入参长度限制)
    小欧 2026-07-20 章15 read_xlsx 门限治理: 新增 _format_xlsx_result 专属handler(#25, 按 action.tool=="read_xlsx" 分流 headers+rows); 无显示域行/列截断(read_xlsx 无offset分页, 截断会永久丢数据且无法翻页取回); 仅 3.4 硬安全网 INER_READ_XLSX_MAX_ROWS(原 XLSX_MAX_ROWS, 依3.5改名)兜底, 超上限置 data["truncated"]=True; 不新增 OBS_XLSX_*(死代码); 映射表/截断对照表同步
    小欧 2026-11-30 memory 门限治理: 新增 _format_memory_results/_format_memory_item 专属handler(按 action.tool 分流 results/item, 防 fallback 把 list repr 成单行再截 1000 腰斩正文); 新增 OBS_MEMORY_MAX_ROWS/OBS_MEMORY_MAX_ROW_CHARS/OBS_MEMORY_SEARCH_ROW_LINES; 映射表同步; update/forget 为扁平标量仍走 fallback
+
+# 2026-12-01 opencode - 记忆工具统一改为动词前置命名: memory_search/read/write/update/forget → search_memory/get_memory/create_memory/update_memory/delete_memory,
+#   与 OpenCode 工具名一致; 仅改工具名文本, 常量名(OBS_MEMORY_*)与编辑历史保留原样。
+
 """
 
 import json
@@ -174,11 +179,11 @@ _TARGET_KEYS_BY_TOOL = {
     "search": ("query", "source", "url"),
     "websearch": ("query", "source", "url"),
     "query": ("sql", "source", "path"),
-    "memory_search": ("query", "scope_ref"),
-    "memory_read": ("memory_id",),
-    "memory_write": ("title",),
-    "memory_update": ("memory_id",),
-    "memory_forget": ("memory_id",),
+    "search_memory": ("query", "scope_ref"),
+    "get_memory": ("memory_id",),
+    "create_memory": ("title",),
+    "update_memory": ("memory_id",),
+    "delete_memory": ("memory_id",),
 }
 
 
@@ -307,13 +312,13 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
         if "items" in data:
             return _format_items(data["items"])
 
-        # ── memory — 2 tools: memory_search(results) / memory_read(item) ── 小欧 2026-11-30
+        # ── memory — 2 tools: search_memory(results) / get_memory(item) ── 小欧 2026-11-30
         #   results/item 非通用形状, 且 results 走 fallback 会把整个 list repr 成一行再截 1000(正文腰斩),
         #   故按 action.tool 精确判定, 不误伤其他含 results/item 键的工具。
         _mt = safe_sub_dict(llm_data, "action").get("tool", "") if llm_data else ""
-        if _mt == "memory_search" and isinstance(data.get("results"), list):
+        if _mt == "search_memory" and isinstance(data.get("results"), list):
             return _format_memory_results(data)
-        if _mt == "memory_read" and isinstance(data.get("item"), dict):
+        if _mt == "get_memory" and isinstance(data.get("item"), dict):
             return _format_memory_item(data)
 
         # ── #25 read_xlsx — 1 tool: read_xlsx（含CSV, 单sheet headers+rows 专属行×列 + 两态） ──
@@ -956,8 +961,8 @@ def _format_items(items: list) -> str:
 
 
 # memory 样式:
-#   输入(memory_search): {"results": [{"memory_id","title","entity_type","content","tags","importance","confidence",...}]}
-#   输入(memory_read):   {"item": {"memory_id","title","content","entity_type","source_type","valid_from",...}}
+#   输入(search_memory): {"results": [{"memory_id","title","entity_type","content","tags","importance","confidence",...}]}
+#   输入(get_memory):     {"item": {"memory_id","title","content","entity_type","source_type","valid_from",...}}
 #   输出: 每条/字段逐行展示, 正文按行×列收口; 两态说明(⚠已截断/✓无截断-完整)
 def _memory_content_block(text: str, max_lines: int) -> tuple:
     """memory 正文行×列收口, 返回(渲染行列表, 是否截断) — 小欧 2026-11-30"""
@@ -971,12 +976,12 @@ def _memory_content_block(text: str, max_lines: int) -> tuple:
         else:
             out.append(ln)
     if len(src) > max_lines:
-        out.append(f"... 还有 {len(src) - max_lines} 行未显示（用 memory_read 看全文）")
+        out.append(f"... 还有 {len(src) - max_lines} 行未显示（用 get_memory 看全文）")
     return out, truncated
 
 
 def _format_memory_results(data: dict) -> str:
-    """memory_search 命中条目逐块展示(条目×正文行×列) — 小欧 2026-11-30
+    """search_memory 命中条目逐块展示(条目×正文行×列) — 小欧 2026-11-30
 
     记忆正文是结果主体, 不走 fallback(整 list repr 成一行再截 1000 会腰斩正文)。
     条目用 OBS_MEMORY_MAX_ROWS, 单条正文行数用 OBS_MEMORY_SEARCH_ROW_LINES, 单行字符用 OBS_MEMORY_MAX_ROW_CHARS。
@@ -1023,7 +1028,7 @@ def _format_memory_results(data: dict) -> str:
 
 
 def _format_memory_item(data: dict) -> str:
-    """memory_read 单条全文逐字段展示, 正文行×列收口(全文用 OBS_READ_MAX_ROWS) — 小欧 2026-11-30"""
+    """get_memory 单条全文逐字段展示, 正文行×列收口(全文用 OBS_READ_MAX_ROWS) — 小欧 2026-11-30"""
     item = data.get("item") or {}
     if not isinstance(item, dict):
         return str(item)

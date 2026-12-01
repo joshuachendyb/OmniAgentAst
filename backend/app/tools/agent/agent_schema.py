@@ -12,21 +12,35 @@
 #   扁平内联 schema 无 $ref；类 docstring 点明 subagent 入参，context 说明结构与有界；
 # 2026-11-29 小欧 - 去 min_length，参数名改 agent/background，与 OpenCode 一致；required=[agent, description, prompt]
 # 2026-11-28 小欧 - 长度/键数上限改从 tool_constants 导入, 与 tool 内 _normalize_params 校验同源
-# 2026-11-30 小欧 - 记忆工具入参补齐: memory_search 增 scope_ref; memory_write 增 scope/scope_ref/importance,
+# 2026-11-30 小欧 - 记忆工具入参补齐: search_memory 增 scope_ref; create_memory 增 scope/scope_ref/importance,
 #   与工具函数实际接收参数对齐(消除不可达入参), 让范围与重要性可由模型显式指定。
 # 2026-11-30 小欧 - 枚举字段由 json_schema_extra 改为 Literal, 让 Pydantic 真正拒绝非法值。
 # 2026-11-30 小欧 - 记忆工具参数文案整改: kind/scope 枚举补释义, subject 补示例, query 去内部实现噪音,
-#   memory_search.scope_ref 口径与 memory_write 对齐(session 留空自动绑当前会话), 消除描述与实际逻辑不一致。
-# 2026-11-30 小欧 - 记忆工具入参对齐业界命名: memory_read.item_id→memory_id, memory_write.kind→entity_type,
+#   search_memory.scope_ref 口径与 create_memory 对齐(session 留空自动绑当前会话), 消除描述与实际逻辑不一致。
+# 2026-11-30 小欧 - 记忆工具入参对齐业界命名: get_memory.item_id→memory_id, create_memory.kind→entity_type,
 #   subject→tags(单值主题标签), title 降为可选(content 必填, 不填自动取 content 开头片段),
 #   移除 source_type 入参(工具写入来源固定 agent_inferred, 不接受模型自证)。
 # 2026-11-30 小欧 - 记忆工具描述分层: 工具级 AGENT_TOOL_DESCRIPTIONS 收敛为一句话路由/适用场景,
 #   能力详情(何时用/行为/字段/约束/使用顺序)下沉到三个 Schema 类 docstring(进 JSON Schema 对象 description 发给 LLM),
 #   并把参数清单从工具描述移出, 避免与字段说明重复堆叠。
-# 2026-11-30 小欧 - 新增 MemoryUpdateInput/MemoryForgetInput 入参模型, 支撑 memory_update/memory_forget 两工具。
-# 2026-12-01 opencode - memory_write.tags 文案改为"实体+属性主题, 留空按标题自动生成",
+# 2026-11-30 小欧 - 新增 UpdateMemoryInput/DeleteMemoryInput 入参模型, 支撑 memory_update/memory_forget 两工具。
+# 2026-12-01 opencode - create_memory.tags 文案改为"实体+属性主题, 留空按标题自动生成",
 #   与工具侧 subject 自动生成一致, 让模型优先提供可冲突消解/扩召回的主题。
-# 2026-11-30 小欧 - MemoryUpdateInput docstring 同步语义: 改内容/类型走候选, 仅改标注就地更新留审计, 重合拒绝合并。
+# 2026-11-30 小欧 - UpdateMemoryInput docstring 同步语义: 改内容/类型走候选, 仅改标注就地更新留审计, 重合拒绝合并。
+# 2026-12-01 opencode - SearchMemoryInput/CreateMemoryInput docstring 补写入引导: 候选不进检索域(写前查重无收益)、
+#   写入自带内容哈希去重(无需先 search)、涉路径/commit 运维叙述改写为不含路径的说明性文字。
+
+# 2026-12-01 opencode - entity_type 四类说明精简为纯名称对照(对齐 semantic/episodic/procedural 术语), 全仓标准串一字不差:
+#   fact=事实, preference=偏好, episode=情景事件, procedure=操作步骤。
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变); 标准串更新为 semantic=语义事实, preference=用户偏好, episodic=情景事件, procedural=操作步骤。
+
+# 2026-12-01 opencode - schema docstring 校正与补全: entity_type 说明去掉已不可手写的 episodic/procedural(现仅 semantic/preference),
+#   五个记忆工具 docstring 统一补「工具族关系与通常顺序」, 让 LLM 在任一工具描述里看清彼此分工与调用次序。
+# 2026-12-01 opencode - 删除五个记忆工具 Schema docstring 的「功能」与「工具族与顺序」段(实现细节与工具介绍),
+#   工具介绍/关系/顺序单一真源归 agent_register 描述字典, docstring 仅保留入口参数与返回信息。
+
+
 
 """
 agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
@@ -111,13 +125,18 @@ class DelegateAgentInput(BaseModel):
     )
 
 
-class MemorySearchInput(BaseModel):
-    """memory_search 入参：按关键词与范围检索已有生效记忆。
+class SearchMemoryInput(BaseModel):
+    """入口参数：
+        query：必填，非空检索关键词（用户偏好/历史事实/操作流程等）；空白直接返回 ERR_PARAMETER_EMPTY。
+        scope：可选，global/project/session 限定检索范围；为空不限定。
+        scope_ref：可选，project 传项目根路径、session 传会话 id；session 未传时自动绑定当前会话
+            （无会话 id 绑空串，避免退化为跨会话检索）。
+        top_k：可选，命中上限；缺省由 retrieve 配置决定。
 
-    何时用: 回答或决策前查找用户偏好/历史事实/过往经验或操作流程时使用。
-    行为: 仅检索已生效记忆, 返回 memory_id、标题、内容、来源与置信度; 需看单条全文时用返回的 memory_id 调 memory_read。
-    范围: scope 区分 global/project/session; scope_ref 为 project 填项目根路径, session 留空自动绑当前会话, global 忽略。
-    约束: 各参数取值见字段说明; 记忆是历史参考, 与当前状态冲突时以当前为准。
+    返回信息：
+        成功：条目摘要列表，每条含 memory_id/scope/entity_type/title/content/tags/
+            confidence/importance/source_ref/status； 结果已含正文可直接参考.
+            需来源类型/双时态/取代链等完整字段用 get_memory获取。
     """
     query: str = Field(
         ...,
@@ -137,27 +156,37 @@ class MemorySearchInput(BaseModel):
     )
 
 
-class MemoryReadInput(BaseModel):
-    """memory_read 入参：按 memory_id 读取单条记忆全文。
+class GetMemoryInput(BaseModel):
+    """入口参数：
+        memory_id：必填，目标条目 id；空白直接返回 错误。
 
-    何时用: 已知条目 id、需查看单条全文(含来源、置信度、状态与生效/失效时间)时使用; 本工具不做检索。
-    来源: memory_id 只能取自 memory_search 或 memory_write 的返回, 不可凭空构造。
-    约束: 可读取任意状态条目(含候选/失效)供核对与溯源; 记忆是历史参考, 与当前状态冲突时以当前为准。
-    """
+    返回信息：
+        成功：为条目详情 = 摘要字段（memory_id/scope/entity_type/title/content/tags/
+            confidence/importance/source_ref/status）+ source_type/valid_from/valid_to/recorded_at/
+            superseded_by/last_used_at/use_count；不含 content_hash 与 structured 原始 JSON（内部噪音）。
+     """
     memory_id: str = Field(
         ...,
-        description="记忆条目 id（必填）：先用 memory_search 检索，取结果中的 memory_id 传入"
+        description="记忆条目 id（必填）：先用 search_memory 检索，取结果中的 memory_id 传入"
     )
 
 
-class MemoryWriteInput(BaseModel):
-    """memory_write 入参：写入一条待确认的记忆候选(门控, 不直接生效)。
+class CreateMemoryInput(BaseModel):
+    """入口参数：
+        content：必填，记忆正文；空白直接返回 ERR_PARAMETER_EMPTY。
+        title：可选，标题；缺省取 content 前 40 字符。
+        entity_type：可选，缺省 semantic，非法值回落 semantic 并告警；类型仅 semantic=语义事实, preference=用户偏好
+            （情景事件/操作步骤由系统实时派生，不可手写）。
+        tags：可选，单个主题标签；缺省取标题前 60 字符生成 subject。
+        scope：可选枚举 global/project/session，缺省 global；非法回落 global；project 缺 scope_ref 回落
+            global 并告警；session 缺 scope_ref 取当前会话 id。
+        scope_ref：可选，project 传项目根路径、session 传会话 id。
+        importance：可选，重要性 0~1，缺省 0.5。
 
-    何时用: 有值得长期留存的新信息(用户偏好/事实/可复用操作流程/事件摘要)需记录时使用; 仅查已有记忆请用 memory_search。
-    行为: 写入为待确认候选, 用户确认后才成为生效记忆; 返回的 memory_id 可再用 memory_read 核对。
-    字段: content 必填, title 不填自动取内容开头片段; entity_type 用 fact/preference/episode/procedure; tags 为实体+属性主题(留空按标题生成), 用于冲突消解与同主题去重; scope 默认 global; importance 影响检索排序(非置信度)。
-    约束: 涉路径、凭据、破坏性操作的内容一律拒绝写入; 记忆是历史参考, 与当前状态冲突时以当前为准。
-    """
+    返回信息：
+        成功：data = memory_id/status/title/entity_type/tags/importance；status 通常为 candidate，
+            llm_data 带 _write_hint 说明待确认及后续 read/update/delete 用法。
+      """
     content: str = Field(
         ...,
         description="记忆内容（自然语言全文，必填）"
@@ -166,9 +195,9 @@ class MemoryWriteInput(BaseModel):
         None,
         description="记忆标题（可选）：简短概括，不填则自动取 content 开头片段"
     )
-    entity_type: Optional[Literal["fact", "preference", "episode", "procedure"]] = Field(
-        "fact",
-        description="记忆类型（可选，默认 fact）：fact=客观事实或配置值, preference=用户偏好或习惯, episode=一次事件或对话摘要, procedure=可复用的操作步骤或流程",
+    entity_type: Optional[Literal["semantic", "preference"]] = Field(
+        "semantic",
+        description="记忆类型（可选，默认 semantic）：semantic=语义事实, preference=用户偏好（情景事件/操作步骤由系统实时派生，不可手写）",
     )
     tags: Optional[str] = Field(
         None,
@@ -188,18 +217,25 @@ class MemoryWriteInput(BaseModel):
     )
 
 
-class MemoryUpdateInput(BaseModel):
-    """memory_update 入参：修正一条已存在的记忆（内容走候选制，标注就地更新留审计）。
+class UpdateMemoryInput(BaseModel):
+    """入口参数：
+        memory_id：必填，待修正条目 id（可由 search_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
+        content：可选，新正文；提供且变化即触发身份变更，不得为空。
+        title：可选，新标题。
+        entity_type：可选，提供且变化即触发身份变更，非法值忽略并告警；类型仅 semantic=语义事实, preference=用户偏好
+            （情景事件/操作步骤由系统实时派生，不可手写，不可改为此类）。
+        tags：可选，新主题标签。
+        importance：可选，新重要性。
+        以上 content/title/entity_type/tags/importance 至少提供一个，否则 ERR_PARAMETER_EMPTY。
 
-    何时用: 已有记忆内容过时/有误，或标题/标签/重要性/类型标注不准时使用。
-    行为: 改 content/entity_type 生成"修正候选", 用户确认后才替换原记忆; 仅改 title/tags/importance 属标注,
-          就地更新并留审计可回滚, 不改记忆内容; 正文/类型与另一条完全重合时拒绝并提示, 不合并。
-    字段: memory_id 必填; content/title/entity_type/tags/importance 可选, 仅传需要修改的项。
-    约束: 不能修改记忆范围(scope/scope_ref), 需要换范围请 forget 旧条目后重新 write; 涉路径/凭据/破坏性操作一律拒绝。
-    """
+    返回信息：
+        成功: memory_id（可能为新候选 id）/status/revised_from/change_type；
+            change_type ∈ amended（就地改标注）/unchanged（无变化）/revised（生成修正候选），
+            身份变更修正另带 auto_superseded（旧候选是否已自动作废）。
+        """
     memory_id: str = Field(
         ...,
-        description="要修正的记忆条目 id（必填）：来自 memory_search/memory_write/memory_read 的返回"
+        description="要修正的记忆条目 id（必填）：来自 search_memory/create_memory/get_memory 的返回"
     )
     content: Optional[str] = Field(
         None,
@@ -209,9 +245,9 @@ class MemoryUpdateInput(BaseModel):
         None,
         description="修正后的标题（可选）"
     )
-    entity_type: Optional[Literal["fact", "preference", "episode", "procedure"]] = Field(
+    entity_type: Optional[Literal["semantic", "preference"]] = Field(
         None,
-        description="修正后的类型（可选，默认沿用原类型）"
+        description="修正后的类型（可选，默认沿用原类型）：semantic=语义事实, preference=用户偏好（情景事件/操作步骤由系统实时派生，不可改为此类）"
     )
     tags: Optional[str] = Field(
         None,
@@ -223,19 +259,19 @@ class MemoryUpdateInput(BaseModel):
     )
 
 
-class MemoryForgetInput(BaseModel):
-    """memory_forget 入参：遗忘一条记忆（软废弃，不再召回，保留审计）。
+class DeleteMemoryInput(BaseModel):
+    """入口参数：
+        memory_id：必填，要遗忘的条目 id（可由 search_memory/get_memory 获得）；空白报错。
 
-    何时用: 用户明确要求忘掉/删除某条记忆, 或确认某条记忆已错误无用时使用。
-    行为: 置为已拒绝状态, 检索与注入不再召回; 不物理删除, 审计可追溯, 管理页可恢复。
-    约束: 只处理单条, 按 memory_id 精确定位; 不可批量遗忘。
-    """
+    返回信息：
+        成功：data = {memory_id, status="rejected"}，llm_data 说明已软废弃、保留审计、不提供物理删除。
+     """
     memory_id: str = Field(
         ...,
-        description="要遗忘的记忆条目 id（必填）：来自 memory_search/memory_write/memory_read 的返回"
+        description="要遗忘的记忆条目 id（必填）：来自 search_memory/create_memory/get_memory 的返回"
     )
 
 
 __all__ = ["QuestionInput", "ScheduleInput", "DelegateAgentInput",
-           "MemorySearchInput", "MemoryReadInput", "MemoryWriteInput",
-           "MemoryUpdateInput", "MemoryForgetInput"]
+           "SearchMemoryInput", "GetMemoryInput", "CreateMemoryInput",
+           "UpdateMemoryInput", "DeleteMemoryInput"]

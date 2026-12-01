@@ -5,11 +5,15 @@
 // 2026-11-30 opencode - 补情景四场景语义色, 供运行时记忆面板按场景分色展示。
 // 2026-11-30 opencode - 记忆类别标签对齐四类记忆正式术语: 事实→语义记忆、偏好→用户画像、
 //   情景→情景记忆、程序→程序记忆(procedural, 注入块前缀沿用「[程序性记忆]」), 与设计文档四类口径一致。
+
+// 2026-12-01 opencode - MEMORY_KIND_COLORS 键随 kind 标识符改 semantic/episodic/procedural, 与标签同源;
+//   标签文案以「语义事实/用户偏好/情景事件/操作步骤」为准, 修正旧注释「程序→程序记忆」与文案不一致的漂移。
+
 export const MEMORY_KIND_LABELS: Record<string, string> = {
-  fact: '语义记忆',
-  preference: '用户画像',
-  episode: '情景记忆',
-  procedure: '程序记忆',
+  semantic: '语义事实',
+  preference: '用户偏好',
+  episodic: '情景事件',
+  procedural: '操作步骤',
 };
 
 export const MEMORY_SCOPE_LABELS: Record<string, string> = {
@@ -53,10 +57,10 @@ export const memoryStatusColor = (status: string): string =>
   MEMORY_STATUS_COLORS[status] ?? 'default';
 
 export const MEMORY_KIND_COLORS: Record<string, string> = {
-  fact: 'blue',
+  semantic: 'blue',
   preference: 'cyan',
-  episode: 'geekblue',
-  procedure: 'orange',
+  episodic: 'geekblue',
+  procedural: 'orange',
 };
 
 export const MEMORY_SCOPE_COLORS: Record<string, string> = {

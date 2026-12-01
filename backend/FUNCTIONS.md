@@ -3,9 +3,7 @@
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
 **最后更新时间**: 2026-12-01
-**最近更新**: 2026-12-01 12:10:00 小欧 §3.17 三堂会审整改落地：删零调用方 `ingest_task_by_id` 与透传 `ingest_after_task`，`extract_from_task` 成唯一摄取入口（agent_runner 两处已改）；`_grounded_in_user` 改整句匹配防 5 字子串伪造 user_stated；裸 token 纳入 `_looks_dangerous`/`redact_dangerous` 全来源拦截；`_items_block` 按 scope_ref 收敛杜绝跨会话情景串味；`ref_kind` 改必填 fail-closed；采纳结论删 log.accepted 双轨只留 memory_audit；`store.row_to_item` 公开替私有；状态映射收口 `status_table.ui_terminal_status`；eval 回放批量取数消除 N+1 且 expected 排序确定性；config 下限统一 5；confirm 拒绝复用 reject_items；内存块/摄取截断常量单点持有；同步订正 FUNCTIONS.md 新旧描述并存；2026-12-01 09:59:34 小欧 §3.17 代码签名核对订正：修正 `memory_write`（实际入参 content/title/entity_type/tags/scope/scope_ref/importance，来源固定 agent_inferred、无 source_type 入参）、`memory_read`（memory_id 非 item_id）、`recall_episodes`（无 keyword 参数）、`retrieve.search`（补 weights 参数）；工具登记由三件套补全为五件套（补 memory_update/memory_forget）；补登 revise_item/forget_item/confirm_phrase_in_session、store 五项治理写口、render_item_block、extract_tool_steps、consolidate/enhance/eval 公开函数；2026-11-30 小欧 §3.17 三堂会审整改：`propose` 审计读取库内状态/置信度/来源与落库一致；FTS 虚表在而触发器缺的中间态二次启动自动 rebuild；检索补 `valid_from` 过滤与 `kind` 下推、scope_ref 保留 global 常驻使相关度可区分；`memory_search` 会话范围自动绑定当前会话；`memory_write` 危险内容拒绝改返 warning；Schema 枚举改 `Literal` 真校验；语义块按条目 scope 分组渲染、fact 类型下推检索层；三件套 examples 补齐；2026-11-30 小欧 §3.17 二期闭环补全：配置键二期 11 项登记并同步 `config.yaml.example`；`classify` 补 `user_implicit` 且隐含偏好按 `memory.write_gate.min_hits` 频次提升；`store.upsert_item` 冲突按来源权威性合并（生效不被降级，用户再次明说可复活历史拒绝态并恢复正文）；`propose_candidate` 拒绝条目脱敏落库、审计只记状态摘要；新增 `memory_routes`（候选批量确认/拒绝、条目浏览/软删、反馈回写）并挂载，周期清理补候选 30 天超时降级；`feedback.apply` 改同步 `conn` 入口；`memory_write` 绑定当前 task/session；`retrieve` 去冗余改权威性+时间、补长期 TTL、LIKE 候选排序后再截断；`FTS` 更新触发器改列级；`memory_search/memory_write` 入参补齐；2026-11-30 小欧 §3.17 二期扩充：`memory_items`/`memory_audit`/`memory_injection_log` 幂等落库 + 双 FTS + 六触发器（`scope_ref` NOT NULL DEFAULT '' 防 UNIQUE 失效）；新增 `MemoryItem` 数据类与 `store`（冲突续期/软删审计）、`write_gate`（来源分级门控 + 候选确认闭环 propose/confirm/reject/expire）、`retrieve`（双 FTS 混合检索 + 候选内 LIKE 兜底 + 配置化打分 + 同 subject 去冗余）、`semantic`/`profile`（默认关读取渲染）、`feedback`（观测落表 + 采纳/纠正回写）、`tools/agent/memory.py` 三件套（search 走 retrieve 同一入口，write 走门控）；2026-11-30 小欧 §3.17 真实场景案例整改：`task_signature` 保留引号内对象、只去独立数字串、路径只认盘符/UNC/多段、去全部空白；`find_similar_tasks` 增 `exclude_task_id`、只取用户来源已完成任务、签名严格相等；`_recall_decisions` 改从同会话既往任务取且去掉泛化线索；截断不截半行来源、`omitted` 只记完全未注入块；2026-11-30 小欧 §3.17 整改：`render_procedural_block` 转纯渲染（收 `(任务,步骤)` 对）、`steps_of` 去透传（inject 内联 `storage.load_steps_by_task`）、情景四场景"例行复跑"更名"唤醒续跑"、`MemoryBlock` 增 `source_refs`（`ScoredItem` 经复核保留，二期检索预留）；2026-11-30 小欧 §3.17 修订登记：`find_similar_tasks` 匹配口径改为相等或前缀包含、`render_episodic_block` 改为每个场景各取一条（去掉 max_items 参数）; 2026-11-29 小欧 §3.17 新登记记忆系统一期（`app/services/memory/` 程序/情景记忆只读派生、分档预算、`start_step` 唯一装配出口，零新表）; 2026-11-26 小欧 三堂会审整改 §1.24 移除 `Disabled` 回退开关登记（PS 分支收敛为宿主单路径，杜绝 backward 兼容层）; 2026-11-26 小欧 §1.24/§1.25 新登记进程宿主客户端与 Job 句柄操作（[65] E1，把 shell 的 `CreateProcessW` 外置到独立宿主进程：一命令一连接、独立 Job 杀整树、连接/接收有界、异常自动重建；`win_job_object.py` 增 4 个句柄函数并改 logger 惰性导入，`proc_io.py` 同改，PS 分支接入 `client.run()`，`run_server.py` 增 `--proc-host` 入口与启动期 `ensure_host()`）; 2026-11-24 商量 §3.16 新登记 agent 任务并发闸门（`services/agent/agent_runner.py` 的 `run_agent_gated`/`_task_gate`）：进程内同时执行的 agent 任务上限（`agent.max_concurrent_tasks`，默认 3），超限排队等 `asyncio.Semaphore` 许可；外层包装而非在 `run_agent_in_background` 内加 acquire（内加需缩进数百行函数体，回归风险高），终态链路零改动；不新增 `queued` 状态（DB 仍为 executing=已受理未完成，前端词表零改动），排队期取消由 `start_step` 首查 `check_cancelled` 兜底；2026-11-21 小欧 §1.23 新登记产物声明契约（`app/utils/artifacts.py` 九函数）：产物条目五字段（`tool_name`/`name`/`path`/`form`/`type`）、落点由 `llm_data.action.artifacts` 改 `other_data["artifacts"]`（`action` 是动作描述，塞清单属职责混用）、只在 `exec_code ∈ {success, warning}` 收集、去重键统一（URL 去签名参数 / 本地 normcase+abspath）、上限 50 保留最新；同批 §2.1 删 `with_artifacts`/`with_artifact_file`/`artifact_from_url`/`extract_ext` 四函数登记（不做兼容层）；2026-11-21 小欧 删除后台查询工具及其配套读口/schema 类/注册项(北京老陈定案: 后台完成已有系统通知覆盖, 判定画蛇添足); 2026-11-21 小欧 后台查询工具改名(名称不带下划线)并按 [1] Tool 编写规范整改; 2026-11-21 小欧 §3.13 新登记会话生成回调与厂商字段三处落点（`vendor_spec.py` 标准规格键映射唯一真源，图像=尺寸/格式/用时、视频=时长+清晰度/质量档/用时，映射不到不显示；`invoke_generate` 出参补 `meta`/`vendor_duration_ms`；厂商响应落点由 `vendor_spec.py` 的 `build_vendor_fields` 统一裁定：metrics = 模型 + 规格 + usage 摘要 + 有价值标量（`revised_prompt`/`error_code`/`request_id`，失败态加 `task_id`）、summary = 结论 + 规格段、other_data = 只装厂商返回的 token 用量数字（其余过程量不落库），成功 summary 不复述产物指针）；§3.13 补未交付语义（b64 落盘失败/厂商无产物均报 error，`_save_b64_attachment` 瞬时失败重试 3 次）；§10.4 补 `_prune_meta`/`_put_meta`（厂商响应剔产物本体与空壳，六处出口统一）；2026-11-13 商量 §1.22 新登记通配模式花括号展开（`app/utils/glob_pattern.py` 的 `expand_braces`）：fnmatch 不认 `{a,b}` → LLM 写 `"*.{py,ts,tsx}"` 必然 0 命中且无报错；grep 工具 `glob` 与 find 工具 `pattern` 由此共用同一单源；2026-11-13 商量 §2.3 新登记后台命令执行（`shell_background.py`/`bg_task_query.py`）：后台命令默认无超时，等待须与 `tool-sync` 共享池隔离（否则卡死后台霸占工具线程池致全站饿死）；终态语义统一 `outcome` 字段；输出超上限强杀防磁盘写满；关闭与启动双侧收口防孤儿进程与磁盘残留；2026-11-10 小欧 §3.4 `parse_model_params` 补摘除契约语义（`model_params.<model>.<键>`: 显式 null/false = 从请求体移除该默认键，RFC 7396 merge-patch 同语义；首例 beam-free 上游严格校验 400 适配，代码零硬编码、摘除声明随配置走）；2026-11-09 小欧 §10.4 补登 `generate_video`（生视频唯一 HTTP 出口，提交+轮询，`mode` 仅 text/reference）与 `_video_status`/`_video_url`/`_video_reason`；同章 `generate_image`（生图唯一 HTTP 出口）与 `REJECT_STATUS` 单源；2026-11-07 22:00:00 小欧 §3.5 新登记 `fmt_tok`（token 体积紧凑文案 K/M 两档唯一真源，`agent_utils.py`），收口 `start_step` 摘要提示/`react_step` 裁剪 notice/`refs.notice._tokens_text` 三处散落；2026-11-03 21:32:39 小欧 §1.17 `spawn_bg` 接入面扩展：app/main.py 四处后台任务 `asyncio.create_task` 收口（_cleanup_task_ref/_journal_retention_ref/_monitoring_retention_ref/_log_watcher_ref，shutdown 仍按引用 cancel），强引用防 GC 一处实现；2026-11-03 20:10:00 小欧 §1.17 新建 app/utils/background_tasks.py `spawn_bg`（fire-and-forget 统一存引用防 GC），首接入 monitoring/middleware.py；2026-10-31 00:42:00 小欧 §3.6 `[54]` 整改(修正): 撤 `_ws_apply` 首条兜底(B定案A)、改 `_backfill_ws_default` 为一次性迁移 `_backfill_ws_default_legacy`(门控防复活)、注入块文案定稿(纯路径无标注)
-**历史补登**: 2026-11-08 23:45:00 小欧 §1.13 补登记 `log_and_print`（logger/__init__.py 公共函数: 日志文件+控制台双通道单点输出, 上屏判定=精确匹配(==) logging.level, 含上屏机制速查）；2026-11-07 22:00:00 小欧 §3.5 新登记 `fmt_tok`（token 体积紧凑文案 K/M 两档唯一真源，`agent_utils.py`），收口 `start_step` 摘要提示/`react_step` 裁剪 notice/`refs.notice._tokens_text` 三处散落；2026-11-03 21:32:39 小欧 §1.17 `spawn_bg` 接入面扩展：app/main.py 四处后台任务 `asyncio.create_task` 收口（_cleanup_task_ref/_journal_retention_ref/_monitoring_retention_ref/_log_watcher_ref，shutdown 仍按引用 cancel），强引用防 GC 一处实现；2026-11-03 20:10:00 小欧 §1.17 新建 app/utils/background_tasks.py `spawn_bg`（fire-and-forget 统一存引用防 GC），首接入 monitoring/middleware.py；2026-10-31 00:42:00 小欧 §3.6 `[54]` 整改(修正): 撤 `_ws_apply` 首条兜底(B定案A)、改 `_backfill_ws_default` 为一次性迁移 `_backfill_ws_default_legacy`(门控防复活)、注入块文案定稿(纯路径无标注)
-
+**严禁^^ 写又臭又长的更新说明
 ---
 
 ## 使用规则
@@ -608,20 +606,19 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 
 ### 3.17 记忆系统（`app/services/memory/`）(2026-11-29 新增 §一期, 小欧 [63]; 2026-11-30 二期扩充; 2026-12-01 小欧 签名核对订正)
 
-一期只读派生，零新表。程序记忆（同类历史任务的可复跑步骤）+ 情景记忆（断点续跑/失败教训/决策溯源/唤醒续跑）经 `db.atxn("chat")` 子线程取数，按 scope 分档预算裁剪后产出 `role=system` 消息，由 `start_step` 的 `_build_injected_msgs` 唯一装配出口追加；开关关闭/任何异常一律返回空结果零退化。二期落库（`memory_items`/`memory_audit`/`memory_injection_log` + 双 FTS + 六触发器）：候选制门控写入、混合检索、语义/画像读取与观测反馈。三期巩固五步（去重/冲突/提炼/衰减/归档）与可选向量/两跳增强，默认关。记忆工具为五件套（`memory_search`/`memory_read`/`memory_write`/`memory_update`/`memory_forget`），统一返回 `{data,llm_data}` 契约。
+一期只读派生，零新表。程序记忆（同类历史任务的可复跑步骤）+ 情景记忆（断点续跑/失败教训/决策溯源/唤醒续跑）经 `db.atxn("chat")` 子线程取数，按 scope 分档预算裁剪后产出 `role=system` 消息，由 `start_step` 的 `_build_injected_msgs` 唯一装配出口追加；开关关闭/任何异常一律返回空结果零退化。二期落库（`memory_items`/`memory_audit`/`memory_injection_log` + 双 FTS + 六触发器）：候选制门控写入、混合检索、语义/画像读取与观测反馈。三期巩固五步（去重/冲突/提炼/衰减/归档）与可选向量/两跳增强，默认关。记忆工具为五件套（`search_memory`/`get_memory`/`create_memory`/`update_memory`/`delete_memory`），统一返回 `{data,llm_data}` 契约。
 
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
+| ★核心读写口速览 | **写口** `write_gate.propose_candidate`（三写场景唯一落库口）、**读口①注入** `build_memory_context`（唯一装配出口）、**读口②检索** `retrieve.search`（混合检索入口）；详见下方各行 | — | — |
+| `build_memory_context` ★核心读口(注入) | 记忆注入唯一入口（async）：开关/异常/无命中返回空；内部 `db.atxn("chat")` 子线程取数并分档裁剪；有注入时在 `memory_injection_log` 落一行 | *, signature="", session_id="", task_id=None | InjectionResult |
 | `task_signature` | 任务输入归一为签名：去路径/日期/季度与标点、**保留数值**以区分不同对象（金额/版本），引号只去符号保留对象，末尾去全部空白；纯函数不读库（详见本节变更行） | user_input: str | str（空输入/纯标点为 ""） |
 | `find_similar_tasks` | 锚定检索同签名历史任务：动态拼 WHERE 走索引，只取用户来源的已完成任务并排除当前任务，签名严格相等；candidates 硬上限 50，禁 LIKE 全表扫 | conn, signature, *, session_id="", since="", exclude_task_id="", top_k=None, candidates=None | list[SignatureMatch] |
 | `extract_tool_steps` | 从步骤数组提取「工具名(关键参数)」有序列表，最多 max_steps 条；注入与巩固提炼复用同一渲染口径（DRY，不另造第二套） | steps: list[dict], max_steps: int | list[str] |
-| `render_procedural_block` | 纯渲染 `[程序性记忆]` 块（工具名+关键参数+来源行），不读库；超步数/任务数截断 | entries, *, top_k=None, max_steps=None | Optional[MemoryBlock] |
 | `recall_episodes` | 情景四场景只读取数；状态词表取 `ChatTaskStatus`，排除当前任务；至少需 session_id 或 task_id 锚定 | conn, *, session_id=None, task_id=None, top_k=None | list[Episode] |
-| `render_episodic_block` | 渲染 `[情景记忆]` 块 + 来源行；每个场景各取一条，避免先追加场景占满条数 | episodes | Optional[MemoryBlock] |
 | `render.render_item_block` | 公用渲染：条目列表→带前缀与来源行的 MemoryBlock；语义/画像块共用同一渲染口径（DRY） | items, *, prefix, kind, scope=None | Optional[MemoryBlock] |
 | `runtime_view.build_runtime_view` | 运行时只读快照：按会话/任务派生情景四场景 + 程序同类任务工具步骤；校验任务归属，越界返回空视图与 notice；不落库、不改状态 | conn, *, session_id, task_id=None, user_input=None | dict |
 | `since_iso` | 按 `episode.lookback_days` 计算回看时间窗下界（本地 ISO，与 `chat_tasks.created_at` 同构），注入与运行时视图共用 | — | str |
-| `build_memory_context` | 记忆注入唯一入口（async）：开关/异常/无命中返回空；内部 `db.atxn("chat")` 子线程取数并分档裁剪；有注入时在 `memory_injection_log` 落一行 | *, signature="", session_id="", task_id=None | InjectionResult |
 | `config_keys.*` | 记忆配置键常量与读取（默认值单点，显式传默认值规避 Config.get 缺键返回 None；含二期 ttl/语义/画像开关/打分权重） | — | bool/int/float/dict |
 | **二期 store** | | | |
 | `store.upsert_item` | 写入条目；同 `(scope,scope_ref,kind,content_hash)` 冲突续期（use_count+1、last_used_at 前进），不重复插入；状态/来源按权威性合并（生效不被降级，用户再次明说可复活 rejected/superseded 并恢复正文） | conn, item: MemoryItem | str（落库 id） |
@@ -640,29 +637,18 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `store.archive_item` | 归档写口：active→archived + 审计，不物理删除；检索基座按 status='active' 过滤即生效 | conn, item_id, *, actor="consolidate", task_id=None | bool |
 | `store.revive_item` | 同身份终结态墓碑复活为候选并覆盖为本次内容（修正路径复用，受 UNIQUE 约束无法新建时走此口），写审计 | conn, item_id, item: MemoryItem, *, actor="system", task_id=None | bool |
 | `store.source_authority` | 来源权威性分值唯一真源（冲突续期/去冗余共用），未知来源按最低处理 | source_type: str | int |
-| `store.audit_status_change` | 状态/来源/置信度实变审计写口（治理层最小集：软删+审计双时态），供 store 侧状态转换复用 | conn, item_id, action, before_row, after, *, actor="system", task_id=None | None |
 | **二期门控/候选** | | | |
-| `candidate.policy` / `default_scope` / `ttl_is_short` | kind 策略单一真源：fact/preference/episode/procedure 的 default_scope/title/ttl/inject_scope 唯一出处，写侧与读侧共用（DRY，杜绝各场景各拼一套字段） | kind: str | dict / str / bool |
-| `candidate.build_candidate` | 候选归一化单口（写读共用）：按 kind 策略补齐 scope/scope_ref/title/subject/importance 并可选脱敏，三种写入场景（memory_write/ingest/consolidate）统一由此组装，消除各场景各自拼 dict 导致字段跑偏 | kind, *, content, source_type, scope=None, scope_ref="", title=None, subject=None, importance=None, source_ref="", structured=None, redact=False | dict |
-| `write_gate.classify` | 按来源分派（status,confidence）：user_stated=active/1.0、user_implicit=candidate/0.7（频次达标或确认后提升）、agent_inferred=candidate/0.5、tool_observed=active/0.8（按 kind 策略，当前全 long 不设短 TTL）、doc_imported=candidate/0.4 禁自动提升；涉路径/凭据/破坏性操作一律 rejected | candidate: dict | tuple[str, float] |
-| `write_gate.apply_gate` | 候选 dict 落门控结果；有效期按 kind 策略 ttl 分派，当前四 kind 均 long 不设 valid_to | candidate: dict | dict |
-| `write_gate.propose_candidate` | 候选唯一写入路径：过门控落库 + 审计(action='propose')；拒绝条目落库前脱敏（原文不入库/不进 FTS）；隐含偏好达 `min_hits` 经 confirm 提升 | conn, candidate, *, actor, task_id=None | str |
+| `candidate.build_candidate` | 候选归一化单口（写读共用）：按 kind 策略补齐 scope/scope_ref/title/subject/importance 并可选脱敏，三种写入场景（create_memory/ingest/consolidate）统一由此组装，消除各场景各自拼 dict 导致字段跑偏 | kind, *, content, source_type, scope=None, scope_ref="", title=None, subject=None, importance=None, source_ref="", structured=None, redact=False | dict |
+| `write_gate.propose_candidate` ★核心写口 | 候选唯一写入路径：过门控落库 + 审计(action='propose')；拒绝条目落库前脱敏（原文不入库/不进 FTS）；隐含偏好达 `min_hits` 经 confirm 提升 | conn, candidate, *, actor, task_id=None | str |
 | `write_gate.confirm_items` | 显式确认唯一提升路径：候选→active/1.0 + 审计 | conn, item_ids, *, actor, task_id=None | int |
 | `write_gate.reject_items` | 批量拒绝（管理页/超时共用）：置 rejected + 审计 | conn, item_ids, *, actor, task_id=None | int |
 | `write_gate.expire_stale_candidates` | 30 天超时未确认且未再触发→rejected（不无限堆积，走 reject_items 同一入口） | conn, *, now=None | int |
-| `write_gate.is_confirm_phrase` | 判断用户输入是否为纯确认短语（去空白/常见标点后完全相等，避免误确认） | text: str | bool |
-| `write_gate.pending_candidates_for_session` | 本会话任务产出且未确认的候选队列 | conn, session_id, *, limit=20 | list[dict] |
-| `write_gate.confirm_pending_for_session` | 用户回复「记住」时把本会话候选经 confirm_items 提升，返回被提升条目 | conn, session_id, *, actor, task_id=None | list[dict] |
 | `write_gate.proposal_hint` | 本任务产生且未确认候选的收尾提示文案；无则 None | conn, task_id, *, limit=5 | Optional[str] |
 | `write_gate.revise_item` | 修正已存在记忆：身份变更（正文/类型）走候选新版本 + revises 链，标注变更（title/subject/importance）就地更新并写 amend 审计；危险内容只校验本次新引入字段 | conn, item_id, changes, *, actor, task_id=None | Optional[dict] |
 | `write_gate.forget_item` | 模型主动遗忘：软删除（status→rejected）并写审计，不再召回、保留可恢复链 | conn, item_id, *, actor, task_id=None | bool |
 | `write_gate.confirm_phrase_in_session` | 对话内轻确认唯一编排入口（async）：纯「记住」短语 + 开关 + 本会话候选经 confirm_items 提升；非确认/无会话/开关关不触库，失败降级为空 | user_input, session_id, task_id | list[dict] |
 | **二期检索/读取** | | | |
-| `retrieve.search` | 混合检索：先范围过滤（active/valid_to/valid_from/长期 TTL/kind）后词法检索；≥3 字 trigram、=2 字 unicode61，未命中且候选已收敛走候选内 LIKE 兜底（绝不全表）；scope_ref 未限 scope 时保留 global 常驻条目；权重走 `memory.score.*`（可由 weights 传参覆盖，供校准复用同一管道）；同 subject 按来源权威性+记录时间去冗余 | conn, query, *, scope=None, scope_ref=None, kind=None, top_k=None, weights=None | list[MemoryItem] |
-| `semantic.recall_facts` | 语义记忆（kind=fact）读取，默认关；无关键词/未命中按范围+双时态+TTL+importance 兜底召回（去关键词硬门槛，见本节变更行） | conn, *, keyword="", scope_ref=None, top_k=None | list[MemoryItem] |
-| `semantic.render_semantic_block` | 渲染 `[语义记忆]` 块，scope 取条目实际范围（由注入层按 scope 分组调用） | items | Optional[MemoryBlock] |
-| `profile.load_profile` | 用户画像（kind=preference）全局+当前项目偏好按 importance 降序读取，默认关；走 `store.base_filter` 只筛当前有效（不叠检索端 TTL）；不新建画像专用表（见本节变更行） | conn, *, scope_ref=None, top_k=None | list[MemoryItem] |
-| `profile.render_profile_block` | 渲染 `[用户画像]` 块 | items | Optional[MemoryBlock] |
+| `retrieve.search` ★核心读口(检索) | 混合检索：先范围过滤（active/valid_to/valid_from/长期 TTL/kind）后词法检索；≥3 字 trigram、=2 字 unicode61，未命中且候选已收敛走候选内 LIKE 兜底（绝不全表）；scope_ref 未限 scope 时保留 global 常驻条目；权重走 `memory.score.*`（可由 weights 传参覆盖，供校准复用同一管道）；同 subject 按来源权威性+记录时间去冗余 | conn, query, *, scope=None, scope_ref=None, kind=None, top_k=None, weights=None | list[MemoryItem] |
 | **二期观测/反馈** | | | |
 | `feedback.log_injection` | 每次注入落一行 `memory_injection_log`（含块级 `sources` JSON：kind/scope/source_ref/source_refs）；观测失败捕获降级不影响注入 | conn, *, task_id, result: InjectionResult | None |
 | `feedback.apply` | 采纳/纠正回写唯一入口（同步 conn）：accepted=True importance+0.05 并累加 use_count；False -0.10，连续纠正≥2 次置 candidate 待复核；写审计并回填所有含该条目的 `memory_injection_log.accepted` | conn, *, item_ids, accepted, actor="user", task_id=None | int |
@@ -670,26 +656,18 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `consolidate.run` | 巩固五步（去重/冲突/提炼/衰减/归档）+ 可选建边，每步独立 try/except 单步失败继续，返回含 elapsed_ms | conn, *, mode="incremental" | dict |
 | `consolidate.run_once` | 单轮巩固（async）：开关关闭或进程内重入跳过，异常只告警不阻塞主链路 | mode="scheduled" | Optional[dict] |
 | `consolidate.schedule_after_task` | 任务收尾异步触发一轮巩固（开关关闭直接跳过），强引用防 GC 提前回收 | 无 | Optional[asyncio.Task] |
-| `enhance.embed_text` | 本地字符 n-gram 哈希向量（256 维、L2 归一，无需模型文件），模型名 `hash-ngram-v1` | text: str | array.array |
-| `enhance.vector_candidates` | 可选向量召回：复用调用方检索基座 where/args 同口径过滤，开关关闭/异常降级为空不影响词法结果 | conn, query, limit, *, where="", args=None | dict[str,float] |
-| `enhance.build_edges` | 按同 scope/scope_ref 主题共现 + structured.entities 建邻接边，配对数有上限防边爆炸 | conn | int |
-| `enhance.graph_neighbors` | 实体 1~2 跳邻居（SQLite 邻接表，无图库依赖），开关关闭或空 subject 返回空 | conn, subject, *, hops=2 | list[str] |
-| `enhance.ensure_vector_table` / `ensure_graph_table` / `index_items` | 增强按需建表与增量补向量（正文指纹检测陈旧），仅开关开启时惰性调用 | conn（index_items 另 *, limit=200） | None / int |
 | `eval.repeat_error_rate` / `resume_success_rate` / `second_run_cost_ratio` / `precision_at_k` | 四项离线指标：重复犯错率 / 跨会话续做成功率 / 同类任务二次成本 / 检索采纳率（precision 依赖 feedback 回填的 accepted） | conn, 各自 since/limit/k 可选 | dict |
 | `eval.replay_cases` / `calibrate` / `evaluate` | 从真实库派生回放用例、按用例校准检索权重（weights 传参复用 retrieve.search）、四项汇总 | conn, limit=30 / conn, cases, candidates=None, *, k=5 / conn | list[dict] / dict / dict |
-| **二期记忆工具**（`app/tools/agent/memory.py`，经 `agent_register` 注册为五件套 `memory_search`/`memory_read`/`memory_write`/`memory_update`/`memory_forget`，返回统一 `{data,llm_data}` 契约；描述含"历史参考，与当前状态冲突时以当前为准"） | | | |
-| `memory_search` | 检索记忆（走 `retrieve.search` 同一入口，DRY）；session 范围未给引用时自动绑定当前会话，避免跨会话召回 | query, scope=None, scope_ref=None, top_k=None | dict |
-| `memory_read` | 按 id 读单条记忆全文（含来源溯源与双时态字段） | memory_id: str | dict |
-| `memory_write` | 写记忆候选（经 `build_candidate` 归一后走 `write_gate.propose_candidate` 门控，不绕过确认直写 active；来源固定 `agent_inferred`、不接受模型自证；涉路径/凭据/破坏一律拒绝并只留脱敏审计壳，返回 warning 契约而非成功） | content, title=None, entity_type="fact", tags=None, scope="global", scope_ref="", importance=0.5 | dict |
-| `memory_update` | 修正已存在记忆（走 `write_gate.revise_item` 生成候选，绝不直改 active；身份变更走候选新版本、标注变更就地更新） | memory_id, content=None, title=None, entity_type=None, tags=None, importance=None | dict |
-| `memory_forget` | 遗忘一条记忆（软废弃 status→rejected，不再召回，保留审计可恢复） | memory_id: str | dict |
+| **二期记忆工具**（`app/tools/agent/memory.py`，经 `agent_register` 注册为五件套 `search_memory`/`get_memory`/`create_memory`/`update_memory`/`delete_memory`，返回统一 `{data,llm_data}` 契约；描述含"历史参考，与当前状态冲突时以当前为准"） | | | |
+| `search_memory` | 检索记忆（走 `retrieve.search` 同一入口，DRY）；session 范围未给引用时自动绑定当前会话，避免跨会话召回 | query, scope=None, scope_ref=None, top_k=None | dict |
+| `get_memory` | 按 id 读单条记忆全文（含来源溯源与双时态字段） | memory_id: str | dict |
+| `create_memory` | 写记忆候选（经 `build_candidate` 归一后走 `write_gate.propose_candidate` 门控，不绕过确认直写 active；来源固定 `agent_inferred`、不接受模型自证；涉路径/凭据/破坏一律拒绝并只留脱敏审计壳，返回 warning 契约而非成功） | content, title=None, entity_type="fact", tags=None, scope="global", scope_ref="", importance=0.5 | dict |
+| `update_memory` | 修正已存在记忆（走 `write_gate.revise_item` 生成候选，绝不直改 active；身份变更走候选新版本、标注变更就地更新） | memory_id, content=None, title=None, entity_type=None, tags=None, importance=None | dict |
+| `delete_memory` | 遗忘一条记忆（软废弃 status→rejected，不再召回，保留审计可恢复） | memory_id: str | dict |
 | **2026-12-01 [71] MEM 整改新增/变更** | | | |
 | `write_gate.redact_dangerous` | 系统提炼/摄取产物入库前脱敏路径/凭据（保留结构），脱敏后仍走 classify 全来源拦截（MEM-44/05/06） | text: str | str |
 | `ingest.extract_from_task` | 任务收尾摄取**唯一入口**（async）：规则化必跑 + LLM 抽取按开关追加，经 `propose_candidate` 唯一门控落库；开关关闭/异常静默降级，返回入库条目 id 列表；供 `agent_runner` 收尾调用（已删除零调用方的 ingest_task_by_id 与纯透传 ingest_after_task） | task_id, *, llm_agent=None, status_override=None | list[str] |
 | `store.row_to_item` | 行→MemoryItem 的公开入口（跨模块统一用此函数，禁止直接引用 `_row_to_item`） | row | MemoryItem |
-| `inject._items_block` | 读取已沉淀 procedure/episode(active) 渲染注入块，无 active 条目回落一期派生（MEM-01/06，注入 id 为 mem_*） | conn, kind | Optional[MemoryBlock] |
-| `semantic.recall_facts`（变更） | 去关键词硬门槛：无关键词/未命中按范围+双时态+TTL+importance 兜底召回（MEM-10） | conn, *, keyword="", scope_ref=None, top_k=None | list[MemoryItem] |
-| `profile.load_profile`（变更） | 增 scope_ref：全局 + 当前项目偏好多 scope 读取（MEM-17） | conn, *, scope_ref=None, top_k=None | list[MemoryItem] |
 | `procedural.task_signature`（变更） | 保留数值区分不同对象，仅归一日期/季度/路径（MEM-43） | user_input: str | str |
 | **二期管理入口**（`app/api/v1/memory_routes.py`，走 `main._mount` 统一 token 鉴权；路由只解包与 `db.atxn` 离载） | | | |
 | `GET /memory/candidates` / `GET /memory/items` | 候选队列 / 条目列表（状态、类型、范围、条数有界） | query 参数 | `{items:[...]}` |

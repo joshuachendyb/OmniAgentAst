@@ -15,6 +15,14 @@
 #   误判为单一偏好(名字事实丢失); "记住，X"省略式引导语取后继子句为用户明说事实。
 # 2026-12-01 小欧 - 10大规范复查: 移除 _norm 透传函数, 归一化唯一真源直接用 store.normalize_text(KISS-DIRECT/DRY)。
 # 2026-12-01 opencode - _candidate_payload 改走 build_candidate 单口, 标题/scope/脱敏口径随 kind 策略统一。
+
+# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+#   (preference 不变); 本文件规则/LLM 抽取/归一化的 kind 字面量与提示同步, 存量由 db_initializer 一次性迁移。
+
+# 2026-12-01 opencode - 双轨收敛: 删除落库情景(_episode_content 与规则情景追加), 抽取仅产 semantic/preference;
+#   _candidate_payload 去 subject/scope_ref 分支, 去 procedural 依赖。
+
+
 """任务收尾记忆摄取：把关键情景与稳定事实/偏好沉淀为 memory_items（经门控脱敏，非模型自证来源）。"""
 import asyncio
 import json
@@ -23,7 +31,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from app.services.memory import candidate as kind_policy
-from app.services.memory import config_keys, procedural, store, write_gate
+from app.services.memory import config_keys, store, write_gate
 
 logger = logging.getLogger(__name__)
 
@@ -47,43 +55,19 @@ _MIN_SENTENCE_CHARS = 4
 _MAX_SENTENCE_CHARS = 160
 _MAX_LLM_CONTENT_CHARS = 200
 # 渲染/标题截断口径单点持有，禁止散落魔法数（确定性：同一任务文本各处截取一致）。
-_EPISODE_INPUT_CHARS = 80
-_EPISODE_ERROR_CHARS = 120
 _STATED_IMPORTANCE = 0.8   # 用户明说：高置信
-_IMPLICIT_IMPORTANCE = 0.6  # 隐含偏好/情景：候选与待确认
-_VALID_KINDS = ("fact", "preference", "episode", "procedure")
+_IMPLICIT_IMPORTANCE = 0.6  # 隐含偏好：候选与待确认
+_VALID_KINDS = ("semantic", "preference")
 
 # 任务结论抽取指令：只产出值得长期保留、且不含敏感数据的条目；来源由系统二次校验。
 _EXTRACT_SYSTEM_PROMPT = (
     "你是记忆抽取器。从给定的用户任务与任务结论中，提炼值得长期复用的记忆条目。"
     "只输出 JSON 数组，不要任何解释或代码块标记。每个元素形如："
-    '{"kind":"fact|preference|episode|procedure","content":"一句完整中文","'
+    '{"kind":"semantic|preference","content":"一句完整中文","'
     '"source_type":"user_stated|user_implicit|agent_inferred","importance":0.0到1.0}。'
-    "规则：只记稳定事实、长期偏好、可复用做法或关键教训；不记一次性任务参数；"
+    "规则：只记稳定事实与长期偏好（情景事件/操作步骤由系统实时派生，无需抽取）；不记一次性任务参数；"
     "禁止包含密码、密钥、口令、token、绝对路径等敏感内容；没有可记内容时输出 []。"
 )
-
-
-def _episode_content(row: Dict[str, Any]) -> str:
-    """把任务行渲染成一句情景摘要（成功/失败/进展），供后续脱敏入库。"""
-    status = (row.get("status") or "").strip()
-    summary = (row.get("task_summary") or "").strip()
-    user_input = (row.get("user_input") or "").strip()
-    error = (row.get("error_message") or "").strip()
-    if error:
-        head = "任务失败教训"
-    elif status == "completed":
-        head = "任务成功完成"
-    else:
-        head = "任务进展"
-    parts = [head]
-    if summary:
-        parts.append(f"结论：{summary}")
-    elif user_input:
-        parts.append(f"任务：{user_input[:_EPISODE_INPUT_CHARS]}")
-    if error:
-        parts.append(f"错误：{error[:_EPISODE_ERROR_CHARS]}")
-    return "；".join(parts)
 
 
 def _grounded_in_user(content: str, user_input: str) -> bool:
@@ -108,14 +92,9 @@ def _grounded_in_user(content: str, user_input: str) -> bool:
 
 
 def _rule_candidates(row: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """规则化抽取：情景 + 用户原文中的显式事实/偏好；纯函数，不读库。"""
+    """规则化抽取：仅从用户原文抽显式事实/偏好；纯函数，不读库。"""
     candidates: List[Dict[str, Any]] = []
     user_input = (row.get("user_input") or "").strip()
-    if user_input or row.get("task_summary") or row.get("error_message"):
-        candidates.append({
-            "kind": "episode", "source_type": "tool_observed",
-            "content": _episode_content(row), "importance": _IMPLICIT_IMPORTANCE,
-        })
     for raw in _SENTENCE_SPLIT.split(user_input):
         clauses = [c.strip() for c in _CLAUSE_SPLIT.split(raw) if c.strip()]
         for idx, clause in enumerate(clauses):
@@ -125,13 +104,13 @@ def _rule_candidates(row: Dict[str, Any]) -> List[Dict[str, Any]]:
                     nxt = clauses[idx + 1]
                     if _MIN_SENTENCE_CHARS <= len(nxt) <= _MAX_SENTENCE_CHARS:
                         candidates.append({
-                            "kind": "fact", "source_type": "user_stated",
+                            "kind": "semantic", "source_type": "user_stated",
                             "content": nxt, "importance": _STATED_IMPORTANCE,
                         })
                 continue
             if any(cue in clause for cue in _STATED_CUES):
                 candidates.append({
-                    "kind": "preference" if any(c in clause for c in _IMPLICIT_CUES) else "fact",
+                    "kind": "preference" if any(c in clause for c in _IMPLICIT_CUES) else "semantic",
                     "source_type": "user_stated", "content": clause, "importance": _STATED_IMPORTANCE,
                 })
             elif any(cue in clause for cue in _IMPLICIT_CUES):
@@ -177,9 +156,9 @@ async def _llm_candidates(llm_agent, row: Dict[str, Any]) -> List[Dict[str, Any]
         content = str(item.get("content") or "").strip()
         if not (_MIN_SENTENCE_CHARS <= len(content) <= _MAX_LLM_CONTENT_CHARS):
             continue
-        kind = str(item.get("kind") or "fact").strip()
+        kind = str(item.get("kind") or "semantic").strip()
         if kind not in _VALID_KINDS:
-            kind = "fact"
+            kind = "semantic"
         source_type = str(item.get("source_type") or "agent_inferred").strip()
         # 模型无权自证"用户明说/隐含"：必须能在用户原文中找到依据，否则降级推断候选。
         if source_type in ("user_stated", "user_implicit"):
@@ -199,18 +178,10 @@ async def _llm_candidates(llm_agent, row: Dict[str, Any]) -> List[Dict[str, Any]
 
 
 def _candidate_payload(row: Dict[str, Any], cand: Dict[str, Any]) -> Dict[str, Any]:
-    """把抽取结果交候选归一化单口：按 kind 策略补 scope/title/subject/source_ref 并脱敏。"""
-    kind = cand.get("kind") or "fact"
-    session_id = (row.get("session_id") or "").strip()
-    # 主题只对"任务型"条目(情景/做法)取任务签名; 事实/偏好主题留空, 避免同任务多条事实被冲突消解误并。
-    subject = (procedural.task_signature(row.get("user_input") or "") or None
-               if kind in ("episode", "procedure") else None)
-    # 会话型 kind 的引用取当前会话; 非会话型留空，由策略 default_scope 决定全局。
-    scope_ref = session_id if kind_policy.default_scope(kind) == "session" else ""
+    """把抽取结果交候选归一化单口：按 kind 策略补 title/source_ref 并脱敏。"""
     return kind_policy.build_candidate(
-        kind, content=str(cand.get("content") or ""),
+        cand.get("kind") or "semantic", content=str(cand.get("content") or ""),
         source_type=cand.get("source_type") or "agent_inferred",
-        scope_ref=scope_ref, subject=subject,
         importance=cand.get("importance", 0.5),
         source_ref=row.get("task_id") or "", redact=True)
 
