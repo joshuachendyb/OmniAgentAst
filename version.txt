@@ -1,3 +1,24 @@
+v1.7.20
+发布时间: 2026-12-01 13:24:11 - OmniAgent-2026-12-01
+
+## v1.7.20汇总 从上一个 tag v1.7.19(commit 782b1d5c5, 2026-11-30)以来全部 12 个 commit(feat 1 / fix 5 / refactor 2 / docs 4); 本批以 [71] 记忆能力全链路三堂会审核查整改为主线(记忆摄取管道落地与注入链整改、replay 全局采纳回退、插话二次召回改检索层逐来源排除去重、删 accepted 死列与归一迁移 DROP 旧分离列、10大规范与39项真问题整改), 辅以 call_llm_text_task 重试通知解耦(notice_kind 参数化, 非摘要场景不再冒充摘要文案)与注释合规整改 - OmniAgent-2026-12-01
+### 1.7.20.1 新增功能
+[feat] feat:memory [71]三堂会审订正+FUNCTIONS签名核对+记忆摄取管道落地 - 小欧-2026-12-01
+### 1.7.20.2 缺陷修复
+[fix] fix:memory 摄取管道与注入链整改(ingest/feedback/eval/门控/配置/前端) - 小欧-2026-12-01
+[fix] fix:memory 39项三堂会审真问题全整改(修2处P1真bug+单一真源/fail-closed/确定性/链路收敛+契约同步) - 小欧-2026-12-01
+[fix] fix:memory 10大规范整改(replay全局采纳回退+插话二次召回检索层逐来源排除去重+清accepted死列注释+归一迁移DROP旧分离列) - opencode-2026-12-01
+[fix] fix:llm_call 重试通知解耦(SRP) call_llm_text_task加notice_kind参数(None不发通知),summary显式传summarizing保持可见,工具/记忆摄取不再冒充摘要文案 - opencode-2026-12-01
+[fix] fix:注释合规整改 清理今日提交新增注释中的文档号/章节号/问题序号/评审类标记(16文件27处: [63]文档号与C1序号9处/§章节号1处/#26与#21序号6处/三堂会审评审标记5处/前端[63]与三堂会审标记6处), 仅剥离违规标记保留技术语义, 历史注释不动
+### 1.7.20.3 重构优化
+[refactor] refactor:memory 自整改10大规范复查修复(删_row_to_item重复+_parse_id_list复用json_utils+归一化单一真源store.normalize_text+死列标注) - 小欧-2026-12-01
+[refactor] refactor:memory 清除违规兼容-删accepted死列(DROP COLUMN)+删_norm透传函数(KISS/DRY) - 小欧-2026-12-01
+### 1.7.20.4 文档
+[docs] docs:[71]OmniAgent-memory能力核查分析 + doc-12月优化[1][2] 记忆核查报告与业界研究/会话记忆对照分析入库(问题统一MEM-01~38编号并重写整改章,全链路逐码核对) - opencode-2026-12-01
+[docs] docs:[71][69]memory核查 问题清单重构为必须做/可选做(优先3+后续26)并以源码实证甄别, [69]对照38条校正4.1定级P2→P0与来源联动 - opencode-2026-12-01
+[docs] docs:[71]memory核查 MEM-01定案方案A并删互斥B(补选型依据与候选→active修正,归属MEM-03), 第十二章定稿必须做7/这次做10/后续做28共45条无遗漏 - opencode-2026-12-01
+[docs] docs:doc-11月优化 文档编号整理 1-70连续 - OmniAgent-2026-11-30
+
 v1.7.19
 发布时间: 2026-11-30 22:15:29 - OmniAgent-2026-11-30
 
