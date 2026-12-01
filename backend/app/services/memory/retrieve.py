@@ -61,9 +61,9 @@ def _ttl_clause() -> tuple:
 
 def _fts_candidates(conn, table: str, query: str, where: str, args: List[Any],
                     limit: int) -> Dict[str, float]:
-    """单张 FTS 表检索：返回 {item_id: lexical 归一分}。"""
+    """单张 FTS 表检索：返回 {mem_handle: lexical 归一分}。"""
     sql = (
-        f"SELECT i.id AS id, i.rowid AS rowid, bm25({table}) AS rank"
+        f"SELECT i.mem_handle AS mem_handle, i.rowid AS rowid, bm25({table}) AS rank"
         f" FROM {table} f JOIN memory_items i ON i.rowid = f.rowid"
         f" WHERE {table} MATCH ? AND {where}"
         f" ORDER BY rank LIMIT ?"
@@ -73,7 +73,7 @@ def _fts_candidates(conn, table: str, query: str, where: str, args: List[Any],
     for r in rows:
         rank = r["rank"]
         # bm25 返回负值且越小越好；归一到 0..1（1 为最佳）。
-        out[r["id"]] = 1.0 / (1.0 + abs(float(rank))) if isinstance(rank, (int, float)) else 0.5
+        out[r["mem_handle"]] = 1.0 / (1.0 + abs(float(rank))) if isinstance(rank, (int, float)) else 0.5
     return out
 
 
@@ -81,17 +81,17 @@ def _like_fallback(conn, query: str, where: str, args: List[Any], limit: int) ->
     """候选内 LIKE 兜底：LIKE 仅出现在 id IN (候选集) 内，绝不全表。"""
     global last_like_plan
     cand_sql = (
-        f"SELECT id FROM memory_items WHERE {where}"
+        f"SELECT mem_handle FROM memory_items WHERE {where}"
         f" ORDER BY importance DESC, recorded_at DESC LIMIT ?"
     )
-    cand_ids = [r["id"] for r in conn.execute(cand_sql, [*args, _CANDIDATE_CAP]).fetchall()]
+    cand_ids = [r["mem_handle"] for r in conn.execute(cand_sql, [*args, _CANDIDATE_CAP]).fetchall()]
     if not cand_ids:
         last_like_plan = "候选集为空, 未执行 LIKE"
         return {}
     pat = f"%{_escape_like(query)}%"
     in_clause = ",".join("?" for _ in cand_ids)
     like_sql = (
-        f"SELECT id FROM memory_items WHERE id IN ({in_clause})"
+        f"SELECT mem_handle FROM memory_items WHERE mem_handle IN ({in_clause})"
         f" AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')"
         f" LIMIT ?"
     )
@@ -99,15 +99,15 @@ def _like_fallback(conn, query: str, where: str, args: List[Any], limit: int) ->
         "EXPLAIN QUERY PLAN " + like_sql, [*cand_ids, pat, pat, pat, limit]).fetchall())
     last_like_plan = plan
     rows = conn.execute(like_sql, [*cand_ids, pat, pat, pat, limit]).fetchall()
-    return {r["id"]: 0.5 for r in rows}
+    return {r["mem_handle"]: 0.5 for r in rows}
 
 
 def _subject_fallback(conn, where: str, args: List[Any], query: str, limit: int) -> Dict[str, float]:
     """FTS 不可用降级：subject 精确匹配 + 范围过滤。"""
     rows = conn.execute(
-        f"SELECT id FROM memory_items WHERE {where} AND subject = ? LIMIT ?",
+        f"SELECT mem_handle FROM memory_items WHERE {where} AND subject = ? LIMIT ?",
         [*args, query, limit]).fetchall()
-    return {r["id"]: 0.5 for r in rows}
+    return {r["mem_handle"]: 0.5 for r in rows}
 
 
 def _expand_same_subject(conn, hits: Dict[str, float], where: str,
@@ -123,19 +123,19 @@ def _expand_same_subject(conn, hits: Dict[str, float], where: str,
     ids = list(hits)
     id_ph = ",".join("?" for _ in ids)
     subjects = [r["subject"] for r in conn.execute(
-        f"SELECT DISTINCT subject FROM memory_items WHERE id IN ({id_ph})"
+        f"SELECT DISTINCT subject FROM memory_items WHERE mem_handle IN ({id_ph})"
         f" AND subject IS NOT NULL AND subject <> '' LIMIT ?",
         [*ids, _SUBJECT_EXPAND_MAX]).fetchall()]
     if not subjects:
         return {}
     sql = (
-        f"SELECT id FROM memory_items WHERE {where}"
+        f"SELECT mem_handle FROM memory_items WHERE {where}"
         f" AND subject IN ({','.join('?' for _ in subjects)})"
-        f" AND id NOT IN ({id_ph})"
+        f" AND mem_handle NOT IN ({id_ph})"
         f" ORDER BY importance DESC, recorded_at DESC LIMIT ?"
     )
     rows = conn.execute(sql, [*args, *subjects, *ids, limit]).fetchall()
-    return {r["id"]: 0.0 for r in rows}
+    return {r["mem_handle"]: 0.0 for r in rows}
 
 
 def _expand_graph(conn, hits: Dict[str, float], where: str,
@@ -151,7 +151,7 @@ def _expand_graph(conn, hits: Dict[str, float], where: str,
     ids = list(hits)
     id_ph = ",".join("?" for _ in ids)
     subjects = [r["subject"] for r in conn.execute(
-        f"SELECT DISTINCT subject FROM memory_items WHERE id IN ({id_ph})"
+        f"SELECT DISTINCT subject FROM memory_items WHERE mem_handle IN ({id_ph})"
         f" AND subject IS NOT NULL AND subject <> ''", ids).fetchall()]
     if not subjects:
         return {}
@@ -165,12 +165,12 @@ def _expand_graph(conn, hits: Dict[str, float], where: str,
     neighbor_list = sorted(neighbors)
     subject_ph = ",".join("?" for _ in neighbor_list)
     sql = (
-        f"SELECT id FROM memory_items WHERE {where}"
-        f" AND subject IN ({subject_ph}) AND id NOT IN ({id_ph})"
+        f"SELECT mem_handle FROM memory_items WHERE {where}"
+        f" AND subject IN ({subject_ph}) AND mem_handle NOT IN ({id_ph})"
         f" ORDER BY importance DESC, recorded_at DESC LIMIT ?"
     )
     rows = conn.execute(sql, [*args, *neighbor_list, *ids, limit]).fetchall()
-    return {r["id"]: 0.0 for r in rows}
+    return {r["mem_handle"]: 0.0 for r in rows}
 
 
 def _recency(recorded_at: Optional[str]) -> float:
@@ -225,8 +225,8 @@ def search(conn, query: str, *, scope: Optional[str] = None,
         if len(q) >= 3:
             # 长词子串走 trigram，整词命中走 unicode61，两路并集去重。
             hits.update(_fts_candidates(conn, "memory_fts_uni", q, where, args, limit))
-            for item_id, lex in _fts_candidates(conn, "memory_fts_tri", q, where, args, limit).items():
-                hits[item_id] = max(hits.get(item_id, 0.0), lex)
+            for mem_handle, lex in _fts_candidates(conn, "memory_fts_tri", q, where, args, limit).items():
+                hits[mem_handle] = max(hits.get(mem_handle, 0.0), lex)
         else:
             hits.update(_fts_candidates(conn, "memory_fts_uni", q, where, args, limit))
             if not hits:
@@ -244,9 +244,9 @@ def search(conn, query: str, *, scope: Optional[str] = None,
         try:
             from app.services.memory import enhance
             enhance.ensure_vector_table(conn)
-            for item_id, vec_score in enhance.vector_candidates(
+            for mem_handle, vec_score in enhance.vector_candidates(
                     conn, q, limit, where=where, args=args).items():
-                hits[item_id] = max(hits.get(item_id, 0.0), vec_score)
+                hits[mem_handle] = max(hits.get(mem_handle, 0.0), vec_score)
         except Exception as e:  # noqa: BLE001 - 增强失败只少召回, 不得拖垮主检索
             logger.warning(f"[memory] 向量增强降级, 保留词法结果: {type(e).__name__}: {e!r}")
 
@@ -254,27 +254,27 @@ def search(conn, query: str, *, scope: Optional[str] = None,
         return []
     # 同 subject 扩召回：仅按命中条目的主题回捞兄弟条目，双上限封顶；失败不拖垮主检索。
     try:
-        for item_id, lex in _expand_same_subject(conn, hits, where, args, limit).items():
-            hits.setdefault(item_id, lex)
+        for mem_handle, lex in _expand_same_subject(conn, hits, where, args, limit).items():
+            hits.setdefault(mem_handle, lex)
     except Exception as e:  # noqa: BLE001 - 扩召回失败只是少召回, 不得让任务失败
         logger.warning(f"[memory] 同 subject 扩召回失败, 保留词法命中: {type(e).__name__}: {e!r}")
     # 三期可选增强：实体两跳扩召回（关闭或无边时为空，不改变词法/同主题结果）。
     try:
-        for item_id, lex in _expand_graph(conn, hits, where, args, limit).items():
-            hits.setdefault(item_id, lex)
+        for mem_handle, lex in _expand_graph(conn, hits, where, args, limit).items():
+            hits.setdefault(mem_handle, lex)
     except Exception as e:  # noqa: BLE001 - 两跳失败只是少召回
         logger.warning(f"[memory] 实体两跳扩召回失败, 保留已召回: {type(e).__name__}: {e!r}")
     rows = conn.execute(
-        f"SELECT * FROM memory_items WHERE id IN ({','.join('?' for _ in hits)})",
+        f"SELECT * FROM memory_items WHERE mem_handle IN ({','.join('?' for _ in hits)})",
         list(hits)).fetchall()
     _weights = config_keys.score_weights() if weights is None else weights
-    scored = [(i, _score(i, hits.get(i.id, 0.0), _weights, scope_ref))
+    scored = [(i, _score(i, hits.get(i.mem_handle, 0.0), _weights, scope_ref))
               for i in (row_to_item(r) for r in rows)]
 
     # 去冗余：同 subject 只留来源权威性最高且最新的一条（权威性相同再比记录时间与得分）。
     best_by_subject: Dict[Any, tuple] = {}
     for item, score in scored:
-        key = item.subject if item.subject else f"#{item.id}"
+        key = item.subject if item.subject else f"#{item.mem_handle}"
         rank = (source_authority(item.source_type), item.recorded_at or "", score)
         cur = best_by_subject.get(key)
         if cur is None or rank > cur[0]:

@@ -207,7 +207,7 @@ def _persist_candidates(conn, *, row: Dict[str, Any],
         seen.add(dedup_key)
         saved.append(write_gate.propose_candidate(
             conn, payload, actor="ingest", task_id=task_id or None))
-    return [item_id for item_id in saved if item_id]
+    return [mem_handle for mem_handle in saved if mem_handle]
 
 
 def _fetch_row(conn, task_id: str, *, status_override: Optional[str] = None

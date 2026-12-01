@@ -108,7 +108,7 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
             messages.append({"role": "system", "content": text})
             used += len(text)
             refs = [r for r in (block.source_refs or [block.source_ref]) if r]
-            # 按来源 id 空间分流：条目块记 memory_items.id，任务块记 chat_tasks.task_id。
+            # 按来源 id 空间分流：条目块记 memory_items.mem_handle，任务块记 chat_tasks.task_id。
             # ref_kind 必填：空值属构造缺陷，fail-closed 丢弃该块来源而非误归任务空间。
             if block.ref_kind == "item":
                 injected_ids.extend(refs)
@@ -195,7 +195,7 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str],
         try:
             facts = semantic.recall_semantic(conn, keyword=signature or "", scope_ref=session_id)
             if exclude_ids:
-                facts = [f for f in facts if f.id not in exclude_ids]
+                facts = [f for f in facts if f.mem_handle not in exclude_ids]
             grouped: Dict[str, List[Any]] = {}
             for fact in facts:
                 grouped.setdefault(fact.scope or "global", []).append(fact)
@@ -216,7 +216,7 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str],
         try:
             items = preference.load_preference(conn, scope_ref=project_ref or None)
             if exclude_ids:
-                items = [it for it in items if it.id not in exclude_ids]
+                items = [it for it in items if it.mem_handle not in exclude_ids]
             grouped: Dict[str, List[Any]] = {}
             for item in items:
                 grouped.setdefault(item.scope or "global", []).append(item)

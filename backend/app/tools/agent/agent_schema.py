@@ -17,7 +17,7 @@
 # 2026-11-30 小欧 - 枚举字段由 json_schema_extra 改为 Literal, 让 Pydantic 真正拒绝非法值。
 # 2026-11-30 小欧 - 记忆工具参数文案整改: kind/scope 枚举补释义, subject 补示例, query 去内部实现噪音,
 #   search_memory.scope_ref 口径与 create_memory 对齐(session 留空自动绑当前会话), 消除描述与实际逻辑不一致。
-# 2026-11-30 小欧 - 记忆工具入参对齐业界命名: get_memory.item_id→memory_id, create_memory.kind→entity_type,
+# 2026-11-30 小欧 - 记忆工具入参对齐业界命名: get_memory.mem_handle→mem_handle, create_memory.kind→entity_type,
 #   subject→tags(单值主题标签), title 降为可选(content 必填, 不填自动取 content 开头片段),
 #   移除 source_type 入参(工具写入来源固定 agent_inferred, 不接受模型自证)。
 # 2026-11-30 小欧 - 记忆工具描述分层: 工具级 AGENT_TOOL_DESCRIPTIONS 收敛为一句话路由/适用场景,
@@ -134,7 +134,7 @@ class SearchMemoryInput(BaseModel):
         top_k：可选，命中上限；缺省由 retrieve 配置决定。
 
     返回信息：
-        成功：条目摘要列表，每条含 memory_id/scope/entity_type/title/content/tags/
+        成功：条目摘要列表，每条含 mem_handle/scope/entity_type/title/content/tags/
             confidence/importance/source_ref/status； 结果已含正文可直接参考.
             需来源类型/双时态/取代链等完整字段用 get_memory获取。
     """
@@ -158,16 +158,16 @@ class SearchMemoryInput(BaseModel):
 
 class GetMemoryInput(BaseModel):
     """入口参数：
-        memory_id：必填，目标条目 id；空白直接返回 错误。
+        mem_handle：必填，目标条目 id；空白直接返回 错误。
 
     返回信息：
-        成功：为条目详情 = 摘要字段（memory_id/scope/entity_type/title/content/tags/
+        成功：为条目详情 = 摘要字段（mem_handle/scope/entity_type/title/content/tags/
             confidence/importance/source_ref/status）+ source_type/valid_from/valid_to/recorded_at/
             superseded_by/last_used_at/use_count；不含 content_hash 与 structured 原始 JSON（内部噪音）。
      """
-    memory_id: str = Field(
+    mem_handle: str = Field(
         ...,
-        description="记忆条目 id（必填）：先用 search_memory 检索，取结果中的 memory_id 传入"
+        description="记忆条目 id（必填）：先用 search_memory 检索，取结果中的 mem_handle 传入"
     )
 
 
@@ -184,7 +184,7 @@ class CreateMemoryInput(BaseModel):
         importance：可选，重要性 0~1，缺省 0.5。
 
     返回信息：
-        成功：data = memory_id/status/title/entity_type/tags/importance；status 通常为 candidate，
+        成功：data = mem_handle/status/title/entity_type/tags/importance；status 通常为 candidate，
             llm_data 带 _write_hint 说明待确认及后续 read/update/delete 用法。
       """
     content: str = Field(
@@ -219,7 +219,7 @@ class CreateMemoryInput(BaseModel):
 
 class UpdateMemoryInput(BaseModel):
     """入口参数：
-        memory_id：必填，待修正条目 id（可由 search_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
+        mem_handle：必填，待修正条目 id（可由 search_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
         content：可选，新正文；提供且变化即触发身份变更，不得为空。
         title：可选，新标题。
         entity_type：可选，提供且变化即触发身份变更，非法值忽略并告警；类型仅 semantic=语义事实, preference=用户偏好
@@ -229,11 +229,11 @@ class UpdateMemoryInput(BaseModel):
         以上 content/title/entity_type/tags/importance 至少提供一个，否则 ERR_PARAMETER_EMPTY。
 
     返回信息：
-        成功: memory_id（可能为新候选 id）/status/revised_from/change_type；
+        成功: mem_handle（可能为新候选 id）/status/revised_from/change_type；
             change_type ∈ amended（就地改标注）/unchanged（无变化）/revised（生成修正候选），
             身份变更修正另带 auto_superseded（旧候选是否已自动作废）。
         """
-    memory_id: str = Field(
+    mem_handle: str = Field(
         ...,
         description="要修正的记忆条目 id（必填）：来自 search_memory/create_memory/get_memory 的返回"
     )
@@ -261,12 +261,12 @@ class UpdateMemoryInput(BaseModel):
 
 class DeleteMemoryInput(BaseModel):
     """入口参数：
-        memory_id：必填，要遗忘的条目 id（可由 search_memory/get_memory 获得）；空白报错。
+        mem_handle：必填，要遗忘的条目 id（可由 search_memory/get_memory 获得）；空白报错。
 
     返回信息：
-        成功：data = {memory_id, status="rejected"}，llm_data 说明已软废弃、保留审计、不提供物理删除。
+        成功：data = {mem_handle, status="rejected"}，llm_data 说明已软废弃、保留审计、不提供物理删除。
      """
-    memory_id: str = Field(
+    mem_handle: str = Field(
         ...,
         description="要遗忘的记忆条目 id（必填）：来自 search_memory/create_memory/get_memory 的返回"
     )

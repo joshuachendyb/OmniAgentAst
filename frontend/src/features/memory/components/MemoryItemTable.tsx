@@ -45,15 +45,15 @@ interface Props {
   total: number;
   page: number;
   pageSize: number;
-  pendingIds: string[];
-  selectedIds: string[];
+  pendingHandles: string[];
+  selectedHandles: string[];
   onPageChange: (page: number, pageSize: number) => void;
   onSelect: (ids: string[]) => void;
   onConfirm: (ids: string[]) => void;
   onReject: (ids: string[]) => void;
-  onDelete: (itemId: string) => void;
-  onRestore: (itemId: string) => void;
-  onFeedback: (itemId: string, accepted: boolean) => void;
+  onDelete: (memHandle: string) => void;
+  onRestore: (memHandle: string) => void;
+  onFeedback: (memHandle: string, accepted: boolean) => void;
   onBatchDelete: (ids: string[]) => void;
   onBatchRestore: (ids: string[]) => void;
   onBatchFeedback: (ids: string[], accepted: boolean) => void;
@@ -66,8 +66,8 @@ export const MemoryItemTable: React.FC<Props> = ({
   total,
   page,
   pageSize,
-  pendingIds,
-  selectedIds,
+  pendingHandles,
+  selectedHandles,
   onPageChange,
   onSelect,
   onConfirm,
@@ -80,10 +80,10 @@ export const MemoryItemTable: React.FC<Props> = ({
   onBatchFeedback,
   onDetail,
 }) => {
-  const pendingSet = useMemo(() => new Set(pendingIds), [pendingIds]);
+  const pendingSet = useMemo(() => new Set(pendingHandles), [pendingHandles]);
   const selectedItems = useMemo(
-    () => items.filter((item) => selectedIds.includes(item.id)),
-    [items, selectedIds]
+    () => items.filter((item) => selectedHandles.includes(item.mem_handle)),
+    [items, selectedHandles]
   );
   const allRejected =
     selectedItems.length > 0 &&
@@ -91,8 +91,8 @@ export const MemoryItemTable: React.FC<Props> = ({
   const allActive =
     selectedItems.length > 0 &&
     selectedItems.every((item) => item.status === 'active');
-  const selectedCount = selectedIds.length;
-  const batchPending = selectedIds.some((id) => pendingSet.has(id));
+  const selectedCount = selectedHandles.length;
+  const batchPending = selectedHandles.some((id) => pendingSet.has(id));
 
   return (
     <div>
@@ -120,7 +120,7 @@ export const MemoryItemTable: React.FC<Props> = ({
             okText="确认删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
-            onConfirm={() => onBatchDelete(selectedIds)}
+            onConfirm={() => onBatchDelete(selectedHandles)}
           >
             <Button size="small" danger disabled={batchPending}>
               批量删除
@@ -129,7 +129,7 @@ export const MemoryItemTable: React.FC<Props> = ({
           <Button
             size="small"
             disabled={batchPending || !allActive}
-            onClick={() => onBatchFeedback(selectedIds, true)}
+            onClick={() => onBatchFeedback(selectedHandles, true)}
           >
             批量采纳
           </Button>
@@ -137,14 +137,14 @@ export const MemoryItemTable: React.FC<Props> = ({
             size="small"
             danger
             disabled={batchPending || !allActive}
-            onClick={() => onBatchFeedback(selectedIds, false)}
+            onClick={() => onBatchFeedback(selectedHandles, false)}
           >
             批量纠正
           </Button>
           <Button
             size="small"
             disabled={batchPending || !allRejected}
-            onClick={() => onBatchRestore(selectedIds)}
+            onClick={() => onBatchRestore(selectedHandles)}
           >
             批量恢复
           </Button>
@@ -155,12 +155,12 @@ export const MemoryItemTable: React.FC<Props> = ({
       )}
 
       <Table<MemoryItem>
-        rowKey="id"
+        rowKey="mem_handle"
         loading={loading}
         dataSource={items}
         scroll={{ x: memoryLayout.tableMinWidth }}
         rowSelection={{
-          selectedRowKeys: selectedIds,
+          selectedRowKeys: selectedHandles,
           onChange: (keys) => onSelect(keys.map((key) => String(key))),
         }}
         onRow={(item) =>
@@ -305,7 +305,7 @@ export const MemoryItemTable: React.FC<Props> = ({
           render={(_, item: MemoryItem) => (
             <MemoryItemActions
               item={item}
-              busy={pendingSet.has(item.id)}
+              busy={pendingSet.has(item.mem_handle)}
               onConfirm={(id) => onConfirm([id])}
               onReject={(id) => onReject([id])}
               onFeedback={onFeedback}

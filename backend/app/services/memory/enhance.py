@@ -37,10 +37,15 @@ def ensure_vector_table(conn) -> None:
     """按需建向量表（仅开关开启时调用；关闭时库内无此表）。"""
     conn.execute(
         "CREATE TABLE IF NOT EXISTS memory_embeddings ("
-        "item_id TEXT PRIMARY KEY, model TEXT NOT NULL, "
+        "mem_handle TEXT PRIMARY KEY, model TEXT NOT NULL, "
         "embedding BLOB NOT NULL, text_hash TEXT, created_at TEXT NOT NULL)")
     # 增量迁移：旧库无 text_hash 列时补列，既有行 text_hash 为 NULL 视为陈旧，下一轮索引自愈重建。
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(memory_embeddings)").fetchall()}
+    # 列名统一：旧库 item_id 列改名为 mem_handle，与记忆句柄口径一致。
+    if "item_id" in cols and "mem_handle" not in cols:
+        conn.execute("ALTER TABLE memory_embeddings RENAME COLUMN item_id TO mem_handle")
+        cols.discard("item_id")
+        cols.add("mem_handle")
     if "text_hash" not in cols:
         conn.execute("ALTER TABLE memory_embeddings ADD COLUMN text_hash TEXT")
     conn.execute(
@@ -116,9 +121,9 @@ def index_items(conn, *, limit: int = _INDEX_BATCH) -> int:
     扫描全量 active 元数据用于检测，重建写操作按 limit 封顶，跨轮渐进收敛且不退化。
     """
     rows = conn.execute(
-        "SELECT m.id, m.title, m.subject, m.content, e.text_hash AS old_hash "
+        "SELECT m.mem_handle AS mem_handle, m.title, m.subject, m.content, e.text_hash AS old_hash "
         "FROM memory_items m LEFT JOIN memory_embeddings e "
-        "ON e.item_id = m.id AND e.model=? WHERE m.status='active'",
+        "ON e.mem_handle = m.mem_handle AND e.model=? WHERE m.status='active'",
         (_VECTOR_MODEL,)).fetchall()
     cap = max(1, int(limit))
     indexed = 0
@@ -131,8 +136,8 @@ def index_items(conn, *, limit: int = _INDEX_BATCH) -> int:
             continue
         conn.execute(
             "INSERT OR REPLACE INTO memory_embeddings"
-            " (item_id, model, embedding, text_hash, created_at) VALUES (?,?,?,?,?)",
-            (row["id"], _VECTOR_MODEL, embed_text(text).tobytes(), sig, _now_iso()))
+            " (mem_handle, model, embedding, text_hash, created_at) VALUES (?,?,?,?,?)",
+            (row["mem_handle"], _VECTOR_MODEL, embed_text(text).tobytes(), sig, _now_iso()))
         indexed += 1
     return indexed
 
@@ -154,8 +159,8 @@ def vector_candidates(conn, query: str, limit: int, *,
             return {}
         scope_clause = f" AND ({where})" if where else ""
         rows = conn.execute(
-            "SELECT e.item_id, e.embedding FROM memory_embeddings e "
-            "JOIN memory_items m ON m.id = e.item_id "
+            "SELECT e.mem_handle, e.embedding FROM memory_embeddings e "
+            "JOIN memory_items m ON m.mem_handle = e.mem_handle "
             "WHERE e.model=? AND m.status='active'" + scope_clause + " LIMIT ?",
             [_VECTOR_MODEL, *(args or []), _VECTOR_CANDIDATE_CAP]).fetchall()
     except Exception as exc:  # noqa: BLE001 - 向量增强失败只少召回, 不得拖垮主检索
@@ -168,9 +173,9 @@ def vector_candidates(conn, query: str, limit: int, *,
         except (TypeError, ValueError):
             continue
         if score > _VECTOR_MIN_SCORE:
-            scored.append((row["item_id"], score))
+            scored.append((row["mem_handle"], score))
     scored.sort(key=lambda pair: pair[1], reverse=True)
-    return {item_id: score for item_id, score in scored[:max(1, int(limit))]}
+    return {mem_handle: score for mem_handle, score in scored[:max(1, int(limit))]}
 
 
 def build_edges(conn) -> int:

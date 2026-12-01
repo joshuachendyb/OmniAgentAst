@@ -83,11 +83,11 @@ def _dedup(conn) -> Dict[str, int]:
             continue
         winner = max(
             items,
-            key=lambda r: (len(r["content"] or "") * float(r["importance"]), r["id"]))
+            key=lambda r: (len(r["content"] or "") * float(r["importance"]), r["mem_handle"]))
         for loser in items:
-            if loser["id"] != winner["id"]:
+            if loser["mem_handle"] != winner["mem_handle"]:
                 merged += int(store.supersede_item(
-                    conn, loser["id"], winner["id"], actor="consolidate"))
+                    conn, loser["mem_handle"], winner["mem_handle"], actor="consolidate"))
     return {"merged": merged}
 
 
@@ -111,11 +111,11 @@ def _conflict(conn) -> Dict[str, int]:
             continue
         winner = max(
             items,
-            key=lambda r: (store.source_authority(r["source_type"]), r["recorded_at"] or "", r["id"]))
+            key=lambda r: (store.source_authority(r["source_type"]), r["recorded_at"] or "", r["mem_handle"]))
         for loser in items:
-            if loser["id"] != winner["id"]:
+            if loser["mem_handle"] != winner["mem_handle"]:
                 resolved += int(store.supersede_item(
-                    conn, loser["id"], winner["id"], actor="consolidate"))
+                    conn, loser["mem_handle"], winner["mem_handle"], actor="consolidate"))
     return {"resolved": resolved}
 
 
@@ -155,7 +155,7 @@ def _decay(conn) -> Dict[str, int]:
     now = datetime.now()
     half_life = config_keys.consolidate_half_life_days()
     rows = conn.execute(
-        "SELECT id, importance, recorded_at, last_used_at, structured FROM memory_items "
+        "SELECT mem_handle, importance, recorded_at, last_used_at, structured FROM memory_items "
         "WHERE status='active' ORDER BY recorded_at").fetchall()
     decayed = 0
     for row in rows:
@@ -174,8 +174,8 @@ def _decay(conn) -> Dict[str, int]:
             structured = {}
         structured[_DECAY_ANCHOR_KEY] = now.isoformat()
         conn.execute(
-            "UPDATE memory_items SET importance=?, structured=? WHERE id=?",
-            (new_importance, json.dumps(structured, ensure_ascii=False), row["id"]))
+            "UPDATE memory_items SET importance=?, structured=? WHERE mem_handle=?",
+            (new_importance, json.dumps(structured, ensure_ascii=False), row["mem_handle"]))
         decayed += 1
     return {"decayed": decayed}
 
@@ -185,12 +185,12 @@ def _archive(conn) -> Dict[str, int]:
     threshold = config_keys.consolidate_archive_below()
     ttl_cutoff = (datetime.now() - timedelta(days=config_keys.ttl_days())).isoformat()
     rows = conn.execute(
-        "SELECT id FROM memory_items WHERE status='active' AND importance < ? "
+        "SELECT mem_handle FROM memory_items WHERE status='active' AND importance < ? "
         "AND COALESCE(last_used_at, recorded_at) < ?",
         (threshold, ttl_cutoff)).fetchall()
     archived = 0
     for row in rows:
-        archived += int(store.archive_item(conn, row["id"], actor="consolidate"))
+        archived += int(store.archive_item(conn, row["mem_handle"], actor="consolidate"))
     return {"archived": archived}
 
 

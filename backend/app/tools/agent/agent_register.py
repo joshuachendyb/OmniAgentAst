@@ -14,8 +14,8 @@
 # 2026-11-30 小欧 - 记忆三件套描述由 memory.py 迁入本文件 AGENT_TOOL_DESCRIPTIONS(遵循全仓"描述入 register 字典"惯例),
 #   并补分工与使用顺序; 去掉中间 _memory_desc 字典, 注册时直接查描述字典。
 # 2026-11-30 小欧 - 描述格式对齐 question/schedule/subagent: 统一"适用于: ... 参数: 名称(含义)+..."结构。
-# 2026-11-30 小欧 - 记忆工具描述/examples 对齐业界命名: item_id→memory_id, kind→entity_type/subject→tags,
-#   title 降为可选、去 source_type; 返回语统一为 memory_id。
+# 2026-11-30 小欧 - 记忆工具描述/examples 对齐业界命名: mem_handle→mem_handle, kind→entity_type/subject→tags,
+#   title 降为可选、去 source_type; 返回语统一为 mem_handle。
 # 2026-11-30 小欧 - 记忆工具扩为五件套: 注册 memory_update/memory_forget(描述/入参模型/examples/实现)。
 # 2026-11-30 小欧 - memory_update 描述补"标注就地更新/重合拒绝合并"两类语义, 与 write_gate 分流口径一致。
 # 2026-12-01 opencode - memory_search/memory_write 描述补写入引导: 候选不进检索域故写前 search 无收益,
@@ -26,7 +26,7 @@
 #   以 _MEMORY_TOOL_ORDER_HINT 单一真源统一追加到五工具介绍; 移除 Schema docstring 的「功能」与「工具族与顺序」段,
 #   工具介绍单一真源归本文件描述字典, Schema docstring 只保留参数/返回。
 # 2026-12-01 opencode - 记忆工具描述复核修正: 使用顺序改为①创建②使用③更新; 去掉 hint 与个体描述重复的"历史参考"句(仅留 hint);
-#   get_memory 补 memory_id 可源自 update_memory; search_memory 补指向 get_memory 并去重; ①创建去"自动创建"易误导表述。
+#   get_memory 补 mem_handle 可源自 update_memory; search_memory 补指向 get_memory 并去重; ①创建去"自动创建"易误导表述。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -84,8 +84,8 @@ AGENT_TOOL_DESCRIPTIONS = {
         "仅检索已有记忆条目(摘要), 需要单条全文用 get_memory。"
     ),
     "get_memory": (
-        "适用于: 已知 memory_id、需查看单条记忆全文(含来源、置信度、状态与生效/失效时间)时使用; 本工具不检索。"
-        "memory_id 取自 search_memory/create_memory/update_memory 的返回，不可凭空构造。"
+        "适用于: 已知 mem_handle、需查看单条记忆全文(含来源、置信度、状态与生效/失效时间)时使用; 本工具不检索。"
+        "mem_handle 取自 search_memory/create_memory/update_memory 的返回，不可凭空构造。"
     ),
     "create_memory": (
         "适用于: 将值得长期留存的新信息记录时使用; 写入自带内容去重, 写前无需先 search_memory 查重; "
@@ -110,7 +110,7 @@ _MEMORY_TOOL_ORDER_HINT = (
     "\n记忆是历史参考，与当前状态冲突时以当前为准。记忆工具使用顺序:"
     "\n①创建：需长期留存的新信息时调用 create_memory 新建（自带内容去重）；"
     "\n②使用 search_memory(检索定位) → get_memory(需要时取单条全文); "
-    "\n③更新 update_memory(修正内容/标注, 须先有 memory_id), 整条不再需要时用 delete_memory 废弃。"
+    "\n③更新 update_memory(修正内容/标注, 须先有 mem_handle), 整条不再需要时用 delete_memory 废弃。"
 )
 
 AGENT_INPUT_MODELS = {
@@ -170,7 +170,7 @@ AGENT_TOOL_EXAMPLES = {
         {"query": "项目构建命令", "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
     "get_memory": [
-        {"memory_id": "pref-用户偏好"},
+        {"mem_handle": "pref-用户偏好"},
     ],
     "create_memory": [
         {"title": "用户偏好", "content": "用户更习惯用 vim 而不是 nano",
@@ -179,12 +179,12 @@ AGENT_TOOL_EXAMPLES = {
          "scope": "project", "scope_ref": "F:\\OmniAgentAs-01"},
     ],
     "update_memory": [
-        {"memory_id": "pref-用户偏好",
+        {"mem_handle": "pref-用户偏好",
          "content": "用户更习惯用 vim（已确认，替代旧说法）"},
-        {"memory_id": "pref-用户偏好", "importance": 0.8, "tags": "编辑器偏好"},
+        {"mem_handle": "pref-用户偏好", "importance": 0.8, "tags": "编辑器偏好"},
     ],
     "delete_memory": [
-        {"memory_id": "pref-用户偏好"},
+        {"mem_handle": "pref-用户偏好"},
     ],
 }
 

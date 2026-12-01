@@ -49,18 +49,18 @@ def log_injection(conn, *, task_id: str, result: InjectionResult) -> None:
     )
 
 
-def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
+def apply(conn, *, mem_handles: List[str], accepted: bool, actor: str = "user",
           task_id: Optional[str] = None) -> int:
     """采纳/纠正回写唯一入口：importance 升降、连续纠正降级并写审计。
 
     返回受影响条目数；条目不存在不计入。调用方负责事务边界。
     """
-    if not item_ids:
+    if not mem_handles:
         return 0
     now = _now_iso()
     changed = 0
-    for item_id in item_ids or []:
-        row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    for mem_handle in mem_handles or []:
+        row = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
         if not row:
             continue
         delta = 0.05 if accepted else -0.10
@@ -68,11 +68,11 @@ def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
         if accepted:
             conn.execute(
                 "UPDATE memory_items SET importance=?, use_count=use_count+1, last_used_at=?"
-                " WHERE id=?", (importance, now, item_id))
+                " WHERE mem_handle=?", (importance, now, mem_handle))
         else:
-            conn.execute("UPDATE memory_items SET importance=? WHERE id=?", (importance, item_id))
+            conn.execute("UPDATE memory_items SET importance=? WHERE mem_handle=?", (importance, mem_handle))
         store.audit_log(
-            conn, item_id, "feedback", actor=actor or "user",
+            conn, mem_handle, "feedback", actor=actor or "user",
             before=dict(row),
             after={"importance": importance, "accepted": accepted},
             task_id=task_id)
@@ -80,23 +80,23 @@ def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
     if not accepted:
         # 连续被纠正达到阈值才置 candidate 待复核：只数最近连续 reject，
         # 中间一旦被采纳即中断连续，避免按历史累计误降权。
-        for item_id in item_ids or []:
+        for mem_handle in mem_handles or []:
             recent = conn.execute(
                 "SELECT json_extract(after_json, '$.accepted') AS acc FROM memory_audit"
-                " WHERE action='feedback' AND item_id=? ORDER BY id DESC LIMIT ?",
-                (item_id, _REJECT_DOWNGRADE_THRESHOLD)).fetchall()
+                " WHERE action='feedback' AND mem_handle=? ORDER BY id DESC LIMIT ?",
+                (mem_handle, _REJECT_DOWNGRADE_THRESHOLD)).fetchall()
             if len(recent) >= _REJECT_DOWNGRADE_THRESHOLD and all(
                     r["acc"] == 0 for r in recent):
                 row = conn.execute(
-                    "SELECT * FROM memory_items WHERE id=? AND status='active'",
-                    (item_id,)).fetchone()
+                    "SELECT * FROM memory_items WHERE mem_handle=? AND status='active'",
+                    (mem_handle,)).fetchone()
                 if not row:
                     continue
                 conn.execute(
-                    "UPDATE memory_items SET status='candidate' WHERE id=?", (item_id,))
+                    "UPDATE memory_items SET status='candidate' WHERE mem_handle=?", (mem_handle,))
                 # 状态实变必须留独立审计，与 store 层状态转换写口同口径，可回滚可解释。
                 store.audit_log(
-                    conn, item_id, "downgrade", before=dict(row),
+                    conn, mem_handle, "downgrade", before=dict(row),
                     after={"status": "candidate"}, actor=actor, task_id=task_id)
     # 采纳结论唯一真源 = memory_audit(action='feedback') 逐条决策（上方已写），
     # 不再回填 memory_injection_log.accepted：避免整次结论与条目级结论双轨并存（eval 已改读 audit）。

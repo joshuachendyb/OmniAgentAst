@@ -185,7 +185,7 @@ def render_procedural_block(entries: List[Tuple[SignatureMatch, List[Dict[str, A
         text=text,
         source_ref=source_refs[0],
         source_refs=source_refs,
-        ref_kind="task",  # 实时派生块来源是 chat_tasks.task_id，非 memory_items.id
+        ref_kind="task",  # 实时派生块来源是 chat_tasks.task_id，非 memory_items.mem_handle
         source_time=first_source_time,
         prefix=_PROCEDURAL_PREFIX + "\n",
         source_line=source_line,

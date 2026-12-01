@@ -97,27 +97,27 @@ def second_run_cost_ratio(conn, *, limit: int = 50) -> Dict[str, Any]:
 def precision_at_k(conn, *, k: int = 5) -> Dict[str, Any]:
     """条目级 precision@k：注入条目（每条日志前 k 条口径）中被采纳条目的比例。
 
-    采纳结论取 memory_audit(action='feedback') 的逐条决策（同一 (task_id,item_id) 取最新一次），
+    采纳结论取 memory_audit(action='feedback') 的逐条决策（同一 (task_id,mem_handle) 取最新一次），
     不再用 memory_injection_log.accepted 的整次注入结论——采纳 1 条只让分子 +1，不会放大 k 倍。
     仅统计至少含 1 条反馈决策的注入日志；injected_ids 已是记忆条目 id，不再混入任务 id。
     """
     decisions: Dict[tuple, int] = {}
     per_item: Dict[str, int] = {}
     for row in conn.execute(
-        "SELECT item_id, task_id, json_extract(after_json, '$.accepted') AS acc"
+        "SELECT mem_handle, task_id, json_extract(after_json, '$.accepted') AS acc"
         " FROM memory_audit WHERE action='feedback' ORDER BY id").fetchall():
         value = 1 if row["acc"] == 1 else 0
-        decisions[(row["task_id"] or "", row["item_id"])] = value
-        per_item[row["item_id"]] = value
+        decisions[(row["task_id"] or "", row["mem_handle"])] = value
+        per_item[row["mem_handle"]] = value
     if not decisions:
         return {"accepted": 0, "total": 0, "precision": 0.0}
 
-    def _verdict(task_id: str, item_id: str) -> Optional[int]:
-        key = (task_id, item_id)
+    def _verdict(task_id: str, mem_handle: str) -> Optional[int]:
+        key = (task_id, mem_handle)
         if key in decisions:
             return decisions[key]
         # 管理页反馈可能不带 task_id，回退到该条目的全局最新决策。
-        return per_item.get(item_id)
+        return per_item.get(mem_handle)
 
     rows = conn.execute(
         "SELECT task_id, injected_ids FROM memory_injection_log "
@@ -130,7 +130,7 @@ def precision_at_k(conn, *, k: int = 5) -> Dict[str, Any]:
         if not ids:
             continue
         tid = row["task_id"] or ""
-        paced = [(item_id, _verdict(tid, item_id)) for item_id in ids[:limit]]
+        paced = [(mem_handle, _verdict(tid, mem_handle)) for mem_handle in ids[:limit]]
         if all(v is None for _, v in paced):
             continue  # 无任何条目级反馈的注入不计入评测
         total_entries += len(paced)
@@ -156,10 +156,10 @@ def replay_cases(conn, *, limit: int = 30) -> List[Dict[str, Any]]:
     # 批量取数替代逐任务往返（N+1）：一次取全部采纳决策、一次取全部注入日志，内存建索引。
     accepted_by_task: Dict[str, set] = {}
     for r in conn.execute(
-            "SELECT task_id, item_id FROM memory_audit WHERE action='feedback'"
+            "SELECT task_id, mem_handle FROM memory_audit WHERE action='feedback'"
             f" AND (task_id IN ({ph}) OR task_id IS NULL)"
             " AND json_extract(after_json, '$.accepted')=1", task_ids).fetchall():
-        accepted_by_task.setdefault(r["task_id"] or "", set()).add(r["item_id"])
+        accepted_by_task.setdefault(r["task_id"] or "", set()).add(r["mem_handle"])
     injected_by_task: Dict[str, set] = {}
     for r in conn.execute(
             f"SELECT task_id, injected_ids FROM memory_injection_log WHERE task_id IN ({ph})",
@@ -174,7 +174,7 @@ def replay_cases(conn, *, limit: int = 30) -> List[Dict[str, Any]]:
         accepted = accepted_by_task.get(tid, set()) | accepted_by_task.get("", set())
         injected = injected_by_task.get(tid, set())
         # 确定性：set 推导的列表顺序不稳定，排序后回放基线可复现。
-        expected = sorted(item_id for item_id in accepted if item_id in injected)
+        expected = sorted(mem_handle for mem_handle in accepted if mem_handle in injected)
         if query and expected:
             cases.append({"query": query, "expected": expected})
     return cases
@@ -185,7 +185,7 @@ def calibrate(conn, cases: List[Dict[str, Any]],
               *, k: int = 5) -> Dict[str, Any]:
     """按回放用例集校准检索权重：同一检索管道跑各组候选，取平均 precision@k 最优者。
 
-    cases 每项 {query, scope?, scope_ref?, expected:[item_id...]}；expected 为人工判定应命中的条目。
+    cases 每项 {query, scope?, scope_ref?, expected:[mem_handle...]}；expected 为人工判定应命中的条目。
     真实资产不入库，由外部回放脚本读取后传入。
     """
     from app.services.memory import retrieve
@@ -203,7 +203,7 @@ def calibrate(conn, cases: List[Dict[str, Any]],
             found = retrieve.search(
                 conn, query, scope=case.get("scope"), scope_ref=case.get("scope_ref"),
                 top_k=k, weights=weights)
-            found_ids = [item.id for item in found][:k]
+            found_ids = [item.mem_handle for item in found][:k]
             hits += len(set(found_ids) & expected)
             expected_total += len(expected)
         precision = (hits / expected_total) if expected_total else 0.0

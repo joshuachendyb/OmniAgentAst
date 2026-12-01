@@ -11,7 +11,7 @@ import api from './client';
 
 /** 与 memory_items 表字段一一对应的只读视图；状态/类型/范围保留后端原值，前端只做标签映射。 */
 export interface MemoryItem {
-  id: string;
+  mem_handle: string;
   scope: string;
   scope_ref: string;
   kind: string;
@@ -33,13 +33,13 @@ export interface MemoryItem {
   content_hash: string;
 }
 
-export interface MemoryItemIdsBody {
-  item_ids: string[];
+export interface MemoryMemHandlesBody {
+  mem_handles: string[];
   /** 关联任务 id，可选：仅用于审计与观测回填。 */
   task_id?: string;
 }
 
-export interface MemoryFeedbackBody extends MemoryItemIdsBody {
+export interface MemoryFeedbackBody extends MemoryMemHandlesBody {
   /** true=采纳，false=纠正。 */
   accepted: boolean;
 }
@@ -87,7 +87,7 @@ export interface MemoryBatchResult {
 /** 单条目审计链记录（memory_audit 只读视图）；before/after 为后端落库的 JSON 串。 */
 export interface MemoryAuditEntry {
   id: number;
-  item_id: string;
+  mem_handle: string;
   action: string;
   actor: string;
   task_id: string | null;
@@ -158,7 +158,7 @@ export const memoryApi = {
 
   /** 批量通过候选，走 write_gate.confirm_items 同一入口。 */
   confirmCandidates: async (
-    body: MemoryItemIdsBody
+    body: MemoryMemHandlesBody
   ): Promise<MemoryBatchResult> => {
     const response = await api.post('/memory/candidates/confirm', body);
     return response.data;
@@ -166,7 +166,7 @@ export const memoryApi = {
 
   /** 批量拒绝候选，走 write_gate.reject_items 同一入口。 */
   rejectCandidates: async (
-    body: MemoryItemIdsBody
+    body: MemoryMemHandlesBody
   ): Promise<MemoryBatchResult> => {
     const response = await api.post('/memory/candidates/reject', body);
     return response.data;
@@ -174,11 +174,11 @@ export const memoryApi = {
 
   /** 软删除条目（置 rejected），保留审计链。 */
   deleteItem: async (
-    itemId: string,
+    memHandle: string,
     taskId?: string
   ): Promise<{ ok: boolean }> => {
     const response = await api.delete(
-      `/memory/items/${encodeURIComponent(itemId)}`,
+      `/memory/items/${encodeURIComponent(memHandle)}`,
       { params: { task_id: taskId } }
     );
     return response.data;
@@ -194,11 +194,11 @@ export const memoryApi = {
 
   /** 恢复软删除条目：rejected→候选（仍需确认才生效）；ok=false 表示不可恢复（如安全拒绝壳）。 */
   restoreItem: async (
-    itemId: string,
+    memHandle: string,
     taskId?: string
   ): Promise<{ ok: boolean }> => {
     const response = await api.post(
-      `/memory/items/${encodeURIComponent(itemId)}/restore`,
+      `/memory/items/${encodeURIComponent(memHandle)}/restore`,
       undefined,
       { params: { task_id: taskId } }
     );
@@ -207,11 +207,11 @@ export const memoryApi = {
 
   /** 单条目审计链（最新在前）。 */
   listItemAudit: async (
-    itemId: string,
+    memHandle: string,
     limit = 50
   ): Promise<MemoryAuditEntry[]> => {
     const response = await api.get(
-      `/memory/items/${encodeURIComponent(itemId)}/audit`,
+      `/memory/items/${encodeURIComponent(memHandle)}/audit`,
       { params: { limit } }
     );
     return (response.data?.items ?? []) as MemoryAuditEntry[];

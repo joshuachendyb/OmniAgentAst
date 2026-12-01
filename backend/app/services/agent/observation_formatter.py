@@ -43,7 +43,7 @@
 #   走 _format_scalar_data 键值对展示; 答案真值已在 llm_data.summary, 不新增专属 formatter — 小欧-2026-11-19
 # 2026-11-29 - 小欧 - subagent 专属 formatter: data.summary(final.response全文)不再走#21 scalar截断, 直接全文返回供父LLM整合
 # 2026-11-30 - 小欧 - _format_llm_data 建议行扩到 success: hint 语义=下一步可做动作, 成功态也渲染(空串不渲染, 零噪音);
-#   _TARGET_KEYS_BY_TOOL 补 memory_* 处理对象取键(memory_id/title/query), 修正观察首行"处理对象"为空。
+#   _TARGET_KEYS_BY_TOOL 补 memory_* 处理对象取键(mem_handle/title/query), 修正观察首行"处理对象"为空。
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -180,10 +180,10 @@ _TARGET_KEYS_BY_TOOL = {
     "websearch": ("query", "source", "url"),
     "query": ("sql", "source", "path"),
     "search_memory": ("query", "scope_ref"),
-    "get_memory": ("memory_id",),
+    "get_memory": ("mem_handle",),
     "create_memory": ("title",),
-    "update_memory": ("memory_id",),
-    "delete_memory": ("memory_id",),
+    "update_memory": ("mem_handle",),
+    "delete_memory": ("mem_handle",),
 }
 
 
@@ -961,8 +961,8 @@ def _format_items(items: list) -> str:
 
 
 # memory 样式:
-#   输入(search_memory): {"results": [{"memory_id","title","entity_type","content","tags","importance","confidence",...}]}
-#   输入(get_memory):     {"item": {"memory_id","title","content","entity_type","source_type","valid_from",...}}
+#   输入(search_memory): {"results": [{"mem_handle","title","entity_type","content","tags","importance","confidence",...}]}
+#   输入(get_memory):     {"item": {"mem_handle","title","content","entity_type","source_type","valid_from",...}}
 #   输出: 每条/字段逐行展示, 正文按行×列收口; 两态说明(⚠已截断/✓无截断-完整)
 def _memory_content_block(text: str, max_lines: int) -> tuple:
     """memory 正文行×列收口, 返回(渲染行列表, 是否截断) — 小欧 2026-11-30"""
@@ -1009,8 +1009,8 @@ def _format_memory_results(data: dict) -> str:
         if item.get("confidence") is not None:
             meta.append(f"置信{item['confidence']}")
         lines.append(f"  [{i}] {title}" + (f" ({', '.join(meta)})" if meta else ""))
-        if item.get("memory_id"):
-            lines.append(f"      id: {item['memory_id']}")
+        if item.get("mem_handle"):
+            lines.append(f"      mem_handle: {item['mem_handle']}")
         if item.get("tags"):
             _tags = str(item["tags"])
             if len(_tags) > OBS_MEMORY_MAX_ROW_CHARS:
@@ -1034,8 +1034,8 @@ def _format_memory_item(data: dict) -> str:
         return str(item)
     title = item.get("title") or "(无标题)"
     lines = [f"── 记忆 ── {title}"]
-    if item.get("memory_id"):
-        lines.append(f"  id: {item['memory_id']}")
+    if item.get("mem_handle"):
+        lines.append(f"  mem_handle: {item['mem_handle']}")
     for key in ("entity_type", "scope", "status", "importance", "confidence",
                 "tags", "source_ref", "source_type", "valid_from", "valid_to",
                 "recorded_at", "superseded_by", "last_used_at", "use_count"):

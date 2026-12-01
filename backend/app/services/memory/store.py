@@ -30,6 +30,11 @@
 # 2026-12-01 opencode - 语义句柄 id: 新条目 id 由无意义 mem_<hex> 随机串改为 <kind前缀>-<标题slug>,
 #   模型可理解/可回传、可语义自纠错, 降低 identifier hallucination; 撞车按 -2/-3 取空闲序号。
 #   id 仅对外句柄, 内部身份仍以 (kind, content_hash) 判定, 改 id 不动去重/冲突链; episodic/procedural 派生不落库, 前缀预留。
+
+# 2026-12-01 opencode - 命名统一: 语义句柄对外统一 mem_handle(去 id 后缀, 名副其实);
+#   MemoryItem.id→mem_handle, 函数/参数/局部 resolve_mem_handle/_build_mem_handle/KIND_HANDLE_PREFIX;
+#   memory_items 主键列 id→mem_handle, memory_audit.item_id→mem_handle, 内部身份仍以 (kind, content_hash) 为准。
+
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import difflib
 import hashlib
@@ -55,34 +60,34 @@ def compute_content_hash(content: str) -> str:
     return hashlib.sha256(normalize_text(content).encode("utf-8")).hexdigest()
 
 
-# 语义句柄 id：<kind前缀>-<标题slug>[-序号]。落库仅 semantic/preference 两类有持久 id；
+# 语义句柄：<kind前缀>-<标题slug>[-序号]。落库仅 semantic/preference 两类有持久 mem_handle；
 # episodic/procedural 实时派生不落库，前缀预留将来落库直接复用。
-KIND_ID_PREFIX: Dict[str, str] = {
+KIND_HANDLE_PREFIX: Dict[str, str] = {
     "semantic": "fact",
     "preference": "pref",
     "episodic": "epi",
     "procedural": "proc",
 }
-_ID_SLUG_CHARS = 16
+_HANDLE_SLUG_CHARS = 16
 
 
-def _id_slug(text: str) -> str:
-    """提取 id slug：仅留中文/字母/数字并转小写（str.isalnum 覆盖汉字），删空白与标点，截断定长。"""
+def _handle_slug(text: str) -> str:
+    """提取句柄 slug：仅留中文/字母/数字并转小写（str.isalnum 覆盖汉字），删空白与标点，截断定长。"""
     kept = "".join(ch for ch in (text or "") if ch.isalnum()).lower()
-    return kept[:_ID_SLUG_CHARS]
+    return kept[:_HANDLE_SLUG_CHARS]
 
 
-def _make_handle_id(conn, kind: str, title: str, content: str) -> str:
-    """生成语义句柄 id：<前缀>-<slug>[-序号]。
+def _build_mem_handle(conn, kind: str, title: str, content: str) -> str:
+    """生成语义句柄：<前缀>-<slug>[-序号]。
 
     slug 优先取 title、再退正文；均无可用字符时退回 hex 尾段防纯编号无意义。
     撞车由 DB 主键唯一性兜底：按 -2/-3 递增取首个空闲 id。
     """
-    prefix = KIND_ID_PREFIX.get((kind or "").strip(), "mem")
-    slug = _id_slug(title) or _id_slug(content) or uuid.uuid4().hex[:8]
+    prefix = KIND_HANDLE_PREFIX.get((kind or "").strip(), "mem")
+    slug = _handle_slug(title) or _handle_slug(content) or uuid.uuid4().hex[:8]
     base = f"{prefix}-{slug}"
     candidate, n = base, 2
-    while conn.execute("SELECT 1 FROM memory_items WHERE id=?", (candidate,)).fetchone():
+    while conn.execute("SELECT 1 FROM memory_items WHERE mem_handle=?", (candidate,)).fetchone():
         candidate = f"{base}-{n}"
         n += 1
     return candidate
@@ -92,7 +97,7 @@ def _make_handle_id(conn, kind: str, title: str, content: str) -> str:
 _RESOLVE_SUGGEST_LIMIT = 5
 
 
-def resolve_item_id(conn, raw: str) -> Dict[str, Any]:
+def resolve_mem_handle(conn, raw: str) -> Dict[str, Any]:
     """把模型给的 id 或语义描述解析为真实条目 id（get/update/delete 唯一解析入口）。
 
     精确命中直接返回；否则按归一化(去空白小写)与语义片段(中英文数字子串)匹配 id 与标题：
@@ -101,37 +106,37 @@ def resolve_item_id(conn, raw: str) -> Dict[str, Any]:
     """
     raw = (raw or "").strip()
     if not raw:
-        return {"id": None, "exact": False, "candidates": []}
-    exact = conn.execute("SELECT id FROM memory_items WHERE id=?", (raw,)).fetchone()
+        return {"mem_handle": None, "exact": False, "candidates": []}
+    exact = conn.execute("SELECT mem_handle FROM memory_items WHERE mem_handle=?", (raw,)).fetchone()
     if exact:
-        return {"id": exact["id"], "exact": True, "candidates": []}
-    rows = conn.execute("SELECT id, title FROM memory_items").fetchall()
+        return {"mem_handle": exact["mem_handle"], "exact": True, "candidates": []}
+    rows = conn.execute("SELECT mem_handle, title FROM memory_items").fetchall()
     norm_raw = normalize_text(raw)
-    slug_raw = _id_slug(raw)
+    slug_raw = _handle_slug(raw)
     hits: List[str] = []
     for row in rows:
-        rid = row["id"]
+        rid = row["mem_handle"]
         if norm_raw == normalize_text(rid) or (slug_raw and (
-                slug_raw in _id_slug(rid) or slug_raw in _id_slug(row["title"] or ""))):
+                slug_raw in _handle_slug(rid) or slug_raw in _handle_slug(row["title"] or ""))):
             hits.append(rid)
     hits = list(dict.fromkeys(hits))
     if len(hits) == 1:
-        return {"id": hits[0], "exact": False, "candidates": hits}
+        return {"mem_handle": hits[0], "exact": False, "candidates": hits}
     if len(hits) > 1:
-        return {"id": None, "exact": False, "candidates": hits}
+        return {"mem_handle": None, "exact": False, "candidates": hits}
     scored = sorted(
         rows,
         key=lambda r: difflib.SequenceMatcher(
-            None, norm_raw, normalize_text(f"{r['id']} {r['title'] or ''}")).ratio(),
+            None, norm_raw, normalize_text(f"{r['mem_handle']} {r['title'] or ''}")).ratio(),
         reverse=True)
-    return {"id": None, "exact": False,
-            "candidates": [r["id"] for r in scored[:_RESOLVE_SUGGEST_LIMIT]]}
+    return {"mem_handle": None, "exact": False,
+            "candidates": [r["mem_handle"] for r in scored[:_RESOLVE_SUGGEST_LIMIT]]}
 
 
 def row_to_item(row) -> MemoryItem:
     """行→MemoryItem 的唯一公开入口（禁止再造别名/私有重复，遵循 DRY + 禁止 backward）。"""
     return MemoryItem(
-        id=row["id"], scope=row["scope"], scope_ref=row["scope_ref"], kind=row["kind"],
+        mem_handle=row["mem_handle"], scope=row["scope"], scope_ref=row["scope_ref"], kind=row["kind"],
         subject=row["subject"], title=row["title"], content=row["content"],
         structured=row["structured"], source_type=row["source_type"], source_ref=row["source_ref"],
         confidence=row["confidence"], importance=row["importance"],
@@ -186,7 +191,7 @@ def base_filter(scope: Optional[str], scope_ref: Optional[str],
     return " AND ".join(clauses), args
 
 
-def audit_log(conn, item_id: str, action: str, *, actor: str = "system",
+def audit_log(conn, mem_handle: str, action: str, *, actor: str = "system",
               task_id: Optional[str] = None, before: Any = None,
               after: Any = None) -> None:
     """memory_audit 唯一写入口：状态实变/软删/反馈/遗忘等全部审计动作共用（DRY 单写口）。
@@ -194,9 +199,9 @@ def audit_log(conn, item_id: str, action: str, *, actor: str = "system",
     before/after 传可 JSON 序列化对象或 None（None 表示该侧不记录，落 NULL）。
     """
     conn.execute(
-        "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
+        "INSERT INTO memory_audit (mem_handle, action, actor, task_id, before_json, after_json, created_at)"
         " VALUES (?,?,?,?,?,?,?)",
-        (item_id, action, actor or "system", task_id,
+        (mem_handle, action, actor or "system", task_id,
          json.dumps(before, ensure_ascii=False) if before is not None else None,
          json.dumps(after, ensure_ascii=False) if after is not None else None,
          _now_iso()),
@@ -210,12 +215,12 @@ def supersede_item(conn, old_id: str, new_id: str, *, actor: str = "system",
     巩固去重/冲突消解与修正确认共用此唯一写口，禁止另起 UPDATE 链。
     仅当旧条目仍 active/candidate 时生效，避免覆盖已治理(rejected/archived)状态。
     """
-    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (old_id,)).fetchone()
+    old = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (old_id,)).fetchone()
     if not old or old["status"] not in ("active", "candidate"):
         return False
     now = _now_iso()
     conn.execute(
-        "UPDATE memory_items SET status='superseded', superseded_by=?, valid_to=? WHERE id=?",
+        "UPDATE memory_items SET status='superseded', superseded_by=?, valid_to=? WHERE mem_handle=?",
         (new_id, now, old_id))
     audit_log(
         conn, old_id, "supersede", before=dict(old),
@@ -224,23 +229,23 @@ def supersede_item(conn, old_id: str, new_id: str, *, actor: str = "system",
     return True
 
 
-def archive_item(conn, item_id: str, *, actor: str = "consolidate",
+def archive_item(conn, mem_handle: str, *, actor: str = "consolidate",
                  task_id: Optional[str] = None) -> bool:
     """归档写口：active→archived 并写 memory_audit，与 supersede 同属状态实变统一出口。
 
     归档仅改状态不物理删除，检索基座 status='active' 过滤即生效；失败/非 active 返回 False。
     """
-    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    old = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
     if not old or old["status"] != "active":
         return False
-    conn.execute("UPDATE memory_items SET status='archived' WHERE id=?", (item_id,))
+    conn.execute("UPDATE memory_items SET status='archived' WHERE mem_handle=?", (mem_handle,))
     audit_log(
-        conn, item_id, "archive", before=dict(old), after={"status": "archived"},
+        conn, mem_handle, "archive", before=dict(old), after={"status": "archived"},
         actor=actor, task_id=task_id)
     return True
 
 
-def revive_item(conn, item_id: str, item: MemoryItem, *, actor: str = "system",
+def revive_item(conn, mem_handle: str, item: MemoryItem, *, actor: str = "system",
                 task_id: Optional[str] = None) -> bool:
     """把同身份的历史终结条目（archived/rejected/superseded）复活为新候选并覆盖为本次内容。
 
@@ -248,19 +253,19 @@ def revive_item(conn, item_id: str, item: MemoryItem, *, actor: str = "system",
     终结的正文时必须复用该行，否则 upsert 只会续期墓碑而生成不了候选。仅处理终结态，
     active/candidate 属冲突判定范围，不在此处覆盖。
     """
-    old = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    old = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
     if not old or old["status"] in ("active", "candidate"):
         return False
     now = _now_iso()
     conn.execute(
         "UPDATE memory_items SET status=?, confidence=?, source_type=?, source_ref=?,"
         " title=?, content=?, subject=?, structured=?, importance=?, valid_from=?, valid_to=?,"
-        " superseded_by=NULL, recorded_at=?, last_used_at=?, use_count=use_count+1 WHERE id=?",
+        " superseded_by=NULL, recorded_at=?, last_used_at=?, use_count=use_count+1 WHERE mem_handle=?",
         (item.status, item.confidence, item.source_type, item.source_ref,
          item.title, item.content, item.subject, item.structured, item.importance,
-         item.valid_from, item.valid_to, now, now, item_id))
+         item.valid_from, item.valid_to, now, now, mem_handle))
     audit_log(
-        conn, item_id, "revive", before=dict(old),
+        conn, mem_handle, "revive", before=dict(old),
         after={"status": item.status, "confidence": item.confidence,
                "source_type": item.source_type, "title": item.title,
                "content": item.content, "subject": item.subject},
@@ -295,14 +300,14 @@ def upsert_item(conn, item: MemoryItem) -> str:
     冲突视为"再次触发"：use_count + 1、last_used_at 前进，正文不覆盖（同 hash 即同义）；
     状态与来源按权威性阶梯合并（见 _merge_conflict）。
     """
-    if not item.id:
-        item.id = _make_handle_id(conn, item.kind, item.title, item.content)
+    if not item.mem_handle:
+        item.mem_handle = _build_mem_handle(conn, item.kind, item.title, item.content)
     if not item.content_hash:
         item.content_hash = compute_content_hash(item.content)
     item.scope_ref = item.scope_ref or ""
     now = _now_iso()
     existing = conn.execute(
-        "SELECT id, status, source_type, confidence FROM memory_items"
+        "SELECT mem_handle, status, source_type, confidence FROM memory_items"
         " WHERE scope=? AND scope_ref=? AND kind=? AND content_hash=?",
         (item.scope, item.scope_ref, item.kind, item.content_hash),
     ).fetchone()
@@ -313,43 +318,43 @@ def upsert_item(conn, item: MemoryItem) -> str:
             conn.execute(
                 "UPDATE memory_items SET last_used_at=?, use_count = use_count + 1,"
                 " status=?, confidence=?, source_type=?, title=?, content=?, subject=?,"
-                " structured=?, importance=? WHERE id=?",
+                " structured=?, importance=? WHERE mem_handle=?",
                 (item.last_used_at or now, status, confidence, source_type, item.title,
-                 item.content, item.subject, item.structured, item.importance, existing["id"]),
+                 item.content, item.subject, item.structured, item.importance, existing["mem_handle"]),
             )
             # 复活是状态实变（含 confidence/source_type/正文恢复），必须留审计行：
             # 否则 store 侧成为 write_gate"状态转换唯一入口均写审计"的旁路（治理层最小集）。
             audit_log(
-                conn, existing["id"], "revive", before=dict(existing),
+                conn, existing["mem_handle"], "revive", before=dict(existing),
                 after={"status": status, "confidence": confidence, "source_type": source_type,
                        "title": item.title, "content": item.content, "subject": item.subject},
                 actor=item.source_type or "system")
         else:
             conn.execute(
                 "UPDATE memory_items SET last_used_at=?, use_count = use_count + 1,"
-                " status=?, confidence=?, source_type=? WHERE id=?",
-                (item.last_used_at or now, status, confidence, source_type, existing["id"]),
+                " status=?, confidence=?, source_type=? WHERE mem_handle=?",
+                (item.last_used_at or now, status, confidence, source_type, existing["mem_handle"]),
             )
             # 非复活但状态/来源/置信度有实变（如 candidate 升置信、来源权威性变更）同样留审计。
             if (status, confidence, source_type) != (
                     existing["status"], float(existing["confidence"] or 0.0), existing["source_type"] or ""):
                 audit_log(
-                    conn, existing["id"], "renew", before=dict(existing),
+                    conn, existing["mem_handle"], "renew", before=dict(existing),
                     after={"status": status, "confidence": confidence, "source_type": source_type},
                     actor=item.source_type or "system")
-        return existing["id"]
+        return existing["mem_handle"]
     conn.execute(
-        "INSERT INTO memory_items (id, scope, scope_ref, kind, subject, title, content, structured,"
+        "INSERT INTO memory_items (mem_handle, scope, scope_ref, kind, subject, title, content, structured,"
         " source_type, source_ref, confidence, importance, valid_from, valid_to, recorded_at,"
         " superseded_by, status, last_used_at, use_count, content_hash)"
         " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (item.id, item.scope, item.scope_ref, item.kind, item.subject, item.title,
+        (item.mem_handle, item.scope, item.scope_ref, item.kind, item.subject, item.title,
          item.content, item.structured, item.source_type, item.source_ref, item.confidence,
          item.importance, item.valid_from, item.valid_to, item.recorded_at or now,
          item.superseded_by, item.status, item.last_used_at or now, item.use_count,
          item.content_hash),
     )
-    return item.id
+    return item.mem_handle
 
 
 # 条目列表排序白名单：键→ORDER BY，前端入参只做查表，绝不拼进 SQL。
@@ -485,48 +490,48 @@ def stats(conn, *, low_confidence: float = 0.5, expiring_days: int = 7) -> dict:
     }
 
 
-def get_item(conn, item_id: str) -> Optional[MemoryItem]:
+def get_item(conn, mem_handle: str) -> Optional[MemoryItem]:
     """按 id 读取完整条目；不存在返回 None。"""
-    if not item_id:
+    if not mem_handle:
         return None
-    row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    row = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
     return row_to_item(row) if row else None
 
 
-def delete_item(conn, item_id: str, *, actor: str,
+def delete_item(conn, mem_handle: str, *, actor: str,
                 task_id: Optional[str] = None, action: str = "delete") -> bool:
     """软删除条目；行存在返回 True，不存在返回 False。
 
     置 status='rejected' 并写 memory_audit，保留行与审计链可恢复；不提供物理删除通道。
     action 供审计区分调用方：管理页删除=delete，模型遗忘=forget。
     """
-    if not item_id:
+    if not mem_handle:
         return False
-    row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    row = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
     if not row:
         return False
     # 状态守卫：已 rejected 的条目无需重复软删，与 confirm/reject 的候选守卫对称，避免重复审计。
     if row["status"] == "rejected":
         return False
-    conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))
-    audit_log(conn, item_id, action, actor=actor, task_id=task_id,
+    conn.execute("UPDATE memory_items SET status='rejected' WHERE mem_handle=?", (mem_handle,))
+    audit_log(conn, mem_handle, action, actor=actor, task_id=task_id,
               before=dict(row), after={**dict(row), "status": "rejected"})
     return True
 
 
-def list_item_audit(conn, item_id: str, *, limit: int = 50) -> List[dict]:
+def list_item_audit(conn, mem_handle: str, *, limit: int = 50) -> List[dict]:
     """列出单条目审计链（最新在前）；limit 有界，供管理页还原治理过程。"""
-    if not item_id:
+    if not mem_handle:
         return []
     capped = max(1, min(int(limit), 200))
     rows = conn.execute(
-        "SELECT id, item_id, action, actor, task_id, before_json, after_json, created_at"
-        " FROM memory_audit WHERE item_id=? ORDER BY id DESC LIMIT ?",
-        (item_id, capped)).fetchall()
+        "SELECT id, mem_handle, action, actor, task_id, before_json, after_json, created_at"
+        " FROM memory_audit WHERE mem_handle=? ORDER BY id DESC LIMIT ?",
+        (mem_handle, capped)).fetchall()
     return [dict(r) for r in rows]
 
 
-def restore_item(conn, item_id: str, *, actor: str = "admin",
+def restore_item(conn, mem_handle: str, *, actor: str = "admin",
                  task_id: Optional[str] = None) -> bool:
     """软删除恢复：把 rejected 条目回到 candidate 待确认，并写审计；不可恢复返回 False。
 
@@ -535,16 +540,16 @@ def restore_item(conn, item_id: str, *, actor: str = "admin",
     避免中间的删除/拒绝审计覆盖后把脱敏壳重新放回候选。恢复保留原有效期，仅当有效期已过期时
     重置为长期，交由再次确认后的生命周期接管。
     """
-    if not item_id:
+    if not mem_handle:
         return False
     row = conn.execute(
-        "SELECT * FROM memory_items WHERE id=? AND status='rejected'", (item_id,)).fetchone()
+        "SELECT * FROM memory_items WHERE mem_handle=? AND status='rejected'", (mem_handle,)).fetchone()
     if not row:
         return False
     last_propose = conn.execute(
-        "SELECT after_json FROM memory_audit WHERE item_id=? AND action='propose'"
+        "SELECT after_json FROM memory_audit WHERE mem_handle=? AND action='propose'"
         " ORDER BY id DESC LIMIT 1",
-        (item_id,)).fetchone()
+        (mem_handle,)).fetchone()
     if last_propose:
         try:
             after = json.loads(last_propose["after_json"] or "{}")
@@ -558,27 +563,27 @@ def restore_item(conn, item_id: str, *, actor: str = "admin",
     if reset_valid_to:
         conn.execute(
             "UPDATE memory_items SET status='candidate', superseded_by=NULL, valid_to=NULL"
-            " WHERE id=?", (item_id,))
+            " WHERE mem_handle=?", (mem_handle,))
     else:
         conn.execute(
-            "UPDATE memory_items SET status='candidate', superseded_by=NULL WHERE id=?",
-            (item_id,))
+            "UPDATE memory_items SET status='candidate', superseded_by=NULL WHERE mem_handle=?",
+            (mem_handle,))
     after = {"status": "candidate"}
     if reset_valid_to:
         after["valid_to"] = None
     audit_log(
-        conn, item_id, "restore", before=dict(row), after=after,
+        conn, mem_handle, "restore", before=dict(row), after=after,
         actor=actor, task_id=task_id)
     return True
 
 
-def touch_usage(conn, item_ids: List[str]) -> None:
+def touch_usage(conn, mem_handles: List[str]) -> None:
     """使用命中回写：use_count + 1、last_used_at 前进；只改使用字段不改正文。"""
-    if not item_ids:
+    if not mem_handles:
         return
     now = _now_iso()
     conn.execute(
         f"UPDATE memory_items SET use_count = use_count + 1, last_used_at = ?"
-        f" WHERE id IN ({','.join('?' for _ in item_ids)})",
-        [now, *item_ids],
+        f" WHERE mem_handle IN ({','.join('?' for _ in mem_handles)})",
+        [now, *mem_handles],
     )

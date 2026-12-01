@@ -124,14 +124,19 @@
 
 # 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
 #   (preference 不变); _init_memory_tables 建表后加幂等 UPDATE 一次性迁移存量行, 重复启动无副作用。
-# 2026-12-01 opencode - 存量 id 迁语义句柄: _init_memory_tables 末尾接 _migrate_memory_ids, 把旧 mem_<hex>
+# 2026-12-01 opencode - 存量 id 迁语义句柄: _init_memory_tables 末尾接 _migrate_mem_handles, 把旧 mem_<hex>
 #   重算为 <kind前缀>-<slug>, 级联同步 superseded_by/structured.revises/memory_audit.item_id 及审计快照
 #   id/superseded_by/注入日志 injected_ids/omitted_ids; 仅处理非语义前缀 id, 幂等。
 
-# 2026-12-01 opencode - _migrate_memory_ids 级联补向量表: 主键迁移后同步 memory_embeddings.item_id,
+# 2026-12-01 opencode - _migrate_mem_handles 级联补向量表: 主键迁移后同步 memory_embeddings.item_id,
 #   先探 sqlite_master 表存在性再更新(增强关闭态库内无此表), 消除向量表指向旧 id 的悬空引用。
 
 
+
+
+# 2026-12-01 opencode - 记忆句柄列名统一: memory_items 主键 id→mem_handle, memory_audit.item_id→mem_handle,
+#   memory_embeddings.item_id→mem_handle; 建表列名同步, 存量库经 PRAGMA 探测后 ALTER RENAME COLUMN 幂等迁移;
+#   _migrate_memory_ids 更名 _migrate_mem_handles 并同步级联 SQL。
 
 """
 db_initializer — 数据库初始化
@@ -669,7 +674,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
     """
     conn.executescript('''
         CREATE TABLE IF NOT EXISTS memory_items (
-          id            TEXT PRIMARY KEY,
+          mem_handle    TEXT PRIMARY KEY,
           scope         TEXT NOT NULL,
           scope_ref     TEXT NOT NULL DEFAULT '',
           kind          TEXT NOT NULL,
@@ -698,7 +703,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
 
         CREATE TABLE IF NOT EXISTS memory_audit (
           id          INTEGER PRIMARY KEY AUTOINCREMENT,
-          item_id     TEXT NOT NULL,
+          mem_handle  TEXT NOT NULL,
           action      TEXT NOT NULL,
           actor       TEXT NOT NULL,
           task_id     TEXT,
@@ -721,6 +726,16 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         );
     ''')
 
+
+    # 列名统一：存量库 memory_items.id / memory_audit.item_id / memory_embeddings.item_id 改名 mem_handle
+    # （新库建表已是新列名，此处仅对旧库生效；表不存在时 PRAGMA 为空自动跳过）。
+    for _table, _old_col in (("memory_items", "id"), ("memory_audit", "item_id"),
+                             ("memory_embeddings", "item_id")):
+        _cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({_table})").fetchall()}
+        if _old_col in _cols and "mem_handle" not in _cols:
+            conn.execute(f'ALTER TABLE {_table} RENAME COLUMN "{_old_col}" TO "mem_handle"')
+
+
     # kind 存量对齐与清理：
     # 1) 旧标识 fact → semantic；
     # 2) 情景事件/操作步骤改为实时派生、不再落库，清历史冗余行(可从 chat_tasks 实时重算)，
@@ -730,7 +745,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         DELETE FROM memory_items WHERE kind IN ('episodic', 'procedural', 'episode', 'procedure');
     ''')
 
-    _migrate_memory_ids(conn)
+    _migrate_mem_handles(conn)
 
     existed_tri = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_fts_tri'").fetchone()
@@ -804,28 +819,28 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO memory_fts_uni(memory_fts_uni) VALUES('rebuild')")
 
 
-def _migrate_memory_ids(conn: sqlite3.Connection) -> None:
+def _migrate_mem_handles(conn: sqlite3.Connection) -> None:
     """一次性把旧随机 id(如 mem_<hex>) 重算为语义句柄 <kind前缀>-<slug>，并级联同步全部 id 引用。
 
     幂等：仅处理非语义前缀 id，已是 <fact|pref|epi|proc>- 的跳过，重复启动零变更；mapping 为空即早退，
-    后续级联扫描只在首次迁移发生，稳态启动恒定开销。逐条「生成即 UPDATE」使 _make_handle_id 查表能看到
+    后续级联扫描只在首次迁移发生，稳态启动恒定开销。逐条「生成即 UPDATE」使 _build_mem_handle 查表能看到
     已落地新 id、避免同批撞车;改 id 不触发 FTS(触发器仅 OF title/content/subject)，external-content 以
-    rowid 关联也不受 id 变化影响。级联覆盖 superseded_by、structured.revises、memory_audit.item_id 与其
-    before/after 快照的 id/superseded_by、注入日志 injected_ids/omitted_ids、向量表 memory_embeddings.item_id
+    rowid 关联也不受 id 变化影响。级联覆盖 superseded_by、structured.revises、memory_audit.mem_handle 与其
+    before/after 快照的 id/superseded_by、注入日志 injected_ids/omitted_ids、向量表 memory_embeddings.mem_handle
     （仅在向量表存在时处理，增强关闭态库内无此表），确保全库无指向旧 id 的悬空引用。
     """
-    from app.services.memory.store import KIND_ID_PREFIX, _make_handle_id
+    from app.services.memory.store import KIND_HANDLE_PREFIX, _build_mem_handle
 
-    semantic_prefixes = tuple(f"{p}-" for p in KIND_ID_PREFIX.values())
-    rows = conn.execute("SELECT id, kind, title, content FROM memory_items").fetchall()
+    semantic_prefixes = tuple(f"{p}-" for p in KIND_HANDLE_PREFIX.values())
+    rows = conn.execute("SELECT mem_handle, kind, title, content FROM memory_items").fetchall()
     mapping: dict = {}
     for row in rows:
-        old_id = row["id"]
-        if old_id.startswith(semantic_prefixes):
+        old_handle = row["mem_handle"]
+        if old_handle.startswith(semantic_prefixes):
             continue
-        new_id = _make_handle_id(conn, row["kind"], row["title"], row["content"])
-        conn.execute("UPDATE memory_items SET id=? WHERE id=?", (new_id, old_id))
-        mapping[old_id] = new_id
+        new_handle = _build_mem_handle(conn, row["kind"], row["title"], row["content"])
+        conn.execute("UPDATE memory_items SET mem_handle=? WHERE mem_handle=?", (new_handle, old_handle))
+        mapping[old_handle] = new_handle
     if not mapping:
         return
 
@@ -836,7 +851,7 @@ def _migrate_memory_ids(conn: sqlite3.Connection) -> None:
 
     # structured.revises：修正候选指向的被修正旧条目 id，随主键同迁。
     for row in conn.execute(
-            "SELECT id, structured FROM memory_items WHERE structured LIKE '%revises%'"
+            "SELECT mem_handle, structured FROM memory_items WHERE structured LIKE '%revises%'"
     ).fetchall():
         try:
             data = _json.loads(row["structured"] or "{}")
@@ -844,19 +859,19 @@ def _migrate_memory_ids(conn: sqlite3.Connection) -> None:
             continue
         if isinstance(data, dict) and data.get("revises") in mapping:
             data["revises"] = mapping[data["revises"]]
-            conn.execute("UPDATE memory_items SET structured=? WHERE id=?",
-                         (_json.dumps(data, ensure_ascii=False), row["id"]))
+            conn.execute("UPDATE memory_items SET structured=? WHERE mem_handle=?",
+                         (_json.dumps(data, ensure_ascii=False), row["mem_handle"]))
 
-    for old_id, new_id in mapping.items():
+    for old_handle, new_handle in mapping.items():
         conn.execute("UPDATE memory_items SET superseded_by=? WHERE superseded_by=?",
-                     (new_id, old_id))
-        conn.execute("UPDATE memory_audit SET item_id=? WHERE item_id=?",
-                     (new_id, old_id))
+                     (new_handle, old_handle))
+        conn.execute("UPDATE memory_audit SET mem_handle=? WHERE mem_handle=?",
+                     (new_handle, old_handle))
         if has_mem_emb:
-            conn.execute("UPDATE memory_embeddings SET item_id=? WHERE item_id=?",
-                         (new_id, old_id))
+            conn.execute("UPDATE memory_embeddings SET mem_handle=? WHERE mem_handle=?",
+                         (new_handle, old_handle))
 
-    # 审计快照的 id/superseded_by 字段同迁，避免快照与 item_id 列指向割裂。
+    # 审计快照的 mem_handle/id/superseded_by 字段同迁，避免快照与 mem_handle 列指向割裂。
     for row in conn.execute(
             "SELECT id, before_json, after_json FROM memory_audit").fetchall():
         patch: dict = {}
@@ -868,7 +883,7 @@ def _migrate_memory_ids(conn: sqlite3.Connection) -> None:
             if not isinstance(snap, dict):
                 continue
             changed = False
-            for key in ("id", "superseded_by"):
+            for key in ("id", "mem_handle", "superseded_by"):
                 if snap.get(key) in mapping:
                     snap[key] = mapping[snap[key]]
                     changed = True

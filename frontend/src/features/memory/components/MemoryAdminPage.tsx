@@ -55,11 +55,11 @@ export const MemoryAdminPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(memoryPagination.defaultPageSize);
   const [total, setTotal] = useState(0);
-  const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>(
+  const [selectedCandidateHandles, setSelectedCandidateHandles] = useState<string[]>(
     []
   );
-  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
-  const [pendingIds, setPendingIds] = useState<string[]>([]);
+  const [selectedMemHandles, setSelectedMemHandles] = useState<string[]>([]);
+  const [pendingHandles, setPendingHandles] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [itemsLoading, setItemsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -81,11 +81,11 @@ export const MemoryAdminPage: React.FC = () => {
   const loadCandidates = useCallback(async () => {
     const data = await memoryApi.listCandidates();
     setCandidates(data);
-    setSelectedCandidateIds((prev) =>
-      prev.filter((id) => data.some((item) => item.id === id))
+    setSelectedCandidateHandles((prev) =>
+      prev.filter((id) => data.some((item) => item.mem_handle === id))
     );
     setDetailItem((prev) =>
-      prev ? (data.find((item) => item.id === prev.id) ?? prev) : prev
+      prev ? (data.find((item) => item.mem_handle === prev.mem_handle) ?? prev) : prev
     );
   }, []);
 
@@ -102,7 +102,7 @@ export const MemoryAdminPage: React.FC = () => {
       setPage((prev) => Math.max(1, prev - 1));
     }
     setDetailItem((prev) =>
-      prev ? (result.items.find((item) => item.id === prev.id) ?? prev) : prev
+      prev ? (result.items.find((item) => item.mem_handle === prev.mem_handle) ?? prev) : prev
     );
   }, [filters, page, pageSize]);
 
@@ -170,7 +170,7 @@ export const MemoryAdminPage: React.FC = () => {
   const applyFilters = (patch: Partial<MemoryFilters>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
     setPage(1);
-    setSelectedItemIds([]);
+    setSelectedMemHandles([]);
   };
 
   const pickQuick = (key: QuickFilterKey) => {
@@ -187,19 +187,19 @@ export const MemoryAdminPage: React.FC = () => {
     setFilters({ ...DEFAULT_MEMORY_FILTERS });
     setSearchText('');
     setPage(1);
-    setSelectedItemIds([]);
+    setSelectedMemHandles([]);
   };
 
   const handlePageChange = (nextPage: number, nextSize: number) => {
     setPage(nextPage);
     setPageSize(nextSize);
-    setSelectedItemIds([]);
+    setSelectedMemHandles([]);
   };
 
   const addPending = (ids: string[]) =>
-    setPendingIds((prev) => unionIds(prev, ids));
+    setPendingHandles((prev) => unionIds(prev, ids));
   const removePending = (ids: string[]) =>
-    setPendingIds((prev) => prev.filter((id) => !ids.includes(id)));
+    setPendingHandles((prev) => prev.filter((id) => !ids.includes(id)));
 
   const restoreIds = async (ids: string[]) => {
     if (ids.length === 0) return;
@@ -217,10 +217,10 @@ export const MemoryAdminPage: React.FC = () => {
       if (failed > 0) {
         showWarning(`${failed} 条不可恢复（安全拒绝的脱敏壳或状态已变化）`);
       }
-      setSelectedItemIds([]);
+      setSelectedMemHandles([]);
       await refreshAll();
       // 状态已变的条目关闭详情，避免抽屉停留在旧状态。
-      setDetailItem((prev) => (prev && ids.includes(prev.id) ? null : prev));
+      setDetailItem((prev) => (prev && ids.includes(prev.mem_handle) ? null : prev));
     } catch (error) {
       showSaveError(
         error instanceof Error ? `恢复失败：${error.message}` : '恢复失败'
@@ -270,9 +270,9 @@ export const MemoryAdminPage: React.FC = () => {
       if (deletedIds.length > 0) showUndoToast(deletedIds);
       const failed = ids.length - deletedIds.length;
       if (failed > 0) showWarning(`${failed} 条未删除（可能已不存在）`);
-      setSelectedItemIds([]);
+      setSelectedMemHandles([]);
       await refreshAll();
-      setDetailItem((prev) => (prev && ids.includes(prev.id) ? null : prev));
+      setDetailItem((prev) => (prev && ids.includes(prev.mem_handle) ? null : prev));
     } catch (error) {
       showSaveError(
         error instanceof Error ? `删除失败：${error.message}` : '删除失败'
@@ -299,10 +299,10 @@ export const MemoryAdminPage: React.FC = () => {
       } else {
         showOperationSuccess(`${verb} ${result.changed} 条`);
       }
-      setSelectedCandidateIds([]);
-      setSelectedItemIds([]);
+      setSelectedCandidateHandles([]);
+      setSelectedMemHandles([]);
       await refreshAll();
-      setDetailItem((prev) => (prev && ids.includes(prev.id) ? null : prev));
+      setDetailItem((prev) => (prev && ids.includes(prev.mem_handle) ? null : prev));
     } catch (error) {
       showSaveError(
         error instanceof Error ? `${verb}失败：${error.message}` : `${verb}失败`
@@ -315,25 +315,25 @@ export const MemoryAdminPage: React.FC = () => {
   const handleConfirm = (ids: string[]) =>
     void runBatch(
       ids,
-      () => memoryApi.confirmCandidates({ item_ids: ids }),
+      () => memoryApi.confirmCandidates({ mem_handles: ids }),
       '通过'
     );
 
   const handleReject = (ids: string[]) =>
     void runBatch(
       ids,
-      () => memoryApi.rejectCandidates({ item_ids: ids }),
+      () => memoryApi.rejectCandidates({ mem_handles: ids }),
       '拒绝'
     );
 
   const handleFeedback = (ids: string[], accepted: boolean) =>
     void runBatch(
       ids,
-      () => memoryApi.submitFeedback({ item_ids: ids, accepted }),
+      () => memoryApi.submitFeedback({ mem_handles: ids, accepted }),
       accepted ? '采纳' : '纠正'
     );
 
-  const batchBusy = pendingIds.length > 0;
+  const batchBusy = pendingHandles.length > 0;
 
   const switchTag = () => {
     if (memoryEnabled === true) return <Tag color="green">记忆注入已开启</Tag>;
@@ -446,8 +446,8 @@ export const MemoryAdminPage: React.FC = () => {
                 items={candidates}
                 loading={loading}
                 busy={batchBusy}
-                selectedIds={selectedCandidateIds}
-                onSelect={setSelectedCandidateIds}
+                selectedHandles={selectedCandidateHandles}
+                onSelect={setSelectedCandidateHandles}
                 onConfirm={handleConfirm}
                 onReject={handleReject}
                 onDetail={setDetailItem}
@@ -480,16 +480,16 @@ export const MemoryAdminPage: React.FC = () => {
                   total={total}
                   page={page}
                   pageSize={pageSize}
-                  pendingIds={pendingIds}
-                  selectedIds={selectedItemIds}
+                  pendingHandles={pendingHandles}
+                  selectedHandles={selectedMemHandles}
                   onPageChange={handlePageChange}
-                  onSelect={setSelectedItemIds}
+                  onSelect={setSelectedMemHandles}
                   onConfirm={handleConfirm}
                   onReject={handleReject}
-                  onDelete={(itemId) => void deleteIds([itemId])}
-                  onRestore={(itemId) => void restoreIds([itemId])}
-                  onFeedback={(itemId, accepted) =>
-                    handleFeedback([itemId], accepted)
+                  onDelete={(memHandle) => void deleteIds([memHandle])}
+                  onRestore={(memHandle) => void restoreIds([memHandle])}
+                  onFeedback={(memHandle, accepted) =>
+                    handleFeedback([memHandle], accepted)
                   }
                   onBatchDelete={(ids) => void deleteIds(ids)}
                   onBatchRestore={(ids) => void restoreIds(ids)}
@@ -512,13 +512,13 @@ export const MemoryAdminPage: React.FC = () => {
       <MemoryItemDetailDrawer
         item={detailItem}
         open={detailItem !== null}
-        busy={detailItem ? pendingIds.includes(detailItem.id) : false}
+        busy={detailItem ? pendingHandles.includes(detailItem.mem_handle) : false}
         onClose={() => setDetailItem(null)}
-        onConfirm={(itemId) => handleConfirm([itemId])}
-        onReject={(itemId) => handleReject([itemId])}
-        onFeedback={(itemId, accepted) => handleFeedback([itemId], accepted)}
-        onDelete={(itemId) => void deleteIds([itemId])}
-        onRestore={(itemId) => void restoreIds([itemId])}
+        onConfirm={(memHandle) => handleConfirm([memHandle])}
+        onReject={(memHandle) => handleReject([memHandle])}
+        onFeedback={(memHandle, accepted) => handleFeedback([memHandle], accepted)}
+        onDelete={(memHandle) => void deleteIds([memHandle])}
+        onRestore={(memHandle) => void restoreIds([memHandle])}
       />
     </Card>
   );

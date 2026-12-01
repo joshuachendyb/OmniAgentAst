@@ -18,15 +18,15 @@
 #   错误码复用 tool_constants ERR_*; 修正 _VALID_KINDS 误含 profile(应为 procedure, 与 schema/模型一致),
 #   枚举非法回落由静默 success 改走 warning 并回填 detail/hint。
 # 2026-11-30 小欧 - 三工具描述文案整改: search 补"仅检索已生效记忆"与 procedure 类型、点明 search→read 配合;
-#   read 术语"双时态"改可读表述并注明 item_id 来源; 与 schema 参数描述口径一致。
+#   read 术语"双时态"改可读表述并注明 mem_handle 来源; 与 schema 参数描述口径一致。
 # 2026-11-30 小欧 - 三工具描述补分工与使用顺序: search=查已生效(返回 id), read=按 id 看任意单条
-#   (id 来自 search 或 write 返回, 非必须先 search), write=记新候选(返回 item_id 可 read 核对);
+#   (id 来自 search 或 write 返回, 非必须先 search), write=记新候选(返回 mem_handle 可 read 核对);
 #   各写清"何时用谁", 消除 read 必须 search 的误解。
 # 2026-11-30 小欧 - 三工具描述迁至 agent_register.AGENT_TOOL_DESCRIPTIONS(遵循全仓"描述入 register 字典"惯例);
 #   本模块仅保留工具实现与 llm_data 出口文案, 不再持有工具描述常量。
-# 2026-11-30 小欧 - 入参对齐业界命名: read.item_id→memory_id, write.kind→entity_type/subject→tags(单值主题),
+# 2026-11-30 小欧 - 入参对齐业界命名: read.mem_handle→mem_handle, write.kind→entity_type/subject→tags(单值主题),
 #   title 降为可选(content 必填, 空则截 content 开头片段), 去 source_type 入参(固定 agent_inferred);
-#   返回条目契约 _item_brief 同步为 memory_id/entity_type/tags, 与入参同一命名口径。
+#   返回条目契约 _item_brief 同步为 mem_handle/entity_type/tags, 与入参同一命名口径。
 # 2026-11-30 小欧 - 写入范围与检索引用整改: project 缺 scope_ref 时回落 global 并告警
 #   (否则写入后按项目检索永不命中); scope_ref 统一 strip, 检索侧保留 None=不限定语义、无会话 id 绑空串防跨会话;
 #   global 的 scope_ref 清空收敛到 write_gate 唯一分派, 工具侧不再重复设置。
@@ -61,11 +61,11 @@
 #   fact=事实, preference=偏好, episode=情景事件, procedure=操作步骤。
 # 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
 #   (preference 不变); 标准串更新为 semantic=语义事实, preference=用户偏好, episodic=情景事件, procedural=操作步骤。
-# 2026-12-01 opencode - 五工具接入语义句柄自纠错: get/update/delete 入参非精确 id 时先经 store.resolve_item_id
+# 2026-12-01 opencode - 五工具接入语义句柄自纠错: get/update/delete 入参非精确 id 时先经 store.resolve_mem_handle
 #   归一化/语义片段匹配, 唯一命中自动纠正并回告、多命中告候选、零命中给最近似; update_memory 纠正信息落 data.resolved_from。
 
-# 2026-12-01 opencode - get/update/delete/create 工具合并为单 atxn 闭包: 解析(resolve_item_id)与读写同事务原子完成,
-#   消除原"解析一次事务 + 操作再一次事务"的两次往返与非原子窗口; 删除透传 _resolve_memory_id(直接调 store.resolve_item_id)。
+# 2026-12-01 opencode - get/update/delete/create 工具合并为单 atxn 闭包: 解析(resolve_mem_handle)与读写同事务原子完成,
+#   消除原"解析一次事务 + 操作再一次事务"的两次往返与非原子窗口; 删除透传 _resolve_mem_handle(直接调 store.resolve_mem_handle)。
 
 
 """记忆工具（二期）：模型主动检索/读取/创建记忆（候选制门控）。"""
@@ -104,10 +104,10 @@ def _read_hint(status: str) -> str:
     return _CAVEAT
 
 
-def _write_hint(status: str, memory_id: str) -> str:
+def _write_hint(status: str, mem_handle: str) -> str:
     """按写入落地状态给出下一步建议（候选待确认 / 已生效可引用）。"""
     if status == "candidate":
-        return (f"待用户确认后生效，候选不参与检索；可稍后 get_memory({memory_id}) 核对，"
+        return (f"待用户确认后生效，候选不参与检索；可稍后 get_memory({mem_handle}) 核对，"
                 f"或提示用户确认。{_CAVEAT}")
     if status == "active":
         return f"已生效并参与检索；如需修改用 update_memory，如需废弃用 delete_memory。{_CAVEAT}"
@@ -124,7 +124,7 @@ _VALID_KINDS = ("semantic", "preference")
 
 def _item_brief(item: MemoryItem) -> Dict[str, Any]:
     return {
-        "memory_id": item.id, "scope": item.scope, "entity_type": item.kind,
+        "mem_handle": item.mem_handle, "scope": item.scope, "entity_type": item.kind,
         "title": item.title, "content": item.content, "tags": item.subject,
         "confidence": item.confidence, "importance": item.importance,
         "source_ref": item.source_ref, "status": item.status,
@@ -183,7 +183,7 @@ def _build_search_memory_llm_data(exec_code: str, duration_ms: int, query: str =
     }
 
 
-def _build_get_memory_llm_data(exec_code: str, duration_ms: int, memory_id: str = "",
+def _build_get_memory_llm_data(exec_code: str, duration_ms: int, mem_handle: str = "",
                                 title: str = "", content_chars: int = 0,
                                 code: str = ERR_MEMORY_READ, detail: str = "",
                                 hint: str = "") -> Dict[str, Any]:
@@ -191,19 +191,19 @@ def _build_get_memory_llm_data(exec_code: str, duration_ms: int, memory_id: str 
     if exec_code == "error":
         status = {"exec_code": "error", "message": "失败", "code": code,
                   "detail": detail,
-                  "hint": hint or "请确认 memory_id 来自 search_memory 或 create_memory 结果"}
+                  "hint": hint or "请确认 mem_handle 来自 search_memory 或 create_memory 结果"}
         summary = f"获取记忆，失败：{detail}"
         metrics: Dict[str, Any] = {}
     else:
         status = {"exec_code": "success", "message": "成功", "code": "",
                   "detail": "", "hint": hint}
-        label = f"{memory_id}「{title}」" if title else memory_id
+        label = f"{mem_handle}「{title}」" if title else mem_handle
         summary = f"获取记忆，成功：条目 {label}"
         metrics = {"content_chars": {"value": content_chars, "text": f"{content_chars} 字符"}}
     return {
         "summary": summary,
         "action": {"tool": "get_memory", "tool_zh": "获取记忆",
-                   "params": {"memory_id": memory_id}},
+                   "params": {"mem_handle": mem_handle}},
         "status": status,
         "duration_ms": duration_ms,
         "metrics": metrics,
@@ -255,7 +255,7 @@ def _build_create_memory_llm_data(exec_code: str, duration_ms: int, title: str =
     }
 
 
-def _build_update_memory_llm_data(exec_code: str, duration_ms: int, memory_id: str = "",
+def _build_update_memory_llm_data(exec_code: str, duration_ms: int, mem_handle: str = "",
                                   revised_from: str = "", item_status: str = "",
                                   auto_superseded: bool = False,
                                   unchanged: bool = False, amended: bool = False,
@@ -266,12 +266,12 @@ def _build_update_memory_llm_data(exec_code: str, duration_ms: int, memory_id: s
     变更类型（amended/unchanged/revised/conflict/rejected）是结果主体，落在调用方 data.change_type；
     本层不重复，metrics 只留量（update 无量，恒空）。
     """
-    params: Dict[str, Any] = {"memory_id": memory_id}
-    if revised_from and revised_from != memory_id:
+    params: Dict[str, Any] = {"mem_handle": mem_handle}
+    if revised_from and revised_from != mem_handle:
         params["revised_from"] = revised_from
     if exec_code == "error":
         status = {"exec_code": "error", "message": "失败", "code": code,
-                  "detail": detail, "hint": hint or "请确认 memory_id 与待修改字段后重试"}
+                  "detail": detail, "hint": hint or "请确认 mem_handle 与待修改字段后重试"}
         summary = f"更新记忆，失败：{detail}"
     elif exec_code == "warning":
         status = {"exec_code": "warning", "message": "完成但有警告", "code": code,
@@ -300,22 +300,22 @@ def _build_update_memory_llm_data(exec_code: str, duration_ms: int, memory_id: s
     }
 
 
-def _build_delete_memory_llm_data(exec_code: str, duration_ms: int, memory_id: str = "",
+def _build_delete_memory_llm_data(exec_code: str, duration_ms: int, mem_handle: str = "",
                                   code: str = ERR_MEMORY_FORGET, detail: str = "",
                                   hint: str = "") -> Dict[str, Any]:
     """delete_memory 的 llm_data 三态构建（helper 只返 raw dict）。"""
     if exec_code == "error":
         status = {"exec_code": "error", "message": "失败", "code": code,
-                  "detail": detail, "hint": hint or "请确认 memory_id 后重试"}
+                  "detail": detail, "hint": hint or "请确认 mem_handle 后重试"}
         summary = f"删除记忆，失败：{detail}"
     else:
         status = {"exec_code": "success", "message": "成功", "code": "",
                   "detail": "", "hint": hint}
-        summary = f"删除记忆，成功：条目 {memory_id} 已软废弃，不再召回"
+        summary = f"删除记忆，成功：条目 {mem_handle} 已软废弃，不再召回"
     return {
         "summary": summary,
         "action": {"tool": "delete_memory", "tool_zh": "删除记忆",
-                   "params": {"memory_id": memory_id}},
+                   "params": {"mem_handle": mem_handle}},
         "status": status,
         "duration_ms": duration_ms,
         "metrics": {},
@@ -340,7 +340,7 @@ async def search_memory(query: str, scope: Optional[str] = None,
         top_k：可选，命中上限；缺省由 retrieve 配置决定。
 
     返回信息：
-        成功：data.results 为条目摘要列表，每条含 memory_id/scope/entity_type/title/content/tags/
+        成功：data.results 为条目摘要列表，每条含 mem_handle/scope/entity_type/title/content/tags/
             confidence/importance/source_ref/status；llm_data 带 summary/action/status/duration_ms/
             metrics.hit_count。结果已含正文可直接参考，需来源类型/双时态/取代链等完整字段转 get_memory。
         失败：build_error，query 空取 ERR_PARAMETER_EMPTY、检索异常取 ERR_MEMORY_SEARCH（降级不抛任务失败）。
@@ -393,43 +393,43 @@ async def search_memory(query: str, scope: Optional[str] = None,
     )
 
 
-async def get_memory(memory_id: str) -> Dict[str, Any]:
+async def get_memory(mem_handle: str) -> Dict[str, Any]:
     """读单条记忆全文（含来源溯源字段）。
 
     功能：
-        按 memory_id 取单条记忆完整字段，含来源类型、双时态、取代链与使用统计，可查看任意状态
+        按 mem_handle 取单条记忆完整字段，含来源类型、双时态、取代链与使用统计，可查看任意状态
         （candidate/active/rejected/superseded 等）。id 来自 search_memory/create_memory/update_memory
         返回，非必须先 search。记忆是历史参考，与当前状态冲突时以当前为准。
 
     入口参数：
-        memory_id：必填，目标条目 id；空白直接返回 ERR_PARAMETER_EMPTY。
+        mem_handle：必填，目标条目 id；空白直接返回 ERR_PARAMETER_EMPTY。
 
     返回信息：
-        成功：data.item 为条目详情 = 摘要字段（memory_id/scope/entity_type/title/content/tags/
+        成功：data.item 为条目详情 = 摘要字段（mem_handle/scope/entity_type/title/content/tags/
             confidence/importance/source_ref/status）+ source_type/valid_from/valid_to/recorded_at/
             superseded_by/last_used_at/use_count；不含 content_hash 与 structured 原始 JSON（内部噪音）。
             llm_data 带 status.hint（按 status 给出能否直接引用/如何转 update/delete）。
         失败：build_error，条目不存在取 ERR_MEMORY_NOT_FOUND、读取异常取 ERR_MEMORY_READ。
     """
     t0 = _time_mod.perf_counter()
-    _id = (memory_id or "").strip()
+    _id = (mem_handle or "").strip()
     if not _id:
         return build_error(
             data={},
             llm_data=_build_get_memory_llm_data(
                 "error", _elapsed_ms(t0), code=ERR_PARAMETER_EMPTY,
-                detail="memory_id 不能为空",
-                hint="请提供 memory_id（可由 search_memory 或 create_memory 返回获得）"),
+                detail="mem_handle 不能为空",
+                hint="请提供 mem_handle（可由 search_memory 或 create_memory 返回获得）"),
         )
     try:
         from app.db.database import db
         from app.services.memory import store
 
         def _run(conn):
-            meta = store.resolve_item_id(conn, _id)
-            if meta["id"] is None:
+            meta = store.resolve_mem_handle(conn, _id)
+            if meta["mem_handle"] is None:
                 return meta, None
-            return meta, store.get_item(conn, meta["id"])
+            return meta, store.get_item(conn, meta["mem_handle"])
 
         meta, item = await db.atxn("chat", _run)
     except Exception as e:  # noqa: BLE001
@@ -437,29 +437,29 @@ async def get_memory(memory_id: str) -> Dict[str, Any]:
         return build_error(
             data={},
             llm_data=_build_get_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_MEMORY_READ,
+                "error", _elapsed_ms(t0), mem_handle=_id, code=ERR_MEMORY_READ,
                 detail=f"记忆读取失败: {type(e).__name__}",
                 hint="可稍后重试；持续失败请检查数据库状态"),
         )
     if item is None:
         candidates = meta.get("candidates") or []
-        hint = "请用 search_memory 获取有效 memory_id 后重试"
+        hint = "请用 search_memory 获取有效 mem_handle 后重试"
         if candidates:
             hint = (f"未找到「{_id}」；最相近的候选：{'、'.join(candidates)}，"
                     "请确认后用其中 id 重试")
         return build_error(
             data={},
             llm_data=_build_get_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_MEMORY_NOT_FOUND,
+                "error", _elapsed_ms(t0), mem_handle=_id, code=ERR_MEMORY_NOT_FOUND,
                 detail=f"记忆条目不存在或无法唯一定位: {_id}", hint=hint),
         )
     hint = _read_hint(item.status)
     if not meta["exact"]:
-        hint = f"已将「{_id}」自动匹配到 {item.id}；{hint}"
+        hint = f"已将「{_id}」自动匹配到 {item.mem_handle}；{hint}"
     return build_success(
         data={"item": _item_detail(item)},
         llm_data=_build_get_memory_llm_data(
-            "success", _elapsed_ms(t0), memory_id=item.id, title=item.title,
+            "success", _elapsed_ms(t0), mem_handle=item.mem_handle, title=item.title,
             content_chars=len(item.content or ""), hint=hint),
     )
 
@@ -486,7 +486,7 @@ async def create_memory(content: str, title: Optional[str] = None, entity_type: 
         importance：可选，重要性 0~1，缺省 0.5。
 
     返回信息：
-        成功：data = memory_id/status/title/entity_type/tags/importance；status 通常为 candidate，
+        成功：data = mem_handle/status/title/entity_type/tags/importance；status 通常为 candidate，
             llm_data 带 _write_hint 说明待确认及后续 read/update/delete 用法。
         警告：门控判 rejected（危险内容）或枚举回落时走 build_warning（data 带同类字段，
             详情区分「敏感内容拒绝」与「非法枚举已回落」）。
@@ -536,15 +536,15 @@ async def create_memory(content: str, title: Optional[str] = None, entity_type: 
         from app.services.memory import store, write_gate
 
         def _run(conn):
-            item_id = write_gate.propose_candidate(
+            mem_handle = write_gate.propose_candidate(
                 conn, kind_policy.build_candidate(
                     kind, content=_content, source_type=source_type,
                     scope=scope, scope_ref=scope_ref, title=_title, subject=subject,
                     importance=importance, source_ref=task_id or "tool:create_memory"),
                 actor="agent", task_id=task_id or None)
-            return item_id, store.get_item(conn, item_id)
+            return mem_handle, store.get_item(conn, mem_handle)
 
-        item_id, item = await db.atxn("chat", _run)
+        mem_handle, item = await db.atxn("chat", _run)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[memory] create_memory 失败: {type(e).__name__}: {e!r}")
         return build_error(
@@ -557,7 +557,7 @@ async def create_memory(content: str, title: Optional[str] = None, entity_type: 
         )
     status = item.status if item else "candidate"
     data = {
-        "memory_id": item_id,
+        "mem_handle": mem_handle,
         "status": status,
         "title": item.title if item else _title,
         "entity_type": item.kind if item else kind,
@@ -590,18 +590,18 @@ async def create_memory(content: str, title: Optional[str] = None, entity_type: 
         llm_data=_build_create_memory_llm_data(
             "success", _elapsed_ms(t0), title=_title, entity_type=kind, scope=scope,
             tags=subject, importance=importance, item_status=status,
-            content_chars=len(_content), hint=_write_hint(status, item_id)),
+            content_chars=len(_content), hint=_write_hint(status, mem_handle)),
     )
 
 
-async def update_memory(memory_id: str, content: Optional[str] = None,
+async def update_memory(mem_handle: str, content: Optional[str] = None,
                         title: Optional[str] = None, entity_type: Optional[str] = None,
                         tags: Optional[str] = None,
                         importance: Optional[float] = None) -> Dict[str, Any]:
     """修正已存在记忆：走 write_gate.revise_item 生成候选，绝不直改 active。
 
     功能：
-        对指定 memory_id 提出修正，按记忆身份 (kind, content_hash) 分流：
+        对指定 mem_handle 提出修正，按记忆身份 (kind, content_hash) 分流：
         - 身份变更（content 或 entity_type 改变）：生成修正候选（structured.revises 链旧条目），
           旧候选自动 supersede，旧 active 待用户确认后由 revises 链接 supersede；
           新身份与其它活条目完全重合时返回 conflict 警告，不改动原条目。
@@ -609,7 +609,7 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
         危险内容只校验本次新引入字段，命中即拒绝。
 
     入口参数：
-        memory_id：必填，待修正条目 id（可由 search_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
+        mem_handle：必填，待修正条目 id（可由 search_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
         content：可选，新正文；提供且变化即触发身份变更，不得为空。
         title：可选，新标题。
         entity_type：可选，提供且变化即触发身份变更，非法值忽略并告警；类型仅 semantic=语义事实, preference=用户偏好（情景事件/操作步骤由系统实时派生，不可改为此类）。
@@ -618,7 +618,7 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
         以上 content/title/entity_type/tags/importance 至少提供一个，否则 ERR_PARAMETER_EMPTY。
 
     返回信息：
-        成功：data = memory_id（可能为新候选 id）/status/revised_from/change_type；
+        成功：data = mem_handle（可能为新候选 id）/status/revised_from/change_type；
             change_type ∈ amended（就地改标注）/unchanged（无变化）/revised（生成修正候选），
             身份变更修正另带 auto_superseded（旧候选是否已自动作废）。
         警告：change_type = conflict（与他条重合，带 conflict_with）或 rejected（危险内容），data 仍带识别字段。
@@ -626,14 +626,14 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
             更新异常取 ERR_MEMORY_UPDATE。
     """
     t0 = _time_mod.perf_counter()
-    _id = (memory_id or "").strip()
+    _id = (mem_handle or "").strip()
     if not _id:
         return build_error(
             data={},
             llm_data=_build_update_memory_llm_data(
                 "error", _elapsed_ms(t0), code=ERR_PARAMETER_EMPTY,
-                detail="memory_id 不能为空",
-                hint="请提供要修正的 memory_id（可由 search_memory 获得）"),
+                detail="mem_handle 不能为空",
+                hint="请提供要修正的 mem_handle（可由 search_memory 获得）"),
         )
     # 只收集显式传入的字段，避免用缺省值覆盖原条目未提及的内容。
     changes: Dict[str, Any] = {}
@@ -656,23 +656,23 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
         return build_error(
             data={},
             llm_data=_build_update_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_PARAMETER_EMPTY,
+                "error", _elapsed_ms(t0), mem_handle=_id, code=ERR_PARAMETER_EMPTY,
                 detail="至少提供一个待修改字段（content/title/entity_type/tags/importance）",
                 hint="请传入需要修改的字段；无需修改请勿调用本工具"),
         )
     from app.tools.context import get_current_task_id
     task_id = get_current_task_id() or ""
-    orig_id = _id
+    orig_handle = _id
     try:
         from app.db.database import db
         from app.services.memory import store, write_gate
 
         def _run(conn):
-            meta = store.resolve_item_id(conn, _id)
-            if meta["id"] is None:
+            meta = store.resolve_mem_handle(conn, _id)
+            if meta["mem_handle"] is None:
                 return meta, None
             return meta, write_gate.revise_item(
-                conn, meta["id"], changes, actor="agent", task_id=task_id or None)
+                conn, meta["mem_handle"], changes, actor="agent", task_id=task_id or None)
 
         meta, result = await db.atxn("chat", _run)
     except Exception as e:  # noqa: BLE001
@@ -680,44 +680,44 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
         return build_error(
             data={},
             llm_data=_build_update_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=orig_id, code=ERR_MEMORY_UPDATE,
+                "error", _elapsed_ms(t0), mem_handle=orig_handle, code=ERR_MEMORY_UPDATE,
                 detail=f"记忆更新失败: {type(e).__name__}",
                 hint="可稍后重试；持续失败请检查数据库状态"),
         )
-    if meta["id"] is None:
+    if meta["mem_handle"] is None:
         candidates = meta.get("candidates") or []
-        hint = "请用 search_memory 获取有效 memory_id 后重试"
+        hint = "请用 search_memory 获取有效 mem_handle 后重试"
         if candidates:
-            hint = (f"未找到「{orig_id}」；最相近的候选：{'、'.join(candidates)}，"
+            hint = (f"未找到「{orig_handle}」；最相近的候选：{'、'.join(candidates)}，"
                     "请确认后用其中 id 重试")
         return build_error(
             data={},
             llm_data=_build_update_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=orig_id, code=ERR_MEMORY_NOT_FOUND,
-                detail=f"记忆条目不存在或无法唯一定位: {orig_id}", hint=hint),
+                "error", _elapsed_ms(t0), mem_handle=orig_handle, code=ERR_MEMORY_NOT_FOUND,
+                detail=f"记忆条目不存在或无法唯一定位: {orig_handle}", hint=hint),
         )
-    _id = meta["id"]
+    _id = meta["mem_handle"]
     if result is None:
         return build_error(
             data={},
             llm_data=_build_update_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_MEMORY_NOT_FOUND,
+                "error", _elapsed_ms(t0), mem_handle=_id, code=ERR_MEMORY_NOT_FOUND,
                 detail=f"记忆条目不存在: {_id}",
-                hint="请用 search_memory 获取有效 memory_id 后重试"),
+                hint="请用 search_memory 获取有效 mem_handle 后重试"),
         )
     if result.get("error") == "empty_content":
         return build_error(
             data={},
             llm_data=_build_update_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_PARAMETER_EMPTY,
+                "error", _elapsed_ms(t0), mem_handle=_id, code=ERR_PARAMETER_EMPTY,
                 detail="修正后的 content 为空，无法定位原内容",
                 hint="修正需提供非空 content；如需废弃整条记忆请用 delete_memory"),
         )
     if result.get("error") == "dangerous_content":
         return build_warning(
-            data={"memory_id": _id, "revised_from": _id, "change_type": "rejected"},
+            data={"mem_handle": _id, "revised_from": _id, "change_type": "rejected"},
             llm_data=_build_update_memory_llm_data(
-                "warning", _elapsed_ms(t0), memory_id=_id, revised_from=_id,
+                "warning", _elapsed_ms(t0), mem_handle=_id, revised_from=_id,
                 detail="修正内容涉及路径、凭据或破坏性操作，已拒绝写入",
                 hint="请勿在记忆中写入凭据/敏感路径/破坏性指令；涉路径或commit的运维叙述请改写为不含路径的说明性文字后重试"),
         )
@@ -725,26 +725,26 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
     if "conflict_with" in result:
         other_id = result["conflict_with"]
         return build_warning(
-            data={"memory_id": _id, "revised_from": revised_from,
+            data={"mem_handle": _id, "revised_from": revised_from,
                   "change_type": "conflict", "conflict_with": other_id},
             llm_data=_build_update_memory_llm_data(
-                "warning", _elapsed_ms(t0), memory_id=_id, revised_from=revised_from,
+                "warning", _elapsed_ms(t0), mem_handle=_id, revised_from=revised_from,
                 detail=f"修正后的正文/类型与另一条记忆（{other_id}）完全重合，未修改原记忆",
                 hint="如需合并重复记忆，请先 delete_memory 其中一条后重新 create_memory；或调整修正内容"),
         )
-    new_id = result["memory_id"]
+    new_handle = result["mem_handle"]
     new_status = result["status"]
-    data = {"memory_id": new_id, "status": new_status,
+    data = {"mem_handle": new_handle, "status": new_status,
             "revised_from": revised_from, "change_type": "revised"}
     if not meta["exact"]:
-        data["resolved_from"] = orig_id
+        data["resolved_from"] = orig_handle
     if result.get("amended"):
         data["change_type"] = "amended"
         if warnings:
             return build_warning(
                 data=data,
                 llm_data=_build_update_memory_llm_data(
-                    "warning", _elapsed_ms(t0), memory_id=_id, revised_from=revised_from,
+                    "warning", _elapsed_ms(t0), mem_handle=_id, revised_from=revised_from,
                     amended=True, code=ERR_PARAMETER_INVALID,
                     detail="；".join(warnings),
                     hint="标注已就地更新并留审计；非法实体类型已忽略，其余改动已生效"),
@@ -752,7 +752,7 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
         return build_success(
             data=data,
             llm_data=_build_update_memory_llm_data(
-                "success", _elapsed_ms(t0), memory_id=_id, revised_from=revised_from,
+                "success", _elapsed_ms(t0), mem_handle=_id, revised_from=revised_from,
                 amended=True,
                 hint="标注已就地更新并留审计，内容未变；如需撤销可按审计记录恢复"),
         )
@@ -762,14 +762,14 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
             return build_warning(
                 data=data,
                 llm_data=_build_update_memory_llm_data(
-                    "warning", _elapsed_ms(t0), memory_id=_id,
+                    "warning", _elapsed_ms(t0), mem_handle=_id,
                     unchanged=True, code=ERR_PARAMETER_INVALID, detail="；".join(warnings),
                     hint="内容与标注均无变化（非法实体类型已忽略），无需重复调用"),
             )
         return build_success(
             data=data,
             llm_data=_build_update_memory_llm_data(
-                "success", _elapsed_ms(t0), memory_id=_id,
+                "success", _elapsed_ms(t0), mem_handle=_id,
                 unchanged=True, hint="内容与标注均未变化，无需重复调用"),
         )
     if new_status == "rejected":
@@ -778,7 +778,7 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
         return build_warning(
             data=data,
             llm_data=_build_update_memory_llm_data(
-                "warning", _elapsed_ms(t0), memory_id=new_id, revised_from=revised_from,
+                "warning", _elapsed_ms(t0), mem_handle=new_handle, revised_from=revised_from,
                 item_status=new_status, code="", detail=detail,
                 hint="请勿在记忆中写入凭据/敏感路径/破坏性指令；涉路径或commit的运维叙述请改写为不含路径的说明性文字后重试"),
         )
@@ -786,7 +786,7 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
         return build_warning(
             data=data,
             llm_data=_build_update_memory_llm_data(
-                "warning", _elapsed_ms(t0), memory_id=new_id, revised_from=revised_from,
+                "warning", _elapsed_ms(t0), mem_handle=new_handle, revised_from=revised_from,
                 item_status=new_status, code=ERR_PARAMETER_INVALID,
                 detail="；".join(warnings),
                 hint="已忽略非法实体类型；其余字段已按修正候选落地"),
@@ -799,13 +799,13 @@ async def update_memory(memory_id: str, content: Optional[str] = None,
     return build_success(
         data=data,
         llm_data=_build_update_memory_llm_data(
-            "success", _elapsed_ms(t0), memory_id=new_id,
+            "success", _elapsed_ms(t0), mem_handle=new_handle,
             revised_from=revised_from, item_status=new_status,
             auto_superseded=_auto_sup, hint=_revised_hint),
     )
 
 
-async def delete_memory(memory_id: str) -> Dict[str, Any]:
+async def delete_memory(mem_handle: str) -> Dict[str, Any]:
     """遗忘一条记忆：软废弃（status→rejected），不再召回，保留审计可恢复。
 
     功能：
@@ -814,35 +814,35 @@ async def delete_memory(memory_id: str) -> Dict[str, Any]:
         对已废弃/不存在条目返回 false。
 
     入口参数：
-        memory_id：必填，要遗忘的条目 id（可由 search_memory/get_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
+        mem_handle：必填，要遗忘的条目 id（可由 search_memory/get_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
 
     返回信息：
-        成功：data = {memory_id, status="rejected"}，llm_data 说明已软废弃、保留审计、不提供物理删除。
+        成功：data = {mem_handle, status="rejected"}，llm_data 说明已软废弃、保留审计、不提供物理删除。
         失败：build_error，条目不存在或已废弃取 ERR_MEMORY_NOT_FOUND、遗忘异常取 ERR_MEMORY_FORGET。
     """
     t0 = _time_mod.perf_counter()
-    _id = (memory_id or "").strip()
+    _id = (mem_handle or "").strip()
     if not _id:
         return build_error(
             data={},
             llm_data=_build_delete_memory_llm_data(
                 "error", _elapsed_ms(t0), code=ERR_PARAMETER_EMPTY,
-                detail="memory_id 不能为空",
-                hint="请提供要遗忘的 memory_id（可由 search_memory 或 get_memory 获得）"),
+                detail="mem_handle 不能为空",
+                hint="请提供要遗忘的 mem_handle（可由 search_memory 或 get_memory 获得）"),
         )
     from app.tools.context import get_current_task_id
     task_id = get_current_task_id() or ""
-    orig_id = _id
+    orig_handle = _id
     try:
         from app.db.database import db
         from app.services.memory import store, write_gate
 
         def _run(conn):
-            meta = store.resolve_item_id(conn, _id)
-            if meta["id"] is None:
+            meta = store.resolve_mem_handle(conn, _id)
+            if meta["mem_handle"] is None:
                 return meta, None
             return meta, write_gate.forget_item(
-                conn, meta["id"], actor="agent", task_id=task_id or None)
+                conn, meta["mem_handle"], actor="agent", task_id=task_id or None)
 
         meta, ok = await db.atxn("chat", _run)
     except Exception as e:  # noqa: BLE001
@@ -850,38 +850,38 @@ async def delete_memory(memory_id: str) -> Dict[str, Any]:
         return build_error(
             data={},
             llm_data=_build_delete_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=orig_id, code=ERR_MEMORY_FORGET,
+                "error", _elapsed_ms(t0), mem_handle=orig_handle, code=ERR_MEMORY_FORGET,
                 detail=f"记忆遗忘失败: {type(e).__name__}",
                 hint="可稍后重试；持续失败请检查数据库状态"),
         )
-    if meta["id"] is None:
+    if meta["mem_handle"] is None:
         candidates = meta.get("candidates") or []
-        hint = "请用 search_memory 获取仍有效的 memory_id 后重试"
+        hint = "请用 search_memory 获取仍有效的 mem_handle 后重试"
         if candidates:
-            hint = (f"未找到「{orig_id}」；最相近的候选：{'、'.join(candidates)}，"
+            hint = (f"未找到「{orig_handle}」；最相近的候选：{'、'.join(candidates)}，"
                     "请确认后用其中 id 重试")
         return build_error(
             data={},
             llm_data=_build_delete_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=orig_id, code=ERR_MEMORY_NOT_FOUND,
-                detail=f"记忆条目不存在或无法唯一定位: {orig_id}", hint=hint),
+                "error", _elapsed_ms(t0), mem_handle=orig_handle, code=ERR_MEMORY_NOT_FOUND,
+                detail=f"记忆条目不存在或无法唯一定位: {orig_handle}", hint=hint),
         )
-    _id = meta["id"]
+    _id = meta["mem_handle"]
     if not ok:
         return build_error(
             data={},
             llm_data=_build_delete_memory_llm_data(
-                "error", _elapsed_ms(t0), memory_id=_id, code=ERR_MEMORY_NOT_FOUND,
+                "error", _elapsed_ms(t0), mem_handle=_id, code=ERR_MEMORY_NOT_FOUND,
                 detail=f"记忆条目不存在或已废弃: {_id}",
-                hint="请用 search_memory 获取仍有效的 memory_id 后重试"),
+                hint="请用 search_memory 获取仍有效的 mem_handle 后重试"),
         )
     hint = "已软废弃并保留审计，可从审计恢复；不提供物理删除"
     if not meta["exact"]:
-        hint = f"已将「{orig_id}」自动匹配到 {_id}；{hint}"
+        hint = f"已将「{orig_handle}」自动匹配到 {_id}；{hint}"
     return build_success(
-        data={"memory_id": _id, "status": "rejected"},
+        data={"mem_handle": _id, "status": "rejected"},
         llm_data=_build_delete_memory_llm_data(
-            "success", _elapsed_ms(t0), memory_id=_id, hint=hint),
+            "success", _elapsed_ms(t0), mem_handle=_id, hint=hint),
     )
 
 

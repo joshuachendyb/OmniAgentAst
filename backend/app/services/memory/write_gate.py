@@ -52,6 +52,11 @@
 # 2026-12-01 opencode - 有效期注释同步: 落库仅 semantic/preference 两类(ttl=long)。
 
 # 2026-12-01 opencode - 记忆工具改名同步: 审计 source_ref 口径 memory_update 改为 update_memory, 与工具注册键一致。
+
+# 2026-12-01 opencode - 命名统一: 记忆句柄参数/局部 item_id/memory_id→mem_handle, item_ids→mem_handles,
+#   返回体键 memory_id→mem_handle, memory_items.id 列引用与 memory_audit.item_id 联接同步改 mem_handle;
+#   局部 new_id→new_handle。行为与状态机不变。
+
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -219,59 +224,59 @@ def propose_candidate(conn, candidate: Dict[str, Any], *, actor: str,
                         "structured": "{}"})
     payload["content_hash"] = original_hash
     item = MemoryItem(**payload)
-    item_id = store.upsert_item(conn, item)
+    mem_handle = store.upsert_item(conn, item)
     row = conn.execute(
-        "SELECT status, confidence, use_count, source_type FROM memory_items WHERE id=?",
-        (item_id,)).fetchone()
+        "SELECT status, confidence, use_count, source_type FROM memory_items WHERE mem_handle=?",
+        (mem_handle,)).fetchone()
     status = row["status"] if row else gated.get("status")
     # 隐含偏好：累计出现（含当次）达到门槛后走同一确认入口提升，不新造状态机。
     if (row and row["source_type"] == "user_implicit" and row["status"] == "candidate"
             and int(row["use_count"] or 0) + 1 >= config_keys.write_gate_min_hits()):
-        confirm_items(conn, [item_id], actor=actor, task_id=task_id)
+        confirm_items(conn, [mem_handle], actor=actor, task_id=task_id)
         status = "active"
         row = conn.execute(
-            "SELECT status, confidence, source_type FROM memory_items WHERE id=?",
-            (item_id,)).fetchone()
+            "SELECT status, confidence, source_type FROM memory_items WHERE mem_handle=?",
+            (mem_handle,)).fetchone()
     after = ({"status": row["status"], "confidence": row["confidence"],
               "source_type": row["source_type"]} if row else
              {"status": status, "confidence": gated.get("confidence"),
               "source_type": gated.get("source_type")})
-    store.audit_log(conn, item_id, "propose", actor=actor, task_id=task_id, after=after)
-    return item_id
+    store.audit_log(conn, mem_handle, "propose", actor=actor, task_id=task_id, after=after)
+    return mem_handle
 
 
-def confirm_items(conn, item_ids: List[str], *, actor: str,
+def confirm_items(conn, mem_handles: List[str], *, actor: str,
                   task_id: Optional[str] = None) -> int:
     """显式确认（用户「记住」/管理页通过）：候选提升为 active/1.0，写审计。
 
     唯一提升路径——候选制下不经确认永不出现 active 的推断条目。
     """
     changed = 0
-    for item_id in item_ids or []:
+    for mem_handle in mem_handles or []:
         row = conn.execute(
-            "SELECT * FROM memory_items WHERE id=? AND status='candidate'", (item_id,)).fetchone()
+            "SELECT * FROM memory_items WHERE mem_handle=? AND status='candidate'", (mem_handle,)).fetchone()
         if not row:
             continue
         # 提升前二次校验（纵深防御）：防入队后篡改或历史遗留裸条突破门控写入敏感原文。
         # 拒绝走 reject_items 唯一入口，不手写 UPDATE+审计第二套链（状态转换单一真源）。
         if _looks_dangerous(dict(row)):
-            reject_items(conn, [item_id], actor=actor, task_id=task_id)
+            reject_items(conn, [mem_handle], actor=actor, task_id=task_id)
             continue
         confirmed_at = _now_iso()
         conn.execute(
-            "UPDATE memory_items SET status='active', confidence=1.0, last_used_at=? WHERE id=?",
-            (confirmed_at, item_id))
-        store.audit_log(conn, item_id, "confirm", actor=actor, task_id=task_id,
+            "UPDATE memory_items SET status='active', confidence=1.0, last_used_at=? WHERE mem_handle=?",
+            (confirmed_at, mem_handle))
+        store.audit_log(conn, mem_handle, "confirm", actor=actor, task_id=task_id,
                         before=dict(row),
                         after={"status": "active", "confidence": 1.0, "last_used_at": confirmed_at})
-        _supersede_revised_target(conn, row, item_id, actor, task_id)
+        _supersede_revised_target(conn, row, mem_handle, actor, task_id)
         changed += 1
     if changed:
         logger.info(f"[memory] 候选确认提升 {changed} 条(actor={actor})")
     return changed
 
 
-def reject_items(conn, item_ids: List[str], *, actor: str,
+def reject_items(conn, mem_handles: List[str], *, actor: str,
                  task_id: Optional[str] = None) -> int:
     """批量拒绝（管理页/超时降级共用）：仅把仍为候选的条目置 rejected，写审计。
 
@@ -279,20 +284,20 @@ def reject_items(conn, item_ids: List[str], *, actor: str,
     本入口误拒；非候选/不存在一律跳过，返回真实变更数供调用方比对。
     """
     changed = 0
-    for item_id in item_ids or []:
+    for mem_handle in mem_handles or []:
         row = conn.execute(
-            "SELECT * FROM memory_items WHERE id=? AND status='candidate'",
-            (item_id,)).fetchone()
+            "SELECT * FROM memory_items WHERE mem_handle=? AND status='candidate'",
+            (mem_handle,)).fetchone()
         if not row:
             continue
-        conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))
-        store.audit_log(conn, item_id, "reject", actor=actor, task_id=task_id,
+        conn.execute("UPDATE memory_items SET status='rejected' WHERE mem_handle=?", (mem_handle,))
+        store.audit_log(conn, mem_handle, "reject", actor=actor, task_id=task_id,
                         before=dict(row), after={"status": "rejected"})
         changed += 1
     return changed
 
 
-def _supersede_revised_target(conn, row, new_id: str, actor: str,
+def _supersede_revised_target(conn, row, new_handle: str, actor: str,
                               task_id: Optional[str]) -> None:
     """确认修正候选时，把其 structured.revises 指向的旧条目置 superseded（双时态留链）。
 
@@ -303,19 +308,19 @@ def _supersede_revised_target(conn, row, new_id: str, actor: str,
     except (ValueError, TypeError):
         return
     target = structured.get("revises") if isinstance(structured, dict) else None
-    if not target or target == new_id:
+    if not target or target == new_handle:
         return
-    store.supersede_item(conn, target, new_id, actor=actor, task_id=task_id)
+    store.supersede_item(conn, target, new_handle, actor=actor, task_id=task_id)
 
 
-def forget_item(conn, item_id: str, *, actor: str,
+def forget_item(conn, mem_handle: str, *, actor: str,
                 task_id: Optional[str] = None) -> bool:
     """模型主动遗忘：软删除（status→rejected），检索与注入不再召回，保留审计链；返回是否命中。"""
-    return store.delete_item(conn, item_id, actor=actor,
+    return store.delete_item(conn, mem_handle, actor=actor,
                              task_id=task_id, action="forget")
 
 
-def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
+def revise_item(conn, mem_handle: str, changes: Dict[str, Any], *, actor: str,
                 task_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """对已存在记忆提出修正（按身份/标注两类分流，均留审计，绝不静默丢弃）。
 
@@ -326,7 +331,7 @@ def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
         标注是同一条目上的分类标签而非事实内容，且同身份受 UNIQUE 约束无法并存第二行，故就地改并留审计。
     返回 None=条目不存在；{'error':'empty_content'}=正文被清空；其余见各分支 dict。
     """
-    row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
+    row = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
     if not row:
         return None
     orig = dict(row)
@@ -334,8 +339,8 @@ def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
     if "error" in plan:
         return plan
     if not plan["identity_changed"] and not plan["annotations_changed"]:
-        return {"memory_id": item_id, "status": orig["status"],
-                "revised_from": item_id, "unchanged": True}
+        return {"mem_handle": mem_handle, "status": orig["status"],
+                "revised_from": mem_handle, "unchanged": True}
 
     # 危险内容只校验本次新引入的字段：不改动原有可信内容，只堵住模型借修正写入的路径/凭据/
     # 破坏性指令；命中即整条拒绝，不落脱敏壳占位，避免同身份槽位被垃圾墓碑长期占用。
@@ -347,11 +352,11 @@ def revise_item(conn, item_id: str, changes: Dict[str, Any], *, actor: str,
     if plan["new_subject"] != orig["subject"]:
         introduced["subject"] = plan["new_subject"]
     if introduced and _looks_dangerous(introduced):
-        return {"error": "dangerous_content", "memory_id": item_id}
+        return {"error": "dangerous_content", "mem_handle": mem_handle}
 
     if plan["identity_changed"]:
-        return _revise_identity(conn, item_id, orig, plan, actor=actor, task_id=task_id)
-    return _revise_annotations(conn, item_id, orig, plan, actor=actor, task_id=task_id)
+        return _revise_identity(conn, mem_handle, orig, plan, actor=actor, task_id=task_id)
+    return _revise_annotations(conn, mem_handle, orig, plan, actor=actor, task_id=task_id)
 
 
 def _plan_revision(orig: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
@@ -382,7 +387,7 @@ def _plan_revision(orig: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, A
     }
 
 
-def _revise_identity(conn, item_id: str, orig: Dict[str, Any], plan: Dict[str, Any],
+def _revise_identity(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str, Any],
                      *, actor: str, task_id: Optional[str]) -> Dict[str, Any]:
     """身份变更分支：冲突查重→同身份墓碑复活或新建候选→候选自动替换旧候选，返回结果 dict。"""
     new_kind, new_hash = plan["new_kind"], plan["new_hash"]
@@ -390,19 +395,19 @@ def _revise_identity(conn, item_id: str, orig: Dict[str, Any], plan: Dict[str, A
     new_subject, new_importance = plan["new_subject"], plan["new_importance"]
     # 冲突只认仍有效的同身份条目；archived/rejected/superseded 是同身份墓碑，不构成活冲突。
     other = conn.execute(
-        "SELECT id FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
-        " AND content_hash=? AND id<>? AND status IN ('active','candidate')",
-        (orig["scope"], orig["scope_ref"], new_kind, new_hash, item_id)).fetchone()
+        "SELECT mem_handle FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
+        " AND content_hash=? AND mem_handle<>? AND status IN ('active','candidate')",
+        (orig["scope"], orig["scope_ref"], new_kind, new_hash, mem_handle)).fetchone()
     if other:
-        return {"conflict_with": other["id"], "memory_id": item_id,
-                "revised_from": item_id}
+        return {"conflict_with": other["mem_handle"], "mem_handle": mem_handle,
+                "revised_from": mem_handle}
     try:
         structured = json.loads(orig["structured"] or "{}")
         if not isinstance(structured, dict):
             structured = {}
     except (ValueError, TypeError):
         structured = {}
-    structured["revises"] = item_id
+    structured["revises"] = mem_handle
     candidate = {
         "title": new_title, "content": new_content, "kind": new_kind,
         "scope": orig["scope"], "scope_ref": orig["scope_ref"],
@@ -413,48 +418,48 @@ def _revise_identity(conn, item_id: str, orig: Dict[str, Any], plan: Dict[str, A
     }
     # 同身份墓碑占位时复用该行复活为候选；否则 UNIQUE 约束会让 upsert 只续期墓碑、生成不了候选。
     tomb = conn.execute(
-        "SELECT id FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
-        " AND content_hash=? AND id<>?",
-        (orig["scope"], orig["scope_ref"], new_kind, new_hash, item_id)).fetchone()
+        "SELECT mem_handle FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
+        " AND content_hash=? AND mem_handle<>?",
+        (orig["scope"], orig["scope_ref"], new_kind, new_hash, mem_handle)).fetchone()
     if tomb:
         gated = apply_gate(candidate)
         # 门控判拒绝时绝不写回墓碑正文（拒绝态只能留脱敏壳），直接返回可识别错误。
         if gated["status"] == "rejected":
-            return {"error": "dangerous_content", "memory_id": item_id}
+            return {"error": "dangerous_content", "mem_handle": mem_handle}
         payload = {k: v for k, v in gated.items() if k in MemoryItem.__dataclass_fields__}
         payload["content_hash"] = new_hash
-        new_id = tomb["id"]
-        store.revive_item(conn, new_id, MemoryItem(**payload),
+        new_handle = tomb["mem_handle"]
+        store.revive_item(conn, new_handle, MemoryItem(**payload),
                           actor=actor, task_id=task_id)
-        store.audit_log(conn, new_id, "propose", actor=actor, task_id=task_id,
+        store.audit_log(conn, new_handle, "propose", actor=actor, task_id=task_id,
                         after={"status": gated["status"], "confidence": gated["confidence"],
                                "source_type": gated.get("source_type")})
     else:
-        new_id = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
-    new_row = conn.execute("SELECT status FROM memory_items WHERE id=?", (new_id,)).fetchone()
+        new_handle = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
+    new_row = conn.execute("SELECT status FROM memory_items WHERE mem_handle=?", (new_handle,)).fetchone()
     new_status = new_row["status"] if new_row else "candidate"
     auto_superseded = False
     if new_status != "rejected" and orig["status"] == "candidate":
         auto_superseded = store.supersede_item(
-            conn, item_id, new_id, actor=actor, task_id=task_id)
+            conn, mem_handle, new_handle, actor=actor, task_id=task_id)
     # 回带原状态与是否已自动替换, 供工具层给出准确结果文案(候选修正自动作废旧候选, active 需确认替换)。
-    return {"memory_id": new_id, "status": new_status, "revised_from": item_id,
+    return {"mem_handle": new_handle, "status": new_status, "revised_from": mem_handle,
             "prev_status": orig["status"], "auto_superseded": auto_superseded}
 
 
-def _revise_annotations(conn, item_id: str, orig: Dict[str, Any], plan: Dict[str, Any],
+def _revise_annotations(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str, Any],
                         *, actor: str, task_id: Optional[str]) -> Dict[str, Any]:
     """标注变更分支（身份不变）：就地更新 title/subject/importance 并写 amend 审计（可回滚）。"""
     conn.execute(
-        "UPDATE memory_items SET title=?, subject=?, importance=? WHERE id=?",
-        (plan["new_title"], plan["new_subject"], plan["new_importance"], item_id))
-    store.audit_log(conn, item_id, "amend", actor=actor, task_id=task_id,
+        "UPDATE memory_items SET title=?, subject=?, importance=? WHERE mem_handle=?",
+        (plan["new_title"], plan["new_subject"], plan["new_importance"], mem_handle))
+    store.audit_log(conn, mem_handle, "amend", actor=actor, task_id=task_id,
                     before={"title": orig["title"], "subject": orig["subject"],
                             "importance": orig["importance"]},
                     after={"title": plan["new_title"], "subject": plan["new_subject"],
                            "importance": plan["new_importance"]})
-    return {"memory_id": item_id, "status": orig["status"],
-            "revised_from": item_id, "amended": True}
+    return {"mem_handle": mem_handle, "status": orig["status"],
+            "revised_from": mem_handle, "amended": True}
 
 
 def expire_stale_candidates(conn, *, now: Optional[str] = None) -> int:
@@ -465,10 +470,10 @@ def expire_stale_candidates(conn, *, now: Optional[str] = None) -> int:
     now = now or _now_iso()
     threshold = (datetime.fromisoformat(now) - timedelta(days=_CANDIDATE_STALE_DAYS)).isoformat()
     rows = conn.execute(
-        "SELECT id FROM memory_items WHERE status='candidate' AND recorded_at < ?"
+        "SELECT mem_handle FROM memory_items WHERE status='candidate' AND recorded_at < ?"
         " AND (last_used_at IS NULL OR last_used_at < ?)",
         (threshold, threshold)).fetchall()
-    return reject_items(conn, [r["id"] for r in rows], actor="system") if rows else 0
+    return reject_items(conn, [r["mem_handle"] for r in rows], actor="system") if rows else 0
 
 
 # ---- 对话内轻确认：严格短语匹配，避免把含"记住"的正常指令误当确认 ----
@@ -490,9 +495,9 @@ def pending_candidates_for_session(conn, session_id: str, *, limit: int = 20) ->
     if not session_id:
         return []
     rows = conn.execute(
-        "SELECT DISTINCT m.id AS id, m.title AS title, m.kind AS kind"
+        "SELECT DISTINCT m.mem_handle AS mem_handle, m.title AS title, m.kind AS kind"
         " FROM memory_items m"
-        " JOIN memory_audit a ON a.item_id = m.id AND a.action = 'propose'"
+        " JOIN memory_audit a ON a.mem_handle = m.mem_handle AND a.action = 'propose'"
         " JOIN chat_tasks t ON t.task_id = a.task_id"
         " WHERE m.status = 'candidate' AND t.session_id = ?"
         " ORDER BY m.recorded_at DESC LIMIT ?",
@@ -509,7 +514,7 @@ def confirm_pending_for_session(conn, session_id: str, *, actor: str,
     pending = pending_candidates_for_session(conn, session_id)
     if not pending:
         return []
-    ids = [item["id"] for item in pending]
+    ids = [item["mem_handle"] for item in pending]
     confirm_items(conn, ids, actor=actor, task_id=task_id)
     return pending
 
@@ -520,7 +525,7 @@ def proposal_hint(conn, task_id: Optional[str], *, limit: int = 5) -> Optional[s
         return None
     rows = conn.execute(
         "SELECT DISTINCT m.title AS title FROM memory_items m"
-        " JOIN memory_audit a ON a.item_id = m.id AND a.action = 'propose'"
+        " JOIN memory_audit a ON a.mem_handle = m.mem_handle AND a.action = 'propose'"
         " WHERE a.task_id = ? AND m.status = 'candidate' LIMIT ?",
         (task_id, max(1, min(int(limit), 20)))).fetchall()
     if not rows:

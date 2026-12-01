@@ -21,7 +21,7 @@ interface Props {
   items: MemoryItem[];
   loading: boolean;
   busy: boolean;
-  selectedIds: string[];
+  selectedHandles: string[];
   onSelect: (ids: string[]) => void;
   onConfirm: (ids: string[]) => void;
   onReject: (ids: string[]) => void;
@@ -32,13 +32,13 @@ export const CandidateQueue: React.FC<Props> = ({
   items,
   loading,
   busy,
-  selectedIds,
+  selectedHandles,
   onSelect,
   onConfirm,
   onReject,
   onDetail,
 }) => {
-  const selectedCount = selectedIds.length;
+  const selectedCount = selectedHandles.length;
   return (
     <div>
       <div
@@ -63,7 +63,7 @@ export const CandidateQueue: React.FC<Props> = ({
             okText="确认通过"
             cancelText="取消"
             disabled={busy || selectedCount === 0}
-            onConfirm={() => onConfirm(selectedIds)}
+            onConfirm={() => onConfirm(selectedHandles)}
           >
             <Button
               type="primary"
@@ -81,7 +81,7 @@ export const CandidateQueue: React.FC<Props> = ({
             cancelText="取消"
             okButtonProps={{ danger: true }}
             disabled={busy || selectedCount === 0}
-            onConfirm={() => onReject(selectedIds)}
+            onConfirm={() => onReject(selectedHandles)}
           >
             <Button
               danger
@@ -95,12 +95,12 @@ export const CandidateQueue: React.FC<Props> = ({
         </Space>
       </div>
       <Table<MemoryItem>
-        rowKey="id"
+        rowKey="mem_handle"
         loading={loading}
         dataSource={items}
         scroll={{ x: memoryLayout.candidateTableMinWidth }}
         rowSelection={{
-          selectedRowKeys: selectedIds,
+          selectedRowKeys: selectedHandles,
           onChange: (keys) => onSelect(keys.map((key) => String(key))),
         }}
         pagination={{

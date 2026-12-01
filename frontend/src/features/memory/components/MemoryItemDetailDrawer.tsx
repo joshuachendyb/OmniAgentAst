@@ -39,11 +39,11 @@ interface Props {
   open: boolean;
   busy: boolean;
   onClose: () => void;
-  onConfirm: (itemId: string) => void;
-  onReject: (itemId: string) => void;
-  onFeedback: (itemId: string, accepted: boolean) => void;
-  onDelete: (itemId: string) => void;
-  onRestore: (itemId: string) => void;
+  onConfirm: (memHandle: string) => void;
+  onReject: (memHandle: string) => void;
+  onFeedback: (memHandle: string, accepted: boolean) => void;
+  onDelete: (memHandle: string) => void;
+  onRestore: (memHandle: string) => void;
 }
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({
@@ -126,13 +126,13 @@ export const MemoryItemDetailDrawer: React.FC<Props> = ({
   onDelete,
   onRestore,
 }) => {
-  const itemId = item?.id;
+  const memHandle = item?.mem_handle;
   const [entries, setEntries] = useState<MemoryAuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || !itemId) {
+    if (!open || !memHandle) {
       setEntries([]);
       setAuditError(null);
       return;
@@ -141,7 +141,7 @@ export const MemoryItemDetailDrawer: React.FC<Props> = ({
     setAuditLoading(true);
     setAuditError(null);
     memoryApi
-      .listItemAudit(itemId)
+      .listItemAudit(memHandle)
       .then((rows) => {
         if (alive) setEntries(rows);
       })
@@ -157,7 +157,7 @@ export const MemoryItemDetailDrawer: React.FC<Props> = ({
     return () => {
       alive = false;
     };
-  }, [open, itemId]);
+  }, [open, memHandle]);
 
   const structured = prettyStructured(item?.structured);
 

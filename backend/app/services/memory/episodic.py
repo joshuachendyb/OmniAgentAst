@@ -277,7 +277,7 @@ def render_episodic_block(episodes: List[Episode]) -> Optional[MemoryBlock]:
         text=text,
         source_ref=source_refs[0],
         source_refs=source_refs,
-        ref_kind="task",  # 实时派生块来源是 chat_tasks.task_id，非 memory_items.id
+        ref_kind="task",  # 实时派生块来源是 chat_tasks.task_id，非 memory_items.mem_handle
         source_time=picked[0].created_at,
         prefix=_EPISODIC_PREFIX + "\n",
         source_line=source_line,

@@ -17,7 +17,7 @@ def render_item_block(items: List[MemoryItem], *, prefix: str, kind: str,
     if not items:
         return None
     lines = [f"- {it.title}：{it.content}" for it in items]
-    refs = [it.id for it in items]
+    refs = [it.mem_handle for it in items]
     source_line = "（来源条目 " + "、".join(refs) + "）"
     text = prefix + "\n" + "\n".join(lines) + "\n" + source_line
     return MemoryBlock(

@@ -10,11 +10,11 @@ export interface MemoryItemActionsProps {
   busy?: boolean;
   variant?: 'link' | 'button';
   showDetail?: boolean;
-  onConfirm: (itemId: string) => void;
-  onReject: (itemId: string) => void;
-  onFeedback: (itemId: string, accepted: boolean) => void;
-  onDelete: (itemId: string) => void;
-  onRestore: (itemId: string) => void;
+  onConfirm: (memHandle: string) => void;
+  onReject: (memHandle: string) => void;
+  onFeedback: (memHandle: string, accepted: boolean) => void;
+  onDelete: (memHandle: string) => void;
+  onRestore: (memHandle: string) => void;
   onDetail: (item: MemoryItem) => void;
 }
 
@@ -39,7 +39,7 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
       key="confirm"
       {...buttonProps}
       disabled={busy}
-      onClick={() => onConfirm(item.id)}
+      onClick={() => onConfirm(item.mem_handle)}
     >
       通过
     </Button>
@@ -53,7 +53,7 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
       cancelText="取消"
       okButtonProps={{ danger: true }}
       disabled={busy}
-      onConfirm={() => onReject(item.id)}
+      onConfirm={() => onReject(item.mem_handle)}
     >
       <Button {...buttonProps} danger disabled={busy}>
         拒绝
@@ -65,7 +65,7 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
       key="adopt"
       {...buttonProps}
       disabled={busy}
-      onClick={() => onFeedback(item.id, true)}
+      onClick={() => onFeedback(item.mem_handle, true)}
     >
       采纳
     </Button>
@@ -78,7 +78,7 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
       okText="确认纠正"
       cancelText="取消"
       disabled={busy}
-      onConfirm={() => onFeedback(item.id, false)}
+      onConfirm={() => onFeedback(item.mem_handle, false)}
     >
       <Button {...buttonProps} danger disabled={busy}>
         纠正
@@ -94,7 +94,7 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
       cancelText="取消"
       okButtonProps={{ danger: true }}
       disabled={busy}
-      onConfirm={() => onDelete(item.id)}
+      onConfirm={() => onDelete(item.mem_handle)}
     >
       <Button {...buttonProps} danger disabled={busy}>
         删除
@@ -109,7 +109,7 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
       okText="确认恢复"
       cancelText="取消"
       disabled={busy}
-      onConfirm={() => onRestore(item.id)}
+      onConfirm={() => onRestore(item.mem_handle)}
     >
       <Button {...buttonProps} disabled={busy}>
         恢复

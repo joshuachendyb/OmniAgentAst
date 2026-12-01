@@ -26,7 +26,7 @@ class MemoryBlock:
     text: str           # 已渲染的注入正文
     source_ref: str = ""    # 首来源标识（单值读取用）
     source_refs: List[str] = field(default_factory=list)  # 块内全部来源标识（观测用）
-    ref_kind: str = ""      # 来源 id 空间：task=chat_tasks.task_id，item=memory_items.id；必填，空=构造缺陷
+    ref_kind: str = ""      # 来源 id 空间：task=chat_tasks.task_id，item=memory_items.mem_handle；必填，空=构造缺陷
     source_time: str = ""
     char_count: int = 0
     prefix: str = ""     # 首行前缀（超配额截断时保留）
@@ -65,7 +65,7 @@ class SignatureMatch:
 @dataclass
 class MemoryItem:
     """记忆条目（二期落库）：字段与 memory_items 表一一对应。"""
-    id: str = ""
+    mem_handle: str = ""
     scope: str = "global"     # global | project | session
     scope_ref: str = ""       # global 写空串；SQLite UNIQUE 不约束 NULL，禁止 NULL
     kind: str = "semantic"    # semantic | preference（落库只此两类；情景/步骤为实时派生不落库）
