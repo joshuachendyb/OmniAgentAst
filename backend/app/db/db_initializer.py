@@ -117,6 +117,8 @@
 # 2026-11-30 小欧 - 虚表已存在但触发器缺失的中间态也执行一次 rebuild, 防存量行永久不进索引
 # 2026-11-30 小欧 - 注入日志增 sources(JSON 块级来源: kind/scope/source_ref/source_refs),
 #   存量库 DEFAULT '[]' 补列, 来源可回表追溯而不冗余复制条目字段
+# 2026-12-01 opencode - 注入日志增 source_task_ids(MEM-39): injected_ids 只记记忆条目 id,
+#   来源任务 id 单列存放; 新建 DDL 与存量库 _ensure_column 同源, DEFAULT '[]' 存量行零退化
 
 """
 db_initializer — 数据库初始化
@@ -697,6 +699,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
           id            INTEGER PRIMARY KEY AUTOINCREMENT,
           task_id       TEXT NOT NULL,
           injected_ids  TEXT NOT NULL,
+          source_task_ids TEXT NOT NULL DEFAULT '[]',
           chars_by_scope TEXT NOT NULL,
           retrieval_ms  REAL NOT NULL,
           omitted_ids   TEXT NOT NULL,
@@ -768,6 +771,7 @@ def _init_memory_tables(conn: sqlite3.Connection) -> None:
     ):
         _ensure_column(conn, "memory_items", col, col_type)
     _ensure_column(conn, "memory_injection_log", "sources", "TEXT NOT NULL DEFAULT '[]'")
+    _ensure_column(conn, "memory_injection_log", "source_task_ids", "TEXT NOT NULL DEFAULT '[]'")
 
     if not existed_tri or missing_fts_trigger:
         conn.execute("INSERT INTO memory_fts_tri(memory_fts_tri) VALUES('rebuild')")

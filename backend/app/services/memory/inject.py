@@ -22,6 +22,8 @@
 #   画像由全局拓展为全局+当前项目(base_filter 多 scope), 按条目实际 scope 分组注入。
 # 2026-12-01 opencode - MEM-01/06: 程序/情景记忆优先读 memory_items 沉淀条目(active)单一真源,
 #   无 active 条目时回落一期实时派生(零退化), 不再以实时视图作并列第二数据源。
+# 2026-12-01 opencode - MEM-39: 注入观测按块来源 id 空间分流, injected_ids 只记记忆条目 id,
+#   任务 id 归 source_task_ids; 命中回写只作用于记忆条目, 避免 task_id 混入污染 precision@k 口径。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
@@ -78,6 +80,7 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
     chars_by_scope: Dict[str, int] = {}
     omitted: List[str] = []
     injected_ids: List[str] = []
+    source_task_ids: List[str] = []
     sources: List[Dict[str, Any]] = []
     remaining = cap
 
@@ -95,8 +98,13 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
             messages.append({"role": "system", "content": text})
             used += len(text)
             refs = [r for r in (block.source_refs or [block.source_ref]) if r]
-            injected_ids.extend(refs)
+            # 按来源 id 空间分流：条目块记 memory_items.id，任务块记 chat_tasks.task_id。
+            if block.ref_kind == "item":
+                injected_ids.extend(refs)
+            else:
+                source_task_ids.extend(refs)
             sources.append({"kind": block.kind, "scope": block.scope,
+                            "ref_kind": block.ref_kind,
                             "source_ref": block.source_ref, "source_refs": refs})
         chars_by_scope[scope] = used
         remaining -= used
@@ -107,6 +115,7 @@ def _apply_budget(blocks: List[MemoryBlock]) -> InjectionResult:
         retrieval_ms=0.0,
         omitted=omitted,
         injected_ids=injected_ids,
+        source_task_ids=source_task_ids,
         sources=sources,
     )
 

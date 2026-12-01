@@ -137,6 +137,8 @@
 #   ③_maybe_compact_injected_history 判定输入拼上 _memory_msgs; 开关关时输出逐字节不变。
 # 2026-11-30 小欧 - 对话内轻确认接入: 用户纯回复「记住」时先经统一入口提升本会话候选,
 #   再把确认结果作为 system 消息并入 _memory_msgs; 受记忆总开关保护, 关闭时零行为变化。
+# 2026-12-01 opencode - MEM-36: _build_injected_msgs 记忆块由追加末尾改前置到注入区最前(紧贴 system),
+#   进入 system 固定前缀不被后续历史稀释/裁剪; 装配顺序 = 记忆块 + 历史/摘要 + 本轮任务。
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -281,8 +283,10 @@ def _build_injected_msgs(agent) -> List[Dict[str, Any]]:
       ① 本轮新摘要(信号 _pending_chain_summary_cover is True) → usermessage + 摘要 + 源数组尾部 N 轮;
       ② 复用锚点摘要/失败回退(信号 None) → 摘要 + delta 原文;
       ③ 无摘要 → 全量注入历史(_injected_history_msgs)。
-    2026-11-29 小欧 - 记忆一期: 三条分支统一在返回前追加 agent._memory_msgs(唯一装配出口),
+    2026-11-29 小欧 - 记忆一期: 三条分支统一追加 agent._memory_msgs(唯一装配出口),
       使锚点路径(②)同样带记忆块; 禁止写 _injected_history_msgs(该列表只在③被读)。
+    2026-12-01 opencode - MEM-36: 记忆块前置到注入区最前(紧贴 system), 作为固定上下文不被历史稀释;
+      三条分支仍共用同一装配出口, 仅调整记忆块与历史/摘要的相对顺序。
     """
     summary = getattr(agent, "_start_summary", "") or ""
     if not summary:
@@ -292,7 +296,7 @@ def _build_injected_msgs(agent) -> List[Dict[str, Any]]:
     else:
         base = [{"role": "assistant", "content": summary}] + list(
             getattr(agent, "_injected_delta_msgs", None) or [])
-    return base + list(getattr(agent, "_memory_msgs", None) or [])
+    return list(getattr(agent, "_memory_msgs", None) or []) + base
 
 
 def _strip_history_msgs(prev: List[Dict[str, Any]], drop_last_user: bool = True) -> List[Dict[str, Any]]:

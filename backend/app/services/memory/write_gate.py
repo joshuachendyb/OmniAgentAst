@@ -41,6 +41,8 @@
 #   防敏感原文经可信来源或确认链路绕过写入。
 # 2026-12-01 opencode - MEM-05/06 配套: 新增 redact_dangerous, 供系统提炼/摄取产物先脱敏
 #   路径/凭据(保留结构)再入库, 脱敏后仍走 classify 全来源拦截, 不放行敏感原文。
+# 2026-12-01 opencode - MEM-15: 补业务有效期写入通道, apply_gate 从正文解析"有效期至某日/自某日起"
+#   写入 valid_to/valid_from; 与工具观测短 TTL 同源兜底, 显式有效期优先, 缺省不设。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -68,6 +70,31 @@ _DESTRUCTIVE_PATTERN = re.compile(
     r"(?:删除|清空|格式化|销毁)\s*(?:掉|除|所有|全部|整个|这个|该|其|文件|目录|文件夹|数据|数据库|表|磁盘|硬盘|分区|库|系统|内容)",
     re.IGNORECASE,
 )
+
+# 业务有效期（MEM-15）：正文显式写"有效期至某日 / 某日前有效 / 至某日止 / 自某日起"时落到双时态字段。
+_DATE_TOKEN = r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?"
+_VALID_TO_PATTERNS = (
+    re.compile(r"有效期\s*(?:至|到|截止)\s*" + _DATE_TOKEN),
+    re.compile(_DATE_TOKEN + r"\s*(?:之前|以前|前)\s*有效"),
+    re.compile(r"至\s*" + _DATE_TOKEN + r"\s*(?:止|为止)"),
+)
+_VALID_FROM_PATTERNS = (
+    re.compile(r"(?:自|从)\s*" + _DATE_TOKEN + r"\s*(?:起|开始)"),
+)
+
+
+def _match_date(patterns: tuple, text: str) -> Optional[datetime]:
+    """按给定模式解析首个合法日期；非法日期直接跳过，不抛异常。"""
+    for pattern in patterns:
+        match = pattern.search(text or "")
+        if not match:
+            continue
+        try:
+            year, month, day = (int(g) for g in match.groups())
+            return datetime(year, month, day)
+        except ValueError:
+            continue
+    return None
 
 
 def _looks_dangerous(candidate: Dict[str, Any]) -> bool:
@@ -121,13 +148,28 @@ def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
 
 
 def apply_gate(candidate: Dict[str, Any]) -> Dict[str, Any]:
-    """在候选 dict 上落门控结果：status/confidence；工具观测附加短 TTL valid_to。"""
+    """在候选 dict 上落门控结果：status/confidence，并补齐业务有效期双时态字段。
+
+    有效期优先级：候选显式传入 > 正文显式声明（"有效期至…/自…起"）> 工具观测短 TTL 兜底。
+    正文未声明且非工具观测时不设 valid_to，保持长期有效，避免误将稳定事实短期化。
+    """
     status, confidence = classify(candidate)
     gated = dict(candidate)
     gated["status"] = status
     gated["confidence"] = confidence
-    if gated.get("source_type") == "tool_observed" and status == "active":
-        gated["valid_to"] = (datetime.now() + timedelta(days=config_keys.tool_observed_ttl_days())).isoformat()
+    content = str(gated.get("content") or "")
+    if not gated.get("valid_from"):
+        start = _match_date(_VALID_FROM_PATTERNS, content)
+        if start:
+            gated["valid_from"] = start.isoformat()
+    if not gated.get("valid_to"):
+        end = _match_date(_VALID_TO_PATTERNS, content)
+        if end:
+            gated["valid_to"] = end.replace(hour=23, minute=59, second=59).isoformat()
+        elif gated.get("source_type") == "tool_observed" and status == "active":
+            gated["valid_to"] = (
+                datetime.now() + timedelta(days=config_keys.tool_observed_ttl_days())
+            ).isoformat()
     return gated
 
 

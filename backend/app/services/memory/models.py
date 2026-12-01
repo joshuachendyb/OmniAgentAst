@@ -9,6 +9,8 @@
 # 2026-11-30 小欧 - 删除无引用的 ScoredItem(检索直接产出 MemoryItem, 保留空壳违反 YAGNI)。
 # 2026-11-30 小欧 - InjectionResult 增 source_refs, 供观测日志逐次记录注入来源。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
+# 2026-12-01 opencode - MEM-39: MemoryBlock 增 ref_kind 区分来源 id 空间(记忆条目id/任务id),
+#   InjectionResult 增 source_task_ids; 注入观测只把记忆条目 id 计入 injected_ids, 任务 id 另立字段。
 """记忆系统数据类（一期，零新表）。"""
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -22,6 +24,7 @@ class MemoryBlock:
     text: str           # 已渲染的注入正文
     source_ref: str = ""    # 首来源标识（单值读取用）
     source_refs: List[str] = field(default_factory=list)  # 块内全部来源标识（观测用）
+    ref_kind: str = "task"  # 来源 id 空间：task=chat_tasks.task_id，item=memory_items.id
     source_time: str = ""
     char_count: int = 0
     prefix: str = ""     # 首行前缀（超配额截断时保留）
@@ -89,5 +92,6 @@ class InjectionResult:
     chars_by_scope: Dict[str, int] = field(default_factory=dict)
     retrieval_ms: float = 0.0
     omitted: List[str] = field(default_factory=list)
-    injected_ids: List[str] = field(default_factory=list)
+    injected_ids: List[str] = field(default_factory=list)      # 仅记忆条目 id（memory_items.id）
+    source_task_ids: List[str] = field(default_factory=list)   # 仅来源任务 id（chat_tasks.task_id）
     sources: List[Dict[str, Any]] = field(default_factory=list)

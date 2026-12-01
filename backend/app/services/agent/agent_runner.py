@@ -209,6 +209,8 @@
 #   不新增 queued 状态(DB 仍 executing=已受理未完成, 前端词表零改动), 排队期取消由 start_step 首查 check_cancelled 兜底 — 商量-2026-11-24
 # 2026-11-30 小欧 - 三期记忆巩固: 终态落库后异步触发一轮记忆巩固(schedule_after_task, 开关默认关,
 #   失败只告警不阻塞收尾), 与启动延迟/定时空闲共同构成三触发。
+# 2026-12-01 opencode - MEM-05/03: 正常终态在客户端关闭前用当前模型做收尾抽取(规则化+LLM),
+#   抽取产物经门控入库; finally 保留规则化兜底(已抽取则跳过), 异常/取消路径仍有情景沉淀。
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -756,6 +758,25 @@ async def run_agent_in_background(
 
         # 正常结束：终态由 react_cycle 内部设置(agent.status), 无需在此补发
 
+        # 记忆收尾抽取(正常路径): 终态已随 final 落库, 此时 agent 客户端仍可用, 用当前模型做一次
+        # 规则化+LLM 抽取; 有产物即标记, finally 不再重复跑规则化(防隐含偏好 use_count 双计)。
+        # 任何异常/超时只告警, 由 finally 的规则化兜底, 绝不阻塞收尾。
+        try:
+            from app.services.memory import ingest as _mem_ingest
+            if getattr(agent, "llm_client", None) is not None:
+                _st_override = {
+                    AgentStatus.COMPLETED: "completed",
+                    AgentStatus.FAILED: "failed",
+                    AgentStatus.CANCELLED: "cancelled",
+                    AgentStatus.SUSPENDED: "paused",
+                }.get(getattr(agent, "status", None), "")
+                _saved = await _mem_ingest.ingest_after_task(
+                    task_id, llm_agent=agent, status_override=_st_override)
+                if agent is not None and _saved:
+                    agent._memory_ingested = True
+        except Exception as _mem_exc:
+            logger.warning(f"[Runner] 记忆抽取失败(降级为规则化兜底): {_mem_exc}")
+
     # ② 取消分支 — 小欧 2026-07-13
     except asyncio.CancelledError:
         # 后端主动取消（task 被清理等）— 小沈 2026-06-09 修复
@@ -846,10 +867,12 @@ async def run_agent_in_background(
         #   消费者提前退出会致其 join 永久挂起(2026-10-01 实测卡死, 哨兵已移至 done.set 前)
         await _persist_final(_flush_steps())
 
-        # 记忆摄取: 任务收尾把关键情景沉淀为 memory_items（开关关闭即跳过，异常只告警不阻塞收尾）
+        # 记忆摄取(兜底): 正常路径已抽取则跳过; 取消/异常/抽取降级路径在此规则化沉淀情景,
+        #   开关关闭即跳过, 异常只告警不阻塞收尾。
         try:
-            from app.services.memory import ingest as _mem_ingest
-            await _mem_ingest.ingest_after_task(task_id)
+            if not getattr(agent, "_memory_ingested", False):
+                from app.services.memory import ingest as _mem_ingest
+                await _mem_ingest.ingest_after_task(task_id)
         except Exception as _mem_exc:
             logger.warning(f"[Runner] 记忆摄取失败(task={task_id}): {_mem_exc}")
 

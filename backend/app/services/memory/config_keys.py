@@ -8,6 +8,7 @@
 # 2026-11-30 小欧 - 三期: 补巩固作业开关/周期/半衰期/归档阈值配置键读取, 默认值单点持有。
 # 2026-11-30 小欧 - 三期增强: 补向量开关/模型路径/两跳开关配置键读取, 默认关闭。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
+# 2026-12-01 opencode - MEM-05: 新增收尾抽取三键(LLM开关/超时/条数上限), 默认单点持有。
 """记忆系统配置键与默认值（唯一解析点，逻辑代码禁止散落字面量）。"""
 from typing import Any, Dict
 
@@ -23,6 +24,9 @@ MEMORY_EPISODE_LOOKBACK_DAYS_DEFAULT = 30
 MEMORY_PROCEDURAL_MAX_STEPS_DEFAULT = 8
 
 # ---- 二期默认值（已登记 settings_registry，下列常量须与 registry 逐项相等；读取经 _get 兜底）----
+MEMORY_INGEST_LLM_ENABLED_DEFAULT = True
+MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT = 20
+MEMORY_INGEST_MAX_ITEMS_DEFAULT = 5
 MEMORY_TTL_DAYS_DEFAULT = 90
 MEMORY_TOOL_OBSERVED_TTL_DAYS_DEFAULT = 7
 MEMORY_SEMANTIC_ENABLED_DEFAULT = False
@@ -149,6 +153,27 @@ def write_gate_min_hits() -> int:
     raw = _as_int(_get("memory.write_gate.min_hits", MEMORY_WRITE_GATE_MIN_HITS_DEFAULT),
                   MEMORY_WRITE_GATE_MIN_HITS_DEFAULT)
     return raw if raw >= 2 else MEMORY_WRITE_GATE_MIN_HITS_DEFAULT
+
+
+def ingest_llm_enabled() -> bool:
+    """任务收尾是否用 LLM 抽取记忆候选；关闭时仅做规则化抽取。"""
+    return _as_bool(_get("memory.ingest.llm_enabled", MEMORY_INGEST_LLM_ENABLED_DEFAULT),
+                    MEMORY_INGEST_LLM_ENABLED_DEFAULT)
+
+
+def ingest_llm_timeout_seconds() -> int:
+    """收尾 LLM 抽取的最长等待，超时降级为仅规则化抽取。"""
+    raw = _as_int(
+        _get("memory.ingest.llm_timeout_seconds", MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT),
+        MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT)
+    return raw if raw >= 3 else MEMORY_INGEST_LLM_TIMEOUT_SECONDS_DEFAULT
+
+
+def ingest_max_items() -> int:
+    """单次收尾最多入库的抽取候选数，防一次任务灌入过多记忆。"""
+    raw = _as_int(_get("memory.ingest.max_items", MEMORY_INGEST_MAX_ITEMS_DEFAULT),
+                  MEMORY_INGEST_MAX_ITEMS_DEFAULT)
+    return raw if raw >= 1 else MEMORY_INGEST_MAX_ITEMS_DEFAULT
 
 
 def _as_float(value: Any, default: float) -> float:

@@ -196,6 +196,8 @@
 
 # 2026-11-24 小欧 - notice 恢复清除收口: 抽 _clear_active_notices 供 chunk/response 两路共用(DRY)——
 #   原 done 仅挂 chunk 分支, 降级 Text 以终结 response 收尾时 retrying/rate_limit_wait 不清(位置2残留); 现任一正常输出皆复位
+# 2026-12-01 opencode - MEM-36: 插话(长任务中途新上下文)吸收后按新内容二次召回记忆, 复用
+#   build_memory_context 单一入口追加 system 提醒; 无插话零开销, 开关关/异常静默降级。
 
 """react_step — 单步ReAct调度(react_cycle.py 余部改名, 拆分后专注"单步编排")
 
@@ -309,7 +311,35 @@ async def _absorb_inbox(agent) -> int:
         f"[B] 每轮LLM前吸入新消息: task={agent.task_id} len={len(_merged)} "
         f"形态={'并入末条user(锚不变)' if _merge_into_last else f'独立成轮(锚uid={_uid})'}"
     )
+    # 供插话后的二次召回消费(仅本次新内容, 消费即清), 不在无插话轮产生任何开销。
+    agent._last_inbox_text = _merged
     return len(_injected)
+
+
+async def _recall_memory_on_interjection(agent) -> None:
+    """插话二次召回(MEM-36)：长任务中途出现新上下文时, 按新内容重跑记忆检索并追加 system 提醒。
+
+    复用 build_memory_context 单一入口(不新建注入编排层); 无新内容/开关关/异常均静默,
+    记忆是增强, 任何失败不得影响本轮 LLM 调用。
+    """
+    text = getattr(agent, "_last_inbox_text", "") or ""
+    agent._last_inbox_text = ""
+    if not text:
+        return
+    try:
+        from app.services.memory.inject import build_memory_context
+        from app.services.memory.procedural import task_signature
+        _meta = getattr(agent, "_start_meta", None) or {}
+        result = await build_memory_context(
+            signature=task_signature(text),
+            session_id=_meta.get("session_id", "") or "",
+            task_id=getattr(agent, "task_id", None))
+        for msg in result.messages:
+            content = str(msg.get("content") or "")
+            if content:
+                agent.message_builder.add_system_message(content)
+    except Exception as e:  # noqa: BLE001 - 二次召回失败静默降级, 不影响本轮任务
+        logger.warning(f"[memory] 插话二次召回失败(降级): {type(e).__name__}: {e!r}")
 
 
 async def _clear_active_notices(agent) -> None:
@@ -380,7 +410,10 @@ async def _process_single_step(agent, chunk_buffer) -> List:
     #   ——工具执行期间的新消息不打断工具(安全底线), 于下一轮 LLM 调用前并入本轮上下文, 全轮覆盖(含 answer 轮)不漏
     #   [KISS] 单一吸收点(所有轮共用 _absorb_inbox 这一处), 无积压则零开销跳过;
     #   置于 trim_history 之前: 新消息参与本轮 prepare 前的一致性组装, 不滞留尾部跨轮 — 小欧-2026-09-20
-    await _absorb_inbox(agent)
+    _absorbed = await _absorb_inbox(agent)
+    if _absorbed:
+        # 长任务中途出现新上下文: 按插话内容二次召回记忆, 仅本轮到新内容时触发。
+        await _recall_memory_on_interjection(agent)
     if agent.message_builder._trim_signal():  # 信号触发后才裁剪 — 小欧 2026-10-25
         agent.message_builder.trim_history()
         # 2026-11-01 小欧 - 裁剪可见性(北京老陈令): 真裁剪发生时发一条 notice(kind=trimming, phase=done)。

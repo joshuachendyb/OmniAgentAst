@@ -13,6 +13,8 @@
 # 2026-11-30 小欧 - 观测回填改为所有包含该条目的注入日志(而非仅最新一条), 让每次注入都有采纳结论。
 # 2026-11-30 小欧 - 注入日志增 sources(JSON 块级来源), 落表与 InjectionResult.sources 同源。
 # 2026-11-30 小欧 - 复核修复: 连续纠正触发 active→candidate 时补 downgrade 审计, 状态实变不留审计旁路。
+# 2026-12-01 opencode - MEM-39: 观测落表增 source_task_ids 列, 与 injected_ids(记忆条目id)分属两个
+#   id 空间; 回填 accepted 只匹配 injected_ids, 纯程序/情景(任务id)注入不再恒不命中。
 """记忆二期观测：注入日志落表与采纳/纠正反馈回写。"""
 import json
 from typing import List, Optional
@@ -31,9 +33,11 @@ def log_injection(conn, *, task_id: str, result: InjectionResult) -> None:
     观测失败不得影响注入主流程——本函数被调用方包在独立 try/except 中。
     """
     conn.execute(
-        "INSERT INTO memory_injection_log (task_id, injected_ids, chars_by_scope,"
-        " retrieval_ms, omitted_ids, sources, created_at) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO memory_injection_log (task_id, injected_ids, source_task_ids,"
+        " chars_by_scope, retrieval_ms, omitted_ids, sources, created_at)"
+        " VALUES (?,?,?,?,?,?,?,?)",
         (task_id or "", json.dumps(result.injected_ids, ensure_ascii=False),
+         json.dumps(result.source_task_ids, ensure_ascii=False),
          json.dumps(result.chars_by_scope, ensure_ascii=False), result.retrieval_ms,
          json.dumps(result.omitted, ensure_ascii=False),
          json.dumps(result.sources, ensure_ascii=False), _now_iso()),

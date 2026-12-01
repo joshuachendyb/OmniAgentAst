@@ -7,6 +7,10 @@
 #   新增 calibrate 复用 retrieve.search(weights=) 对回放用例集挑最优权重; 新增 replay_cases
 #   从真实已完成任务+被采纳注入派生 20~30 回放用例, 免人工造数。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
+# 2026-12-01 opencode - MEM-39/41: precision@k 改条目级, 采纳结论取 memory_audit(action='feedback')
+#   逐条决策而非整次注入结论, 消除"采纳1条放大k条"; 回放用例同样按条目级采纳派生, 只统计 memory id。
+# 2026-12-01 opencode - 真实场景复核: 管理页反馈可能不带 task_id, precision/replay 对缺失 task_id
+#   回退到条目全局最新决策, 避免真实反馈被静默漏统(precision 恒 0)。
 """记忆三期评测：四项量化指标（从现有表直接算，不靠人工估算）+ 权重校准。"""
 import json
 from typing import Any, Dict, List, Optional
@@ -80,16 +84,36 @@ def second_run_cost_ratio(conn, *, limit: int = 50) -> Dict[str, Any]:
 
 
 def precision_at_k(conn, *, k: int = 5) -> Dict[str, Any]:
-    """检索 precision@k：注入条目（每条日志前 k 条口径）中被采纳的比例。
+    """条目级 precision@k：注入条目（每条日志前 k 条口径）中被采纳条目的比例。
 
-    采纳结论由 feedback.apply 回填到 memory_injection_log.accepted（整次注入结论），
-    此处按该日志实际注入条目数（截断到 k）计入分子/分母，而非按日志行均值。
+    采纳结论取 memory_audit(action='feedback') 的逐条决策（同一 (task_id,item_id) 取最新一次），
+    不再用 memory_injection_log.accepted 的整次注入结论——采纳 1 条只让分子 +1，不会放大 k 倍。
+    仅统计至少含 1 条反馈决策的注入日志；injected_ids 已是记忆条目 id，不再混入任务 id。
     """
+    decisions: Dict[tuple, int] = {}
+    per_item: Dict[str, int] = {}
+    for row in conn.execute(
+        "SELECT item_id, task_id, json_extract(after_json, '$.accepted') AS acc"
+        " FROM memory_audit WHERE action='feedback' ORDER BY id").fetchall():
+        value = 1 if row["acc"] == 1 else 0
+        decisions[(row["task_id"] or "", row["item_id"])] = value
+        per_item[row["item_id"]] = value
+    if not decisions:
+        return {"accepted": 0, "total": 0, "precision": 0.0}
+
+    def _verdict(task_id: str, item_id: str) -> Optional[int]:
+        key = (task_id, item_id)
+        if key in decisions:
+            return decisions[key]
+        # 管理页反馈可能不带 task_id（MEM-45），回退到该条目的全局最新决策。
+        return per_item.get(item_id)
+
     rows = conn.execute(
-        "SELECT injected_ids, accepted FROM memory_injection_log "
-        "WHERE accepted IS NOT NULL ORDER BY created_at DESC").fetchall()
+        "SELECT task_id, injected_ids FROM memory_injection_log "
+        "ORDER BY created_at DESC").fetchall()
     accepted_entries = 0
     total_entries = 0
+    limit = max(1, int(k))
     for row in rows:
         try:
             ids = json.loads(row["injected_ids"] or "[]")
@@ -97,35 +121,49 @@ def precision_at_k(conn, *, k: int = 5) -> Dict[str, Any]:
             ids = []
         if not isinstance(ids, list) or not ids:
             continue
-        counted = len(ids[:max(1, int(k))])
-        total_entries += counted
-        if row["accepted"] == 1:
-            accepted_entries += counted
+        tid = row["task_id"] or ""
+        paced = [(item_id, _verdict(tid, item_id)) for item_id in ids[:limit]]
+        if all(v is None for _, v in paced):
+            continue  # 无任何条目级反馈的注入不计入评测
+        total_entries += len(paced)
+        accepted_entries += sum(1 for _, v in paced if v == 1)
     return {"accepted": accepted_entries, "total": total_entries,
             "precision": (accepted_entries / total_entries) if total_entries else 0.0}
 
 
 def replay_cases(conn, *, limit: int = 30) -> List[Dict[str, Any]]:
-    """从真实库派生回放用例：已完成用户任务 + 其注入条目被采纳的记录，作为 {query, expected}。
+    """从真实库派生回放用例：已完成用户任务 + 其被采纳的注入条目，作为 {query, expected}。
 
-    无需人工造数：expected 取该任务最近一次被采纳注入的条目 id，query 取任务原始 user_input。
+    无需人工造数：expected 取该任务 memory_audit(action='feedback') 中逐条采纳、且确实出现在
+    注入日志 injected_ids 的记忆条目 id（条目级，避免整次注入结论把未采纳条目也算进来）。
     """
     rows = conn.execute(
-        "SELECT t.task_id, t.user_input, l.injected_ids "
-        "FROM chat_tasks t JOIN memory_injection_log l ON l.task_id = t.task_id "
-        "WHERE t.status=? AND t.creation_source='user' AND l.accepted=1 "
-        "AND l.id = (SELECT MAX(l2.id) FROM memory_injection_log l2 "
-        "            WHERE l2.task_id = t.task_id AND l2.accepted=1) "
-        "ORDER BY t.created_at DESC LIMIT ?",
+        "SELECT task_id, user_input FROM chat_tasks "
+        "WHERE status=? AND creation_source='user' ORDER BY created_at DESC LIMIT ?",
         (ChatTaskStatus.COMPLETED.value, max(1, int(limit)))).fetchall()
     cases: List[Dict[str, Any]] = []
     for row in rows:
         query = row["user_input"] or ""
-        try:
-            expected = json.loads(row["injected_ids"] or "[]")
-        except (TypeError, ValueError):
-            expected = []
-        if query and isinstance(expected, list) and expected:
+        if not query:
+            continue
+        accepted = {r["item_id"] for r in conn.execute(
+            "SELECT item_id FROM memory_audit WHERE action='feedback'"
+            " AND (task_id=? OR task_id IS NULL)"
+            " AND json_extract(after_json, '$.accepted')=1", (row["task_id"],)).fetchall()}
+        if not accepted:
+            continue
+        injected: set = set()
+        for log_row in conn.execute(
+                "SELECT injected_ids FROM memory_injection_log WHERE task_id=?",
+                (row["task_id"],)).fetchall():
+            try:
+                ids = json.loads(log_row["injected_ids"] or "[]")
+            except (TypeError, ValueError):
+                ids = []
+            if isinstance(ids, list):
+                injected.update(ids)
+        expected = [item_id for item_id in accepted if item_id in injected]
+        if expected:
             cases.append({"query": query, "expected": expected})
     return cases
 
