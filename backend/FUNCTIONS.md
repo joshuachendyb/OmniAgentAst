@@ -642,8 +642,10 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `store.source_authority` | 来源权威性分值唯一真源（冲突续期/去冗余共用），未知来源按最低处理 | source_type: str | int |
 | `store.audit_status_change` | 状态/来源/置信度实变审计写口（治理层最小集：软删+审计双时态），供 store 侧状态转换复用 | conn, item_id, action, before_row, after, *, actor="system", task_id=None | None |
 | **二期门控/候选** | | | |
-| `write_gate.classify` | 按来源分派（status,confidence）：user_stated=active/1.0、user_implicit=candidate/0.7（频次达标或确认后提升）、agent_inferred=candidate/0.5、tool_observed=active/0.8（短 TTL）、doc_imported=candidate/0.4 禁自动提升；涉路径/凭据/破坏性操作一律 rejected | candidate: dict | tuple[str, float] |
-| `write_gate.apply_gate` | 候选 dict 落门控结果；工具观测附加短 TTL valid_to | candidate: dict | dict |
+| `candidate.policy` / `default_scope` / `ttl_is_short` | kind 策略单一真源：fact/preference/episode/procedure 的 default_scope/title/ttl/inject_scope 唯一出处，写侧与读侧共用（DRY，杜绝各场景各拼一套字段） | kind: str | dict / str / bool |
+| `candidate.build_candidate` | 候选归一化单口（写读共用）：按 kind 策略补齐 scope/scope_ref/title/subject/importance 并可选脱敏，三种写入场景（memory_write/ingest/consolidate）统一由此组装，消除各场景各自拼 dict 导致字段跑偏 | kind, *, content, source_type, scope=None, scope_ref="", title=None, subject=None, importance=None, source_ref="", structured=None, redact=False | dict |
+| `write_gate.classify` | 按来源分派（status,confidence）：user_stated=active/1.0、user_implicit=candidate/0.7（频次达标或确认后提升）、agent_inferred=candidate/0.5、tool_observed=active/0.8（按 kind 策略，当前全 long 不设短 TTL）、doc_imported=candidate/0.4 禁自动提升；涉路径/凭据/破坏性操作一律 rejected | candidate: dict | tuple[str, float] |
+| `write_gate.apply_gate` | 候选 dict 落门控结果；有效期按 kind 策略 ttl 分派，当前四 kind 均 long 不设 valid_to | candidate: dict | dict |
 | `write_gate.propose_candidate` | 候选唯一写入路径：过门控落库 + 审计(action='propose')；拒绝条目落库前脱敏（原文不入库/不进 FTS）；隐含偏好达 `min_hits` 经 confirm 提升 | conn, candidate, *, actor, task_id=None | str |
 | `write_gate.confirm_items` | 显式确认唯一提升路径：候选→active/1.0 + 审计 | conn, item_ids, *, actor, task_id=None | int |
 | `write_gate.reject_items` | 批量拒绝（管理页/超时共用）：置 rejected + 审计 | conn, item_ids, *, actor, task_id=None | int |
@@ -678,7 +680,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | **二期记忆工具**（`app/tools/agent/memory.py`，经 `agent_register` 注册为五件套 `memory_search`/`memory_read`/`memory_write`/`memory_update`/`memory_forget`，返回统一 `{data,llm_data}` 契约；描述含"历史参考，与当前状态冲突时以当前为准"） | | | |
 | `memory_search` | 检索记忆（走 `retrieve.search` 同一入口，DRY）；session 范围未给引用时自动绑定当前会话，避免跨会话召回 | query, scope=None, scope_ref=None, top_k=None | dict |
 | `memory_read` | 按 id 读单条记忆全文（含来源溯源与双时态字段） | memory_id: str | dict |
-| `memory_write` | 写记忆候选（走 `write_gate.propose_candidate` 门控，不绕过确认直写 active；来源固定 `agent_inferred`、不接受模型自证；涉路径/凭据/破坏一律拒绝并只留脱敏审计壳，返回 warning 契约而非成功） | content, title=None, entity_type="fact", tags=None, scope="global", scope_ref="", importance=0.5 | dict |
+| `memory_write` | 写记忆候选（经 `build_candidate` 归一后走 `write_gate.propose_candidate` 门控，不绕过确认直写 active；来源固定 `agent_inferred`、不接受模型自证；涉路径/凭据/破坏一律拒绝并只留脱敏审计壳，返回 warning 契约而非成功） | content, title=None, entity_type="fact", tags=None, scope="global", scope_ref="", importance=0.5 | dict |
 | `memory_update` | 修正已存在记忆（走 `write_gate.revise_item` 生成候选，绝不直改 active；身份变更走候选新版本、标注变更就地更新） | memory_id, content=None, title=None, entity_type=None, tags=None, importance=None | dict |
 | `memory_forget` | 遗忘一条记忆（软废弃 status→rejected，不再召回，保留审计可恢复） | memory_id: str | dict |
 | **2026-12-01 [71] MEM 整改新增/变更** | | | |

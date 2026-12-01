@@ -14,6 +14,7 @@
 # 2026-12-01 opencode - 真实场景复核: 规则抽取改按中文逗号再切子句, 修复"事实，偏好"复句被整条
 #   误判为单一偏好(名字事实丢失); "记住，X"省略式引导语取后继子句为用户明说事实。
 # 2026-12-01 小欧 - 10大规范复查: 移除 _norm 透传函数, 归一化唯一真源直接用 store.normalize_text(KISS-DIRECT/DRY)。
+# 2026-12-01 opencode - _candidate_payload 改走 build_candidate 单口, 标题/scope/脱敏口径随 kind 策略统一。
 """任务收尾记忆摄取：把关键情景与稳定事实/偏好沉淀为 memory_items（经门控脱敏，非模型自证来源）。"""
 import asyncio
 import json
@@ -21,6 +22,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
+from app.services.memory import candidate as kind_policy
 from app.services.memory import config_keys, procedural, store, write_gate
 
 logger = logging.getLogger(__name__)
@@ -47,7 +49,6 @@ _MAX_LLM_CONTENT_CHARS = 200
 # 渲染/标题截断口径单点持有，禁止散落魔法数（确定性：同一任务文本各处截取一致）。
 _EPISODE_INPUT_CHARS = 80
 _EPISODE_ERROR_CHARS = 120
-_TITLE_CHARS = 24
 _STATED_IMPORTANCE = 0.8   # 用户明说：高置信
 _IMPLICIT_IMPORTANCE = 0.6  # 隐含偏好/情景：候选与待确认
 _VALID_KINDS = ("fact", "preference", "episode", "procedure")
@@ -198,27 +199,20 @@ async def _llm_candidates(llm_agent, row: Dict[str, Any]) -> List[Dict[str, Any]
 
 
 def _candidate_payload(row: Dict[str, Any], cand: Dict[str, Any]) -> Dict[str, Any]:
-    """把抽取结果整理成门控入参（脱敏、补 scope/title/subject/source_ref）。"""
-    session_id = (row.get("session_id") or "").strip()
+    """把抽取结果交候选归一化单口：按 kind 策略补 scope/title/subject/source_ref 并脱敏。"""
     kind = cand.get("kind") or "fact"
-    content = write_gate.redact_dangerous(str(cand.get("content") or ""))
-    scope = "session" if kind == "episode" and session_id else "global"
-    title = "任务情景" if kind == "episode" else content[:_TITLE_CHARS]
+    session_id = (row.get("session_id") or "").strip()
     # 主题只对"任务型"条目(情景/做法)取任务签名; 事实/偏好主题留空, 避免同任务多条事实被冲突消解误并。
     subject = (procedural.task_signature(row.get("user_input") or "") or None
                if kind in ("episode", "procedure") else None)
-    return {
-        "scope": scope,
-        "scope_ref": session_id if scope == "session" else "",
-        "kind": kind,
-        "subject": subject,
-        "title": title or "记忆条目",
-        "content": content,
-        "source_type": cand.get("source_type") or "agent_inferred",
-        "source_ref": row.get("task_id") or "",
-        "importance": cand.get("importance", 0.5),
-        # confidence 由 write_gate.apply_gate/classify 按来源唯一分派，入参无效，不传（单一真源）。
-    }
+    # 会话型 kind 的引用取当前会话; 非会话型留空，由策略 default_scope 决定全局。
+    scope_ref = session_id if kind_policy.default_scope(kind) == "session" else ""
+    return kind_policy.build_candidate(
+        kind, content=str(cand.get("content") or ""),
+        source_type=cand.get("source_type") or "agent_inferred",
+        scope_ref=scope_ref, subject=subject,
+        importance=cand.get("importance", 0.5),
+        source_ref=row.get("task_id") or "", redact=True)
 
 
 def _persist_candidates(conn, *, row: Dict[str, Any],

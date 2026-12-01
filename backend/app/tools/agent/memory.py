@@ -49,6 +49,7 @@
 #   使冲突消解/同主题扩召回/实体索引基于 subject 真正生效; 工具契约同步为"留空按标题生成"。
 # 2026-12-01 opencode - forget NOT_FOUND 文案精确化: 软删对已废弃条目返回 false(store 侧补状态守卫),
 #   工具侧据实提示"不存在或已废弃", 避免把已废弃误报为不存在。
+# 2026-12-01 opencode - memory_write 组装改走 kind 策略单口(build_candidate), 与 ingest/consolidate 同口径。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 import time as _time_mod
@@ -443,14 +444,15 @@ async def memory_write(content: str, title: Optional[str] = None, entity_type: s
         scope = "global"
     try:
         from app.db.database import db
+        from app.services.memory import candidate as kind_policy
         from app.services.memory import write_gate
 
         def _run(conn):
             return write_gate.propose_candidate(
-                conn, {"title": _title, "content": _content, "kind": kind,
-                       "scope": scope, "scope_ref": scope_ref, "source_type": source_type,
-                       "source_ref": task_id or "tool:memory_write",
-                       "subject": subject, "importance": importance},
+                conn, kind_policy.build_candidate(
+                    kind, content=_content, source_type=source_type,
+                    scope=scope, scope_ref=scope_ref, title=_title, subject=subject,
+                    importance=importance, source_ref=task_id or "tool:memory_write"),
                 actor="agent", task_id=task_id or None)
 
         item_id = await db.atxn("chat", _run)

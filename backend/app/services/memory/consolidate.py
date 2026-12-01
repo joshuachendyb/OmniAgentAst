@@ -21,6 +21,8 @@
 # 2026-11-30 小欧 - 复核修复: 提炼取任务改引用 procedural.USER_SOURCE, 消除 creation_source 字面量重复。
 # 2026-12-01 opencode - 提炼产物先脱敏路径/凭据再经门控入库, procedure 按可信来源
 #   tool_observed 落 active(短 TTL)可被注入; episode 升 fact 仍脱敏且走候选, 不放行敏感原文。
+# 2026-12-01 opencode - 删除 episode 纯规则升 fact(任务事件非事实, 只产失真全球事实, 死路径);
+#   _distill 仅保留 procedure 提炼, 且经 kind 策略归一化单口(build_candidate)组装。
 """记忆三期巩固作业：近重复合并→冲突消解→提炼→衰减→归档（+可选增强建边）。"""
 import asyncio
 import json
@@ -31,6 +33,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from app.constants import ChatTaskStatus
+from app.services.memory import candidate as kind_policy
 from app.services.memory import config_keys, procedural, store, write_gate
 
 logger = logging.getLogger(__name__)
@@ -109,32 +112,6 @@ def _conflict(conn) -> Dict[str, int]:
     return {"resolved": resolved}
 
 
-def _distill_episodes(conn) -> int:
-    """episode 稳定结论升 fact 候选，经候选唯一写入口，不自动生效。"""
-    rows = conn.execute(
-        "SELECT * FROM memory_items WHERE kind='episode' AND status='active'").fetchall()
-    made = 0
-    for row in rows:
-        content = write_gate.redact_dangerous(row["content"] or "")
-        if not content:
-            continue
-        h = store.compute_content_hash(content)
-        if conn.execute(
-                "SELECT 1 FROM memory_items WHERE kind='fact' AND scope=? AND scope_ref=?"
-                " AND content_hash=? LIMIT 1",
-                (row["scope"], row["scope_ref"], h)).fetchone():
-            continue
-        write_gate.propose_candidate(conn, {
-            "scope": row["scope"], "scope_ref": row["scope_ref"], "kind": "fact",
-            "subject": row["subject"], "title": row["title"], "content": content,
-            "source_type": "agent_inferred", "source_ref": row["id"],
-            "confidence": 0.5, "importance": float(row["importance"]),
-            "structured": json.dumps({"distilled_from": row["id"]}),
-        }, actor="consolidate")
-        made += 1
-    return made
-
-
 def _load_tool_steps(conn, task_id: str) -> List[str]:
     """复用 storage.load_steps_by_task + procedural.extract_tool_steps 取可复跑步骤。"""
     if not task_id:
@@ -179,10 +156,12 @@ def _distill_procedures(conn) -> int:
     for sig, tasks in groups.items():
         if len(tasks) < 3:
             continue
-        # 已存在同签名做法的条目（含被拒绝）不再重复产出，避免每轮堆叠候选并尊重拒绝态。
+        # 已存在同签名做法且未过期才跳过；已过期条目允许重新提炼，避免旧短 TTL 行挡住重生
+        # （有效中/被拒绝的条目仍跳过，尊重拒绝态）。
         if conn.execute(
-                "SELECT 1 FROM memory_items WHERE kind='procedure' AND subject=? LIMIT 1",
-                (sig,)).fetchone():
+                "SELECT 1 FROM memory_items WHERE kind='procedure' AND subject=?"
+                " AND (valid_to IS NULL OR valid_to >= ?) LIMIT 1",
+                (sig, datetime.now().isoformat())).fetchone():
             continue
         # 代表任务走 find_similar_tasks 同口径取最新，且必须是本组无错误任务，保证步骤来源成功。
         matches = procedural.find_similar_tasks(
@@ -195,26 +174,25 @@ def _distill_procedures(conn) -> int:
         steps = [write_gate.redact_dangerous(s)
                  for s in _load_tool_steps(conn, source_task_id)]
         content = _render_procedure_content(len(tasks), sig, steps)
-        write_gate.propose_candidate(conn, {
-            "scope": "global", "scope_ref": "", "kind": "procedure",
-            "subject": sig, "title": "同类任务可复跑步骤", "content": content,
-            "source_type": "tool_observed", "source_ref": source_task_id,
-            "confidence": 0.5, "importance": 0.5,
-            "structured": json.dumps({
+        write_gate.propose_candidate(conn, kind_policy.build_candidate(
+            "procedure", content=content, source_type="tool_observed",
+            scope="global", scope_ref="", subject=sig, importance=0.5,
+            source_ref=source_task_id,
+            structured=json.dumps({
                 "signature": sig, "success_count": len(tasks),
-                "source_task_id": source_task_id, "steps": steps}),
-        }, actor="consolidate")
+                "source_task_id": source_task_id, "steps": steps})),
+            actor="consolidate")
         made += 1
     return made
 
 
 def _distill(conn) -> Dict[str, int]:
-    """提炼：episode 升 fact 候选（agent_inferred）；同类成功任务升 procedure 可信条目
-    （tool_observed，经门控按来源权威直接生效并可注入）。两者来源口径不同，见各子函数。"""
-    return {
-        "fact_candidates": _distill_episodes(conn),
-        "procedure_candidates": _distill_procedures(conn),
-    }
+    """提炼：同类成功任务升 procedure 可信条目（tool_observed，经门控按来源权威直接生效并可注入）。
+
+    episode 是任务事件摘要而非事实，纯规则升 fact 只能产出失真的全球事实，故不再搬运；
+    真正持久事实由 ingest 抽取用户原文、memory_write 由模型显式记录，来源可达且语义正确。
+    """
+    return {"procedure_candidates": _distill_procedures(conn)}
 
 
 def _decay_anchor(row) -> Optional[datetime]:

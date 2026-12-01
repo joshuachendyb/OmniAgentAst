@@ -46,6 +46,8 @@
 # 2026-12-01 opencode - 10大规范整改: memory_audit 写口统一走 store.audit_log(删除本模块 _audit 重复写口);
 #   revise_item 按 SLAP 拆为编排 + _plan_revision/_revise_identity/_revise_annotations 三个单一职责函数(逻辑不变);
 #   _BARE_TOKEN_HINT 常量前移消除函数前向引用; 更正来源可达性失实注释(user_stated/user_implicit/tool_observed 经 ingest 可达)。
+# 2026-12-01 opencode - 短 TTL 兜底改按 kind 策略(ttl_is_short)分派, 与分类/scope 同表同源;
+#   实质所有 kind 均 long 不再设 valid_to, 避免 future-dated 噪声且不误清稳定知识。
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
 import logging
@@ -53,6 +55,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.services.memory import candidate as kind_policy
 from app.services.memory import config_keys, store
 from app.services.memory.models import MemoryItem
 from app.utils.time_utils import get_local_iso_timestamp as _now_iso
@@ -165,8 +168,9 @@ def classify(candidate: Dict[str, Any]) -> Tuple[str, float]:
 def apply_gate(candidate: Dict[str, Any]) -> Dict[str, Any]:
     """在候选 dict 上落门控结果：status/confidence，并补齐业务有效期双时态字段。
 
-    有效期优先级：候选显式传入 > 正文显式声明（"有效期至…/自…起"）> 工具观测短 TTL 兜底。
-    正文未声明且非工具观测时不设 valid_to，保持长期有效，避免误将稳定事实短期化。
+    有效期优先级：候选显式传入 > 正文显式声明（"有效期至…/自…起"）> kind 策略短 TTL 兜底。
+    策略 ttl=long 的 kind(当前 fact/preference/episode/procedure 全部)不设 valid_to，保持长期有效，
+    避免稳定知识/可复用步骤被短 TTL 静默清除。
     """
     status, confidence = classify(candidate)
     gated = dict(candidate)
@@ -181,7 +185,7 @@ def apply_gate(candidate: Dict[str, Any]) -> Dict[str, Any]:
         end = _match_date(_VALID_TO_PATTERNS, content)
         if end:
             gated["valid_to"] = end.replace(hour=23, minute=59, second=59).isoformat()
-        elif gated.get("source_type") == "tool_observed" and status == "active":
+        elif status == "active" and kind_policy.ttl_is_short(gated.get("kind")):
             gated["valid_to"] = (
                 datetime.now() + timedelta(days=config_keys.tool_observed_ttl_days())
             ).isoformat()

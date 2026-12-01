@@ -26,12 +26,14 @@
 #   任务 id 归 source_task_ids; 命中回写只作用于记忆条目, 避免 task_id 混入污染 precision@k 口径。
 # 2026-12-01 opencode - 插话二次召回去重: 新增 exclude_ids 参数, 在检索层逐来源排除已注入条目/任务,
 #   彻底消除部分重叠块整块重灌与重复落观测; 默认空集不影响开场注入。
+# 2026-12-01 opencode - 沉淀条目注入 scope 改从 kind 策略表(_ITEMS_SCOPE)派生, 与写侧单一真源同口径。
 """记忆注入层（一期）：分档预算、块收集、裁剪、产出注入消息。"""
 import logging
 import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from app.services.memory import candidate as kind_policy
 from app.services.memory import config_keys, feedback, profile, semantic, store
 from app.services.memory.episodic import recall_episodes, render_episodic_block
 from app.services.memory.models import InjectionResult, MemoryBlock, SignatureMatch
@@ -131,8 +133,10 @@ _EPISODE_ITEMS_PREFIX = "[情景记忆] 已沉淀的历史任务情景（历史�
 
 
 _ITEMS_PREFIX = {"procedure": _PROCEDURE_ITEMS_PREFIX, "episode": _EPISODE_ITEMS_PREFIX}
-# 沉淀条目的 scope 语义：episode 一律会话级（严禁跨会话串味），procedure 全局可复用。
-_ITEMS_SCOPE = {"procedure": "global", "episode": "session"}
+# 沉淀条目的 scope 语义由 kind 策略表单一真源给出(与写侧同口径)，不再各写一套：
+# episode 一律会话级（严禁跨会话串味），procedure 全局可复用。
+_ITEMS_SCOPE = {k: v["inject_scope"] for k, v in kind_policy.KIND_POLICY.items()
+                if v["inject_scope"]}
 
 
 def _items_block(conn, kind: str, session_id: str,
