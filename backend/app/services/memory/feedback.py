@@ -13,11 +13,13 @@
 # 2026-11-30 小欧 - 观测回填改为所有包含该条目的注入日志(而非仅最新一条), 让每次注入都有采纳结论。
 # 2026-11-30 小欧 - 注入日志增 sources(JSON 块级来源), 落表与 InjectionResult.sources 同源。
 # 2026-11-30 小欧 - 复核修复: 连续纠正触发 active→candidate 时补 downgrade 审计, 状态实变不留审计旁路。
-# 2026-12-01 opencode - MEM-39: 观测落表增 source_task_ids 列, 与 injected_ids(记忆条目id)分属两个
+# 2026-12-01 opencode - 观测落表增 source_task_ids 列, 与 injected_ids(记忆条目id)分属两个
 #   id 空间; 回填 accepted 只匹配 injected_ids, 纯程序/情景(任务id)注入不再恒不命中。
 # 2026-12-01 小欧 - 单一真源: 采纳结论唯一写入 memory_audit(action='feedback'),
 #   移除对 memory_injection_log.accepted 的第二套回填(eval 已改读 audit)。
 # 2026-12-01 opencode - 移除 memory_injection_log.accepted 死列(建表已删+启动 _drop_column 清理), 消除兼容残留。
+# 2026-12-01 opencode - 10大规范整改: 反馈与降级审计改走 store.audit_log 单写口
+#   (原 feedback/downgrade 内联 INSERT 收敛), 消除 memory_audit 重复写链。
 """记忆二期观测：注入日志落表与采纳/纠正反馈回写。"""
 import json
 from typing import List, Optional
@@ -69,14 +71,11 @@ def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
                 " WHERE id=?", (importance, now, item_id))
         else:
             conn.execute("UPDATE memory_items SET importance=? WHERE id=?", (importance, item_id))
-        conn.execute(
-            "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (item_id, "feedback", actor or "user", task_id,
-             json.dumps(dict(row), ensure_ascii=False),
-             json.dumps({"importance": importance, "accepted": accepted}, ensure_ascii=False),
-             now),
-        )
+        store.audit_log(
+            conn, item_id, "feedback", actor=actor or "user",
+            before=dict(row),
+            after={"importance": importance, "accepted": accepted},
+            task_id=task_id)
         changed += 1
     if not accepted:
         # 连续被纠正达到阈值才置 candidate 待复核：只数最近连续 reject，
@@ -96,9 +95,9 @@ def apply(conn, *, item_ids: List[str], accepted: bool, actor: str = "user",
                 conn.execute(
                     "UPDATE memory_items SET status='candidate' WHERE id=?", (item_id,))
                 # 状态实变必须留独立审计，与 store 层状态转换写口同口径，可回滚可解释。
-                store.audit_status_change(
-                    conn, item_id, "downgrade", row, {"status": "candidate"},
-                    actor=actor, task_id=task_id)
+                store.audit_log(
+                    conn, item_id, "downgrade", before=dict(row),
+                    after={"status": "candidate"}, actor=actor, task_id=task_id)
     # 采纳结论唯一真源 = memory_audit(action='feedback') 逐条决策（上方已写），
     # 不再回填 memory_injection_log.accepted：避免整次结论与条目级结论双轨并存（eval 已改读 audit）。
     return changed

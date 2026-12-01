@@ -7,7 +7,7 @@
 #   新增 calibrate 复用 retrieve.search(weights=) 对回放用例集挑最优权重; 新增 replay_cases
 #   从真实已完成任务+被采纳注入派生 20~30 回放用例, 免人工造数。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
-# 2026-12-01 opencode - MEM-39/41: precision@k 改条目级, 采纳结论取 memory_audit(action='feedback')
+# 2026-12-01 opencode - precision@k 改条目级, 采纳结论取 memory_audit(action='feedback')
 #   逐条决策而非整次注入结论, 消除"采纳1条放大k条"; 回放用例同样按条目级采纳派生, 只统计 memory id。
 # 2026-12-01 opencode - 真实场景复核: 管理页反馈可能不带 task_id, precision/replay 对缺失 task_id
 #   回退到条目全局最新决策, 避免真实反馈被静默漏统(precision 恒 0)。
@@ -116,7 +116,7 @@ def precision_at_k(conn, *, k: int = 5) -> Dict[str, Any]:
         key = (task_id, item_id)
         if key in decisions:
             return decisions[key]
-        # 管理页反馈可能不带 task_id（MEM-45），回退到该条目的全局最新决策。
+        # 管理页反馈可能不带 task_id，回退到该条目的全局最新决策。
         return per_item.get(item_id)
 
     rows = conn.execute(

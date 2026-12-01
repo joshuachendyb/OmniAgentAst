@@ -19,7 +19,7 @@
 # 2026-11-30 小欧 - 三期复查修复: 去重/冲突消解复用 store.base_filter 有效性条件(双时态),
 #   过期条目不再参与合并或 supersede 当前有效条目; 提炼判重补 scope+scope_ref, 跨项目同内容不误抑制。
 # 2026-11-30 小欧 - 复核修复: 提炼取任务改引用 procedural.USER_SOURCE, 消除 creation_source 字面量重复。
-# 2026-12-01 opencode - MEM-01/06: 提炼产物先脱敏路径/凭据再经门控入库, procedure 按可信来源
+# 2026-12-01 opencode - 提炼产物先脱敏路径/凭据再经门控入库, procedure 按可信来源
 #   tool_observed 落 active(短 TTL)可被注入; episode 升 fact 仍脱敏且走候选, 不放行敏感原文。
 """记忆三期巩固作业：近重复合并→冲突消解→提炼→衰减→归档（+可选增强建边）。"""
 import asyncio
@@ -191,7 +191,7 @@ def _distill_procedures(conn) -> int:
         source_task_id = next(
             (m.task_id for m in matches if m.task_id in success_ids), tasks[0]["task_id"])
         # 路径/凭据先脱敏再入库：系统提炼产物按可信来源(tool_observed)落 active，
-        # 既满足全来源安全拦截，又让程序模板可被注入（MEM-01/MEM-06 闭环）。
+        # 既满足全来源安全拦截，又让程序模板可被注入（提炼产物闭环）。
         steps = [write_gate.redact_dangerous(s)
                  for s in _load_tool_steps(conn, source_task_id)]
         content = _render_procedure_content(len(tasks), sig, steps)

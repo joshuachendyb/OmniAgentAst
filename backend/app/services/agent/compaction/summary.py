@@ -37,7 +37,7 @@
 #   (Goal→Previous Task Goal, Key Decisions→Task Plan and Decisions, 新增 Important Context 段, 顺序随模板定音);
 #   _SUMMARY_TAIL_USER 文案「六段」→「七段」(语言保持中文不动, 10-07 实测背景在案) — 小欧-2026-11-01
 # 2026-11-03 小欧 - log_and_print 增 level 参数: 摘要结构校验未过(丢弃用原历史)显式传 level="WARNING" — 小欧-2026-11-03
-# 2026-12-01 opencode - 两摘要函数调用 call_llm_text_task 显式传 notice_kind="summarizing": 重试通知解耦后仅摘要需可见重试 — opencode-2026-12-01
+# 2026-12-01 opencode - 两摘要函数调用 call_llm_text_task 显式传 notice_kind="summarizing": 重试通知解耦后仅摘要需可见重试
 """compaction.summary — C4: 锚定摘要压缩 + 增量块式锚定摘要(降本变体) — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「锚定/增量块摘要引擎」(调 LLM, 产出摘要文本, 不破坏原库)。

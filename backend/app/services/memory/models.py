@@ -9,7 +9,7 @@
 # 2026-11-30 小欧 - 删除无引用的 ScoredItem(检索直接产出 MemoryItem, 保留空壳违反 YAGNI)。
 # 2026-11-30 小欧 - InjectionResult 增 source_refs, 供观测日志逐次记录注入来源。
 # 2026-11-30 小欧 - 复核清理注释中的非技术标记。
-# 2026-12-01 opencode - MEM-39: MemoryBlock 增 ref_kind 区分来源 id 空间(记忆条目id/任务id),
+# 2026-12-01 opencode - MemoryBlock 增 ref_kind 区分来源 id 空间(记忆条目id/任务id),
 #   InjectionResult 增 source_task_ids; 注入观测只把记忆条目 id 计入 injected_ids, 任务 id 另立字段。
 """记忆系统数据类（一期，零新表）。"""
 from dataclasses import dataclass, field

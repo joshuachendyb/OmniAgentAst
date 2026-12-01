@@ -7,7 +7,7 @@
 //   全局 busy 改为行级 pending; 条目多选批量(删除/恢复/采纳/纠正) + 删除撤销; 详情抽屉承载六区与审计。
 // 2026-11-30 opencode - 新增「运行时记忆」只读 Tab, 复用 MemoryRuntimePanel, 不改既有候选/条目逻辑。
 // 2026-11-30 opencode - 修复: 条目请求加序号, 丢弃过期响应, 避免快速翻页/改筛选时旧结果覆盖新页。
-// 2026-12-01 opencode - MEM-04: 记忆开关关闭时给出「记忆未启用」引导条, 一键直达设置页开启,
+// 2026-12-01 opencode - 记忆开关关闭时给出「记忆未启用」引导条, 一键直达设置页开启,
 //   纯前端提示, 不改后端契约与管理页既有业务。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';

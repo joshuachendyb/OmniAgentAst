@@ -24,13 +24,16 @@
 #   offset 分页, 新增 count_items 同口径总数与 stats 健康度聚合(过期/临期/低置信), 支撑概览与下钻。
 # 2026-11-30 opencode - 修复: 恢复安全壳判定改取最近一次 propose(中间 delete 审计不再绕过),
 #   仅当原有效期已过期才重置 valid_to(未过期保留原窗口), 过期计数限定 active 与临期/低置信同口径。
+# 2026-12-01 opencode - 10大规范整改: memory_audit 写口统一为 audit_log(原 audit_status_change 通用化),
+#   delete_item/feedback 内联 INSERT 全部改调 audit_log(DRY 单写口); delete_item 补 status 守卫防重复软删;
+#   _items_filter 临期筛选与 status 互斥(临期语义隐含 active, 忽略冲突 status 防恒空)。
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import hashlib
 import json
 import logging
 import uuid
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from app.services.memory.models import MemoryItem
 from app.utils.time_utils import get_local_iso_timestamp as _now_iso
@@ -106,16 +109,20 @@ def base_filter(scope: Optional[str], scope_ref: Optional[str],
     return " AND ".join(clauses), args
 
 
-def audit_status_change(conn, item_id: str, action: str, before_row,
-                        after: dict, *, actor: str = "system",
-                        task_id: Optional[str] = None) -> None:
-    """状态/来源/置信度实变写 memory_audit（治理层最小集：软删+审计双时态）。"""
+def audit_log(conn, item_id: str, action: str, *, actor: str = "system",
+              task_id: Optional[str] = None, before: Any = None,
+              after: Any = None) -> None:
+    """memory_audit 唯一写入口：状态实变/软删/反馈/遗忘等全部审计动作共用（DRY 单写口）。
+
+    before/after 传可 JSON 序列化对象或 None（None 表示该侧不记录，落 NULL）。
+    """
     conn.execute(
         "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
         " VALUES (?,?,?,?,?,?,?)",
         (item_id, action, actor or "system", task_id,
-         json.dumps(dict(before_row), ensure_ascii=False),
-         json.dumps(after, ensure_ascii=False), _now_iso()),
+         json.dumps(before, ensure_ascii=False) if before is not None else None,
+         json.dumps(after, ensure_ascii=False) if after is not None else None,
+         _now_iso()),
     )
 
 
@@ -133,9 +140,9 @@ def supersede_item(conn, old_id: str, new_id: str, *, actor: str = "system",
     conn.execute(
         "UPDATE memory_items SET status='superseded', superseded_by=?, valid_to=? WHERE id=?",
         (new_id, now, old_id))
-    audit_status_change(
-        conn, old_id, "supersede", old,
-        {"status": "superseded", "superseded_by": new_id, "valid_to": now},
+    audit_log(
+        conn, old_id, "supersede", before=dict(old),
+        after={"status": "superseded", "superseded_by": new_id, "valid_to": now},
         actor=actor, task_id=task_id)
     return True
 
@@ -150,8 +157,8 @@ def archive_item(conn, item_id: str, *, actor: str = "consolidate",
     if not old or old["status"] != "active":
         return False
     conn.execute("UPDATE memory_items SET status='archived' WHERE id=?", (item_id,))
-    audit_status_change(
-        conn, item_id, "archive", old, {"status": "archived"},
+    audit_log(
+        conn, item_id, "archive", before=dict(old), after={"status": "archived"},
         actor=actor, task_id=task_id)
     return True
 
@@ -175,11 +182,11 @@ def revive_item(conn, item_id: str, item: MemoryItem, *, actor: str = "system",
         (item.status, item.confidence, item.source_type, item.source_ref,
          item.title, item.content, item.subject, item.structured, item.importance,
          item.valid_from, item.valid_to, now, now, item_id))
-    audit_status_change(
-        conn, item_id, "revive", old,
-        {"status": item.status, "confidence": item.confidence,
-         "source_type": item.source_type, "title": item.title,
-         "content": item.content, "subject": item.subject},
+    audit_log(
+        conn, item_id, "revive", before=dict(old),
+        after={"status": item.status, "confidence": item.confidence,
+               "source_type": item.source_type, "title": item.title,
+               "content": item.content, "subject": item.subject},
         actor=actor, task_id=task_id)
     return True
 
@@ -235,10 +242,10 @@ def upsert_item(conn, item: MemoryItem) -> str:
             )
             # 复活是状态实变（含 confidence/source_type/正文恢复），必须留审计行：
             # 否则 store 侧成为 write_gate"状态转换唯一入口均写审计"的旁路（治理层最小集）。
-            audit_status_change(
-                conn, existing["id"], "revive", existing,
-                {"status": status, "confidence": confidence, "source_type": source_type,
-                 "title": item.title, "content": item.content, "subject": item.subject},
+            audit_log(
+                conn, existing["id"], "revive", before=dict(existing),
+                after={"status": status, "confidence": confidence, "source_type": source_type,
+                       "title": item.title, "content": item.content, "subject": item.subject},
                 actor=item.source_type or "system")
         else:
             conn.execute(
@@ -249,9 +256,9 @@ def upsert_item(conn, item: MemoryItem) -> str:
             # 非复活但状态/来源/置信度有实变（如 candidate 升置信、来源权威性变更）同样留审计。
             if (status, confidence, source_type) != (
                     existing["status"], float(existing["confidence"] or 0.0), existing["source_type"] or ""):
-                audit_status_change(
-                    conn, existing["id"], "renew", existing,
-                    {"status": status, "confidence": confidence, "source_type": source_type},
+                audit_log(
+                    conn, existing["id"], "renew", before=dict(existing),
+                    after={"status": status, "confidence": confidence, "source_type": source_type},
                     actor=item.source_type or "system")
         return existing["id"]
     conn.execute(
@@ -289,6 +296,10 @@ def _items_filter(*, status: Optional[str] = None, kind: Optional[str] = None,
     覆盖状态/类型/范围/来源/关键字/记录时间窗/置信下探/临期窗口/使用次数上限，
     所有筛选都在 SQL 侧完成，保证分页 total 与下钻结果一致。
     """
+    # 临期筛选隐含 status='active'；调用方若同时传 status 会与 active 条件互相冲突致恒空，
+    # 故以临期语义为优先，忽略传入的 status。
+    if expiring_days is not None:
+        status = None
     clauses: List[str] = []
     args: List[object] = []
     for column, value in (("status", status), ("kind", kind),
@@ -417,15 +428,12 @@ def delete_item(conn, item_id: str, *, actor: str,
     row = conn.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
     if not row:
         return False
-    now = _now_iso()
-    before_json = json.dumps(dict(row), ensure_ascii=False)
+    # 状态守卫：已 rejected 的条目无需重复软删，与 confirm/reject 的候选守卫对称，避免重复审计。
+    if row["status"] == "rejected":
+        return False
     conn.execute("UPDATE memory_items SET status='rejected' WHERE id=?", (item_id,))
-    after_json = json.dumps({**dict(row), "status": "rejected"}, ensure_ascii=False)
-    conn.execute(
-        "INSERT INTO memory_audit (item_id, action, actor, task_id, before_json, after_json, created_at)"
-        " VALUES (?,?,?,?,?,?,?)",
-        (item_id, action, actor or "system", task_id, before_json, after_json, now),
-    )
+    audit_log(conn, item_id, action, actor=actor, task_id=task_id,
+              before=dict(row), after={**dict(row), "status": "rejected"})
     return True
 
 
@@ -481,8 +489,9 @@ def restore_item(conn, item_id: str, *, actor: str = "admin",
     after = {"status": "candidate"}
     if reset_valid_to:
         after["valid_to"] = None
-    audit_status_change(
-        conn, item_id, "restore", row, after, actor=actor, task_id=task_id)
+    audit_log(
+        conn, item_id, "restore", before=dict(row), after=after,
+        actor=actor, task_id=task_id)
     return True
 
 

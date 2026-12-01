@@ -18,11 +18,11 @@
 # 2026-11-30 小欧 - 复核修复: 实际进入注入消息的条目做命中回写(use_count/last_used_at),
 #   为长期 TTL 续期与 usage 打分提供数据源; 回写失败只降级不影响注入。
 # 2026-11-30 opencode - 复盘公共化: _since_iso 提升为 since_iso, 供运行时视图复用同一回看时间窗。
-# 2026-12-01 opencode - MEM-10/17: 语义召回依赖 recall_facts 兜底(空/未命中关键词不再空手);
+# 2026-12-01 opencode - 语义召回依赖 recall_facts 兜底(空/未命中关键词不再空手);
 #   画像由全局拓展为全局+当前项目(base_filter 多 scope), 按条目实际 scope 分组注入。
-# 2026-12-01 opencode - MEM-01/06: 程序/情景记忆优先读 memory_items 沉淀条目(active)单一真源,
+# 2026-12-01 opencode - 程序/情景记忆优先读 memory_items 沉淀条目(active)单一真源,
 #   无 active 条目时回落一期实时派生(零退化), 不再以实时视图作并列第二数据源。
-# 2026-12-01 opencode - MEM-39: 注入观测按块来源 id 空间分流, injected_ids 只记记忆条目 id,
+# 2026-12-01 opencode - 注入观测按块来源 id 空间分流, injected_ids 只记记忆条目 id,
 #   任务 id 归 source_task_ids; 命中回写只作用于记忆条目, 避免 task_id 混入污染 precision@k 口径。
 # 2026-12-01 opencode - 插话二次召回去重: 新增 exclude_ids 参数, 在检索层逐来源排除已注入条目/任务,
 #   彻底消除部分重叠块整块重灌与重复落观测; 默认空集不影响开场注入。
@@ -176,7 +176,7 @@ def _collect(conn, *, signature: str, session_id: str, task_id: Optional[str],
     exclude_ids = exclude_ids or set()
     blocks: List[MemoryBlock] = []
 
-    # MEM-01/06: 程序/情景记忆以 memory_items 沉淀条目(active)为单一真源；
+    # 程序/情景记忆以 memory_items 沉淀条目(active)为单一真源；
     # 无 active 条目时回落一期实时派生，保证零退化。
     proc_block = _items_block(conn, "procedure", session_id, exclude_ids)
     if proc_block:

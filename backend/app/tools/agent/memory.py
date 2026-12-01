@@ -45,8 +45,10 @@
 # 2026-11-30 小欧 - 整改: memory_update auto_superseded 同时落入 data 结果主体,
 #   与 change_type 一致, 不只放 llm_data; memory_forget 移除物理删除提示, 仅保留软废弃。
 # 2026-11-30 小欧 - 复核修复: 修正内容命中危险门控时返回 rejected 警告, 与写入侧安全口径一致。
-# 2026-12-01 opencode - MEM-12: 写入 subject 未给时由标题自动生成(实体+属性主题), 不再默认 None,
+# 2026-12-01 opencode - 写入 subject 未给时由标题自动生成(实体+属性主题), 不再默认 None,
 #   使冲突消解/同主题扩召回/实体索引基于 subject 真正生效; 工具契约同步为"留空按标题生成"。
+# 2026-12-01 opencode - forget NOT_FOUND 文案精确化: 软删对已废弃条目返回 false(store 侧补状态守卫),
+#   工具侧据实提示"不存在或已废弃", 避免把已废弃误报为不存在。
 """记忆工具（二期）：模型主动检索/读取/写入记忆（候选制门控）。"""
 import logging
 import time as _time_mod
@@ -710,8 +712,8 @@ async def memory_forget(memory_id: str) -> Dict[str, Any]:
             data={},
             llm_data=_build_memory_forget_llm_data(
                 "error", _elapsed_ms(t0), memory_id=_id, code=ERR_MEMORY_NOT_FOUND,
-                detail=f"记忆条目不存在: {_id}",
-                hint="请用 memory_search 获取有效 memory_id 后重试"),
+                detail=f"记忆条目不存在或已废弃: {_id}",
+                hint="请用 memory_search 获取仍有效的 memory_id 后重试"),
         )
     return build_success(
         data={"memory_id": _id, "status": "rejected"},

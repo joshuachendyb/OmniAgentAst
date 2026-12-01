@@ -24,7 +24,7 @@
 #   能力详情(何时用/行为/字段/约束/使用顺序)下沉到三个 Schema 类 docstring(进 JSON Schema 对象 description 发给 LLM),
 #   并把参数清单从工具描述移出, 避免与字段说明重复堆叠。
 # 2026-11-30 小欧 - 新增 MemoryUpdateInput/MemoryForgetInput 入参模型, 支撑 memory_update/memory_forget 两工具。
-# 2026-12-01 opencode - MEM-12: memory_write.tags 文案改为"实体+属性主题, 留空按标题自动生成",
+# 2026-12-01 opencode - memory_write.tags 文案改为"实体+属性主题, 留空按标题自动生成",
 #   与工具侧 subject 自动生成一致, 让模型优先提供可冲突消解/扩召回的主题。
 # 2026-11-30 小欧 - MemoryUpdateInput docstring 同步语义: 改内容/类型走候选, 仅改标注就地更新留审计, 重合拒绝合并。
 

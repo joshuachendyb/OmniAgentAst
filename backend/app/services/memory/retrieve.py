@@ -161,13 +161,15 @@ def _expand_graph(conn, hits: Dict[str, float], where: str,
     neighbors -= set(subjects)
     if not neighbors:
         return {}
-    subject_ph = ",".join("?" for _ in neighbors)
+    # 固定为有序列表：占位符生成与参数绑定必须迭代同一确定性序列，避免 set 二次迭代的顺序依赖。
+    neighbor_list = sorted(neighbors)
+    subject_ph = ",".join("?" for _ in neighbor_list)
     sql = (
         f"SELECT id FROM memory_items WHERE {where}"
         f" AND subject IN ({subject_ph}) AND id NOT IN ({id_ph})"
         f" ORDER BY importance DESC, recorded_at DESC LIMIT ?"
     )
-    rows = conn.execute(sql, [*args, *neighbors, *ids, limit]).fetchall()
+    rows = conn.execute(sql, [*args, *neighbor_list, *ids, limit]).fetchall()
     return {r["id"]: 0.0 for r in rows}
 
 

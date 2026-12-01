@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-12-01 opencode - 新建(MEM-05/06): 任务收尾自动摄取"情景记忆"落 memory_items;
+# 2026-12-01 opencode - 新建: 任务收尾自动摄取"情景记忆"落 memory_items;
 #   规则化提炼成功/失败情景, 路径/凭据先经 write_gate.redact_dangerous 脱敏, 再经
 #   propose_candidate 唯一门控入口入库; 编排层只调 extract_from_task 单一入口(SLAP);
 #   开关关闭或异常均静默降级, 不阻塞主链路。
@@ -8,7 +8,7 @@
 #   ingest_after_task, extract_from_task 成唯一入口; grounded 改整句匹配防 5 字子串伪造 user_stated;
 #   裸 token 纳入门控拦截与脱敏; 截断/置信常量单点持有; 落库失败带丢弃数告警;
 #   confidence 入参失效已移除, 由门控按来源唯一分派; 批内去重用归一串不重复哈希。
-# 2026-12-01 opencode - MEM-05/03: 摄取扩为"情景+显式事实/偏好"双通道; 规则化从用户原文抽取
+# 2026-12-01 opencode - 摄取扩为"情景+显式事实/偏好"双通道; 规则化从用户原文抽取
 #   user_stated/user_implicit 候选(来源可达), LLM 抽取产出 agent_inferred 候选(受信来源仍机密过滤);
 #   LLM 标注的 user_stated 必须先与用户原文对齐(grounded)才保留, 否则降级 agent_inferred, 防模型自证。
 # 2026-12-01 opencode - 真实场景复核: 规则抽取改按中文逗号再切子句, 修复"事实，偏好"复句被整条
