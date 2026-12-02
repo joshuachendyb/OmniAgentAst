@@ -45,6 +45,7 @@
 2026-11-29 小欧 - 后台文案整改：启动摘要改 LLM 视角，inbox 结果按 status 区分完成/失败且硬截留痕，术语统一为委派subagent
 2026-11-29 小欧 - 声明式 ruleset：deny 工具名并入排除清单、allow 并入白名单（构造期）；带通配的路径规则未实现
  2026-11-29 小欧 - 澄清两层边界：构造期只处理纯工具名规则，通配路径规则在 tool_executor 调用期判定
+ 2026-12-02 12:05:29 opencode - 修正 build_subagent_messages 组装注释(输出要求在 system 而非 user); 仅注释不改逻辑
 """
 import asyncio
 import contextvars
@@ -494,7 +495,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     else:
         _llm_client = agent.llm_client
 
-    # 两路消息统一由 subagent_config.build_subagent_messages 组装(system=brief+prompt参数, user=description+context+输出要求) — 小欧 2026-11-29
+    # 两路消息统一由 subagent_config.build_subagent_messages 组装(system=brief+prompt参数+输出要求, user=description+context) — 小欧 2026-11-29
     _system_prompt, sub_task = build_subagent_messages(config, task, description, context)
     try:
         sub_agent = SubagentAgent(

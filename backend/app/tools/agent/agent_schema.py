@@ -40,6 +40,7 @@
 # 2026-12-02 opencode - 撤回 12-01「tags 留空按标题自动生成 subject」: subject 作为破坏性语义键不得臆造,
 #   改为仅显式 tags 作 subject, 留空即 None(仅全文归一去重); 字段/类 docstring 文案同步, 与 create_memory 实现一致。
 # 2026-12-02 opencode - 术语统一: 候选→待确认、软废弃→移除; 仅 docstring 文案, 模型字段与校验不变。
+# 2026-12-02 12:05:29 opencode - DelegateAgentInput.context 文案与软门槛实现对齐(超限全量透传+提示, 无截断); 仅文案不改逻辑
 
 
 """
@@ -105,7 +106,7 @@ class DelegateAgentInput(BaseModel):
     )
     context: Optional[Dict[str, Any]] = Field(
         None,
-        description="附加上下文，键值对字典；会作为「附加上下文」段落拼入子Agent任务（子Agent不继承父对话历史）。适合放文件路径、数据片段、范围约束等补充信息（示例：{\"file\":\"src/a.py\",\"time_range\":\"2026\"}），按需传入可省略；键≤20个、键名≤100字、值≤200字，超出会截断。"
+        description="附加上下文，键值对字典；会作为「附加上下文」段落拼入子Agent任务（子Agent不继承父对话历史）。适合放文件路径、数据片段、范围约束等补充信息（示例：{\"file\":\"src/a.py\",\"time_range\":\"2026\"}），按需传入可省略；建议键≤20个、键名≤100字、值≤200字；"
     )
     background: bool = Field(
         False,
