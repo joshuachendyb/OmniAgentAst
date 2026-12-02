@@ -1,4 +1,4 @@
-// 编辑历史: 2026-11-30 opencode - 新建: 置信/重要度迷你条形指标(表格/候选/详情共用),
+// 编辑历史: 2026-11-30 小沈 - 新建: 置信/重要度迷你条形指标(表格/候选/详情共用),
 //   把 0~1 连续量从裸文本升级为可扫视的视觉刻度; 尺寸取 memoryTokens, 色取功能色令牌。
 import React from 'react';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';

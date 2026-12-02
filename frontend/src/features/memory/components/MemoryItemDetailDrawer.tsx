@@ -1,4 +1,4 @@
-// 编辑历史: 2026-11-30 opencode - 新建: 记忆条目详情抽屉(概览/结构化/溯源/有效性/使用/审计六区),
+// 编辑历史: 2026-11-30 小沈 - 新建: 记忆条目详情抽屉(概览/结构化/溯源/有效性/使用/审计六区),
 //   把此前只躺在数据里的 source_ref/validity/superseded_by/last_used_at/content_hash 显式呈现;
 //   操作复用 MemoryItemActions, 审计复用后端 listItemAudit, 抽屉不另造状态。
 import React, { useEffect, useState } from 'react';

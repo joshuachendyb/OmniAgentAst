@@ -8,11 +8,11 @@
 //   默认 min-width:auto 使它无法收缩到内容宽度以下 → antd Tabs 拿不到受限宽度, 收不进「更多」,
 //   整行横向溢出被裁(实测 655px 视口第 4 个 Tab 之后不可见/不可点)。补 minWidth:0 + flex 让位,
 //   并把右侧搜索框钉为不压缩 — 小欧-2026-11-18
-// 2026-11-18 opencode - Tab 栏改独占整宽: 上一版靠 antd「更多」折叠藏 Tab, 弱语义且出现
+// 2026-11-18 小沈 - Tab 栏改独占整宽: 上一版靠 antd「更多」折叠藏 Tab, 弱语义且出现
 //   「模型库」行内与下拉重复。现将 SearchBox 移出 Tab 行(置于内容区顶部右对齐工具栏),
 //   Tab 行 100% 宽; 窄视口(≤1100px)按 CSS .settings-tabs 降级为「非选中项仅显图标,
-//   选中项图标+文字」, 保证 9 个入口恒可见可点, 不折叠、不横向滚动 — opencode-2026-11-18
-// 2026-11-30 opencode - 新增 ?tab=<key> 深链定位: 进入设置页按 URL 选中目标 Tab(记忆管理页「去设置页配置」
+//   选中项图标+文字」, 保证 9 个入口恒可见可点, 不折叠、不横向滚动 — 小沈-2026-11-18
+// 2026-11-30 小沈 - 新增 ?tab=<key> 深链定位: 进入设置页按 URL 选中目标 Tab(记忆管理页「去设置页配置」
 //   跳 /settings2?tab=memory 直接落到记忆组), 仅在挂载时定位一次, 后续切换仍走 Tab 自身状态。
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Result, Skeleton, Tabs } from 'antd';
@@ -58,7 +58,7 @@ const SettingsPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [addParamFormOpen, setAddParamFormOpen] = useState(false);
   const [paramOptionsModalOpen, setParamOptionsModalOpen] = useState(false);
-  // 2026-11-30 opencode - URL 深链定位：?tab=<key> 仅挂载后应用一次，避免与内部 Tab 状态互相覆盖
+  // 2026-11-30 小沈 - URL 深链定位：?tab=<key> 仅挂载后应用一次，避免与内部 Tab 状态互相覆盖
   const [searchParams] = useSearchParams();
   const deepLinkApplied = useRef(false);
 
@@ -84,7 +84,7 @@ const SettingsPage: React.FC = () => {
   };
 
 
-  // 2026-11-30 opencode - 应用 ?tab 深链：schema 载入(GROUP_ORDER 就绪)后定位一次；初始进入无未保存修改,
+  // 2026-11-30 小沈 - 应用 ?tab 深链：schema 载入(GROUP_ORDER 就绪)后定位一次；初始进入无未保存修改,
   //   直接 setActiveTab 即可, 不走 requestTab 脏态闸口(那是页内切换才需要的)。
   useEffect(() => {
     if (deepLinkApplied.current) return;
@@ -288,7 +288,7 @@ const SettingsPage: React.FC = () => {
           // 归零 antd 自带 16px，避免与 Card padding 叠成大片空白
           tabBarStyle={{ marginBottom: 0 }}
           items={s.GROUP_ORDER.map((g) => {
-            // 2026-11-18 opencode - 文字只算一次: 既作正常态标签, 又作窄屏图标态的悬停提示
+            // 2026-11-18 小沈 - 文字只算一次: 既作正常态标签, 又作窄屏图标态的悬停提示
             const label = state.schema[g]?.label ?? g;
             return {
               key: g,

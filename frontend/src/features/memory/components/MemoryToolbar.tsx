@@ -1,13 +1,16 @@
-// 编辑历史: 2026-11-30 opencode - 新建: 记忆条目工具栏(关键字搜索 + 快捷视图 chips + 类型/范围/来源/
+// 编辑历史: 2026-11-30 小沈 - 新建: 记忆条目工具栏(关键字搜索 + 快捷视图 chips + 类型/范围/来源/
 //   排序 + 真实总数)。搜索输入与筛选解耦由容器防抖, 工具栏只负责呈现与回调, 不持有请求逻辑。
 
-// 2026-12-02 opencode - 快捷视图标签术语统一: 生效中→已生效、已拒绝→已移除; 仅文案。
+// 2026-12-02 小沈 - 快捷视图标签术语统一: 生效中→已生效、已拒绝→已移除; 仅文案。
+
+// 2026-12-02 小沈 - 类型筛选收窄: 选项改用 MEMORY_FILTER_KIND_LABELS(semantic/preference), 与后端落库两类对齐,
+//   情景事件/操作步骤仅存在于运行时面板, 不再作为条目表筛选条件。
 
 import React from 'react';
 import { Button, Input, Select, Space } from 'antd';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
 import {
-  MEMORY_KIND_LABELS,
+  MEMORY_FILTER_KIND_LABELS,
   MEMORY_SCOPE_LABELS,
   MEMORY_SORT_LABELS,
   MEMORY_SOURCE_LABELS,
@@ -41,7 +44,7 @@ const QUICK_LABELS: Array<{ key: QuickFilterKey; label: string }> = [
 const toOptions = (labels: Record<string, string>) =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));
 
-const KIND_OPTIONS = toOptions(MEMORY_KIND_LABELS);
+const KIND_OPTIONS = toOptions(MEMORY_FILTER_KIND_LABELS);
 const SCOPE_OPTIONS = toOptions(MEMORY_SCOPE_LABELS);
 const SOURCE_OPTIONS = toOptions(MEMORY_SOURCE_LABELS);
 const SORT_OPTIONS = Object.entries(MEMORY_SORT_LABELS).map(
