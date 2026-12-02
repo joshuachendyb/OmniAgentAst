@@ -17,6 +17,8 @@
 # 2026-11-10 小欧 - 禁用5件套反馈: 命中 UNAVAILABLE_OFFICIAL_TOOLS 时不说"未注册", 点明全组5个均禁用勿再尝试, 防弱模型逐个试错
 # 2026-11-10 小欧 - 禁用名单配置化: 判定改经 is_disabled_tool + 全组提示按生效清单动态点数(读 config tuning.agent.disabled_tools, 缺键回落内置)
 # 2026-11-11 小欧 - 禁用工具反馈措辞改版: "禁止使用"→"已禁用"; 点名全组+给替代方式(question→直接向用户提问/execute→bash/skill、subagent、patch→已有工具组合), 勿再尝试合并一句
+# 2026-12-02 小沈 - 禁用工具提示自适应: 替代方式只对实际在禁用名单内的工具给出(原硬编码 question/subagent 已启用, 会误导模型); 未收录工具统一指向现有工具组合; 精简品牌重复与标点
+# 2026-12-02 小沈 - 替代指引工具名订正: skill 替代由幻觉拼写 toolserach 改为真实注册名 searchtool(tool_search.py), 防 LLM 照错名调不存在的工具; 同步"其它"→"其他"口径
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any, Dict, List
@@ -30,6 +32,13 @@ from app.tools.tools_alias_mapper import (  # 2026-11-10 小欧: 禁用名单配
     get_disabled_official_tools,
     is_disabled_tool,
 )
+
+# 禁用工具替代指引: 仅对生效名单内命中的工具取用, 名单随配置变化不失效 — 小沈-2026-12-02
+_DISABLED_TOOL_ALTERNATIVES = {
+    "execute": "改用 bash 工具执行命令",
+    "skill": "改用 searchtool 加载注入所需工具，或用 subagent 完成",
+    "patch": "改用 edit/write 等文件工具完成",
+}
 
 
 @dataclass
@@ -59,12 +68,19 @@ def _add_denial_feedback(agent, denied_items):
         # 2026-11-10 小欧 前缀去重: reason已含"工具 X"则不再拼前缀(单出口治未注册/路径不合法/用户拒绝三源)
         _tag = f"工具 {_cn}"
         if is_disabled_tool(_cn):
-            # 禁用名单命中(可配置): 不说"未注册", 点明生效全组均禁用+给替代方式, 防弱模型逐个试错 — 小欧-2026-11-10/11-11措辞改版
+            # 禁用名单命中(可配置): 点明生效名单并给替代; 替代指引只取名单内工具, 不误导已启用工具 — 小沈-2026-12-02
             _disabled = get_disabled_official_tools()
-            _obs = (f"[Observation] 新omniAgent系统不提供（已禁用）工具 {_cn} 。新omniAgent系统禁用 {len(_disabled)} 个工具: "
-                    f"{'、'.join(_disabled)}。替代方式: question→直接在回复中向用户说明问题等待回答; "
-                    f"execute→改用bash工具; skill/subagent/patch→改用新omniAgent系统已有工具组合完成。"
-                    f"不要再尝试名单中的任何工具。")
+            _alts = "；".join(
+                f"{_n}→{_DISABLED_TOOL_ALTERNATIVES[_n]}"
+                for _n in _disabled
+                if _n in _DISABLED_TOOL_ALTERNATIVES
+            )
+            _tail = f"；可用替代：{_alts}" if _alts else ""
+            _obs = (
+                f"[Observation] 工具 {_cn} 在本系统已禁用，请勿再调用。"
+                f"当前禁用工具：{'、'.join(_disabled)}。"
+                f"请改用其他已注册工具完成用户任务{_tail}。"
+            )
         else:
             _obs = f"[Observation] {_reason if _tag in _reason else _tag + ' ' + _reason}. 请改用其他工具或方式完成用户任务。"
         try:

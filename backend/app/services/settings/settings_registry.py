@@ -143,6 +143,7 @@ key 全局唯一，加载自检重复直接拒启。
       音视频内联上限缺省跟随附件上限真源(MAX_FILE_BYTES, 20MB), 不再沿用图片 2MB 口径致大文件全数降级 — 小欧-2026-11-20
     2026-11-24 商量 - 系统组工具(searchweb)增 tool_websearch_parallel_merge(并行合并开关, bool, 默认开):
       原 SEARCH_PARALLEL_MERGE 常量改设置项(设置页可见可改), 关=回退原串行降级链 — 商量-2026-11-24
+    2026-12-02 小沈 - 禁用工具 notice 措辞订正: 提示「禁止使用」→「已禁用」, 与 LLM 侧 observation 实文案一致 — 小沈-2026-12-02
 
 """
 from typing import Any, Dict, List, Optional
@@ -575,7 +576,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         #   键存在即配置为真值——清空=不禁用任何工具, 仅缺键/异常形状回落内置(用户拍板, 不兜底)。
         _item("tuning.agent.disabled_tools", "textarea", "禁用工具名单",
               ", ".join(_UNAVAILABLE_OFFICIAL),
-              notice="模型调用这些工具时提示「禁止使用」并点明整个名单，防反复试错；不影响已注册正常工具。清空=不禁用任何工具"),
+              notice="模型调用这些工具时提示「已禁用」并点明整个名单，防反复试错；不影响已注册正常工具。清空=不禁用任何工具"),
         # --- trim: 裁剪 5 键（loop 每轮评估）— 小欧-2026-10-25
         _item("tuning.trim.max_rounds", "int", "裁剪历史触发轮", 100, range_=[1, 10000],
               notice="用于计算消息数上限(msg_ceiling=max_rounds×2+5)，超出即触发裁剪；调大保留更多原始信息，调小更早裁旧"),

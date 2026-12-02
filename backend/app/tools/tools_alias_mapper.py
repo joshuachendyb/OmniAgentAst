@@ -44,6 +44,7 @@
 # 2026-11-29 小欧 - 正式名改 agent/background；保留旧名 subagent_type/run_in_background 作别名归一
 # 2026-11-28 小欧 - PARAM_INVERT_ALIASES 补 subagent.wait→background(bool 取反), 复用既有反转机制
 # 2026-11-29 小欧 - TOOL_NAME_ALIASES 补业界只读工具 PascalCase 名(Read/Grep/Glob/LS/WebSearch/WebFetch/View)→注册名, 外部 Agent Skills 的 allowed-tools 可直接用
+# 2026-12-02 小沈 - 现状描述订正: 禁用命中措辞已随 2026-11-11 改为"已禁用", 同步 get_disabled/UNAVAILABLE 的注释与 is_disabled_tool docstring(原写"禁止使用"与实现漂移)
 """
 参数名别名映射 - 解决LLM返回参数名不匹配问题
 
@@ -465,7 +466,7 @@ TOOL_NAME_ALIASES = {
     "View": "read",
 }
 
-# 官方13件套中禁用工具的回落名单: 无诚实对应能力不收编, 命中即反馈"禁止使用"并点明全组, 防弱模型逐个试错 — 小欧-2026-11-10
+# 官方13件套中禁用工具的回落名单: 无诚实对应能力不收编, 命中即反馈"已禁用"并点明全组, 防弱模型逐个试错 — 小欧-2026-11-10
 # 2026-11-18 商量 - question 已实现并注册, 从名单移除; 2026-11-28 小欧 - subagent 已实现并注册为主工具名, 同步移除(真值源 config.yaml tuning.agent.disabled_tools 已是 skill,patch,execute); 余 skill/patch/execute 维持禁用
 UNAVAILABLE_OFFICIAL_TOOLS = ("skill", "patch", "execute")
 
@@ -498,7 +499,7 @@ def get_disabled_official_tools() -> tuple:
 
 
 def is_disabled_tool(tool_name: str) -> bool:
-    """禁用判定: 命中生效名单→措辞升格"禁止使用"; 注册判定仍在认领层, 本名单不拦截 — 小欧-2026-11-10"""
+    """禁用判定: 命中生效名单→措辞升格"已禁用"; 注册判定仍在认领层, 本名单不拦截 — 小欧-2026-11-10"""
     return tool_name in get_disabled_official_tools()
 
 
