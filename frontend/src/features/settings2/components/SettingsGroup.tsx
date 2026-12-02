@@ -53,9 +53,18 @@
 //     padding '0 8px'→Spacing.MD、三处 1px→BorderWidth.THIN。 — 小欧-2026-11-13
 
 // 2026-11-26 小欧 - sectionOf 增两分支: system 组 server.* → 「服务」(API 文档开关); tuning 组 tuning.shell_* → 「命令执行」(前台/后台输出上限) — 小欧-2026-11-26
+// 2026-12-02 23:02:31 小欧 - sectionOf 增 memory 分支: 29 项按功能链路分 8 节(总开关/注入配额/召回与读取/
+//   语义与偏好/写入与抽取/检索权重/巩固与归档/增强实验), 复用既有 sectionOf+SectionTitle, 不新造渲染机制;
+//   后端 registry 同序调整使同节项连续, 否则同名小节重复出现。
+// 2026-12-03 商量 - memory 组加「高级」折叠分层: 检索权重/巩固与归档/增强实验三个专家向小节
+//   默认收起(ADVANCED_SECTIONS 按小节名判定), 普通用户见精简面板, 专家展开可调。
+//   行渲染提取为 renderItem 局部函数供基础/高级两段复用(DRY); 纯展示分层,
+//   不改后端/默认值/读写链 — 商量-2026-12-03
+// 2026-12-03 商量 - 会审修复: 「高级」折叠改受控(activeKey+onChange), highlightKey 命中高级项时
+//   自动展开 — 否则 Collapse 收起时子项 DOM 不可见, 搜索跳转/记忆页深链的 scrollIntoView 定位落空 — 商量-2026-12-03
 
-import React from 'react';
-import { Card } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Card, Collapse } from 'antd';
 import { BorderWidth, FontSize, Colors, Radius, Spacing } from '@/utils/stepStyles';
 import {
   APPEARANCE_DENSITIES,
@@ -164,8 +173,28 @@ function sectionOf(group: string, key: string): string | null {
     if (key.startsWith('tuning.hitl.')) return '人工确认';
     if (key.startsWith('tuning.content.')) return '内容截断';
   }
+  // 2026-12-02 23:02:31 小欧 - memory 组按功能链路分 8 节，判据全为键名前缀/精确键（与既有分支同款）。
+  if (group === 'memory') {
+    if (key === 'memory.enabled') return '总开关';
+    if (key.startsWith('memory.budget.') || key === 'memory.total_budget')
+      return '注入配额';
+    if (key.startsWith('memory.score.')) return '检索权重';
+    if (key.startsWith('memory.consolidate.')) return '巩固与归档';
+    if (key.startsWith('memory.enhance.')) return '增强实验';
+    if (key.startsWith('memory.ingest.') || key.startsWith('memory.write_gate.'))
+      return '写入与抽取';
+    if (key === 'memory.semantic.enabled' || key === 'memory.preference.enabled')
+      return '语义与偏好';
+    // 其余为召回/读取类：top_k / signature / episodic / procedural / ttl_days / tool_observed
+    return '召回与读取';
+  }
   return null;
 }
+
+// 2026-12-03 商量 - memory 组「高级」分层: 这些小节是专家向调参项, 默认折叠收起,
+//   普通用户只见精简面板, 专家展开可调。纯展示分层, 不改后端/默认值/读写链。
+//   判据用 sectionOf 的**小节名**(非键名), 与分节逻辑单点对齐, 避免两套判据漂移。
+const ADVANCED_SECTIONS = new Set(['检索权重', '巩固与归档', '增强实验']);
 
 export const SettingsGroup: React.FC<Props> = ({
   group,
@@ -310,44 +339,29 @@ export const SettingsGroup: React.FC<Props> = ({
       </div>
     </Card>
   );
-  return (
-    <div>
-      {visibleItems.map((item) => {
-        const section = sectionOf(group, item.key);
-        const header = section && section !== lastSection ? section : null;
-        lastSection = section;
-        const isAbout = section === '关于';
-        // 预览小卡随「外观」块首项输出（不再置于组首，避免压住「登录与准入」块）
-        const showAppearancePreview =
-          group === 'appearance' && header === '外观';
-        return (
-          <React.Fragment key={item.key}>
-            {header && <SectionTitle title={`── ${header} ──`} />}
-            {showAppearancePreview && appearancePreview}
-            {isAbout ? (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: Spacing.SM,
-                }}
-              >
-                <div style={{ flex: 1 }}>
-                  <SettingRow
-                    item={item}
-                    value={values[item.key]}
-                    source={sources[item.key] ?? 'default'}
-                    dirty={!!dirtyKeys[item.key]}
-                    highlight={highlightKey === item.key}
-                    onChange={(v) => onChange(group, item.key, v)}
-                    onRefresh={onRefresh}
-                  />
-                </div>
-                <AboutFiles
-                  kind={item.key.includes('path') ? 'config' : 'version'}
-                />
-              </div>
-            ) : (
+  // 2026-12-03 商量 - 行渲染提取为局部函数: 基础项与「高级」折叠项共用同一套
+  //   行渲染(含小节标题去重 lastSection / 关于区 AboutFiles / 外观预览卡), 避免 DRY 违规。
+  const renderItem = (item: SettingSchemaItem) => {
+    const section = sectionOf(group, item.key);
+    const header = section && section !== lastSection ? section : null;
+    lastSection = section;
+    const isAbout = section === '关于';
+    // 预览小卡随「外观」块首项输出（不再置于组首，避免压住「登录与准入」块）
+    const showAppearancePreview =
+      group === 'appearance' && header === '外观';
+    return (
+      <React.Fragment key={item.key}>
+        {header && <SectionTitle title={`── ${header} ──`} />}
+        {showAppearancePreview && appearancePreview}
+        {isAbout ? (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: Spacing.SM,
+            }}
+          >
+            <div style={{ flex: 1 }}>
               <SettingRow
                 item={item}
                 value={values[item.key]}
@@ -357,10 +371,61 @@ export const SettingsGroup: React.FC<Props> = ({
                 onChange={(v) => onChange(group, item.key, v)}
                 onRefresh={onRefresh}
               />
-            )}
-          </React.Fragment>
-        );
-      })}
+            </div>
+            <AboutFiles
+              kind={item.key.includes('path') ? 'config' : 'version'}
+            />
+          </div>
+        ) : (
+          <SettingRow
+            item={item}
+            value={values[item.key]}
+            source={sources[item.key] ?? 'default'}
+            dirty={!!dirtyKeys[item.key]}
+            highlight={highlightKey === item.key}
+            onChange={(v) => onChange(group, item.key, v)}
+            onRefresh={onRefresh}
+          />
+        )}
+      </React.Fragment>
+    );
+  };
+
+  // 2026-12-03 商量 - memory 组按小节名分流: 命中 ADVANCED_SECTIONS 的项进「高级」折叠,
+  //   其余平铺。后端 registry 已保证同节项连续且高级节在尾部, 分流不打破小节顺序。
+  const isAdvanced = (it: SettingSchemaItem) =>
+    ADVANCED_SECTIONS.has(sectionOf(group, it.key) ?? '');
+  const basicItems = visibleItems.filter((it) => !isAdvanced(it));
+  const advancedItems = visibleItems.filter(isAdvanced);
+
+  // 2026-12-03 商量 - 「高级」折叠受控展开: 搜索跳转/记忆页深链(jumpTo/scrollToKey)靠
+  //   data-settings-key 锚点 scrollIntoView 定位, 而 Collapse 收起时子项 DOM 折叠不可见,
+  //   高亮会落空。故 highlightKey 命中高级项时自动展开, 保证跳转定位可达; 其余时候默认收起。
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  useEffect(() => {
+    if (highlightKey && advancedItems.some((it) => it.key === highlightKey)) {
+      setAdvancedOpen(true);
+    }
+  }, [highlightKey, advancedItems]);
+
+  return (
+    <div>
+      {basicItems.map(renderItem)}
+      {advancedItems.length > 0 && (
+        <Collapse
+          ghost
+          activeKey={advancedOpen ? ['advanced'] : []}
+          onChange={(keys) => setAdvancedOpen(keys.includes('advanced'))}
+          style={{ marginTop: Spacing.MD }}
+          items={[
+            {
+              key: 'advanced',
+              label: '高级设置（检索权重 / 巩固归档 / 增强实验，专家向）',
+              children: <>{advancedItems.map(renderItem)}</>,
+            },
+          ]}
+        />
+      )}
       {/* 2026-10-06 小欧 - 块2「安全策略说明」：纯说明(分类表 + 两个说明弹框), 无配置项故不进 registry,
           只能在此追加(与 appearancePreview 同款做法)。仅 security 组出现。 */}
       {group === 'security' && (

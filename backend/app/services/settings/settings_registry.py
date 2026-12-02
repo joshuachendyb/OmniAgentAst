@@ -144,6 +144,13 @@ key 全局唯一，加载自检重复直接拒启。
     2026-11-24 商量 - 系统组工具(searchweb)增 tool_websearch_parallel_merge(并行合并开关, bool, 默认开):
       原 SEARCH_PARALLEL_MERGE 常量改设置项(设置页可见可改), 关=回退原串行降级链 — 商量-2026-11-24
     2026-12-02 小沈 - 禁用工具 notice 措辞订正: 提示「禁止使用」→「已禁用」, 与 LLM 侧 observation 实文案一致 — 小沈-2026-12-02
+   2026-12-02 23:02:31 小欧 - memory 组 29 项按前端 8 节重排(ttl/tool_observed 前移、write_gate 后移至 ingest 之后):
+     只调顺序不改任何 key/默认值/值域/notice, 使同节项连续, 避免前端 sectionOf 同名小节重复出现 — 小欧-2026-12-02
+   2026-12-02 23:12:00 商量 - memory 组 5 项 notice 技术精准化(只改文案, 不改 key/默认值/值域):
+     budget.session/project/global 原按「情景/程序/全局记忆类型」表述, 实为按 scope(会话/项目/全局范围)分桶配额
+     (inject._apply_budget 按 block.scope 分配, 同范围的语义/偏好同桶共享), 改按 scope 表述并标注该范围主要承载类型;
+     score.relatedness 原与 scope_match 表述雷同, 点明为「同范围引用匹配度」(非全局条目 scope_ref 与查询引用一致度);
+     preference.enabled 补「当前项目」(inject.load_preference 取全局+当前项目) — 商量-2026-12-02
 
 """
 from typing import Any, Dict, List, Optional
@@ -634,11 +641,11 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="开启后任务启动时把同会话的历史进展、同类任务的可复跑步骤作为「历史参考」注入上下文；"
                      "关闭时与未接入记忆完全一致。默认关闭，实测通过后再开"),
         _item("memory.budget.session", "int", "会话记忆配额(字)", 400, range_=[0, 400],
-              notice="情景记忆（断点续跑、失败教训）单次注入的字符上限；超了截断正文保留来源行"),
+              notice="会话范围（scope=session）记忆单次注入的字符上限，情景记忆（断点续跑、失败教训）与此范围的语义/偏好共享；超了截断正文保留来源行"),
         _item("memory.budget.project", "int", "项目记忆配额(字)", 600, range_=[0, 600],
-              notice="程序记忆（同类历史任务的步骤）单次注入的字符上限；超了截断正文保留来源行"),
+              notice="项目范围（scope=project）记忆单次注入的字符上限，程序记忆（同类历史任务步骤）与此范围的语义/偏好共享；超了截断正文保留来源行"),
         _item("memory.budget.global", "int", "全局记忆配额(字)", 400, range_=[0, 400],
-              notice="全局记忆（跨项目长期偏好/用户画像）单次注入的字符上限；超了截断正文保留来源行"),
+              notice="全局范围（scope=global）记忆单次注入的字符上限，跨项目长期事实/偏好共享；超了截断正文保留来源行"),
         _item("memory.total_budget", "int", "注入总量上限(字)", 2200, range_=[0, 2200],
               notice="记忆与知识库注入总量的硬上限；超了按会话→项目→全局顺序先裁前面的"),
         _item("memory.signature.candidates", "int", "锚定候选上限", 20, range_=[1, 50],
@@ -649,22 +656,22 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="锚定检索只回看最近多少天内的任务，避免把很久以前的陈年经验灌进来"),
         _item("memory.procedural.max_steps", "int", "程序记忆步数", 8, range_=[1, 50],
               notice="单个历史任务模板最多渲染多少个步骤"),
-        _item("memory.semantic.enabled", "bool", "语义记忆读取", False,
-              notice="开启后按关键词检索事实类记忆并注入「语义记忆」块；默认关闭，无命中不注入"),
-        _item("memory.preference.enabled", "bool", "用户偏好读取", False,
-              notice="开启后把全局生效的偏好条目作为「用户偏好」常驻注入；默认关闭"),
-        _item("memory.write_gate.min_hits", "int", "隐含偏好提升次数", 3, range_=[2, 10],
-              notice="用户隐含表达的偏好候选累计出现达到该次数才提升为生效记忆；调低更积极但更易误记"),
         _item("memory.ttl_days", "int", "长期记忆有效期(天)", 90, range_=[1, 3650],
               notice="超过该天数且长期未再使用或检索的记忆不再注入，避免陈年记忆长期占用上下文"),
         _item("memory.tool_observed.ttl_days", "int", "工具观测记忆有效期(天)", 7, range_=[1, 365],
               notice="工具观测到的记忆只在该天数内有效，到期自动失效；再次观测同内容可续期"),
+        _item("memory.semantic.enabled", "bool", "语义记忆读取", False,
+              notice="开启后按关键词检索事实类记忆并注入「语义记忆」块；默认关闭，无命中不注入"),
+        _item("memory.preference.enabled", "bool", "用户偏好读取", False,
+              notice="开启后把全局与当前项目生效的偏好条目作为「用户偏好」按范围分组常驻注入；默认关闭"),
         _item("memory.ingest.llm_enabled", "bool", "任务收尾LLM抽取", True,
               notice="任务收尾时用当前模型从任务与结论中抽取值得长期保留的事实/偏好/教训，经门控入库；关闭则只做规则化抽取"),
         _item("memory.ingest.llm_timeout_seconds", "int", "LLM抽取超时(秒)", 20, range_=[5, 120],
               notice="任务收尾LLM抽取的最长等待；超时自动降级为仅规则化抽取，不阻塞任务收尾"),
         _item("memory.ingest.max_items", "int", "单次抽取上限(条)", 5, range_=[1, 20],
               notice="单次任务收尾最多入库多少条抽取候选，防止一次任务灌入过多记忆"),
+        _item("memory.write_gate.min_hits", "int", "隐含偏好提升次数", 3, range_=[2, 10],
+              notice="用户隐含表达的偏好候选累计出现达到该次数才提升为生效记忆；调低更积极但更易误记"),
         _item("memory.score.lexical", "float", "检索权重·词法", 0.40, range_=[0, 1], step=0.05,
               notice="检索打分中关键词命中程度的权重；调高更依赖字面匹配"),
         _item("memory.score.recency", "float", "检索权重·时效", 0.20, range_=[0, 1], step=0.05,
@@ -674,7 +681,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("memory.score.usage", "float", "检索权重·使用频次", 0.10, range_=[0, 1], step=0.05,
               notice="检索打分中历史使用次数的权重；调高更偏向常被引用的记忆"),
         _item("memory.score.relatedness", "float", "检索权重·范围相关", 0.10, range_=[0, 1], step=0.05,
-              notice="检索打分中范围匹配的权重（会话/项目/全局）；调高更偏向同范围记忆"),
+              notice="检索打分中同范围引用匹配度的权重：非全局条目的范围引用与当前查询范围一致（同会话/同项目）得高分、跨范围得低分、全局常驻取中间值；调高更偏向与当前会话/项目同源的记忆"),
         _item("memory.score.scope_match", "float", "检索权重·范围层级", 0.05, range_=[0, 1], step=0.05,
               notice="检索打分中范围层级的权重（会话优先于项目、项目优先于全局）"),
         _item("memory.consolidate.enabled", "bool", "巩固作业开关", False,
