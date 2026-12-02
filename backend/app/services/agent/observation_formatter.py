@@ -108,8 +108,8 @@ Author: 小欧 2026-06-21; 小欧 2026-07-04 更新映射表; 小欧 2026-07-05 
    小欧 2026-07-20 章15 read_xlsx 门限治理: 新增 _format_xlsx_result 专属handler(#25, 按 action.tool=="read_xlsx" 分流 headers+rows); 无显示域行/列截断(read_xlsx 无offset分页, 截断会永久丢数据且无法翻页取回); 仅 3.4 硬安全网 INER_READ_XLSX_MAX_ROWS(原 XLSX_MAX_ROWS, 依3.5改名)兜底, 超上限置 data["truncated"]=True; 不新增 OBS_XLSX_*(死代码); 映射表/截断对照表同步
    小欧 2026-11-30 memory 门限治理: 新增 _format_memory_results/_format_memory_item 专属handler(按 action.tool 分流 results/item, 防 fallback 把 list repr 成单行再截 1000 腰斩正文); 新增 OBS_MEMORY_MAX_ROWS/OBS_MEMORY_MAX_ROW_CHARS/OBS_MEMORY_SEARCH_ROW_LINES; 映射表同步; update/forget 为扁平标量仍走 fallback
 
-# 2026-12-01 opencode - 记忆工具统一改为动词前置命名: memory_search/read/write/update/forget → search_memory/get_memory/create_memory/update_memory/delete_memory,
-#   与 OpenCode 工具名一致; 仅改工具名文本, 常量名(OBS_MEMORY_*)与编辑历史保留原样。
+# 2026-12-01 opencode - 记忆工具统一为动词前置命名: search_memory/get_memory/create_memory/update_memory/delete_memory,
+#   与 OpenCode 工具名一致; 仅改工具名文本, 常量名(OBS_MEMORY_*)保持不变。
 
 """
 

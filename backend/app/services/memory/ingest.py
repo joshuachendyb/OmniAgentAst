@@ -22,6 +22,16 @@
 # 2026-12-01 opencode - 双轨收敛: 删除落库情景(_episode_content 与规则情景追加), 抽取仅产 semantic/preference;
 #   _candidate_payload 去 subject/scope_ref 分支, 去 procedural 依赖。
 
+# 2026-12-01 opencode - 复核整改: 歧义引导语"记住我/我叫"改正则前瞻(排除"我们/你您他她它我"),
+#   杜绝"记住我们…/我叫你帮我…"祈使句被误判 user_stated 直落 active; 移除死参数 status_override
+#   及 chat_tasks.status 冗余读取(status 不参与抽取), _fetch_row 收口为纯读取。
+# 2026-12-02 opencode - 复核整改: 明说偏好线索抽为 _STATED_PREFERENCE_CUES 单一真源并并入 _STATED_CUES,
+#   stated 分支 kind 判定补该线索, 修正"我的偏好是X/我的习惯是X"被误标 semantic(应为 preference);
+#   歧义前瞻补复数"俩仨"(挡"记住我俩…"), 不枚举亲属名词避免误伤"我老家"等本人事实。
+# 2026-12-02 opencode - 复核结论: 收尾摄取不补 subject。经评估以正文前缀充当 subject 会让
+#   _conflict 把开头相同、内容不同的两条事实误判同主题并 supersede 掉其一(丢事实), 故保持
+#   subject=None; 正文重复由 _dedup 全文归一覆盖, 语义改口走 create_memory/amend 显式写入。
+
 
 """任务收尾记忆摄取：把关键情景与稳定事实/偏好沉淀为 memory_items（经门控脱敏，非模型自证来源）。"""
 import asyncio
@@ -35,11 +45,25 @@ from app.services.memory import config_keys, store, write_gate
 
 logger = logging.getLogger(__name__)
 
+# 明说偏好线索：既属用户明说(user_stated)，kind 又应归 preference（与事实线索分开，避免标签错判）。
+_STATED_PREFERENCE_CUES = ("我的偏好是", "我的习惯是")
 # 显式陈述线索：命中后按用户原文抽取 user_stated（用户明说，经门控可直接生效）。
 _STATED_CUES = (
-    "记住我", "请记住我", "我的名字", "我叫", "我的生日", "我住在",
-    "我的邮箱", "我的手机", "我的偏好是", "我的习惯是",
+    "我的名字", "我的生日", "我住在", "我的邮箱", "我的手机",
+) + _STATED_PREFERENCE_CUES
+# "记住我"/"我叫"最易误命中：裸子串匹配会把"记住我们/我俩…""我叫你帮我…"这类祈使/称谓语整句
+# 误判为用户自述事实直落 active，故用正则前瞻排除后续代词/复数；其余字面明确线索仍走子串。
+# 注：仅排除单字/复数(们俩仨)，不枚举亲属名词(如"我闺蜜")，避免误伤"我老家"等本人事实。
+_STATED_CUE_PATTERNS = (
+    re.compile(r"记住我(?![们俩仨])"),
+    re.compile(r"我叫(?![你您他她它们我])"),
 )
+
+
+def _is_stated_clause(clause: str) -> bool:
+    """子句是否用户明确陈述：无歧义线索子串命中，或歧义引导语正则命中。"""
+    return (any(cue in clause for cue in _STATED_CUES)
+            or any(p.search(clause) for p in _STATED_CUE_PATTERNS))
 # 隐含偏好线索：命中后抽 user_implicit（候选制，出现次数达标或确认后提升）。
 _IMPLICIT_CUES = (
     "我喜欢", "我不喜欢", "我偏好", "我习惯", "我倾向于", "我讨厌",
@@ -108,9 +132,11 @@ def _rule_candidates(row: Dict[str, Any]) -> List[Dict[str, Any]]:
                             "content": nxt, "importance": _STATED_IMPORTANCE,
                         })
                 continue
-            if any(cue in clause for cue in _STATED_CUES):
+            if _is_stated_clause(clause):
                 candidates.append({
-                    "kind": "preference" if any(c in clause for c in _IMPLICIT_CUES) else "semantic",
+                    "kind": "preference" if (any(c in clause for c in _IMPLICIT_CUES)
+                                             or any(c in clause for c in _STATED_PREFERENCE_CUES))
+                            else "semantic",
                     "source_type": "user_stated", "content": clause, "importance": _STATED_IMPORTANCE,
                 })
             elif any(cue in clause for cue in _IMPLICIT_CUES):
@@ -210,29 +236,22 @@ def _persist_candidates(conn, *, row: Dict[str, Any],
     return [mem_handle for mem_handle in saved if mem_handle]
 
 
-def _fetch_row(conn, task_id: str, *, status_override: Optional[str] = None
-               ) -> Optional[Dict[str, Any]]:
+def _fetch_row(conn, task_id: str) -> Optional[Dict[str, Any]]:
     row = conn.execute(
-        "SELECT task_id, session_id, user_input, status, task_summary, error_message"
+        "SELECT task_id, session_id, user_input, task_summary, error_message"
         " FROM chat_tasks WHERE task_id = ?", (task_id,)).fetchone()
     if not row or not (row["user_input"] or row["task_summary"] or row["error_message"]):
         return None
-    data = {key: row[key] for key in row.keys()}
-    # 收尾点在 chat_tasks 终态落库之前，用运行态终态覆盖，保证成功/失败情景定性准确。
-    if status_override:
-        data["status"] = status_override
-    return data
+    return {key: row[key] for key in row.keys()}
 
 
-async def extract_from_task(task_id: str, *, llm_agent=None,
-                            status_override: Optional[str] = None) -> List[str]:
+async def extract_from_task(task_id: str, *, llm_agent=None) -> List[str]:
     """收尾抽取单入口：规则化必跑，LLM 抽取按开关/可用性追加；返回入库条目 id 列表。"""
     if not task_id or not config_keys.memory_enabled():
         return []
     from app.db.database import db
     try:
-        row = await db.atxn("chat", _fetch_row, task_id=task_id,
-                            status_override=status_override)
+        row = await db.atxn("chat", _fetch_row, task_id=task_id)
         if not row:
             return []
         candidates = _rule_candidates(row)

@@ -2,7 +2,7 @@
 # 编辑历史:
 # 2026-12-01 opencode - 新建: 记忆候选归一化单口 + 4 kind 策略表单一真源;
 #   scope/标题/主题/重要性/TTL 类别等"按 kind 不同"的存储细节统一收敛于此,
-#   写入方 memory_write/ingest/consolidate 只传原始语义, 由 build_candidate 统一补齐,
+#   写入方 create_memory/ingest/consolidate 只传原始语义, 由 build_candidate 统一补齐,
 #   消除各场景各自拼 dict 导致字段跑偏(会话级死 fact、procedure 套短 TTL 等);
 #   读侧 inject 复用 KIND_POLICY 的 inject_scope, 写读同一口径, 不再各写一套。
 # 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural

@@ -2,6 +2,9 @@
 //   数据全走后端 GET /memory/runtime 实时派生; 前端不落库、不改状态、不自算签名与情景。
 //   情景/程序均由后端按真实会话任务计算, 前端只做标签映射与只读回显。
 // 2026-11-30 opencode - 修复: 清空/切换会话时清除残留错误并同步清空任务, 避免中间态越界请求。
+
+// 2026-12-02 opencode - 术语统一: 情景记忆→情景事件、程序记忆→操作步骤; 仅展示文案, 数据契约不变。
+
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Card, Empty, Select, Space, Spin, Tag } from 'antd';
 import { memoryApi } from '@/services/api/memory.api';
@@ -210,7 +213,7 @@ export const MemoryRuntimePanel: React.FC = () => {
           disabled={!sessionId}
           placeholder={
             sessionId
-              ? '选择任务（可选，看断点续跑/决策溯源/程序记忆）'
+              ? '选择任务（可选，看断点续跑/决策溯源/操作步骤）'
               : '请先选择会话'
           }
           style={{ width: memoryLayout.searchWidth + 200 }}
@@ -230,7 +233,7 @@ export const MemoryRuntimePanel: React.FC = () => {
       )}
 
       {!sessionId ? (
-        <Empty description="选择会话后，查看该会话实时派生的情景与程序记忆" />
+        <Empty description="选择会话后，查看该会话实时派生的情景事件与操作步骤" />
       ) : (
         <Spin spinning={loading}>
           {view?.notice && (
@@ -242,7 +245,7 @@ export const MemoryRuntimePanel: React.FC = () => {
             />
           )}
 
-          <SectionTitle text="情景记忆" count={episodes.length} />
+          <SectionTitle text="情景事件" count={episodes.length} />
           {episodes.length === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -302,7 +305,7 @@ export const MemoryRuntimePanel: React.FC = () => {
           )}
 
           <SectionTitle
-            text="程序记忆（同类历史任务）"
+            text="操作步骤（同类历史任务）"
             count={procedures.length}
           />
           {procedures.length === 0 ? (

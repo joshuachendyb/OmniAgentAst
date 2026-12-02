@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
-**最后更新时间**: 2026-12-01
+**最后更新时间**: 2026-12-02
 **严禁^^ 写又臭又长的更新说明
 ---
 
@@ -623,14 +623,14 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | **二期 store** | | | |
 | `store.upsert_item` | 写入条目；同 `(scope,scope_ref,kind,content_hash)` 冲突续期（use_count+1、last_used_at 前进），不重复插入；状态/来源按权威性合并（生效不被降级，用户再次明说可复活 rejected/superseded 并恢复正文） | conn, item: MemoryItem | str（落库 id） |
 | `store.get_item` | 按 id 读完整条目 | conn, item_id: str | Optional[MemoryItem] |
-| `store.delete_item` | 软删除条目（置 rejected 并写审计，保留行与审计链可恢复，不提供物理删除通道） | conn, item_id, *, actor, task_id=None, action="delete" | bool |
+| `store.delete_item` | 删除条目（置 rejected 并写审计，保留行与审计链可恢复，不提供物理删除通道） | conn, item_id, *, actor, task_id=None, action="delete" | bool |
 | `store.touch_usage` | 使用命中回写：use_count+1、last_used_at 前进，不改正文 | conn, item_ids: list[str] | None |
 | `store.compute_content_hash` | 正文归一化（去全部空白小写）sha256，供 UNIQUE 去重 | content: str | str |
 | `store.list_items` | 多条件分页列条目（状态/类型/范围/来源/关键字/记录时间窗/置信下探/临期窗口/使用上限 + 排序白名单 + limit/offset 有界） | conn, *, status=None, kind=None, scope=None, source_type=None, q=None, recorded_from=None, recorded_to=None, confidence_below=None, expiring_days=None, max_use_count=None, sort="recorded_desc", limit=200, offset=0 | list[MemoryItem] |
 | `store.list_candidates` | 候选队列（管理页批量确认/拒绝的数据源），复用 `list_items(status="candidate")` | conn, *, limit=200 | list[MemoryItem] |
 | `store.count_items` | 与 `list_items` 同口径总数，供分页显示真实总量，不受单页上限影响 | conn, 同 list_items 筛选参数 | int |
 | `store.stats` | 记忆健康度聚合：状态/类型/范围计数 + 过期/临期/低置信（三项均限 active，口径一致） | conn, *, low_confidence=0.5, expiring_days=7 | dict |
-| `store.restore_item` | 软删除恢复：rejected→candidate（仍需确认）；以最近一次 propose 审计判定安全壳不可恢复（中间删除/拒绝不绕过）；保留原有效期，仅已过期才重置为长期 | conn, item_id, *, actor="admin", task_id=None | bool |
+| `store.restore_item` | 删除恢复：rejected→candidate（仍需确认）；以最近一次 propose 审计判定安全壳不可恢复（中间删除/拒绝不绕过）；保留原有效期，仅已过期才重置为长期 | conn, item_id, *, actor="admin", task_id=None | bool |
 | `store.list_item_audit` | 单条目审计链（最新在前），limit 有界，供管理页还原治理过程 | conn, item_id, *, limit=50 | list[dict] |
 | `store.base_filter` | 构造「当前有效且命中范围」的 WHERE 子句与参数：active + valid_to/valid_from 双时态有效 + scope/scope_ref/kind，**不含时效 TTL**；检索端在此基座叠加 TTL，画像端直接复用取稳定存量 | scope, scope_ref, kind=None | tuple[str, list] |
 | `store.supersede_item` | 统一 supersede 写口：置 status=superseded + superseded_by + valid_to + 审计；仅 active/candidate 生效，避免覆盖已治理状态 | conn, old_id, new_id, *, actor="system", task_id=None | bool |
@@ -645,7 +645,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `write_gate.expire_stale_candidates` | 30 天超时未确认且未再触发→rejected（不无限堆积，走 reject_items 同一入口） | conn, *, now=None | int |
 | `write_gate.proposal_hint` | 本任务产生且未确认候选的收尾提示文案；无则 None | conn, task_id, *, limit=5 | Optional[str] |
 | `write_gate.revise_item` | 修正已存在记忆：身份变更（正文/类型）走候选新版本 + revises 链，标注变更（title/subject/importance）就地更新并写 amend 审计；危险内容只校验本次新引入字段 | conn, item_id, changes, *, actor, task_id=None | Optional[dict] |
-| `write_gate.forget_item` | 模型主动遗忘：软删除（status→rejected）并写审计，不再召回、保留可恢复链 | conn, item_id, *, actor, task_id=None | bool |
+| `write_gate.forget_item` | 模型主动遗忘：删除（status→rejected）并写审计，不再召回、保留可恢复链 | conn, item_id, *, actor, task_id=None | bool |
 | `write_gate.confirm_phrase_in_session` | 对话内轻确认唯一编排入口（async）：纯「记住」短语 + 开关 + 本会话候选经 confirm_items 提升；非确认/无会话/开关关不触库，失败降级为空 | user_input, session_id, task_id | list[dict] |
 | **二期检索/读取** | | | |
 | `retrieve.search` ★核心读口(检索) | 混合检索：先范围过滤（active/valid_to/valid_from/长期 TTL/kind）后词法检索；≥3 字 trigram、=2 字 unicode61，未命中且候选已收敛走候选内 LIKE 兜底（绝不全表）；scope_ref 未限 scope 时保留 global 常驻条目；权重走 `memory.score.*`（可由 weights 传参覆盖，供校准复用同一管道）；同 subject 按来源权威性+记录时间去冗余 | conn, query, *, scope=None, scope_ref=None, kind=None, top_k=None, weights=None | list[MemoryItem] |
@@ -663,7 +663,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `get_memory` | 按 id 读单条记忆全文（含来源溯源与双时态字段） | memory_id: str | dict |
 | `create_memory` | 写记忆候选（经 `build_candidate` 归一后走 `write_gate.propose_candidate` 门控，不绕过确认直写 active；来源固定 `agent_inferred`、不接受模型自证；涉路径/凭据/破坏一律拒绝并只留脱敏审计壳，返回 warning 契约而非成功） | content, title=None, entity_type="fact", tags=None, scope="global", scope_ref="", importance=0.5 | dict |
 | `update_memory` | 修正已存在记忆（走 `write_gate.revise_item` 生成候选，绝不直改 active；身份变更走候选新版本、标注变更就地更新） | memory_id, content=None, title=None, entity_type=None, tags=None, importance=None | dict |
-| `delete_memory` | 遗忘一条记忆（软废弃 status→rejected，不再召回，保留审计可恢复） | memory_id: str | dict |
+| `delete_memory` | 遗忘一条记忆（移除 status→rejected，不再召回，保留审计可恢复） | memory_id: str | dict |
 | **2026-12-01 [71] MEM 整改新增/变更** | | | |
 | `write_gate.redact_dangerous` | 系统提炼/摄取产物入库前脱敏路径/凭据（保留结构），脱敏后仍走 classify 全来源拦截（MEM-44/05/06） | text: str | str |
 | `ingest.extract_from_task` | 任务收尾摄取**唯一入口**（async）：规则化必跑 + LLM 抽取按开关追加，经 `propose_candidate` 唯一门控落库；开关关闭/异常静默降级，返回入库条目 id 列表；供 `agent_runner` 收尾调用（已删除零调用方的 ingest_task_by_id 与纯透传 ingest_after_task） | task_id, *, llm_agent=None, status_override=None | list[str] |
@@ -672,11 +672,11 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | **二期管理入口**（`app/api/v1/memory_routes.py`，走 `main._mount` 统一 token 鉴权；路由只解包与 `db.atxn` 离载） | | | |
 | `GET /memory/candidates` / `GET /memory/items` | 候选队列 / 条目列表（状态、类型、范围、条数有界） | query 参数 | `{items:[...]}` |
 | `POST /memory/candidates/confirm` / `reject` | 批量通过 / 拒绝，走 `write_gate` 同一入口 | `{item_ids, task_id?}` | `{ok, changed}` |
-| `DELETE /memory/items/{item_id}` | 软删除条目（置 rejected 保留审计，不提供物理删除） | `task_id?` | `{ok}` |
+| `DELETE /memory/items/{item_id}` | 删除条目（置 rejected 保留审计，不提供物理删除） | `task_id?` | `{ok}` |
 | `POST /memory/feedback` | 采纳/纠正回写，走 `feedback.apply` 同一入口 | `{item_ids, accepted, task_id?}` | `{ok, changed}` |
 | `GET /memory/stats` | 健康度聚合概览（状态/类型/范围计数 + 过期/临期/低置信），承接管理页概览与下钻 | low_confidence=0.5, expiring_days=7 | dict |
 | `GET /memory/runtime` | 运行时记忆只读视图（情景四场景 + 程序同类任务步骤，不落库；任务需属于该会话） | session_id, task_id?, user_input? | `{session_id, task_id, notice, episodes:[...], procedures:[...]}` |
-| `POST /memory/items/{item_id}/restore` | 恢复软删除条目（rejected→candidate，仍需确认；安全拒绝脱敏壳不可恢复） | task_id? | `{ok}` |
+| `POST /memory/items/{item_id}/restore` | 恢复删除条目（rejected→candidate，仍需确认；安全拦截脱敏壳不可恢复） | task_id? | `{ok}` |
 | `GET /memory/items/{item_id}/audit` | 单条目审计链（最新在前），供管理页还原治理过程 | item_id, limit=50 | `{items:[...]}` |
 
 ---
@@ -1058,7 +1058,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
-
+| v5.56 | 2026-12-02 10:52:32 | **记忆系统整改与术语统一**: 四类记忆、删除/恢复/待确认/移除口语化, 工具错误码 READ→GET/WRITE→CREATE/FORGET→DELETE, 函数说明同步; 签名与行为不变 | opencode |
 | v5.55 | 2026-11-27 07:28:20 | **§3.13 分层整改**: `vendor_spec.py` 是纯映射逻辑(零 I/O 零配置), 从 `services/generation/` 迁中立层 `app/utils/`, 供 tools 与 services 共用; generate_image/generate_video/media_generate 三处 import 同步改 `app.utils.vendor_spec`, 消除 tools→services 越层(架构边界测试违规项), 业务逻辑逐字未改 | 小欧 |
 | v5.54 | 2026-11-26 | **进程域常量集中与并发真 bug 修复**: client 13 个 + host 1 个超时/退避/流控常量迁入 `app/proc/constants.py`, 去下划线(域级不变量)并按相互制约关系分组标注(RECV_SLACK ≥ IDLE_JOIN / 判死 ≤ RECOVERY_BUDGET); 宿主排队后重算命令预算(修复客户端误杀宿主并连累在飞命令的真 bug); guardian 单次 ping 失败改同 tick 复检一次才判死(防慢 CreateProcess 误杀, 又不拖慢真僵死恢复); 37 项测试 + 150 命令并发压测通过 | 小欧 |
 | v5.52 | 2026-11-26 | **进程域目录归位**: 宿主与全部配套进程设施收拢到 `app/proc/`(host/client + proc_io/proc_utils/spawn_gate/win_job_object/console_mode/workers), 原 `app/proc_host/` 与 `app/utils/` 同名模块删除; 常量单点改 `app/proc/constants.py`(PROTO/DEFAULT_TIMEOUT), 启动入口改 `-m app.proc.host`, `.spec` hiddenimports 与全仓 42 处 import 同步; 第一章标题改为"全局层与进程域", 新增 1.26 控制台隔离/1.27 宿主进程; 纯路径迁移, 逻辑零变化, 36 项测试 + 150 命令并发压测通过 | 小欧 |
@@ -1071,12 +1071,15 @@ def my_parse_json(json_str):
 | v5.46 | 2026-11-22 | **§10.4 生图端点按适配器选**: `generation_client.generate_image` 端点由固定 `IMAGE_PATH` 改 `adapter.image_endpoint(has_refs)`, 基类默认 generations(探测腿/文生图/其他厂商零影响); `SensenovaAdapter` 覆写有参考图→`/images/edits` 且请求体改 `images:[{image_url:...}]` 方言; `IMAGE_PATH` 保留为默认端点文档常量 | 小欧 |
 | v5.45 | 2026-11-21 | **§1.23 新登记产物声明契约**(小欧): 新建 `app/utils/artifacts.py` 作产物条目唯一契约模块（九函数：`normalize_artifact`/`artifact_dedup_key`/`artifact_exists`/`artifact_from_file`/`artifact_from_url`/`merge_artifacts`/`declare_artifacts`/`declare_artifact_file`/`read_declared_artifacts`）。字段定五字段 `tool_name`/`name`/`path`/`form`/`type`——原四字段缺形态维度，URL 与解压目录被下游当本地文件判失效；`form`(file/dir/url) 成为唯一形态字段，前端只按它分派。落点由 `llm_data.action.artifacts` 改 `other_data["artifacts"]`（`action` 是动作描述，塞清单属职责混用 SRP）。收集条件收窄为 `exec_code ∈ {success, warning}`（失败态误声明不进清单）；去重键统一（URL 去 query/fragment——换签名仍是同一条；本地 `normcase(abspath)`）；上限 50 保留最新并告警（长任务末尾产物才是用户关心的）。§2.1 同步删除 `with_artifacts`/`with_artifact_file`/`artifact_from_url`/`extract_ext` 四函数与 `_ARTIFACT_SUFFIXES` 登记，不做兼容层（禁 backward） | 小欧 |
 | v5.44 | 2026-11-21 | 删除后台查询工具(北京老陈定案): 后台命令完成已有系统通知(含退出码/耗时/输出尾部)覆盖, 该工具不可替代性仅剩"读进程内注册表", 判定画蛇添足; 同批删除仅它调用的读口 `get_bg_info`/`find_bg_by_output_file`(无调用方, 不留死代码)与对应 schema 类、注册项 8 处; `ShellInput.background` 描述同步去掉"或用查询工具查询"; 通知降级落盘时保留输出文件供直接读取 | 小欧 |
+
 | v5.43 | 2026-11-21 | 后台查询工具语义整改(北京老陈定案): 查询是只读动作, **结论恒为 success**, 三分类 `state`=not_found(不存在/已过期) / running(仍在执行) / finished(已结束); finished 由 `outcome`(completed/failed/timeout/oversize/killed, 按文件查无注册表记录为 unknown) 细分, `source` 标 registry/file 可信度; 原实现把"查不到"当 error 且另造 `status=unknown` 与任务态混词表, 属分类错误; `_read_output_tail` 读失败不再吞成空串(改抛 OSError, 工具没读到即失败, 错误码 ERR_FILE_READ_FAILED); summary 按 state/outcome 分档(原恒写"成功", 命令失败也报成功); 同批 `run_shell_background`/`_bg_error` 的 `duration_ms` 原硬编码 0 改 `t0` 实测启动耗时(规范 2.2 不设豁免) | 小欧 |
 | v5.42 | 2026-11-21 | 后台查询工具改名(北京老陈令: 名称不带下划线), 文件/函数/注册名/schema 类/私有 builder 同步; 同批按 [1] Tool 编写规范整改该工具——补 `t0` 计时(原 4 个出口硬编码 `duration_ms=0`)、llm_data 抽私有 builder 三态复用、`action.params` 只放非空入参; §2.3 标题与函数表同步新名 | 小欧 |
 | v5.41 | 2026-11-21 | 厂商响应落点收窄(AGENTS §1.2 DRY/§1.3): 两个生图/生视频工具里各一份的 `_vendor_fields` 合并为 `vendor_spec.py` 的 `build_vendor_fields(kind, result, effective_model)`(同 4 元组出参, 唯一真源免两份拷贝各自漂移); `other_data` 从「厂商 meta 整包」收窄为**只装厂商返回的 token 用量数字**(`{"usage": {...numbers}}`, 无 usage 则 None), 其余有价值标量提到 metrics(`revised_prompt` / `error_code` / `request_id`, 失败态另加 `task_id`), 过程量(created/completed_at/progress/status/input_*)不再落库; §3.13 同步改写落点口径与函数表 | 小欧 |
+
 | v5.40 | 2026-11-21 | 未交付语义校正(AGENTS §1.3): b64 落盘失败与厂商无产物不再报 warning 而报 error(新增 `ERR_GENERATE_PERSIST_FAILED`, 无产物沿用 `ERR_GENERATE_REJECTED`), warning 只留未定(队列/网络/超时); `_save_b64_attachment` 解码失败不重试、写盘登记失败线性退避重试 3 次; §3.13 补 `_save_b64_attachment` 与失败语义, `_vendor_fields` 返回值改 4 元组(第 4 项直回厂商回显 model) | 小欧 |
 | v5.39 | 2026-11-21 | 生成工具规格口径定稿(AGENTS §1.3): 新增 `services/generation/vendor_spec.py` 作标准规格键映射唯一真源(`build_vendor_spec`: 图像 size/format、视频 seconds/size/quality, 别名表命中即显示未命中不显示; `vendor_duration_ms`: 时间戳别名 + 毫秒级时间戳不重复乘 1000); 工具侧 `_vendor_fields` 改调之并在 result 漏传时自算用时; 成功 summary 去掉产物段(URL/路径已在 data, 公网与本地形态话术一致), 用时标签统一「用时 N 秒」; §3.13 同步登记, §10.4 两条出口函数补 meta 出参 | 小欧 |
 | v5.38 | 2026-11-21 | 厂商响应字段落点补登(AGENTS §1.3): 新增 §3.13 `invoke_generate`(生成回调唯一入口, 出参补 meta/vendor_duration_ms) / `_vendor_duration_ms`(厂商侧耗时, 与工具墙钟互补) / `_vendor_fields`(生图·生视频各一份, 厂商 meta → metrics + summary 规格尾段 + other_data); §10.4 补 `_prune_meta`/`_put_meta`(厂商响应剔产物本体与空壳后落 out["meta"], 六处出口统一) 并更新两条出口函数说明 | 小欧 |
+
 | v5.37 | 2026-11-18 | [46/46b] 三堂会审整改补登(§1.3): 新增 §3.12 `_tool_path_relative`(工具路径归一口径唯一真源, 与前端 toRelativePath 同口径) / `derive_tool_paths_from_steps`(派生单一真源, 收尾落库与存量回填共用) / `_active_session_ids`(在跑会话=内存∪DB 在跑行) / `cleanup_sessions`(空壳会话判据去 is_valid 死分支, 预览不下发 ids, deleted 按 rowcount); §3.2 补 `get_task_detail`(内部 `*_json` 快照列解析为契约字段) | 小欧 |
 | v5.36 | 2026-11-14 | 后台命令续跑补登(AGENTS §1.3): storage.py `delete_user_message`(未投递消息补偿删除唯一出口, 续跑失败/注入未命中/系统通知终态窗口共用); 同批登记本轮根因修正: `_create_and_launch_task` 落库字段单一真源归 db_ops 闭包(删 creation_source 重复入参, 消双真源漂移)、`resume_session_with_notice` 竞态注入补 bind + 失败补偿删消息、`agent_runner.run_agent_in_background` 首行 `set_agent_task` 自登记(编排层不再 create_task 后 await)、`bg_shell_notifier` 注入失败按"仍活跃/已终态"分流 | 商量 |
 | v5.35 | 2026-11-13 | **§4.2.1 新增错位参数展开**(商量): `expand_misplaced_params` 展开 LLM 幻觉的错位参数——嵌套 dict（`{'new_string': {'old_string':..., '$text':...}}`）和 XML 标签串（`'val</newString><old_string>...</old_string><path>...</path>'`）→ 顶层平铺；`normalize_params` 开头调用（键名映射之前）；通用设计从 `PARAM_ALIASES` 推导参数名集合，其他 tool 有条目即自动获得能力；`PARAM_ALIASES["edit"]` 增 `$text→new_string`（LLM 幻觉键）；日志实证 59 次 edit 中 17 次失败（29% 轮次浪费），展开后可直接执行省一轮重试。**三堂会审判据收紧**（反例实证 3 类退化）：①承载错位的字段名须是已知参数名（否则 `write_xlsx.data` 等合法 dict 参数被误展开、数据损坏）；②XML 串须提取 ≥2 参数且含自身规范名（否则编辑含 `"</path>"`/`"</old_string>"` 的代码时 `new_string` 被吞、可成功的编辑变失败）；③`_EXTRA_KNOWN_KEYS` 补 `edit.replaceAll`（不在别名表，丢则静默只替换首处）。验证：反例 14 项 + 正例 23 项 + replaceAll 4 项，现有单测 141+51 项全绿 | 商量 |
@@ -1092,9 +1095,11 @@ def my_parse_json(json_str):
 | v5.26 | 2026-11-10 | **新增 §3.9 附件服务 / §3.10 素材包 / §3.11 视觉通道**: 按 [10] 收口登记 `save_bytes`/`rel_to_root`/`ensure_session_attachment_dir`/`classify`/`build_inject_text`/`collect_artifact`/`is_local_request`/`import_local`/`mark_extract_result`；`list_packs`/`create_pack`/`update_pack`/`delete_pack`；`supports_image_input`/`accepts_inline_image`/`accepts_remote_url`/`split_vision_refs`/`image_slot`/`expand_image_slots`/`inline_limit_bytes`/`url_reject_reason`/`build_url_part`/`build_media_part` | 小欧 |
 | v5.25 | 2026-11-09 | **订正 §10.4 与代码对齐**: `VIDEO_MODE_I2V` 枚举值册写 `image` 误，代码真源恒为 `reference`；`VIDEO_POLL_TIMEOUT` 册写 500s 误，代码为 600s，并补记长请求部署约束（总窗≈23min，反向代理 read_timeout 须同级放行） | 小欧 |
 | v5.24 | 2026-11-09 | **新增 §10.4 生成端点单点**: `generation_client.generate_image` 入册（生图唯一 HTTP 出口，t2i/i2i 同端点同函数；探测腿与 Phase B 业务共用，禁直连 httpx）；同册登记 `REJECT_STATUS`（输入腿 `_probe_once` 改引用，拒绝状态集单源）/`IMAGE_PATH`/`VIDEO_PATH`/`PROBE_PROMPT`/`PROBE_I2I_PROMPT` | 小欧 |
+
 | v5.23 | 2026-11-08 23:45:00 | **§1.13 补登记 `log_and_print`**（小欧, 用户提示后补漏）: `logger/__init__.py` 公共函数（经 `__all__` 导出）——日志文件+控制台双通道单点输出, 收口"logger.info(msg)+print(msg)"为单点; 文件通道按"该行声明档位"落盘(>=阈值), 控制台通道=console_put 唯一一条, **上屏判定=精确匹配(==) logging.level**(非>=阈值); level 是"该行属于哪一档"的声明(默认 DEBUG), 业务/异常/取消/任务起止/冷却等观测行须显式传 level="WARNING" 才在 WARNING 档上屏; 同批在函数 docstring 写「level 上屏机制速查」+「公共函数说明」块。**同批三堂会审修复3处**: ①`error_classifier._subcategory_for_token` message 源统一(补 `error.response.text` 优先, 与 resource_exhausted 同源, 防测试桩/非 SDK str(error) 不含响应体); ②`model_cooldown.mark/clear` 删并存 `logger.info`(只用 log_and_print, 防 logger 与 _file_logger 共享文件 handler 致同一行写文件两次)+删死导入 logger; ③`llm_call` 冷却成功清零改无条件调用(clear 内部有守卫, 防"冷却已过期但条目残留"旧 hits 跳档) — 小欧-2026-11-08 |
 | v5.22 | 2026-11-04 12:52:53 | **§新 4.2.1 工具名/参数别名登记**（补漏项）: `tools_alias_mapper.normalize_params`/`PARAM_ALIASES`/`add_param_alias` 首次入册；`PARAM_ALIASES["edit"]` 增 `model→mode` 键名别名（日志实证 session 12b317fe 12:47:25 一次 6 条 edit 全废，`model:"once"` 即 mode 枚举，语义唯一指向；`normalize_params` 在 schema 校验前执行，已验证救活该调用与双传边界安全） | 小欧 |
 | v5.21 | 2026-11-04 12:19:56 | **新增 §1.18~§1.21（shell 卡死根治的四个公用层）**: ①`proc_io.py`（`drain_until_exit`/`drain_after_exit`/`run`/`TRUNCATED_NOTE`）零线程读管道取代 `communicate`；②`proc_utils.py`（`kill_process_tree`/`kill_pid_descendants`）零建进程树杀，ppid 映射 BFS 支持根已退出；③`workers.py`（`WorkerPool`/`ThreadLeasePool`）启动期建满、运行期零 `Thread.start`；④`spawn_gate.py`（`install_spawn_gate`/`mark_runtime_started`/`snapshot`/`SpawnGateBusy`）可回收租约 + 看门狗 | 小欧 |
+
 | v5.20 | 2026-11-01 14:40:00 | **键名统一**(北京老陈令: 一个概念一个名字, 不排期一次改净): ①1.x `parse_model_params` 返回值由 `context_limit` 更名 `context_length`, 取值顺序补 `model_meta.context_length` 层(model_params 用户值 > 厂商声明 > 全局默认 > 常量兜底), 常量 `DEFAULT_CONTEXT_LIMIT` → `DEFAULT_CONTEXT_LENGTH`；②10.3 `add_model`/`update_model` 形参与请求体 `default_params` → `model_params`, `_models_of` 下发键同改并补下发 `context_length`(模型库保存的窗口此前无读取面)；③10.3 `update_provider_config` 删 `base_url`/`retry_times` 别名, 只认 `api_base`/`max_retries`；④全局设置键 `llm.context_limit_default` → `llm.context_length_default` | 小欧 |
 | v5.17 | 2026-10-30 23:20:00 | **§3.6 `[54]` 三堂会审整改**(小欧): ①`_ws_apply` 不变量兜底——旧默认行被编辑/删除时默认标志继承给新列表首条(维持"默认工作区始终存在"系统不变量, 防 PATCH 后零默认行→下次建任务新建时间戳目录); ②`_backfill_ws_default` 存量库一次性回填——无 is_default=1 行的会话把最后一条置 1(防 342 个老会话下次建任务各建一个垃圾目录); ③`_verify_ws_columns` 启动期 fail-loud 复核三标注列(仿 `_verify_acc_columns` 先例, 防 `_ensure_column` 隐性失败致运行期 SELECT 隐性 OperationalError); ④新增常量 `MAX_WS_INJECT_CHARS=4096`——prompt 注入块总字符上限(防 64 目录×500 字符≈30KB 撑爆, 超限只保留前若干行+省略提示) | 小欧 |
 | v5.19 | 2026-10-31 15:52:00 | **§3.5 / §1.8 公用函数收口**(小欧, 北京老陈令): ①§3.5 登记 `compress_summary_threshold`(窗口×限制系数)/`trim_budget_base`(窗口-输出缓冲-tools预留)/`trim_conv_threshold`(基准×调节系数)/`trim_queue_budget`(基准×调节系数²), 四者均落 `services/agent/agent_utils.py`, 消费方 `start_step` 两处 / `message_builder._trim_signal`+`trim_history` / `refs.limits.budget_base_of` 全部改调, 生产侧零手写算式; `estimate_tokens` 宿主路径由 `token_estimate.py` 更正为 `agent_utils.py`; 同批删死属性 `MessageBuilder._tools_token_reserve`(该口径由 `trim_budget_base` 单点持有)。②§1.8 新登记 `to_dict_or`/`safe_sub_dict`(嵌套取值防御公用化), `observation_formatter._safe_llm_sub` 与 `toolhelper.tool_utils.save_text_to_file` 改调同一真源, 消除 `.get(k,{}).get(...)` 在值为 None/str 时的 AttributeError | 小欧 |

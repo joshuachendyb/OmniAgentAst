@@ -9,6 +9,10 @@
 // 2026-12-01 opencode - MEMORY_KIND_COLORS 键随 kind 标识符改 semantic/episodic/procedural, 与标签同源;
 //   标签文案以「语义事实/用户偏好/情景事件/操作步骤」为准, 修正旧注释「程序→程序记忆」与文案不一致的漂移。
 
+// 2026-12-02 opencode - 标题改口语化: 候选→待确认、生效→已生效、拒绝→已移除; 审计动作去冗余
+//   (propose=写入、confirm=确认、reject=拒绝、delete=删除、forget=遗忘、restore=恢复); 情景记忆→情景事件。
+
+
 export const MEMORY_KIND_LABELS: Record<string, string> = {
   semantic: '语义事实',
   preference: '用户偏好',
@@ -23,11 +27,11 @@ export const MEMORY_SCOPE_LABELS: Record<string, string> = {
 };
 
 export const MEMORY_STATUS_LABELS: Record<string, string> = {
-  candidate: '候选',
-  active: '生效',
-  superseded: '已取代',
+  candidate: '待确认',
+  active: '已生效',
+  superseded: '已被取代',
   archived: '已归档',
-  rejected: '已拒绝',
+  rejected: '已移除',
 };
 
 export const MEMORY_SOURCE_LABELS: Record<string, string> = {
@@ -87,13 +91,13 @@ export const MEMORY_SORT_LABELS: Record<string, string> = {
 };
 
 export const MEMORY_AUDIT_ACTION_LABELS: Record<string, string> = {
-  propose: '产出候选',
-  confirm: '确认生效',
-  reject: '拒绝候选',
-  delete: '管理删除',
-  forget: '模型遗忘',
-  restore: '恢复候选',
-  supersede: '被新版本取代',
+  propose: '写入',
+  confirm: '确认',
+  reject: '拒绝',
+  delete: '删除',
+  forget: '遗忘',
+  restore: '恢复',
+  supersede: '被取代',
   archive: '归档',
   revive: '复活',
   renew: '续期',
@@ -125,7 +129,7 @@ export const memoryAuditTagColor = (action: string): string | undefined => {
   return color === 'gray' ? undefined : color;
 };
 
-/** 情景记忆四场景（后端 scenario 为中文原值），未知值回退原值并给中性色。 */
+/** 情景事件四场景（后端 scenario 为中文原值），未知值回退原值并给中性色。 */
 export const MEMORY_EPISODE_SCENARIO_COLORS: Record<string, string> = {
   断点续跑: 'orange',
   失败教训: 'red',

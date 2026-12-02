@@ -1,5 +1,8 @@
 // 编辑历史: 2026-11-30 opencode - 新建: 记忆条目工具栏(关键字搜索 + 快捷视图 chips + 类型/范围/来源/
 //   排序 + 真实总数)。搜索输入与筛选解耦由容器防抖, 工具栏只负责呈现与回调, 不持有请求逻辑。
+
+// 2026-12-02 opencode - 快捷视图标签术语统一: 生效中→已生效、已拒绝→已移除; 仅文案。
+
 import React from 'react';
 import { Button, Input, Select, Space } from 'antd';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
@@ -27,10 +30,10 @@ interface Props {
 const QUICK_LABELS: Array<{ key: QuickFilterKey; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'candidate', label: '待确认' },
-  { key: 'active', label: '生效中' },
+  { key: 'active', label: '已生效' },
   { key: 'superseded', label: '已被取代' },
   { key: 'archived', label: '已归档' },
-  { key: 'rejected', label: '已拒绝' },
+  { key: 'rejected', label: '已移除' },
   { key: 'expiring', label: '临期' },
   { key: 'low_confidence', label: '低置信' },
 ];

@@ -1,6 +1,9 @@
 // 编辑历史: 2026-11-30 opencode - 新建: 记忆健康度概览条(待确认/生效/拒绝/取代/临期/低置信),
 //   卡片即筛选入口, 与工具栏快捷视图共享 QuickFilterKey; 用原生 button 承载可键盘操作,
 //   不再把「概览」做成纯装饰数字。
+
+// 2026-12-02 opencode - 标签术语统一: 条目→记忆条目、生效中→已生效、已拒绝→已移除; 仅卡片文案。
+
 import React from 'react';
 import type { MemoryStats } from '@/services/api/memory.api';
 import {
@@ -33,7 +36,7 @@ const buildCards = (stats: MemoryStats | null): StatCard[] => {
   return [
     {
       key: 'all',
-      label: '全部条目',
+      label: '全部记忆条目',
       value: stats?.total ?? 0,
       tone: Colors.TEXT.STRONG,
     },
@@ -45,13 +48,13 @@ const buildCards = (stats: MemoryStats | null): StatCard[] => {
     },
     {
       key: 'active',
-      label: '生效中',
+      label: '已生效',
       value: byStatus.active ?? 0,
       tone: Colors.SUCCESS,
     },
     {
       key: 'rejected',
-      label: '已拒绝',
+      label: '已移除',
       value: byStatus.rejected ?? 0,
       tone: Colors.ERROR,
     },

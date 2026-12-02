@@ -1,7 +1,7 @@
-// 编辑历史: 2026-11-30 小欧 - 新建: 记忆管理页容器(候选队列/条目筛选/反馈/软删除);
+// 编辑历史: 2026-11-30 小欧 - 新建: 记忆管理页容器(候选队列/条目筛选/反馈/删除);
 //   业务全部经 memory.api 走后端唯一入口, 前端只做视图态与批量选择, 不复制门控/打分/去冗余。
 // 2026-11-30 小欧 - 状态条读开关改走 getGroup('memory'), 不再拉全量设置组, 缩小数据面。
-// 2026-11-30 opencode - 补齐治理交互: 单条通过/拒绝、恢复软删除、审计抽屉; 反馈与删除以真实 changed 判定
+// 2026-11-30 opencode - 补齐治理交互: 单条通过/拒绝、恢复删除、审计抽屉; 反馈与删除以真实 changed 判定
 //   结果; 加载成功清错误横幅; 「去设置页配置」直达 /settings2?tab=memory。
 // 2026-11-30 opencode - 体验重构: 健康度概览条(可下钻) + 工具栏搜索/快捷视图/排序 + 服务端分页;
 //   全局 busy 改为行级 pending; 条目多选批量(删除/恢复/采纳/纠正) + 删除撤销; 详情抽屉承载六区与审计。
@@ -9,6 +9,9 @@
 // 2026-11-30 opencode - 修复: 条目请求加序号, 丢弃过期响应, 避免快速翻页/改筛选时旧结果覆盖新页。
 // 2026-12-01 opencode - 记忆开关关闭时给出「记忆未启用」引导条, 一键直达设置页开启,
 //   纯前端提示, 不改后端契约与管理页既有业务。
+
+// 2026-12-02 opencode - 术语统一: 候选队列→待确认队列、通过→确认、软删除→删除、已拒绝→已移除; 仅改名文案。
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -212,7 +215,7 @@ export const MemoryAdminPage: React.FC = () => {
       results.forEach((result) => {
         if (result.status === 'fulfilled' && result.value.ok) restored += 1;
       });
-      if (restored > 0) showOperationSuccess(`已恢复 ${restored} 条为候选`);
+      if (restored > 0) showOperationSuccess(`已恢复 ${restored} 条为待确认`);
       const failed = ids.length - restored;
       if (failed > 0) {
         showWarning(`${failed} 条不可恢复（安全拒绝的脱敏壳或状态已变化）`);
@@ -238,7 +241,7 @@ export const MemoryAdminPage: React.FC = () => {
       duration: 6,
       content: (
         <Space size={Spacing.SM}>
-          <span>{`已软删除 ${ids.length} 条记忆`}</span>
+          <span>{`已删除 ${ids.length} 条记忆条目`}</span>
           <Button
             type="link"
             size="small"
@@ -316,7 +319,7 @@ export const MemoryAdminPage: React.FC = () => {
     void runBatch(
       ids,
       () => memoryApi.confirmCandidates({ mem_handles: ids }),
-      '通过'
+      '确认'
     );
 
   const handleReject = (ids: string[]) =>
@@ -433,7 +436,7 @@ export const MemoryAdminPage: React.FC = () => {
             key: 'candidates',
             label: (
               <span>
-                候选队列{' '}
+                待确认队列{' '}
                 <Badge
                   count={candidates.length}
                   size="small"

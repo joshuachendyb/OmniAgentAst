@@ -2,13 +2,13 @@
 # 编辑历史:
 # 2026-11-30 小欧 - 新建: 记忆二期 store(upsert_item/get_item/delete_item/touch_usage/
 #   compute_content_hash), 对齐记忆存储契约; 冲突续期(ON CONFLICT 同 hash 不重复插入,
-#   use_count 累加 + last_used_at 前进); 软删除置 rejected 并写审计, 禁止物理删除审计链。
+#   use_count 累加 + last_used_at 前进); 删除置 rejected 并写审计, 禁止物理删除审计链。
 # 2026-11-30 小欧 - 冲突续期改为按来源权威性合并状态(生效不被降级, 用户再次明说可复活历史拒绝态),
 #   并补列表读取(list_items/list_candidates)供管理入口复用。
 # 2026-11-30 小欧 - 审计补全: 复活(revive)/续期实变(renew)写 memory_audit, 消除 store 侧
-#   状态转换无审计的旁路(治理层最小集: 软删+审计双时态)。
+#   状态转换无审计的旁路(治理层最小集: 删除+审计双时态)。
 # 2026-11-30 小欧 - delete_item 增 action 参数(默认 delete, 模型遗忘传 forget), 审计动作区分调用方。
-# 2026-11-30 小欧 - 整改: 删除仅软删除 rejected+审计, 移除物理删除通道, 保留可恢复审计链。
+# 2026-11-30 小欧 - 整改: 删除仅置 rejected+审计, 移除物理删除通道, 保留可恢复审计链。
 # 2026-11-30 小欧 - 提炼公用 base_filter(状态+双时态有效+scope/scope_ref/kind, 不含 TTL);
 #   检索端叠加长期 TTL, 画像端只取稳定存量不叠 TTL, 消除画像复用检索过滤导致的偏好静默消失。
 # 2026-11-30 小欧 - 三期: 提炼统一 supersede 写口(置状态+superseded_by+valid_to+审计), 供巩固去重/
@@ -18,14 +18,14 @@
 # 2026-11-30 小欧 - 复核修复: 审计写口公开为 audit_status_change 供反馈降级复用;
 #   新增 revive_item, 同身份受 UNIQUE 约束无法新建时把终结态墓碑复活为候选, 消除修正静默失败;
 #   去掉函数内重复 import json。
-# 2026-11-30 opencode - 新增 restore_item(软删恢复: rejected→candidate, 排除安全门控脱敏壳)与
+# 2026-11-30 opencode - 新增 restore_item(删除恢复: rejected→candidate, 排除安全门控脱敏壳)与
 #   list_item_audit(单条目审计链只读), 补齐管理页"可恢复"与"审计可查"两项治理能力。
 # 2026-11-30 opencode - 列表治理扩展: list_items 增来源/关键字(q,LIKE转义)/记录时间窗/排序白名单/
 #   offset 分页, 新增 count_items 同口径总数与 stats 健康度聚合(过期/临期/低置信), 支撑概览与下钻。
 # 2026-11-30 opencode - 修复: 恢复安全壳判定改取最近一次 propose(中间 delete 审计不再绕过),
 #   仅当原有效期已过期才重置 valid_to(未过期保留原窗口), 过期计数限定 active 与临期/低置信同口径。
 # 2026-12-01 opencode - 10大规范整改: memory_audit 写口统一为 audit_log(原 audit_status_change 通用化),
-#   delete_item/feedback 内联 INSERT 全部改调 audit_log(DRY 单写口); delete_item 补 status 守卫防重复软删;
+#   delete_item/feedback 内联 INSERT 全部改调 audit_log(DRY 单写口); delete_item 补 status 守卫防重复删除;
 #   _items_filter 临期筛选与 status 互斥(临期语义隐含 active, 忽略冲突 status 防恒空)。
 # 2026-12-01 opencode - 语义句柄 id: 新条目 id 由无意义 mem_<hex> 随机串改为 <kind前缀>-<标题slug>,
 #   模型可理解/可回传、可语义自纠错, 降低 identifier hallucination; 撞车按 -2/-3 取空闲序号。
@@ -34,6 +34,7 @@
 # 2026-12-01 opencode - 命名统一: 语义句柄对外统一 mem_handle(去 id 后缀, 名副其实);
 #   MemoryItem.id→mem_handle, 函数/参数/局部 resolve_mem_handle/_build_mem_handle/KIND_HANDLE_PREFIX;
 #   memory_items 主键列 id→mem_handle, memory_audit.item_id→mem_handle, 内部身份仍以 (kind, content_hash) 为准。
+# 2026-12-02 opencode - 术语统一: 软删除/软恢复/检测删除→删除/恢复, 仅注释与文档措辞, 读写行为不变。
 
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import difflib
@@ -194,7 +195,7 @@ def base_filter(scope: Optional[str], scope_ref: Optional[str],
 def audit_log(conn, mem_handle: str, action: str, *, actor: str = "system",
               task_id: Optional[str] = None, before: Any = None,
               after: Any = None) -> None:
-    """memory_audit 唯一写入口：状态实变/软删/反馈/遗忘等全部审计动作共用（DRY 单写口）。
+    """memory_audit 唯一写入口：状态实变/删除/反馈/遗忘等全部审计动作共用（DRY 单写口）。
 
     before/after 传可 JSON 序列化对象或 None（None 表示该侧不记录，落 NULL）。
     """
@@ -500,7 +501,7 @@ def get_item(conn, mem_handle: str) -> Optional[MemoryItem]:
 
 def delete_item(conn, mem_handle: str, *, actor: str,
                 task_id: Optional[str] = None, action: str = "delete") -> bool:
-    """软删除条目；行存在返回 True，不存在返回 False。
+    """删除条目；行存在返回 True，不存在返回 False。
 
     置 status='rejected' 并写 memory_audit，保留行与审计链可恢复；不提供物理删除通道。
     action 供审计区分调用方：管理页删除=delete，模型遗忘=forget。
@@ -510,7 +511,7 @@ def delete_item(conn, mem_handle: str, *, actor: str,
     row = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
     if not row:
         return False
-    # 状态守卫：已 rejected 的条目无需重复软删，与 confirm/reject 的候选守卫对称，避免重复审计。
+    # 状态守卫：已 rejected 的条目无需重复删除，与 confirm/reject 的候选守卫对称，避免重复审计。
     if row["status"] == "rejected":
         return False
     conn.execute("UPDATE memory_items SET status='rejected' WHERE mem_handle=?", (mem_handle,))
@@ -533,7 +534,7 @@ def list_item_audit(conn, mem_handle: str, *, limit: int = 50) -> List[dict]:
 
 def restore_item(conn, mem_handle: str, *, actor: str = "admin",
                  task_id: Optional[str] = None) -> bool:
-    """软删除恢复：把 rejected 条目回到 candidate 待确认，并写审计；不可恢复返回 False。
+    """删除恢复：把 rejected 条目回到 candidate 待确认，并写审计；不可恢复返回 False。
 
     仅回 candidate 不回 active，遵守候选制（恢复仍须人工确认才会生效）。安全门控直接拒绝的
     条目落库即脱敏壳，其最近一次产出(propose)审计即 status=rejected；以该审计判定而非最近一条，

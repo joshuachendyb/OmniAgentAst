@@ -23,23 +23,23 @@
 # 2026-11-30 小欧 - 记忆工具描述分层: 工具级 AGENT_TOOL_DESCRIPTIONS 收敛为一句话路由/适用场景,
 #   能力详情(何时用/行为/字段/约束/使用顺序)下沉到三个 Schema 类 docstring(进 JSON Schema 对象 description 发给 LLM),
 #   并把参数清单从工具描述移出, 避免与字段说明重复堆叠。
-# 2026-11-30 小欧 - 新增 UpdateMemoryInput/DeleteMemoryInput 入参模型, 支撑 memory_update/memory_forget 两工具。
+# 2026-11-30 小欧 - 新增 UpdateMemoryInput/DeleteMemoryInput 入参模型, 支撑 update_memory/delete_memory 两工具。
 # 2026-12-01 opencode - create_memory.tags 文案改为"实体+属性主题, 留空按标题自动生成",
 #   与工具侧 subject 自动生成一致, 让模型优先提供可冲突消解/扩召回的主题。
 # 2026-11-30 小欧 - UpdateMemoryInput docstring 同步语义: 改内容/类型走候选, 仅改标注就地更新留审计, 重合拒绝合并。
 # 2026-12-01 opencode - SearchMemoryInput/CreateMemoryInput docstring 补写入引导: 候选不进检索域(写前查重无收益)、
 #   写入自带内容哈希去重(无需先 search)、涉路径/commit 运维叙述改写为不含路径的说明性文字。
-
 # 2026-12-01 opencode - entity_type 四类说明精简为纯名称对照(对齐 semantic/episodic/procedural 术语), 全仓标准串一字不差:
 #   fact=事实, preference=偏好, episode=情景事件, procedure=操作步骤。
 # 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
 #   (preference 不变); 标准串更新为 semantic=语义事实, preference=用户偏好, episodic=情景事件, procedural=操作步骤。
-
 # 2026-12-01 opencode - schema docstring 校正与补全: entity_type 说明去掉已不可手写的 episodic/procedural(现仅 semantic/preference),
 #   五个记忆工具 docstring 统一补「工具族关系与通常顺序」, 让 LLM 在任一工具描述里看清彼此分工与调用次序。
 # 2026-12-01 opencode - 删除五个记忆工具 Schema docstring 的「功能」与「工具族与顺序」段(实现细节与工具介绍),
 #   工具介绍/关系/顺序单一真源归 agent_register 描述字典, docstring 仅保留入口参数与返回信息。
-
+# 2026-12-02 opencode - 撤回 12-01「tags 留空按标题自动生成 subject」: subject 作为破坏性语义键不得臆造,
+#   改为仅显式 tags 作 subject, 留空即 None(仅全文归一去重); 字段/类 docstring 文案同步, 与 create_memory 实现一致。
+# 2026-12-02 opencode - 术语统一: 候选→待确认、软废弃→移除; 仅 docstring 文案, 模型字段与校验不变。
 
 
 """
@@ -177,7 +177,8 @@ class CreateMemoryInput(BaseModel):
         title：可选，标题；缺省取 content 前 40 字符。
         entity_type：可选，缺省 semantic，非法值回落 semantic 并告警；类型仅 semantic=语义事实, preference=用户偏好
             （情景事件/操作步骤由系统实时派生，不可手写）。
-        tags：可选，单个主题标签；缺省取标题前 60 字符生成 subject。
+        tags：可选，单个主题标签（建议显式提供「实体+属性」）；系统仅以此字段作 subject，
+            留空则该条不参与同主题冲突消解/扩召回，只按正文归一去重（不臆造主题）。
         scope：可选枚举 global/project/session，缺省 global；非法回落 global；project 缺 scope_ref 回落
             global 并告警；session 缺 scope_ref 取当前会话 id。
         scope_ref：可选，project 传项目根路径、session 传会话 id。
@@ -201,7 +202,7 @@ class CreateMemoryInput(BaseModel):
     )
     tags: Optional[str] = Field(
         None,
-        description="主题标签（可选，单值主题）：写成「实体+属性」（如「编辑器偏好」「Python 版本」），用于冲突消解与同主题扩召回；留空则由标题自动生成"
+        description="主题标签（可选，单值主题）：写成「实体+属性」（如「编辑器偏好」「Python 版本」）；这是同主题冲突消解/扩召回的**唯一依据**，强烈建议显式提供，留空则该条不参与同主题收敛（仅按正文归一去重）"
     )
     scope: Optional[Literal["global", "project", "session"]] = Field(
         "global",
@@ -229,9 +230,9 @@ class UpdateMemoryInput(BaseModel):
         以上 content/title/entity_type/tags/importance 至少提供一个，否则 ERR_PARAMETER_EMPTY。
 
     返回信息：
-        成功: mem_handle（可能为新候选 id）/status/revised_from/change_type；
-            change_type ∈ amended（就地改标注）/unchanged（无变化）/revised（生成修正候选），
-            身份变更修正另带 auto_superseded（旧候选是否已自动作废）。
+        成功: mem_handle（可能为新待确认 id）/status/revised_from/change_type；
+            change_type ∈ amended（就地改标注）/unchanged（无变化）/revised（生成修正待确认），
+            身份变更修正另带 auto_superseded（旧待确认是否已自动作废）。
         """
     mem_handle: str = Field(
         ...,
@@ -264,7 +265,7 @@ class DeleteMemoryInput(BaseModel):
         mem_handle：必填，要遗忘的条目 id（可由 search_memory/get_memory 获得）；空白报错。
 
     返回信息：
-        成功：data = {mem_handle, status="rejected"}，llm_data 说明已软废弃、保留审计、不提供物理删除。
+        成功：data = {mem_handle, status="rejected"}，llm_data 说明已移除、保留审计、不提供物理删除。
      """
     mem_handle: str = Field(
         ...,

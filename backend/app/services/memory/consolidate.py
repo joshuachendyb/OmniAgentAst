@@ -23,16 +23,28 @@
 #   tool_observed 落 active(短 TTL)可被注入; episode 升 fact 仍脱敏且走候选, 不放行敏感原文。
 # 2026-12-01 opencode - 删除 episode 纯规则升 fact(任务事件非事实, 只产失真全球事实, 死路径);
 #   _distill 仅保留 procedure 提炼, 且经 kind 策略归一化单口(build_candidate)组装。
-# 2026-12-01 opencode - 记忆工具改名同步: 注释里的 memory_write 改为 create_memory, 与工具注册键口径一致。
+# 2026-12-01 opencode - 记忆工具改名同步: 注释统一为 create_memory, 与工具注册键口径一致。
 
 # 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
 #   (preference 不变); 提炼判重 SQL 与 build_candidate 入参同步, 存量由 db_initializer 一次性迁移。
 
+# 2026-12-01 opencode - 复核整改: 删除 run 死参数 mode(仅写返回值不改变步骤, 三触发同跑五步),
+#   run 收敛为单一定义; run_once 互斥由"直接丢弃"改为"登记补跑", 已有轮在跑时的 after_task
+#   触发不再被吞, 当前轮收尾后立即串行补一轮(mode 仍作日志标签记录触发来源)。
+
+
 # 2026-12-01 opencode - 双轨收敛: 删除 procedural 提炼落库(_distill/_distill_procedures/_load_tool_steps/
 #   _render_procedure_content), run 去 distill 步, 去 procedural/write_gate/kind_policy/ChatTaskStatus 依赖。
+# 2026-12-02 opencode - 复核整改: run_once 补跑由无界 while 改为有界(最多补 _MAX_RERUNS=1 轮),
+#   避免高频任务收尾下持续占用 DB 事务拖慢主链路损害系统可用性; 单轮 atxn 失败收敛到本轮并保留
+#   此前已成功结果, 不再整段 return None 丢弃; 剩余触发交下一轮周期幂等收敛, 无数据可用性损失。
+# 2026-12-02 opencode - 复核整改: run_once 门控补 memory.enabled(与 ingest.extract_from_task、
+#   expire 清理循环对齐), 修正 memory 关闭而 consolidate 开启时仍读改库的越权; 模块 docstring
+#   去除已删除的"提炼"步骤, 与实际五步(dedup/conflict/decay/archive/enhance)一致。
+# 2026-12-02 opencode - 双时态取数统一: _decay/_archive 改经 store.base_filter 取数(active 且有效期未过),
+#   与去重/冲突同口径, 排除 valid_to 已过期存量, 不对失效条目做衰减/归档。
 
-
-"""记忆三期巩固作业：近重复合并→冲突消解→提炼→衰减→归档（+可选增强建边）。"""
+"""记忆三期巩固作业：近重复合并→冲突消解→衰减→归档（+可选增强建边）。"""
 import asyncio
 import json
 import logging
@@ -55,6 +67,10 @@ _STARTUP_DELAY_SECONDS = 120
 
 # run_once 互斥：同一事件循环内三触发不并发跑同一批数据。
 _running = False
+# 补跑登记：互斥期到来的触发不丢弃，置位后由当前轮收尾串行补跑。
+_rerun_requested = False
+# 补跑上限：互斥期到来的触发最多再追一轮，防止高频任务收尾下无界占用 DB 事务。
+_MAX_RERUNS = 1
 # 任务收尾异步触发的任务强引用集合（防 create_task 结果被 GC 提前回收）。
 _bg_tasks: set = set()
 
@@ -154,9 +170,11 @@ def _decay(conn) -> Dict[str, int]:
     """
     now = datetime.now()
     half_life = config_keys.consolidate_half_life_days()
+    # 双时态口径: 与去重/冲突一致, 只治理当前有效条目(active 且有效期未过)。
+    valid_where, valid_args = store.base_filter(None, None)
     rows = conn.execute(
-        "SELECT mem_handle, importance, recorded_at, last_used_at, structured FROM memory_items "
-        "WHERE status='active' ORDER BY recorded_at").fetchall()
+        f"SELECT mem_handle, importance, recorded_at, last_used_at, structured FROM memory_items "
+        f"WHERE {valid_where} ORDER BY recorded_at", valid_args).fetchall()
     decayed = 0
     for row in rows:
         anchor = _decay_anchor(row)
@@ -184,10 +202,12 @@ def _archive(conn) -> Dict[str, int]:
     """归档：低于阈值且长期未用置 archived（不物理删除，走统一写口并落审计）。"""
     threshold = config_keys.consolidate_archive_below()
     ttl_cutoff = (datetime.now() - timedelta(days=config_keys.ttl_days())).isoformat()
+    # 双时态口径: 与去重/冲突一致, 只归档当前有效条目(active 且有效期未过)。
+    valid_where, valid_args = store.base_filter(None, None)
     rows = conn.execute(
-        "SELECT mem_handle FROM memory_items WHERE status='active' AND importance < ? "
+        f"SELECT mem_handle FROM memory_items WHERE {valid_where} AND importance < ? "
         "AND COALESCE(last_used_at, recorded_at) < ?",
-        (threshold, ttl_cutoff)).fetchall()
+        (*valid_args, threshold, ttl_cutoff)).fetchall()
     archived = 0
     for row in rows:
         archived += int(store.archive_item(conn, row["mem_handle"], actor="consolidate"))
@@ -203,10 +223,10 @@ def _enhance(conn) -> Dict[str, int]:
     return {"edges": enhance.build_edges(conn)}
 
 
-def run(conn, *, mode: str = "incremental") -> Dict[str, Any]:
+def run(conn) -> Dict[str, Any]:
     """巩固作业四步 + 可选增强，每步独立 try/except，单步失败记录原因继续；返回含耗时。"""
     t0 = time.perf_counter()
-    result: Dict[str, Any] = {"mode": mode}
+    result: Dict[str, Any] = {}
     steps = (("dedup", _dedup), ("conflict", _conflict),
              ("decay", _decay), ("archive", _archive), ("enhance", _enhance))
     for name, fn in steps:
@@ -222,22 +242,47 @@ def run(conn, *, mode: str = "incremental") -> Dict[str, Any]:
 # ---- 运行期三触发：任务收尾异步 / 启动延迟 / 定时空闲 ----
 
 async def run_once(mode: str = "scheduled") -> Optional[Dict[str, Any]]:
-    """执行一轮巩固；开关关闭或已有在跑则跳过（互斥，避免三触发并发重入）。"""
-    global _running
-    if not config_keys.consolidate_enabled():
+    """执行一轮巩固；memory.enabled 或 consolidate.enabled 任一关闭直接跳过。
+
+    双开关门控与 ingest(extract_from_task)、expire(清理循环) 对齐：memory 关闭即记忆零触点，
+    不允许 consolidate 单独开启时仍读改库。
+
+    互斥与补跑：已有轮在跑时不再并发重入，而是登记一次补跑请求；当前轮收尾后最多补跑
+    _MAX_RERUNS 轮，避免高频任务收尾下无界占用 DB 事务而拖慢主链路；更晚的触发交下一轮
+    周期幂等收敛，巩固幂等无数据损失。单轮失败只告警并保留此前已成功结果，不阻塞主链路。
+    mode 仅作日志标签记录触发来源，不改变巩固步骤。
+    """
+    global _running, _rerun_requested
+    if not config_keys.memory_enabled() or not config_keys.consolidate_enabled():
         return None
     if _running:
+        _rerun_requested = True
         return None
     _running = True
+    last: Optional[Dict[str, Any]] = None
     try:
         from app.db import db as db_manager
-        result = await db_manager.atxn("chat", lambda conn: run(conn, mode=mode))
-        if result:
-            logger.info(f"[memory] 巩固完成(mode={mode}, {result.get('elapsed_ms')}ms)")
-        return result
-    except Exception as exc:  # noqa: BLE001 - 巩固失败只告警, 绝不阻塞主链路
-        logger.warning(f"[memory] 巩固作业执行失败(mode={mode}): {exc}")
-        return None
+        reruns = 0
+        while True:
+            _rerun_requested = False
+            try:
+                last = await db_manager.atxn("chat", lambda conn: run(conn))
+            except Exception as exc:  # noqa: BLE001 - 单轮失败只告警, 保留此前成功结果
+                logger.warning(f"[memory] 巩固作业执行失败(mode={mode}): {exc}")
+                break
+            if last:
+                logger.info(f"[memory] 巩固完成(mode={mode}, {last.get('elapsed_ms')}ms)")
+            if not _rerun_requested or not config_keys.consolidate_enabled():
+                break
+            if reruns >= _MAX_RERUNS:
+                logger.info(
+                    f"[memory] 补跑已达上限 {_MAX_RERUNS} 轮(mode={mode})，其余触发交下一轮")
+                break
+            reruns += 1
+        return last
+    except Exception as exc:  # noqa: BLE001 - 初始化/装配失败只告警, 绝不阻塞主链路
+        logger.warning(f"[memory] 巩固作业初始化失败(mode={mode}): {exc}")
+        return last
     finally:
         _running = False
 

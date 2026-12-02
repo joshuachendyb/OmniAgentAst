@@ -99,9 +99,13 @@
 #   + 调 rebuild_timers_from_db 重建 timers 表 active 定时器(未到期重建/过期补触发), 失败降级不阻断启动
 # 2026-11-26 小欧 - 进程宿主: startup 预拉起宿主(ensure_host), 与打包链 run_server.py 同口径,
 #   开发 uvicorn --reload/watchfiles 下不再由首条 PS 命令在请求路径惰性创建宿主; 失败仅告警
-# 2026-11-30 小欧 - 挂载记忆管理路由; 周期清理循环补记忆候选超时降级(超 30 天未确认置 rejected)。
+# 2026-11-30 小欧 - 挂载记忆管理路由; 周期清理循环补记忆候选超时作废(超 30 天未确认置 rejected)。
 # 2026-11-30 小欧 - 三期记忆巩固: startup 拉起记忆巩固定时任务(启动延迟+定时空闲, 受
 #   memory.consolidate.enabled 控制), shutdown 取消; 任务收尾异步触发见 agent_runner。
+
+# 2026-12-01 opencode - 复核整改: 周期清理的记忆候选超时作废按 memory.enabled 门控,
+#   记忆关闭时零触点(不读库/不改库), 与"关闭即释放"承诺对齐。
+
 import asyncio
 import sys
 import threading
@@ -491,15 +495,19 @@ async def _periodic_cleanup_loop() -> None:
                 logger.info(f"清理过期会话信任 {_n} 条")
         except Exception as e:
             logger.error(f"清理过期会话信任失败: {e}")
-        # 2026-11-30 小欧 - 记忆候选超时降级: 超 30 天未确认且未再触发的候选置 rejected, 不无限堆积。
+        # 2026-11-30 小欧 - 记忆候选超时作废: 超 30 天未确认且未再触发的候选置 rejected, 不无限堆积。
         #   与信任清理同为周期兜底, 失败只告警不影响主循环。
+        #   2026-12-01 opencode - 按 memory.enabled 门控: 记忆关闭即零触点(不读库/不改库), 兑现"关闭即释放"。
+        #   2026-12-02 opencode - write_gate 导入移入门控内: 关闭时连模块导入也跳过, 严格零触点。
         try:
-            from app.services.memory import write_gate as _write_gate
-            _n_cand = await db.atxn("chat", lambda conn: _write_gate.expire_stale_candidates(conn))
-            if _n_cand:
-                logger.info(f"记忆候选超时降级 {_n_cand} 条")
+            from app.services.memory import config_keys as _mem_keys
+            if _mem_keys.memory_enabled():
+                from app.services.memory import write_gate as _write_gate
+                _n_cand = await db.atxn("chat", lambda conn: _write_gate.expire_stale_candidates(conn))
+                if _n_cand:
+                    logger.info(f"记忆候选超时作废 {_n_cand} 条")
         except Exception as e:
-            logger.error(f"记忆候选超时降级失败: {e}")
+            logger.error(f"记忆候选超时作废失败: {e}")
         await asyncio.sleep(3600)
 
 

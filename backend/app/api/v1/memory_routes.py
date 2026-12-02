@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-11-30 小欧 - 新建: 记忆管理路由薄壳(候选队列读取/批量确认/批量拒绝/条目列表/软删除/反馈回写),
+# 2026-11-30 小欧 - 新建: 记忆管理路由薄壳(候选队列读取/批量确认/批量拒绝/条目列表/删除/反馈回写),
 #   业务全部下沉到 services.memory, 路由只做参数解包与 db.atxn 离载; 挂载走 main._mount 自动鉴权。
-# 2026-11-30 小欧 - 整改: 删除接口仅软删除, 移除 soft=false 物理删除通道。
-# 2026-11-30 opencode - 补齐治理入口: 恢复软删除(POST /memory/items/{id}/restore, rejected→候选)与
+# 2026-11-30 小欧 - 整改: 删除接口仅删除, 移除 soft=false 物理删除通道。
+# 2026-11-30 opencode - 补齐治理入口: 恢复删除(POST /memory/items/{id}/restore, rejected→候选)与
 #   单条目审计链查询(GET /memory/items/{id}/audit), 业务下沉 store, 路由仅解包与 db.atxn 离载。
 # 2026-11-30 opencode - 条目列表升级为多条件分页(来源/关键字/时间窗/排序/offset, 返回同口径 total),
 #   新增 GET /memory/stats 健康度概览, 承接管理页概览与下钻。
 # 2026-11-30 opencode - 新增 GET /memory/runtime 运行时只读视图(情景四场景 + 程序同类任务步骤),
 #   业务下沉 runtime_view, 路由仍只解包与 db.atxn 离载。
+
+# 2026-12-02 opencode - 术语统一: 恢复软删除→恢复删除、安全拒绝脱敏壳→安全拦截脱敏壳; 历史措辞同步, 路由契约不变。
+
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
@@ -122,7 +125,7 @@ async def delete_item(
     mem_handle: str,
     task_id: Optional[str] = Query(default=None),
 ) -> Dict[str, Any]:
-    """软删除记忆条目（置 rejected，保留审计链）。"""
+    """删除记忆条目（置 rejected，保留审计链）。"""
     ok = await db.atxn(
         "chat", lambda c: store.delete_item(
             c, mem_handle, actor="admin", task_id=task_id))
@@ -134,7 +137,7 @@ async def restore_item(
     mem_handle: str,
     task_id: Optional[str] = Query(default=None),
 ) -> Dict[str, Any]:
-    """恢复软删除条目：rejected → candidate（仍需确认才生效）；安全拒绝脱敏壳不可恢复。"""
+    """恢复删除条目：rejected → candidate（仍需确认才生效）；安全拦截脱敏壳不可恢复。"""
     ok = await db.atxn(
         "chat", lambda c: store.restore_item(
             c, mem_handle, actor="admin", task_id=task_id))

@@ -1,7 +1,10 @@
-// 编辑历史: 2026-11-30 小欧 - 新建: 记忆候选队列(多选批量通过/拒绝 + 二次确认);
-//   通过/拒绝结果以后端 changed 为准回显, 不用前端乐观状态替代真实结果。
+// 编辑历史: 2026-11-30 小欧 - 新建: 记忆待确认队列(多选批量确认/拒绝 + 二次确认);
+//   确认/拒绝结果以后端 changed 为准回显, 不用前端乐观状态替代真实结果。
 // 2026-11-30 opencode - 与条目表信息对齐: 补置信/重要迷你条、scope_ref 常显、详情入口;
 //   尺寸收敛到 memoryTokens, 空态/总数用真实计数。
+
+// 2026-12-02 opencode - 术语统一: 候选→待确认记忆、通过→确认、已拒绝→已移除; 仅展示文案, 交互与批量契约不变。
+
 import React from 'react';
 import { Button, Empty, Popconfirm, Space, Table, Tag, Typography } from 'antd';
 import type { MemoryItem } from '@/services/api/memory.api';
@@ -54,13 +57,13 @@ export const CandidateQueue: React.FC<Props> = ({
         <span
           style={{ color: Colors.TEXT.SECONDARY, fontSize: FontSize.SECONDARY }}
         >
-          共 {items.length} 条候选，已选 {selectedCount} 条
+          共 {items.length} 条待确认，已选 {selectedCount} 条
         </span>
         <Space size={Spacing.SM}>
           <Popconfirm
-            title={`通过选中的 ${selectedCount} 条候选？`}
-            description="通过后进入生效记忆，参与后续注入。"
-            okText="确认通过"
+            title={`确认选中的 ${selectedCount} 条？`}
+            description="确认后进入已生效记忆，参与后续注入。"
+            okText="确认"
             cancelText="取消"
             disabled={busy || selectedCount === 0}
             onConfirm={() => onConfirm(selectedHandles)}
@@ -71,12 +74,12 @@ export const CandidateQueue: React.FC<Props> = ({
               loading={busy}
               disabled={selectedCount === 0}
             >
-              批量通过
+              批量确认
             </Button>
           </Popconfirm>
           <Popconfirm
-            title={`拒绝选中的 ${selectedCount} 条候选？`}
-            description="拒绝后置为 rejected，不再参与注入。"
+            title={`拒绝选中的 ${selectedCount} 条？`}
+            description="拒绝后置为已移除，不再参与注入。"
             okText="确认拒绝"
             cancelText="取消"
             okButtonProps={{ danger: true }}
@@ -111,7 +114,7 @@ export const CandidateQueue: React.FC<Props> = ({
         }}
         locale={{
           emptyText: (
-            <Empty description="当前无待确认候选；候选由记忆写入工具产生" />
+            <Empty description="当前无待确认记忆；待确认记忆由记忆写入工具产生" />
           ),
         }}
       >

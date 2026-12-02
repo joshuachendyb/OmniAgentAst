@@ -5,7 +5,7 @@
 #   tool_observed=active/0.8(短 TTL), doc_imported=candidate/0.4 禁自动提升;
 #   涉路径/凭据/破坏性操作一律 rejected(安全收紧); 外部内容永不自动变高置信。
 # 2026-11-30 小欧 - 候选确认闭环: propose_candidate(过门控落库)/confirm_items(显式提升 active/1.0)/
-#   reject_items(批量拒绝)/expire_stale_candidates(30 天超时降级), 状态转换唯一入口, 均写审计。
+#   reject_items(批量拒绝)/expire_stale_candidates(30 天超时作废), 状态转换唯一入口, 均写审计。
 # 2026-11-30 小欧 - 整改: 危险内容拒绝仅作用于外部导入类来源;
 #   user_stated/tool_observed 属可信来源不做该过滤; 工具侧已禁止模型自证这两类来源。
 # 2026-11-30 小欧 - 补齐隐含表达来源(user_implicit candidate/0.7)与频次提升;
@@ -35,7 +35,7 @@
 # 2026-11-30 小欧 - 复核修复: 修正只校验本次新引入字段的危险内容, 堵住标注变更绕过安全门控;
 #   冲突查重只认 active/candidate, 同身份墓碑复用 store.revive_item 复活为候选, 消除修正静默失败。
 # 2026-11-30 opencode - 复核修复: reject_items 补 status='candidate' 守卫, 与 confirm_items 对称,
-#   避免批量拒绝/超时降级误伤并发已确认成 active 的条目; 非候选一律跳过并计入真实 changed。
+#   避免批量拒绝/超时作废误伤并发已确认成 active 的条目; 非候选一律跳过并计入真实 changed。
 # 2026-12-01 opencode - 危险内容拦截由 doc_imported/agent_inferred 扩到全部来源
 #   (user_stated/user_implicit/tool_observed 同样一票否决), confirm_items 提升前二次校验,
 #   防敏感原文经可信来源或确认链路绕过写入。
@@ -48,14 +48,12 @@
 #   _BARE_TOKEN_HINT 常量前移消除函数前向引用; 更正来源可达性失实注释(user_stated/user_implicit/tool_observed 经 ingest 可达)。
 # 2026-12-01 opencode - 短 TTL 兜底改按 kind 策略(ttl_is_short)分派, 与分类/scope 同表同源;
 #   实质所有 kind 均 long 不再设 valid_to, 避免 future-dated 噪声且不误清稳定知识。
-
 # 2026-12-01 opencode - 有效期注释同步: 落库仅 semantic/preference 两类(ttl=long)。
-
-# 2026-12-01 opencode - 记忆工具改名同步: 审计 source_ref 口径 memory_update 改为 update_memory, 与工具注册键一致。
-
+# 2026-12-01 opencode - 记忆工具改名同步: 审计 source_ref 口径已统一为 update_memory, 与工具注册键一致。
 # 2026-12-01 opencode - 命名统一: 记忆句柄参数/局部 item_id/memory_id→mem_handle, item_ids→mem_handles,
 #   返回体键 memory_id→mem_handle, memory_items.id 列引用与 memory_audit.item_id 联接同步改 mem_handle;
 #   局部 new_id→new_handle。行为与状态机不变。
+# 2026-12-02 opencode - 术语统一: 超时"降级"→"作废"、软遗忘→遗忘, 仅措辞与日志文案, 状态机与写口不变。
 
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
@@ -219,7 +217,7 @@ def propose_candidate(conn, candidate: Dict[str, Any], *, actor: str,
     payload = {k: v for k, v in gated.items() if k in MemoryItem.__dataclass_fields__}
     if gated.get("status") == "rejected":
         # 拒绝也必须留一行供审计与不召回校验，但原文属敏感/高风险内容，禁止落库与进 FTS。
-        payload.update({"title": "[已拒绝] 敏感或高风险内容", "subject": None,
+        payload.update({"title": "[已移除] 敏感或高风险内容", "subject": None,
                         "content": "该候选涉及路径、凭据或破坏性操作，原始内容未入库。",
                         "structured": "{}"})
     payload["content_hash"] = original_hash
@@ -278,7 +276,7 @@ def confirm_items(conn, mem_handles: List[str], *, actor: str,
 
 def reject_items(conn, mem_handles: List[str], *, actor: str,
                  task_id: Optional[str] = None) -> int:
-    """批量拒绝（管理页/超时降级共用）：仅把仍为候选的条目置 rejected，写审计。
+    """批量拒绝（管理页/超时作废共用）：仅把仍为候选的条目置 rejected，写审计。
 
     带 status='candidate' 守卫，与 confirm_items 对称：并发已被确认成 active 的条目不再被
     本入口误拒；非候选/不存在一律跳过，返回真实变更数供调用方比对。
@@ -315,7 +313,7 @@ def _supersede_revised_target(conn, row, new_handle: str, actor: str,
 
 def forget_item(conn, mem_handle: str, *, actor: str,
                 task_id: Optional[str] = None) -> bool:
-    """模型主动遗忘：软删除（status→rejected），检索与注入不再召回，保留审计链；返回是否命中。"""
+    """模型主动遗忘：删除（status→rejected），检索与注入不再召回，保留审计链；返回是否命中。"""
     return store.delete_item(conn, mem_handle, actor=actor,
                              task_id=task_id, action="forget")
 
@@ -463,8 +461,9 @@ def _revise_annotations(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[
 
 
 def expire_stale_candidates(conn, *, now: Optional[str] = None) -> int:
-    """超时自动降级：候选超 30 天未确认且未再触发（last_used_at 亦陈旧）→ rejected。
+    """候选超时作废：候选超 30 天未确认且未再触发（last_used_at 亦陈旧）→ rejected。
 
+    是"逾期未确认则作废"的清理，不是降级（降级=回退到弱模式，如 FTS 失效走 subject 兜底）。
     不无限堆积；走与手动拒绝同一 reject_items 入口，不产生第二套状态机。
     """
     now = now or _now_iso()

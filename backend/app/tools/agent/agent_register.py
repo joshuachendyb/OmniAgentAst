@@ -8,7 +8,7 @@
 # 2026-11-19 小欧 - question 工具描述字段顺序统一 header(可选)→question→options; multiple 改 single(默认true单选) — 小欧-2026-11-19
 # 2026-11-28 小欧 - 委托工具主名 delegateagent→subagent，工具描述改静态路由字符串并入参说明列全 6 参数；
 #   examples 按 description(任务描述)/prompt(执行规范)语义重写；生态别名归一见 tools_alias_mapper
-# 2026-11-30 小欧 - 注册记忆工具三件套 memory_search/memory_read/memory_write(二期开放);
+# 2026-11-30 小欧 - 注册记忆工具三件套 search_memory/get_memory/create_memory(二期开放);
 #   检索走 services.memory.retrieve 同一入口, 写入走 write_gate 门控, 描述含"历史参考"警示。
 # 2026-11-30 小欧 - 补齐三件套 examples, 与其余 agent 工具一样进入 LLM 工具定义。
 # 2026-11-30 小欧 - 记忆三件套描述由 memory.py 迁入本文件 AGENT_TOOL_DESCRIPTIONS(遵循全仓"描述入 register 字典"惯例),
@@ -16,17 +16,19 @@
 # 2026-11-30 小欧 - 描述格式对齐 question/schedule/subagent: 统一"适用于: ... 参数: 名称(含义)+..."结构。
 # 2026-11-30 小欧 - 记忆工具描述/examples 对齐业界命名: mem_handle→mem_handle, kind→entity_type/subject→tags,
 #   title 降为可选、去 source_type; 返回语统一为 mem_handle。
-# 2026-11-30 小欧 - 记忆工具扩为五件套: 注册 memory_update/memory_forget(描述/入参模型/examples/实现)。
-# 2026-11-30 小欧 - memory_update 描述补"标注就地更新/重合拒绝合并"两类语义, 与 write_gate 分流口径一致。
-# 2026-12-01 opencode - memory_search/memory_write 描述补写入引导: 候选不进检索域故写前 search 无收益,
+# 2026-11-30 小欧 - 记忆工具扩为五件套: 注册 update_memory/delete_memory(描述/入参模型/examples/实现)。
+# 2026-11-30 小欧 - update_memory 描述补"标注就地更新/重合拒绝合并"两类语义, 与 write_gate 分流口径一致。
+# 2026-12-01 opencode - search_memory/create_memory 描述补写入引导: 候选不进检索域故写前 search 无收益,
 #   写入自带内容哈希去重无需先查, 涉路径/commit 的运维叙述须改写为不含路径的说明性文字, 消除空转查重与危险正文被拒的误用。
-# 2026-12-01 opencode - 工具改名: memory_search/read/write/update/forget → search_memory/get_memory/create_memory/update_memory/delete_memory,
+# 2026-12-01 opencode - 工具统一动词前置命名: search_memory/get_memory/create_memory/update_memory/delete_memory,
 #   全仓同步注册键、输入模型、examples、描述文案与 Schema 类名。
 # 2026-12-01 opencode - 工具介绍校正为纯功能文字(去"内容哈希"等实现细节); 记忆工具族关系与推荐调用顺序
 #   以 _MEMORY_TOOL_ORDER_HINT 单一真源统一追加到五工具介绍; 移除 Schema docstring 的「功能」与「工具族与顺序」段,
 #   工具介绍单一真源归本文件描述字典, Schema docstring 只保留参数/返回。
 # 2026-12-01 opencode - 记忆工具描述复核修正: 使用顺序改为①创建②使用③更新; 去掉 hint 与个体描述重复的"历史参考"句(仅留 hint);
 #   get_memory 补 mem_handle 可源自 update_memory; search_memory 补指向 get_memory 并去重; ①创建去"自动创建"易误导表述。
+# 2026-12-02 opencode - 记忆工具描述术语统一: 候选→待确认记忆、废弃→移除、程序记忆→操作步骤,
+#   与工具实现/schema/前端标签同口径, 仅文案不改注册契约。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -94,12 +96,12 @@ AGENT_TOOL_DESCRIPTIONS = {
     ),
     "update_memory": (
         "适用于: 已有记忆内容过时/有误, 或标题/标签/重要性/类型标注不准时使用; "
-        "改内容或类型生成修正候选, 用户确认后替换原记忆, 仅改标题/标签/重要性则直接更新并保留修订记录; "
+        "改内容或类型生成修正待确认记忆, 用户确认后替换原记忆, 仅改标题/标签/重要性则直接更新并保留修订记录; "
         "不改记忆范围, 正文/类型与另一条完全重合时拒绝合并; 仅查记忆请用 search_memory。"
        ),
     "delete_memory": (
         "适用于: 需要忘掉/删除某条记忆条目, 或确认某条记忆已错误无用时使用; "
-        "软废弃不再召回, 不物理删除, 保留审计可恢复; 只处理单条。"
+        "移除后不再召回, 不物理删除, 保留审计可恢复; 只处理单条。"
     ),
 }
 

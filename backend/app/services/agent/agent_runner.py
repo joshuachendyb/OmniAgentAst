@@ -211,6 +211,10 @@
 #   失败只告警不阻塞收尾), 与启动延迟/定时空闲共同构成三触发。
 # 2026-12-01 opencode - MEM-05/03: 正常终态在客户端关闭前用当前模型做收尾抽取(规则化+LLM),
 #   抽取产物经门控入库; finally 保留规则化兜底(已抽取则跳过), 异常/取消路径仍有情景沉淀。
+
+# 2026-12-01 opencode - 复核整改: 移除记忆抽取调用点的 status_override 死参数(ingest 不再读取
+#   status, 其仅写回字典无人消费), 调用收口为 extract_from_task(task_id, llm_agent=agent)。
+
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -767,11 +771,7 @@ async def run_agent_in_background(
         try:
             from app.services.memory import ingest as _mem_ingest
             if getattr(agent, "llm_client", None) is not None:
-                # 状态映射收口到 status_table 唯一真源，禁止在编排层再硬编码第四份词表。
-                from app.services.agent.status_table import ui_terminal_status
-                _st_override = ui_terminal_status(getattr(agent, "status", None))
-                _saved = await _mem_ingest.extract_from_task(
-                    task_id, llm_agent=agent, status_override=_st_override)
+                _saved = await _mem_ingest.extract_from_task(task_id, llm_agent=agent)
                 if agent is not None and _saved:
                     agent._memory_ingested = True
         except Exception as _mem_exc:

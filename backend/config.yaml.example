@@ -840,16 +840,20 @@ memory:
   signature:
     candidates: 20            # 锚定检索候选上限（硬上限 50）
   top_k: 3                    # 每类记忆最多注入条数
-  episode:
+  episodic:
     lookback_days: 30         # 锚定检索回看天数
   procedural:
     max_steps: 8              # 单个历史任务模板最多渲染步骤数
   semantic:
     enabled: false            # 语义记忆读取开关；开启后按关键词检索事实类记忆并注入
-  profile:
-    enabled: false            # 用户画像读取开关；开启后把全局生效偏好作为常驻画像注入
+  preference:
+    enabled: false            # 用户偏好读取开关；开启后把全局生效偏好作为常驻画像注入
   write_gate:
     min_hits: 3               # 隐含表达的偏好候选累计出现次数达到该值才提升为生效记忆
+  ingest:                     # 任务收尾抽取（写入侧）
+    llm_enabled: true         # 收尾用当前模型抽取事实/偏好；关闭则仅规则化抽取
+    llm_timeout_seconds: 20   # 抽取最长等待(秒)；超时降级为仅规则化，不阻塞收尾
+    max_items: 5              # 单次收尾最多入库候选数，防一次任务灌入过多
   ttl_days: 90                # 长期记忆有效期(天)；超过且长期未用/未检索则不再注入
   tool_observed:
     ttl_days: 7               # 工具观测记忆有效期(天)；到期自动失效，再次观测可续期

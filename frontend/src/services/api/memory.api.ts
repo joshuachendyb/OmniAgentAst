@@ -1,12 +1,15 @@
 // 编辑历史: 2026-11-30 小欧 - 新建: 记忆管理页 API 层(候选队列/条目列表/批量确认/批量拒绝/
-//   软删除/反馈回写), 契约对齐 api/v1/memory_routes.py, 前端只做薄壳不再判定门控与打分。
-// 2026-11-30 小欧 - 整改: 删除仅软删除, 移除 soft 参数与物理删除通道。
+//   删除/反馈回写), 契约对齐 api/v1/memory_routes.py, 前端只做薄壳不再判定门控与打分。
+// 2026-11-30 小欧 - 整改: 删除只置 rejected 状态, 移除 soft 参数与物理删除通道。
 // 2026-11-30 opencode - 补齐治理契约: 新增 restoreItem(rejected→候选)与 listItemAudit(单条目审计链),
 //   对接 store.restore_item / store.list_item_audit, 前端仍只回显后端真实结果。
 // 2026-11-30 opencode - 条目列表升级为多条件分页(关键字/来源/时间窗/置信下探/临期/使用次数/排序/
 //   offset, 返回 items+total), 新增 getStats 健康度聚合, 契约对齐内存管理概览与下钻。
 // 2026-11-30 opencode - 新增 getRuntime 运行时只读视图(情景四场景 + 程序同类任务步骤),
 //   契约对齐 GET /memory/runtime, 前端只回显后端实时派生结果, 不自算签名与情景。
+
+// 2026-12-02 opencode - 术语统一: 软删除→删除、安全拒绝→安全拦截; 仅注释与 docstring, 接口契约不变。
+
 import api from './client';
 
 /** 与 memory_items 表字段一一对应的只读视图；状态/类型/范围保留后端原值，前端只做标签映射。 */
@@ -172,7 +175,7 @@ export const memoryApi = {
     return response.data;
   },
 
-  /** 软删除条目（置 rejected），保留审计链。 */
+  /** 删除条目（置 rejected），保留审计链。 */
   deleteItem: async (
     memHandle: string,
     taskId?: string
@@ -192,7 +195,7 @@ export const memoryApi = {
     return response.data;
   },
 
-  /** 恢复软删除条目：rejected→候选（仍需确认才生效）；ok=false 表示不可恢复（如安全拒绝壳）。 */
+  /** 恢复删除条目：rejected→候选（仍需确认才生效）；ok=false 表示不可恢复（如安全拦截壳）。 */
   restoreItem: async (
     memHandle: string,
     taskId?: string
