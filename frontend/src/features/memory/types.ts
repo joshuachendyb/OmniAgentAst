@@ -1,5 +1,7 @@
 // 编辑历史: 2026-11-30 小沈 - 新建: 记忆管理页共享类型(筛选态/快捷视图/分页参数换算),
 //   供概览/工具栏/明细/容器复用, 避免各组件各立一套筛选字段。
+// 2026-12-02 22:35:13 小欧 - 删 expiring 快捷键及映射: 当前策略下临期恒空。
+// 2026-12-02 22:58:17 小欧 - 删 MemoryFilters.expiring_days 死字段: 前端已无入口设置, 保留会误导调用方。
 import type { MemoryListParams } from '@/services/api/memory.api';
 
 export type MemoryTabKey = 'candidates' | 'items' | 'runtime';
@@ -12,7 +14,6 @@ export type QuickFilterKey =
   | 'rejected'
   | 'superseded'
   | 'archived'
-  | 'expiring'
   | 'low_confidence';
 
 export interface MemoryFilters {
@@ -22,7 +23,6 @@ export interface MemoryFilters {
   source_type?: string;
   q?: string;
   confidence_below?: number;
-  expiring_days?: number;
   max_use_count?: number;
   sort: string;
 }
@@ -46,8 +46,6 @@ export const quickFilterParams = (
       return { status: 'superseded' };
     case 'archived':
       return { status: 'archived' };
-    case 'expiring':
-      return { status: 'active', expiring_days: 7 };
     case 'low_confidence':
       return { status: 'active', confidence_below: 0.5 };
     default:
@@ -57,7 +55,6 @@ export const quickFilterParams = (
 
 /** 由快捷视图反推当前应高亮的键（高级筛选改动后回落到 all）。 */
 export const activeQuickFilter = (filters: MemoryFilters): QuickFilterKey => {
-  if (filters.expiring_days !== undefined) return 'expiring';
   if (filters.confidence_below !== undefined) return 'low_confidence';
   switch (filters.status) {
     case 'candidate':

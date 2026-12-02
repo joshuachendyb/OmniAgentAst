@@ -1,6 +1,7 @@
 // 编辑历史: 2026-11-30 小沈 - 新建: 记忆条目详情抽屉(概览/结构化/溯源/有效性/使用/审计六区),
 //   把此前只躺在数据里的 source_ref/validity/superseded_by/last_used_at/content_hash 显式呈现;
 //   操作复用 MemoryItemActions, 审计复用后端 listItemAudit, 抽屉不另造状态。
+// 2026-12-02 21:45:21 小欧 - 溯源区补范围引用(scope_ref): 表格范围列只留 scope 标签, 会话ID 在此完整可见。
 import React, { useEffect, useState } from 'react';
 import { Alert, Drawer, Spin, Tag, Timeline, Typography } from 'antd';
 import type { MemoryAuditEntry, MemoryItem } from '@/services/api/memory.api';
@@ -252,6 +253,7 @@ export const MemoryItemDetailDrawer: React.FC<Props> = ({
               {memoryLabelOf(MEMORY_SOURCE_LABELS, item.source_type)}
             </Field>
             <Field label="来源引用">{item.source_ref || '—'}</Field>
+            <Field label="范围引用">{item.scope_ref || '—'}</Field>
             <Field label="主题">{item.subject || '—'}</Field>
             <Field label="内容指纹">
               <span style={{ fontFamily: FontFamily.MONO }}>

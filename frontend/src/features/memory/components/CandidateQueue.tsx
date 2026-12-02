@@ -6,23 +6,33 @@
 // 2026-12-02 小沈 - 术语统一: 候选→待确认记忆、通过→确认、已拒绝→已移除; 仅展示文案, 交互与批量契约不变。
 // 2026-12-02 小沈 - 确认队列只收需人工判断的候选: 新增"需确认原因"列(风险分类+为何确认+确认错后果),
 //   顶部说明系统自动处理的隐含偏好数; 避免把系统能自行收敛的东西混进人工队列。
-// 2026-12-02 小欧 - 会审整改: auto_handled 文案标注"本批次", 避免被误读为全局累计。
+// 2026-12-02 小欧 - auto_handled 文案标注"本批次", 避免被误读为全局累计。
+// 2026-12-02 商量 - 列宽整改: 8 个 Column 套用 memoryLayout.columns 固定宽(内容列弹性),
+//   根治窄屏下 antd 均分挤压导致的宽窄失衡(类型/来源等窄列占大块留白、需确认原因/操作被挤)。
+// 2026-12-02 21:38:49 小欧 - 表格 size=small 收紧单元格横向内距(16→8), 消除列间过大留白。
+// 2026-12-02 21:45:21 小欧 - 列精简: 删范围/来源/置信重要/记录时间四列(详情抽屉已完整覆盖),
+//   只留内容/类型/需确认原因/操作, 确认决策依据仍在眼前; 表格降至 4 列, 无需横向滚动。
+// 2026-12-02 22:02:38 小欧 - 内容列去重: 后端 title 缺省取 content[:40], 与正文为同一句,
+//   表格只显示一次 content 并用主文本色, 消除黑/灰两行重影; title 仍作详情抽屉标题。
+// 2026-12-02 22:04:32 小欧 - 内容列不再省略: 完整折行显示多行(内容不截断), 颜色提至 STRONG#333 加深可读性。
+// 2026-12-02 22:08:35 小欧 - 需确认原因列只显示风险标签, 风险等级/原因/误判后果移入悬停提示, 列面不再堆长文。
+// 2026-12-02 22:14:25 小欧 - 加回置信重要/记录时间两列直接可见: 原因列压缩腾出宽度, 总宽不变仍无横向滚动。
+// 2026-12-02 22:24:46 小欧 - 内容列 span 与条目表完全重复, 抽 MemoryContentCell 公用组件(DRY)。
 
 import React from 'react';
-import { Button, Empty, Popconfirm, Space, Table, Tag, Typography } from 'antd';
+import { Button, Empty, Popconfirm, Space, Table, Tag, Tooltip } from 'antd';
 import type { MemoryItem } from '@/services/api/memory.api';
 import { formatTimestampSec } from '@/utils/time';
-import { Colors, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
+import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
 import {
   MEMORY_KIND_COLORS,
   MEMORY_KIND_LABELS,
   MEMORY_REVIEW_RISK_LABELS,
-  MEMORY_SCOPE_LABELS,
-  MEMORY_SOURCE_LABELS,
   memoryLabelOf,
   memoryReviewRiskColor,
 } from '../constants/labels';
 import { memoryLayout, memoryPagination } from '../constants/memoryTokens';
+import { MemoryContentCell } from './MemoryContentCell';
 import { MetricPair } from './MemoryMetrics';
 
 interface Props {
@@ -111,9 +121,11 @@ export const CandidateQueue: React.FC<Props> = ({
       </div>
       <Table<MemoryItem>
         rowKey="mem_handle"
+        size="small"
         loading={loading}
         dataSource={items}
         scroll={{ x: memoryLayout.candidateTableMinWidth }}
+        tableLayout="fixed"
         rowSelection={{
           selectedRowKeys: selectedHandles,
           onChange: (keys) => onSelect(keys.map((key) => String(key))),
@@ -132,35 +144,14 @@ export const CandidateQueue: React.FC<Props> = ({
       >
         <Table.Column
           title="内容"
+          width={memoryLayout.columns.candContent}
           render={(_, item: MemoryItem) => (
-            <Space
-              direction="vertical"
-              size={0}
-              style={{ maxWidth: memoryLayout.contentMaxWidth }}
-            >
-              <span
-                style={{
-                  color: Colors.TEXT.STRONG,
-                  fontWeight: FontWeight.MEDIUM,
-                }}
-              >
-                {item.title}
-              </span>
-              <Typography.Text
-                type="secondary"
-                ellipsis={{ tooltip: item.content }}
-                style={{
-                  maxWidth: memoryLayout.contentMaxWidth,
-                  fontSize: FontSize.SECONDARY,
-                }}
-              >
-                {item.content}
-              </Typography.Text>
-            </Space>
+            <MemoryContentCell content={item.content} />
           )}
         />
         <Table.Column
           title="类型"
+          width={memoryLayout.columns.candKind}
           render={(_, item: MemoryItem) => (
             <Tag color={MEMORY_KIND_COLORS[item.kind]}>
               {memoryLabelOf(MEMORY_KIND_LABELS, item.kind)}
@@ -168,71 +159,33 @@ export const CandidateQueue: React.FC<Props> = ({
           )}
         />
         <Table.Column
-          title="范围"
-          render={(_, item: MemoryItem) => (
-            <Space direction="vertical" size={0}>
-              <span>{memoryLabelOf(MEMORY_SCOPE_LABELS, item.scope)}</span>
-              {item.scope_ref && (
-                <Typography.Text
-                  type="secondary"
-                  ellipsis={{ tooltip: item.scope_ref }}
-                  style={{
-                    maxWidth: memoryLayout.scopeRefMaxWidth,
-                    fontSize: FontSize.SMALL,
-                  }}
-                >
-                  {item.scope_ref}
-                </Typography.Text>
-              )}
-            </Space>
-          )}
-        />
-        <Table.Column
-          title="来源"
-          render={(_, item: MemoryItem) =>
-            memoryLabelOf(MEMORY_SOURCE_LABELS, item.source_type)
-          }
-        />
-        <Table.Column
           title="需确认原因"
+          width={memoryLayout.columns.candReviewReason}
           render={(_, item: MemoryItem) => {
             const review = item.review;
             if (!review) return '—';
             return (
-              <Space
-                direction="vertical"
-                size={2}
-                style={{ maxWidth: memoryLayout.contentMaxWidth }}
+              <Tooltip
+                title={
+                  <div>
+                    <div>
+                      {memoryLabelOf(MEMORY_REVIEW_RISK_LABELS, review.risk)}
+                      ：{review.reason}
+                    </div>
+                    <div>误判后果：{review.risk_if_wrong}</div>
+                  </div>
+                }
               >
-                <Space size={4}>
-                  <Tag color={memoryReviewRiskColor(review.risk)}>
-                    {review.label}
-                  </Tag>
-                  <Typography.Text
-                    type="secondary"
-                    style={{ fontSize: FontSize.SMALL }}
-                  >
-                    {memoryLabelOf(MEMORY_REVIEW_RISK_LABELS, review.risk)}
-                  </Typography.Text>
-                </Space>
-                <Typography.Text
-                  type="secondary"
-                  ellipsis={{
-                    tooltip: `${review.reason} ${review.risk_if_wrong}`,
-                  }}
-                  style={{
-                    maxWidth: memoryLayout.contentMaxWidth,
-                    fontSize: FontSize.SMALL,
-                  }}
-                >
-                  {review.reason}
-                </Typography.Text>
-              </Space>
+                <Tag color={memoryReviewRiskColor(review.risk)}>
+                  {review.label}
+                </Tag>
+              </Tooltip>
             );
           }}
         />
         <Table.Column
           title="置信 / 重要"
+          width={memoryLayout.columns.candMetric}
           render={(_, item: MemoryItem) => (
             <MetricPair
               confidence={item.confidence}
@@ -242,12 +195,14 @@ export const CandidateQueue: React.FC<Props> = ({
         />
         <Table.Column
           title="记录时间"
+          width={memoryLayout.columns.candRecordedAt}
           render={(_, item: MemoryItem) =>
             formatTimestampSec(item.recorded_at) || '—'
           }
         />
         <Table.Column
           title="操作"
+          width={memoryLayout.columns.candActions}
           render={(_, item: MemoryItem) => (
             <Button type="link" size="small" onClick={() => onDetail(item)}>
               详情

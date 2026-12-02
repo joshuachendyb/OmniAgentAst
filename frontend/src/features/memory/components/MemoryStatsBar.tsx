@@ -3,6 +3,7 @@
 //   不再把「概览」做成纯装饰数字。
 
 // 2026-12-02 小沈 - 标签术语统一: 条目→记忆条目、生效中→已生效、已拒绝→已移除; 仅卡片文案。
+// 2026-12-02 22:35:13 小欧 - 删「临期(7天)」卡片: 落库 kind 全为 ttl=long 不写 valid_to, 该统计恒 0 且筛选恒空。
 
 import React from 'react';
 import type { MemoryStats } from '@/services/api/memory.api';
@@ -63,12 +64,6 @@ const buildCards = (stats: MemoryStats | null): StatCard[] => {
       label: '已被取代',
       value: byStatus.superseded ?? 0,
       tone: Colors.TEXT.MUTED,
-    },
-    {
-      key: 'expiring',
-      label: '临期(7天)',
-      value: stats?.expiring_soon ?? 0,
-      tone: Colors.ORANGE_RED,
     },
     {
       key: 'low_confidence',

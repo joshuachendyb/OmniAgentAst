@@ -13,6 +13,13 @@
 // 2026-12-02 小沈 - 术语统一: 候选队列→待确认队列、通过→确认、软删除→删除、已拒绝→已移除; 仅改名文案。
 // 2026-12-02 小沈 - 待确认队列收紧: listCandidates 现返回 {items, auto_handled}, 队列只含需人工判断的
 //   候选, auto_handled(系统自动处理的隐含偏好)透传给 CandidateQueue 说明, 不占人工操作面。
+// 2026-12-02 22:22:23 小欧 - 对换两个 Tab 的标题文字: 待确认队列↔记忆条目; 内容与默认页不变。
+// 2026-12-02 22:30:00 小欧 - 修概览卡片"点了没反应": pickQuick 切到承载筛选的条目表 Tab(items);
+//   工具栏 chips 同调 pickQuick, 已在表内时 setTab 幂等无副作用。
+// 2026-12-02 22:35:13 小欧 - 删临期相关: pickQuick 不再清 expiring_days(该筛选已无入口)。
+// 2026-12-02 22:47:13 小欧 - 第三个 Tab 标题「运行时记忆」改「注入的记忆」: 名副其实(展示实际注入的派生记忆); key 与内容不变。
+// 2026-12-02 22:49:16 小欧 - 第三个 Tab 标题再精确化为「情景与步骤注入预览」: 点明内容是情景事件+操作步骤且为现场演算; key 与内容不变。
+// 2026-12-02 22:52:48 小欧 - 第三个 Tab 标题定为「情景与步骤」(简洁), 详见面板内标题; key 与内容不变。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
@@ -183,9 +190,9 @@ export const MemoryAdminPage: React.FC = () => {
   };
 
   const pickQuick = (key: QuickFilterKey) => {
+    setTab('items');
     applyFilters({
       status: undefined,
-      expiring_days: undefined,
       confidence_below: undefined,
       max_use_count: undefined,
       ...quickFilterParams(key),
@@ -442,7 +449,7 @@ export const MemoryAdminPage: React.FC = () => {
             key: 'candidates',
             label: (
               <span>
-                待确认队列{' '}
+                记忆条目{' '}
                 <Badge
                   count={candidates.length}
                   size="small"
@@ -466,7 +473,7 @@ export const MemoryAdminPage: React.FC = () => {
           },
           {
             key: 'items',
-            label: '记忆条目',
+            label: '待确认队列',
             children: (
               <Space
                 direction="vertical"
@@ -513,7 +520,7 @@ export const MemoryAdminPage: React.FC = () => {
           },
           {
             key: 'runtime',
-            label: '运行时记忆',
+            label: '情景与步骤',
             children: <MemoryRuntimePanel />,
           },
         ]}

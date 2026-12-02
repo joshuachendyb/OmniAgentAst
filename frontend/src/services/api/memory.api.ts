@@ -11,6 +11,8 @@
 // 2026-12-02 小沈 - 术语统一: 软删除→删除、安全拒绝→安全拦截; 仅注释与 docstring, 接口契约不变。
 // 2026-12-02 小沈 - 待确认队列收紧: 候选仅返回需人工判断的条目, 每条附 review 风险说明,
 //   并返回 auto_handled(系统自动处理的隐含偏好数); MemoryItem 增可选 review 字段。
+// 2026-12-02 22:35:13 小欧 - 删 MemoryStats.expired/expiring_soon: 后端 stats 同步去此二恒零字段。
+// 2026-12-02 22:58:17 小欧 - 删 MemoryListParams.expiring_days 死字段, getStats 注释去过期/临期措辞。
 
 import api from './client';
 
@@ -79,8 +81,6 @@ export interface MemoryListParams {
   recorded_to?: string;
   /** 置信度下探阈值（严格小于）。 */
   confidence_below?: number;
-  /** 临期窗口（天）：仅生效中且该窗口内到期。 */
-  expiring_days?: number;
   max_use_count?: number;
   sort?: string;
   limit?: number;
@@ -98,8 +98,6 @@ export interface MemoryStats {
   by_status: Record<string, number>;
   by_kind: Record<string, number>;
   by_scope: Record<string, number>;
-  expired: number;
-  expiring_soon: number;
   low_confidence: number;
 }
 
@@ -180,7 +178,7 @@ export const memoryApi = {
     return { items, total };
   },
 
-  /** 健康度聚合：状态/类型/范围计数与过期/临期/低置信。 */
+  /** 健康度聚合：状态/类型/范围计数与低置信。 */
   getStats: async (): Promise<MemoryStats> => {
     const response = await api.get('/memory/stats');
     return response.data as MemoryStats;

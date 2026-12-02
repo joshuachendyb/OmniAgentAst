@@ -1,34 +1,21 @@
 // 编辑历史: 2026-11-30 小沈 - 新建: 记忆治理信号派生(低置信/临期/过期)与结构化正文美化。
 //   阈值集中在此单点, 概览统计、行内标记与详情抽屉共用, 避免三处各写一套判定。
+// 2026-12-02 22:35:13 小欧 - 删已过期/临期信号: 落库 kind 全为 ttl=long 不写 valid_to, 二信号恒不出现;
+//   仅保留低置信信号, 同步删 EXPIRING_WINDOW_DAYS/DAY_MS。
 import type { MemoryItem } from '@/services/api/memory.api';
 
 export const LOW_CONFIDENCE_THRESHOLD = 0.5;
 export const HIGH_CONFIDENCE_THRESHOLD = 0.8;
-export const EXPIRING_WINDOW_DAYS = 7;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface MemorySignal {
-  key: 'expired' | 'expiring' | 'low_confidence';
+  key: 'low_confidence';
   label: string;
   color: string;
 }
 
 /** 从条目派生需关注的治理信号；供行内标记与异常底色复用。 */
-export const memorySignals = (
-  item: MemoryItem,
-  now: number = Date.now()
-): MemorySignal[] => {
+export const memorySignals = (item: MemoryItem): MemorySignal[] => {
   const signals: MemorySignal[] = [];
-  const validTo = item.valid_to ? Date.parse(item.valid_to) : NaN;
-  const hasValidTo = Number.isFinite(validTo);
-  if (item.status === 'active' && hasValidTo) {
-    if (validTo <= now) {
-      signals.push({ key: 'expired', label: '已过期', color: 'red' });
-    } else if (validTo - now <= EXPIRING_WINDOW_DAYS * DAY_MS) {
-      signals.push({ key: 'expiring', label: '临期', color: 'orange' });
-    }
-  }
   if (item.status === 'active' && item.confidence < LOW_CONFIDENCE_THRESHOLD) {
     signals.push({ key: 'low_confidence', label: '低置信', color: 'gold' });
   }

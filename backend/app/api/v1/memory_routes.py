@@ -13,6 +13,7 @@
 # 2026-12-02 opencode - 术语统一: 恢复软删除→恢复删除、安全拒绝脱敏壳→安全拦截脱敏壳; 历史措辞同步, 路由契约不变。
 # 2026-12-02 opencode - 候选队列收紧: GET /memory/candidates 只返回需人工确认的候选(模型推断/外部导入/
 #   替换记忆)并附 review 风险说明, user_implicit 交频次与超时自动处理、另计 auto_handled, 不占用人工队列。
+# 2026-12-02 22:35:13 小欧 - GET /memory/stats 删 expiring_days 查询参数(恒零统计已移除)。
 
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
@@ -75,13 +76,11 @@ async def list_items(
 @router.get("/memory/stats")
 async def memory_stats(
     low_confidence: float = Query(default=0.5, ge=0.0, le=1.0),
-    expiring_days: int = Query(default=7, ge=0, le=365),
 ) -> Dict[str, Any]:
-    """记忆健康度聚合概览：状态/类型/范围计数与过期/临期/低置信。"""
+    """记忆健康度聚合概览：状态/类型/范围计数与低置信。"""
     return await db.atxn(
         "chat",
-        lambda c: store.stats(
-            c, low_confidence=low_confidence, expiring_days=expiring_days))
+        lambda c: store.stats(c, low_confidence=low_confidence))
 
 
 @router.get("/memory/runtime")

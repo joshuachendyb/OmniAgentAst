@@ -3,8 +3,8 @@
 **创建时间**: 2026-09-23 14:19:12
 **编写人**: 小欧
 **维护人**: 小欧
-**最后更新时间**: 2026-11-19
-**最近更新**: 2026-11-19 商量 新增 §4.2 notice 与 interact 两事件使用规范 + §4.1 登记 interact 事件
+**最后更新时间**: 2026-12-02 22:24:46
+**最近更新**: 2026-12-02 22:24:46 小欧 新增 §六 memory 特征层，登记 MemoryContentCell（两表内容列复用）；原 §六/§6.1/§6.2 顺延为 §七/§7.1/§7.2
 
 ---
 
@@ -385,9 +385,19 @@
 
 ---
 
-## 六、使用示例
+## 六、memory 特征层（src/features/memory/）
 
-### 6.1 正确做法
+### 6.1 通用组件（components/）
+
+| 导出名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `MemoryContentCell` | 记忆内容单元格：完整折行显示 content 全文、不省略，`STRONG` 色 + `SECONDARY` 字号；候选队列/条目表两表共用（消除重复 span 渲染） | content: string | ReactElement |
+
+---
+
+## 七、使用示例
+
+### 7.1 正确做法
 
 ```tsx
 // 有公用，直接使用
@@ -401,7 +411,7 @@ if (isCapsDirty(caps, baseline)) {
 }
 ```
 
-### 6.2 错误做法
+### 7.2 错误做法
 
 ```tsx
 // 错误：重复实现已有函数/硬编码令牌
@@ -436,3 +446,4 @@ const myIsCapsDirty = (a: string[], b: string[]) =>
 | v1.17 | 2026-11-19 | schedule 新增 `plan_stage` 必填参数(init/update/finish)：LLM 主动阶段决策, 与 items 宽松核对, 反馈进 `llm_data.plan_stage_note`; 阶段中文含义前置到 summary/notice content(`任务计划:初建/更新/结束;`); schema required 含两参数 | 商量 |
 | v1.18 | 2026-11-19 | §4.1 登记 interact 信封(type=interact)：sseParser 只解析通用字段投 onInteract、transport interactHandlers 按 kind 分派；§4.2 新增 notice 与 interact 两事件使用规范(选型/字段契约/处理规范/不变量)；完整设计见 [47][48][49] | 商量 |
 | v1.19 | 2026-11-22 | §4.1 新登记 `useAttachmentBlob`（`hooks/useAttachmentBlob.ts`）：附件 raw blob 内嵌预览唯一取流口（带 token 取字节→objectURL→60s 超时/abort→依赖变化或卸载 revoke），`lazy` 分视口懒加载(聊天流卡片)与挂载即取(浮层 TOOL结果)两形态；消除 `GeneratedMediaView` 与 `GenerationResultCard` 两处重复的取流 effect；会话 id 由调用方从产物 `data.session_id`（后端权威）传入，不再依赖全局前台会话 `useForegroundSession`，跨会话回看不取错附件 | 小欧 |
+| v1.20 | 2026-12-02 22:24:46 | 新增 §六 memory 特征层，登记 `MemoryContentCell`（`features/memory/components/MemoryContentCell.tsx`）：记忆内容单元格完整折行、不省略、`STRONG` 色，候选队列/条目表两表共用，消除两处重复 span 渲染（DRY）；原 §六 使用示例及 6.1/6.2 顺延为 §七/7.1/7.2 | 小欧 |

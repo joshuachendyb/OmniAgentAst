@@ -5,6 +5,7 @@
 
 // 2026-12-02 小沈 - 类型筛选收窄: 选项改用 MEMORY_FILTER_KIND_LABELS(semantic/preference), 与后端落库两类对齐,
 //   情景事件/操作步骤仅存在于运行时面板, 不再作为条目表筛选条件。
+// 2026-12-02 22:35:13 小欧 - 删「临期」快捷 chip: 与概览卡片同步, 当前策略下该筛选恒空。
 
 import React from 'react';
 import { Button, Input, Select, Space } from 'antd';
@@ -37,7 +38,6 @@ const QUICK_LABELS: Array<{ key: QuickFilterKey; label: string }> = [
   { key: 'superseded', label: '已被取代' },
   { key: 'archived', label: '已归档' },
   { key: 'rejected', label: '已移除' },
-  { key: 'expiring', label: '临期' },
   { key: 'low_confidence', label: '低置信' },
 ];
 

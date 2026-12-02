@@ -7,40 +7,32 @@
 // 2026-11-30 小沈 - 修复: 所选行存在 pending 时禁用批量按钮, 防重复提交。
 
 // 2026-12-02 小沈 - 术语统一: 软删除→删除、已拒绝→已移除; 仅展示文案, 分页与批量契约不变。
+// 2026-12-02 商量 - 列宽整改: 10 个 Column 套用 memoryLayout.columns 固定宽(内容列弹性),
+//   根治窄屏下 antd 均分挤压导致的宽窄失衡(状态/类型/来源等窄列占大块留白、内容/操作被挤)。
+// 2026-12-02 21:38:49 小欧 - 表格 size=small 收紧单元格横向内距(16→8), 消除列间过大留白。
+// 2026-12-02 21:45:21 小欧 - 列精简: 删来源/信号/置信重要/使用/记录时间五列(详情抽屉已完整覆盖),
+//   范围列只留 scope 标签、scope_ref 移入详情; 表格降至 5 列, 常规视口无需横向滚动。
+// 2026-12-02 22:02:38 小欧 - 内容列去重: 后端 title 缺省取 content[:40], 与正文为同一句,
+//   表格只显示一次 content 并用主文本色, 消除黑/灰两行重影; title 仍作详情抽屉标题。
+// 2026-12-02 22:04:32 小欧 - 内容列不再省略: 完整折行显示多行(内容不截断), 颜色提至 STRONG#333 加深可读性。
+// 2026-12-02 22:24:46 小欧 - 内容列 span 与候选队列完全重复, 抽 MemoryContentCell 公用组件(DRY)。
 
 import React, { useMemo } from 'react';
-import {
-  Button,
-  Empty,
-  Popconfirm,
-  Space,
-  Table,
-  Tag,
-  Tooltip,
-  Typography,
-} from 'antd';
+import { Button, Empty, Popconfirm, Table, Tag } from 'antd';
 import type { MemoryItem } from '@/services/api/memory.api';
-import { formatTimestampSec } from '@/utils/time';
-import {
-  Colors,
-  FontSize,
-  FontWeight,
-  Radius,
-  Spacing,
-} from '@/utils/stepStyles';
+import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 import {
   MEMORY_KIND_COLORS,
   MEMORY_KIND_LABELS,
   MEMORY_SCOPE_LABELS,
-  MEMORY_SOURCE_LABELS,
   MEMORY_STATUS_LABELS,
   memoryLabelOf,
   memoryStatusColor,
 } from '../constants/labels';
 import { memoryLayout, memoryPagination } from '../constants/memoryTokens';
+import { MemoryContentCell } from './MemoryContentCell';
 import { MemoryItemActions } from './MemoryItemActions';
-import { MetricPair } from './MemoryMetrics';
-import { isAnomalous, memorySignals } from '../utils';
+import { isAnomalous } from '../utils';
 
 interface Props {
   items: MemoryItem[];
@@ -159,9 +151,11 @@ export const MemoryItemTable: React.FC<Props> = ({
 
       <Table<MemoryItem>
         rowKey="mem_handle"
+        size="small"
         loading={loading}
         dataSource={items}
         scroll={{ x: memoryLayout.tableMinWidth }}
+        tableLayout="fixed"
         rowSelection={{
           selectedRowKeys: selectedHandles,
           onChange: (keys) => onSelect(keys.map((key) => String(key))),
@@ -188,35 +182,14 @@ export const MemoryItemTable: React.FC<Props> = ({
       >
         <Table.Column
           title="内容"
+          width={memoryLayout.columns.itemContent}
           render={(_, item: MemoryItem) => (
-            <Space
-              direction="vertical"
-              size={0}
-              style={{ maxWidth: memoryLayout.contentMaxWidth }}
-            >
-              <span
-                style={{
-                  color: Colors.TEXT.STRONG,
-                  fontWeight: FontWeight.MEDIUM,
-                }}
-              >
-                {item.title}
-              </span>
-              <Typography.Text
-                type="secondary"
-                ellipsis={{ tooltip: item.content }}
-                style={{
-                  maxWidth: memoryLayout.contentMaxWidth,
-                  fontSize: FontSize.SECONDARY,
-                }}
-              >
-                {item.content}
-              </Typography.Text>
-            </Space>
+            <MemoryContentCell content={item.content} />
           )}
         />
         <Table.Column
           title="状态"
+          width={memoryLayout.columns.itemStatus}
           render={(_, item: MemoryItem) => (
             <Tag color={memoryStatusColor(item.status)}>
               {memoryLabelOf(MEMORY_STATUS_LABELS, item.status)}
@@ -225,6 +198,7 @@ export const MemoryItemTable: React.FC<Props> = ({
         />
         <Table.Column
           title="类型"
+          width={memoryLayout.columns.itemKind}
           render={(_, item: MemoryItem) => (
             <Tag color={MEMORY_KIND_COLORS[item.kind]}>
               {memoryLabelOf(MEMORY_KIND_LABELS, item.kind)}
@@ -233,78 +207,14 @@ export const MemoryItemTable: React.FC<Props> = ({
         />
         <Table.Column
           title="范围"
-          render={(_, item: MemoryItem) => (
-            <Space direction="vertical" size={0}>
-              <span>{memoryLabelOf(MEMORY_SCOPE_LABELS, item.scope)}</span>
-              {item.scope_ref && (
-                <Typography.Text
-                  type="secondary"
-                  ellipsis={{ tooltip: item.scope_ref }}
-                  style={{
-                    maxWidth: memoryLayout.scopeRefMaxWidth,
-                    fontSize: FontSize.SMALL,
-                  }}
-                >
-                  {item.scope_ref}
-                </Typography.Text>
-              )}
-            </Space>
-          )}
-        />
-        <Table.Column
-          title="来源"
+          width={memoryLayout.columns.itemScope}
           render={(_, item: MemoryItem) =>
-            memoryLabelOf(MEMORY_SOURCE_LABELS, item.source_type)
-          }
-        />
-        <Table.Column
-          title="信号"
-          render={(_, item: MemoryItem) => {
-            const signals = memorySignals(item);
-            if (signals.length === 0) return '—';
-            return (
-              <Space size={Spacing.XS} wrap>
-                {signals.map((signal) => (
-                  <Tag key={signal.key} color={signal.color}>
-                    {signal.label}
-                  </Tag>
-                ))}
-              </Space>
-            );
-          }}
-        />
-        <Table.Column
-          title="置信 / 重要"
-          render={(_, item: MemoryItem) => (
-            <MetricPair
-              confidence={item.confidence}
-              importance={item.importance}
-            />
-          )}
-        />
-        <Table.Column
-          title="使用"
-          align="right"
-          render={(_, item: MemoryItem) => (
-            <Tooltip
-              title={
-                item.last_used_at
-                  ? `最近使用：${formatTimestampSec(item.last_used_at) || item.last_used_at}`
-                  : '尚未被使用'
-              }
-            >
-              <span>{item.use_count}</span>
-            </Tooltip>
-          )}
-        />
-        <Table.Column
-          title="记录时间"
-          render={(_, item: MemoryItem) =>
-            formatTimestampSec(item.recorded_at) || '—'
+            memoryLabelOf(MEMORY_SCOPE_LABELS, item.scope)
           }
         />
         <Table.Column
           title="操作"
+          width={memoryLayout.columns.itemActions}
           render={(_, item: MemoryItem) => (
             <MemoryItemActions
               item={item}

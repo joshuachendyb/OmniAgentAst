@@ -35,6 +35,8 @@
 #   MemoryItem.id→mem_handle, 函数/参数/局部 resolve_mem_handle/_build_mem_handle/KIND_HANDLE_PREFIX;
 #   memory_items 主键列 id→mem_handle, memory_audit.item_id→mem_handle, 内部身份仍以 (kind, content_hash) 为准。
 # 2026-12-02 opencode - 术语统一: 软删除/软恢复/检测删除→删除/恢复, 仅注释与文档措辞, 读写行为不变。
+# 2026-12-02 22:35:13 小欧 - stats 删 expired/expiring_soon 及 expiring_days 参数: 落库 kind 全为 ttl=long
+#   不写 valid_to, 二统计恒 0; list 筛选的 expiring_days 作为通用 API 能力保留不改。
 
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import difflib
@@ -460,10 +462,8 @@ def list_candidates(conn, *, limit: int = 200) -> List[MemoryItem]:
     return list_items(conn, status="candidate", limit=limit)
 
 
-def stats(conn, *, low_confidence: float = 0.5, expiring_days: int = 7) -> dict:
-    """记忆健康度聚合：各状态/类型/范围计数 + 过期/临期/低置信，供管理页概览与下钻。"""
-    now_iso = _now_iso()
-    horizon = (datetime.now() + timedelta(days=max(0, int(expiring_days)))).isoformat()
+def stats(conn, *, low_confidence: float = 0.5) -> dict:
+    """记忆健康度聚合：各状态/类型/范围计数 + 低置信，供管理页概览与下钻。"""
 
     def group(column: str) -> dict:
         rows = conn.execute(
@@ -481,11 +481,6 @@ def stats(conn, *, low_confidence: float = 0.5, expiring_days: int = 7) -> dict:
         "by_status": group("status"),
         "by_kind": group("kind"),
         "by_scope": group("scope"),
-        "expired": count(
-            "status='active' AND valid_to IS NOT NULL AND valid_to <= ?", [now_iso]),
-        "expiring_soon": count(
-            "status='active' AND valid_to IS NOT NULL AND valid_to > ? AND valid_to <= ?",
-            [now_iso, horizon]),
         "low_confidence": count(
             "status='active' AND confidence < ?", [float(low_confidence)]),
     }

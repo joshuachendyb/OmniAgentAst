@@ -4,6 +4,8 @@
 // 2026-11-30 小沈 - 修复: 清空/切换会话时清除残留错误并同步清空任务, 避免中间态越界请求。
 
 // 2026-12-02 小沈 - 术语统一: 情景记忆→情景事件、程序记忆→操作步骤; 仅展示文案, 数据契约不变。
+// 2026-12-02 22:52:48 小欧 - 面板标题改「运行时注入信息预览（只读）」: 与 Tab「情景与步骤」分工, 明确是注入预览且只读。
+// 2026-12-02 22:58:17 小欧 - 读取失败兜底文案改「情景与步骤预览读取失败」, 与面板标题一致。
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Card, Empty, Select, Space, Spin, Tag } from 'antd';
@@ -141,7 +143,9 @@ export const MemoryRuntimePanel: React.FC = () => {
       .catch((err) => {
         if (!alive) return;
         setView(null);
-        setError(err instanceof Error ? err.message : '运行时记忆读取失败');
+        setError(
+          err instanceof Error ? err.message : '情景与步骤预览读取失败'
+        );
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -175,7 +179,7 @@ export const MemoryRuntimePanel: React.FC = () => {
   return (
     <Card
       size="small"
-      title="运行时记忆（只读）"
+      title="运行时注入信息预览（只读）"
       extra={
         <span
           style={{ fontSize: FontSize.SECONDARY, color: Colors.TEXT.SECONDARY }}
