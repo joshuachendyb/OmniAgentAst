@@ -18,11 +18,18 @@ defaults:
     5. 问题与限制：列出遇到的问题、未覆盖的部分、无法完成的事项（没有则写「无」）
 types:
   general:
-    capability: 通用Agent：子任务类型不属于 researcher/reviewer/kb_analyst 三个专精类型的其它一切子任务，回传结论摘要
+    capability: 通用Agent：研究复杂问题、执行多步骤任务的通用子Agent；可读写文件，按需修改；可并行运行多个工作单元。不可使用 question/schedule/subagent 等交互与委托命令（一律拒绝），只回传结论摘要。
     system_prompt: >-
       你是通用子 Agent。严格按执行规范逐步完成任务；遇不确定的步骤先核对再行动；只读取必要信息，不做无关探索；最终回传结构化结论：做了什么、关键发现、仍未解决的问题。
     tool_categories: [file, fundamental, network, document, dataanalysis]
-    allow_tools: [searchtool, searchweb, fetchpage, timenow, read, find, grep, listdir, tree, httpget, ping_port, read_docx, read_pdf, read_pptx, read_xlsx, readmedia, analyze_data, filter_data, get_db_schema, query_sql]
+    allow_tools: [searchtool, searchweb, fetchpage, timenow, read, find, grep, listdir, tree, httpget, ping_port, read_docx, read_pdf, read_pptx, read_xlsx, readmedia, analyze_data, filter_data, get_db_schema, query_sql, write, edit]
+    permissions:
+      - action: question
+        resource: "*"
+        effect: deny
+      - action: subagent
+        resource: "*"
+        effect: deny
     allow_delegate: false
   researcher:
     capability: 独立搜索研究员：用网络搜索工具多路并行搜索，回传结构化摘要
@@ -104,6 +111,7 @@ types:
 | v1.7 | 2026-12-02 12:34:36 | defaults 增 deny_agents 禁止被委托类型清单，供委托前独立权限断言 | 小欧 |
 | v1.8 | 2026-12-02 12:40:00 | 四内置类型配置项调整；字段说明上限同步（原超时配置相关，已按 v1.9 从本文件移除） | 小欧 |
 | v1.9 | 2026-12-02 12:52:00 | 时间类配置全部移出本文件，唯一真源改设置界面；本文件只保留工具授权与提示词配置 | 小欧 |
+| v1.10 | 2026-12-02 14:38:01 | general 定位改为可读写通用子Agent（allow_tools 补 write/edit），描述对齐通用研究/多步骤/并行语义，permissions 显式 deny question 与 subagent | 小欧 |
 
 **编写人**: 小欧
-**时间**: 2026-12-02 12:52:00
+**时间**: 2026-12-02 14:38:01
