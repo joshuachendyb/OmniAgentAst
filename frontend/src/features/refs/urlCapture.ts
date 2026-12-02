@@ -12,8 +12,8 @@
 // 2026-11-16 小欧 修正: 投影/签名跳过 pending 占位项(未落定条目不上送, 落定后签名变化触发重算);
 //   routingAdvice 复用 types/chat 的 RoutingAdvice 类型
 
-// 2026-11-18 opencode 修正: 删 must_native 落存(与 quality==="native" 同义, 全仓无消费方);
-//   quality 直接取 DTO 已收窄的类型, 去掉 as 断言 — opencode-2026-11-18
+// 2026-11-18 小沈 修正: 删 must_native 落存(与 quality==="native" 同义, 全仓无消费方);
+//   quality 直接取 DTO 已收窄的类型, 去掉 as 断言 — 小沈-2026-11-18
 
 
 import { preflightInput } from '@/services/api/inputs.api';

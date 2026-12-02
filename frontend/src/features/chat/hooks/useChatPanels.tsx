@@ -193,7 +193,7 @@ export function useChatPanels(opts: UseChatPanelsOptions): SessionPanel[] {
     setSessionVersion,
     sessionModelOverride,
     setSessionModelOverride,
-    // 2026-11-18 opencode: 在途请求的会话归属判据(切会话即丢弃回写) — opencode-2026-11-18
+    // 2026-11-18 小沈: 在途请求的会话归属判据(切会话即丢弃回写) — 小沈-2026-11-18
     currentSessionIdRef,
     linkEnabled,
     // allowInterject/onToggleInterject 同组透传, 见上(opts 解构) — 2026-10-07 小欧 - 文档[11] 3.5.4
@@ -216,7 +216,7 @@ export function useChatPanels(opts: UseChatPanelsOptions): SessionPanel[] {
   const { handleCancel, handleTogglePause } = chatTaskControl;
 
   // 2026-11-16 小欧 [23]阶段D: 会话级路由模式(唯一读写 hook) + 推荐条一键切换(落 L2 唯一实现) — 小欧-2026-11-16
-  // 2026-11-18 opencode: 两处写库都带"会话仍是我"判据, 在途期间切会话不回写新会话状态 — opencode-2026-11-18
+  // 2026-11-18 小沈: 两处写库都带"会话仍是我"判据, 在途期间切会话不回写新会话状态 — 小沈-2026-11-18
   const isCurrentSession = useCallback(
     () => currentSessionIdRef.current === sessionId,
     [currentSessionIdRef, sessionId]

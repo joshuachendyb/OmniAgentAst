@@ -13,10 +13,10 @@
 // 2026-11-02 小欧 - 恢复无 Router 兜底（设置页安全Tab 独立渲染场景，旧 FileRefChip 行为）：
 //   已链接时保持链接形态，点击走 resolveChipUrlFresh 现取根，判不过不跳 — 小欧-2026-11-02
 // 编辑历史: 2026-11-13 商量 - 字号与字重归位: fontSize 10 → FontSize.CAPTION, fontWeight 600 → FontWeight.BOLD, import 同步补 FontWeight — 商量-2026-11-13
-// 编辑历史: 2026-11-17 opencode - chip 形态去掉前置文件/目录图标(FileOutlined/FolderOutlined):
+// 编辑历史: 2026-11-17 小沈 - chip 形态去掉前置文件/目录图标(FileOutlined/FolderOutlined):
 //   路径本体已能区分(文件带扩展名, 目录另有「目录」文字徽标), 图标与徽标/路径重复提示, 视觉上像多挂一个符号;
 //   行内形态(工具参数/产出物清单/文件足迹)无文字徽标, 图标是目录与文件的唯一区别, 故只在 !isChip 时渲染。
-//   图标样式随之从 LinkBody 内的三元收成模块级 INLINE_ICON_STYLE(只剩一处用途)。别针(pin)不受影响 — opencode-2026-11-17
+//   图标样式随之从 LinkBody 内的三元收成模块级 INLINE_ICON_STYLE(只剩一处用途)。别针(pin)不受影响 — 小沈-2026-11-17
 // 2026-11-18 小欧 - 透传 fileHint（调用方确知是文件时否决「无扩展名即目录」的形态猜测）；
 //   渲染态与点击态共用同一个 ClickShapeOpts，避免两处各列一遍判定参数漏传 — 小欧-2026-11-18
 /**
@@ -171,7 +171,7 @@ const LinkBody: React.FC<LinkBodyProps & { onGo: () => void }> = ({
         onGo();
       }}
     >
-      {/* 2026-11-17 opencode - chip 形态不再出文件/目录图标: 路径本体已可辨(文件带扩展名, 目录另有
+      {/* 2026-11-17 小沈 - chip 形态不再出文件/目录图标: 路径本体已可辨(文件带扩展名, 目录另有
           「目录」文字徽标 + 根外另有「根外」字样), 前置图标纯属重复提示;
           行内形态(工具参数/产出物/文件足迹)没有文字徽标, 图标是目录与文件的唯一区别, 必须保留 */}
       {!isChip &&

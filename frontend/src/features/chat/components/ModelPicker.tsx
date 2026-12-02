@@ -68,7 +68,7 @@ interface ModelPickerProps {
   sessionModelOverride: SessionModelOverride | null;
   setSessionModelOverride: (v: SessionModelOverride | null) => void;
   setSessionVersion: (v: number) => void;
-  /** 2026-11-18 opencode: 会话在途判据(切会话后丢弃旧请求回写) — opencode-2026-11-18 */
+  /** 2026-11-18 小沈: 会话在途判据(切会话后丢弃旧请求回写) — 小沈-2026-11-18 */
   isCurrentSession?: () => boolean;
 }
 

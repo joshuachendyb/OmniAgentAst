@@ -7,10 +7,10 @@
 // 2026-11-16 小欧 修正: 无生效模型时不发预检(画像无从判定, 避免误报降级); 去掉无用 sessionId 入参;
 //   modelKey 无 provider 时不再拼前导斜杠
 
-// 2026-11-16 opencode 修正: 逐项 quality 回写跳过空串, 防重复项(空 quality)覆盖首条已判定徽标。
+// 2026-11-16 小沈 修正: 逐项 quality 回写跳过空串, 防重复项(空 quality)覆盖首条已判定徽标。
 
-// 2026-11-18 opencode 修正: routingMode 改用 types/chat 的 RoutingMode(原处自写同值字面量,
-//   与真源重复); qualityByKey 收窄为 RefQualityValue(原 string 使消费方被迫 as 断言) — opencode-2026-11-18
+// 2026-11-18 小沈 修正: routingMode 改用 types/chat 的 RoutingMode(原处自写同值字面量,
+//   与真源重复); qualityByKey 收窄为 RefQualityValue(原 string 使消费方被迫 as 断言) — 小沈-2026-11-18
 
 import { useEffect, useRef, useState } from 'react';
 import { preflightInput } from '@/services/api/inputs.api';

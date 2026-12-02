@@ -56,13 +56,13 @@
 //   activeSessions/others 与 releasedAt 判据(改 settledAt), 复核改轻量单任务读+预算, maxAgeMs 用 Infinity — 小欧-2026-11-03
 // 编辑历史: 2026-11-18 小欧 - 引用整改: pushSentRefs 丢弃无 path 的引用(原补 '' 入台账,
 //   渲染出点不动的空 chip 并随快照上传后端空 path 条目) — 小欧-2026-11-18
-// 编辑历史: 2026-11-18 opencode - interjectMessage 成功后把插话 refs 追加进目标运行任务的台账:
-//   原仅首发(start 帧)pushSentRefs, 插话引用上行后无台账落点, 任务「本轮引用」缺插话的引用/图片 — opencode-2026-11-18
-// 编辑历史: 2026-11-18 opencode - refs_blocked 被拒引用从台账剔除(dropSentRefs, 同键只删最新一条);
-//   插话台账改为 POST 前入账(阻断帧必能看到条目)、失败回撤; SentRefInput/台账条目补 kind 透传 — opencode-2026-11-18
-// 编辑历史: 2026-11-18 opencode - 续跑重锚定统一: resume 锚点纠正分支补清 lastSeq/steps/response
+// 编辑历史: 2026-11-18 小沈 - interjectMessage 成功后把插话 refs 追加进目标运行任务的台账:
+//   原仅首发(start 帧)pushSentRefs, 插话引用上行后无台账落点, 任务「本轮引用」缺插话的引用/图片 — 小沈-2026-11-18
+// 编辑历史: 2026-11-18 小沈 - refs_blocked 被拒引用从台账剔除(dropSentRefs, 同键只删最新一条);
+//   插话台账改为 POST 前入账(阻断帧必能看到条目)、失败回撤; SentRefInput/台账条目补 kind 透传 — 小沈-2026-11-18
+// 编辑历史: 2026-11-18 小沈 - 续跑重锚定统一: resume 锚点纠正分支补清 lastSeq/steps/response
 //   (原只改 taskId 保留旧 lastSeq → after_seq 对不上新任务 seq 0 起的事件, 续跑执行中刷新后不滚动);
-//   与 attachOrphanTask 的清理抽为 reanchorToTask 共用 — opencode-2026-11-18
+//   与 attachOrphanTask 的清理抽为 reanchorToTask 共用 — 小沈-2026-11-18
 // 编辑历史: 2026-11-18 商量 - pendingQuestion 入会话快照+acknowledgeQuestion(供切会话恢复与提交后清窗); 清窗按 questionId 守卫, 防旧问询的异步回调误清新问题 — 商量-2026-11-18
 // 编辑历史: 2026-11-19 小欧 - scheduleList 入会话快照(EMPTY_SNAPSHOT/SNAPSHOT_KEYS/toBackupOf/restore/legacy 五处)
 //   与 setScheduleList action: notice(kind=schedule) 写清单, 刷新恢复; 清单唯一来源, 不再从步骤流派生 — 小欧-2026-11-19
@@ -104,7 +104,7 @@ import {
   postInterject, // 2026-10-07 小欧 - 插话投递(独立于 sendStreamRequest, 不掐断运行中流)
 } from './chatStreamTransport';
 import { sessionApi } from '@/services/api/session.api'; // 2026-11-03 小欧 - 退订后轻量复核单任务状态
-import { toWireRef, refKeyOf } from '@/features/refs/identity'; // wire 投影/引用同键(台账剔除被拒引用复用, 归 refs 域) — opencode-2026-11-18
+import { toWireRef, refKeyOf } from '@/features/refs/identity'; // wire 投影/引用同键(台账剔除被拒引用复用, 归 refs 域) — 小沈-2026-11-18
 import {
   composerRefStore,
   newRefId,
@@ -505,7 +505,7 @@ export interface SentRefInput {
   label: string;
   path?: string;
   lineRange?: { start: number; end: number } | null;
-  /** 2026-11-18 opencode - 种类随台账透传(URL 条目点击开外链) */
+  /** 2026-11-18 小沈 - 种类随台账透传(URL 条目点击开外链) */
   kind?: 'file' | 'selection' | 'attachment' | 'url';
 }
 
@@ -805,7 +805,7 @@ async function attachActiveTask(
   return detachResumeStream(s);
 }
 
-/** 重锚定到新任务并清空上一任务流态 — 2026-11-18 opencode
+/** 重锚定到新任务并清空上一任务流态 — 2026-11-18 小沈
  *  seq 按 task 独立从 0 起(task_state.publish: seq=len(event_log)), 换任务必须清 lastSeq/steps/response,
  *  否则 after_seq=lastSeq+1 把新任务 seq 0 起的事件全过滤(消息不滚动)。resume 锚点纠正与 attachOrphanTask 共用。 */
 function reanchorToTask(
@@ -1239,7 +1239,7 @@ export const chatStreamStore = {
 
   /**
    * 从台账剔除指定任务的引用（同 path+lineRange 只删最新一条）。
-   * 2026-11-18 opencode - refs_blocked 的被拒引用不得留在「本轮引用」；只删最新一条，
+   * 2026-11-18 小沈 - refs_blocked 的被拒引用不得留在「本轮引用」；只删最新一条，
    *   同键重复时更早那条属于先前轮次的合法引用，不能被连带抹掉。
    */
   dropSentRefs(sessionId: string, taskId: string, refs: SentRefInput[]): void {
@@ -1283,7 +1283,7 @@ export const chatStreamStore = {
       d.pendingSentRefs = null;
       d.pendingSentRefsDraft = null;
     });
-    // 2026-11-18 opencode - 被拒引用不得留在「本轮引用」: 首发(draft 非 null)阻断时后端
+    // 2026-11-18 小沈 - 被拒引用不得留在「本轮引用」: 首发(draft 非 null)阻断时后端
     //   未建任务、台账也未入列; 只有插话(draft=null)已把 refs 记到运行任务台账, 需按同键剔除。
     if (draft === null && s.serverTaskId) {
       this.dropSentRefs(sessionId, s.serverTaskId, pending);
@@ -1323,7 +1323,7 @@ export const chatStreamStore = {
     });
     persistNowOf(sessionId);
     refNoticeStore.clear(); // 新发货清旧回执, 后续 refs_notice 重新落态
-    // 2026-11-18 opencode - 插话引用入「本轮引用」台账必须在 POST 之前: refs_blocked 帧是
+    // 2026-11-18 小沈 - 插话引用入「本轮引用」台账必须在 POST 之前: refs_blocked 帧是
     //   本次投递的后果, 先入账才能保证阻断剔除(restoreSentRefs)一定看到条目; 投递失败在
     //   catch 里回撤同一批条目(同键只删最新一条, 不伤先前轮次的同路径引用)。
     const ledgerRefs: SentRefInput[] = (refs ?? []).map((r) => ({
@@ -1393,7 +1393,7 @@ export const chatStreamStore = {
     //   2026-11-03 小欧 - 不限龄: 长任务(>5min)的锚点同样要按 DB 纠正, 否则提示锚点永远陈旧。
     const live = await findLiveTask(s.sessionId, s.serverTaskId, Infinity);
     if (live && live.task_id !== s.serverTaskId) {
-      // 2026-11-18 opencode - 续跑新任务 seq 从 0 起, 换任务须清 lastSeq/steps(见 reanchorToTask)
+      // 2026-11-18 小沈 - 续跑新任务 seq 从 0 起, 换任务须清 lastSeq/steps(见 reanchorToTask)
       reanchorToTask(s, live.task_id, live.created_at);
     } else if (live && s.serverTaskStartedAt === 0) {
       // 2026-11-03 小欧 - 锚点相同也要补开跑时刻: 备份不存该字段, 补不上就会在"最新任务"
@@ -1787,7 +1787,7 @@ export const chatStreamStore = {
     return 'ok';
   },
 
-  /** 续跑任务自动附着 — opencode 2026-11-18
+  /** 续跑任务自动附着 — 小沈 2026-11-18
    *  后台 shell 完成后后端以新 task_id 创建续跑任务(stream_orchestrator.resume_session_with_notice),
    *  前端未走 sendMessage → store 仍锚在旧(已终态)任务 → 不接流 → 消息不滚动/事件空/loading 卡死/发不出消息。
    *  本方法由会话页轮询驱动: 查 DB 该会话最新 executing 任务, 若与本页锚点不同则重新锚定并从 seq 0 接流。

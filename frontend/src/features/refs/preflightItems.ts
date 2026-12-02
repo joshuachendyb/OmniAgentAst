@@ -5,7 +5,7 @@
 
 // 2026-11-16 小欧 修正: 投影与签名跳过 pending 占位项(未落定条目不上送)
 
-// 2026-11-16 opencode 修正: 投影补 lineRange, preflightItemKey 拼入行区间, 与后端去重键同口径;
+// 2026-11-16 小沈 修正: 投影补 lineRange, preflightItemKey 拼入行区间, 与后端去重键同口径;
 //   同一文件的不同选区不再同键互标重复。
 
 

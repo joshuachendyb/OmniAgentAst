@@ -8,8 +8,8 @@
 // 2026-11-16 小欧 修正: routing_advice 复用 types/chat 的 RoutingAdvice; 删除未使用的 session_id 入参
 
 
-// 2026-11-18 opencode 修正: 删 must_native(与 quality==="native" 同义且全仓无消费方);
-//   quality 收窄为 RefQualityValue|""(后端未知模型时不判定质量, 原 string 使消费方被迫 as 断言) — opencode-2026-11-18
+// 2026-11-18 小沈 修正: 删 must_native(与 quality==="native" 同义且全仓无消费方);
+//   quality 收窄为 RefQualityValue|""(后端未知模型时不判定质量, 原 string 使消费方被迫 as 断言) — 小沈-2026-11-18
 
 import api from './client';
 import type { RoutingAdvice, RoutingMode } from '@/types/chat';

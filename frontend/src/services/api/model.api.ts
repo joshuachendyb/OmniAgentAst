@@ -84,7 +84,7 @@ export interface MediaProbe {
   /** 视频/音频/文档输入能力验证记录(单腿, 2026-11-11)：state 语义同 OutputProbeRec + unverified — 小欧-2026-11-11 */
   video?: ModalityProbeRec;
   audio?: ModalityProbeRec;
-  /** 文档输入腿(2026-11-18)：与视频/音频同口径, 声明即发原生, 实测只做展示 — opencode-2026-11-18 */
+  /** 文档输入腿(2026-11-18)：与视频/音频同口径, 声明即发原生, 实测只做展示 — 小沈-2026-11-18 */
   file?: ModalityProbeRec;
 }
 
@@ -476,7 +476,7 @@ export const modelApi = {
 
   /** 实测模型以哪种方式接收媒体(HTTP 200 且对应模态 token>0 才算真收到)，结果由后端落 model_meta.media。
    *  kind: image=内联+外链两腿 / video=URL 腿 / audio·file=内联腿 — 小欧-2026-11-11
-   *  file 腿(2026-11-18): 与其余模态同口径, 实测只做展示与取证 — opencode-2026-11-18
+   *  file 腿(2026-11-18): 与其余模态同口径, 实测只做展示与取证 — 小沈-2026-11-18
    *  message 是后端给的整句短结论，直接进轻提示，前端不再自行拼词。 */
   probeMedia: async (
     provider: string,

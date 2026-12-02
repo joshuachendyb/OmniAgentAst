@@ -19,8 +19,8 @@
 //   空台账不再请求携带(空数组等价不携带) — 小欧-2026-11-18
 // 编辑历史: 2026-11-18 小欧 - listTasks 走 dedupeGet(只合并同时在飞, 轮询必须每次发新请求)、
 //   getTrust 走 sharedGet(信任清单只随写变化); 首屏两处各自取数不再叠加重复请求 — 小欧-2026-11-18
-// 编辑历史: 2026-11-18 opencode - RefLedgerWireEntry 补 kind(引用种类随快照落库): 冷启动后
-//   url 台账条目按外链打开, 不再被当文件重读 — opencode-2026-11-18
+// 编辑历史: 2026-11-18 小沈 - RefLedgerWireEntry 补 kind(引用种类随快照落库): 冷启动后
+//   url 台账条目按外链打开, 不再被当文件重读 — 小沈-2026-11-18
 // 编辑历史: 2026-11-18 商量 - taskControlApi 新增 answerQuestion(POST /chat/stream/answer), 与 confirm 同构 — 商量-2026-11-18
 // 编辑历史: 2026-11-21 小欧 - TaskArtifact 补可选 form(file/dir/url): 产物契约第五字段,
 //   与后端 app/utils/artifacts.py 对齐; 缺省视为 file(老数据) — 小欧-2026-11-21
@@ -136,7 +136,7 @@ export interface RefLedgerWireEntry {
   /** 可点开的相对 posix 路径; 缺 path 的条目在入台账/落库前即被丢弃, 故写侧必有值 */
   path: string;
   lineRange?: { start: number; end: number };
-  /** 2026-11-18 opencode - 种类随快照落库: 冷启动后 url 条目仍按外链打开而非文件重读 */
+  /** 2026-11-18 小沈 - 种类随快照落库: 冷启动后 url 条目仍按外链打开而非文件重读 */
   kind?: 'file' | 'selection' | 'attachment' | 'url';
   ts: number;
 }

@@ -216,7 +216,7 @@ const ChatPage: React.FC = () => {
     }
   }, [chatStreaming.serverTaskId, sessionId, refreshTasks]);
 
-  // 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询(原实现见 2026-11-18 opencode 的注释, 已移除):
+  // 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询(原实现见 2026-11-18 小沈 的注释, 已移除):
   //   [病根] 后台 shell 命令完成 → 后端 resume_session_with_notice 以【新 task_id】建续跑任务,
   //     本页锚点仍是旧终态任务 → 新任务事件一条也收不到(AI 消息不流动)。旧解是每 3 秒查
   //     GET /sessions/{id}/tasks(SQLite) 才发现, 代价: 最坏 3 秒盲区 / 后台标签页被浏览器节流
