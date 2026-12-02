@@ -9,6 +9,9 @@
 # 2026-11-28 - 小欧 - 解除分层倒挂: 原函数内直接 import app.tools.registry(utils 反向依赖上层),
 #   改为由调用方注入 visible_in_steps 判据(默认 None=不过滤, 保持纯格式化); 生产 SSE 出口在
 #   stream_orchestrator 传 tool_registry.visible_in_steps, 过滤语义与落点零变化 — 小欧-2026-11-28
+# 2026-12-02 - 小沈 - observation 帧同步裁剪 content/content_items: 此前只摘 tool_result,
+#   并行场景(schedule+普通工具)隐藏工具仍残留在 content 行/content_items, 且前端按 action.tools
+#   下标取 content 行导致错位显示他人结果; 现按同一掩码同步裁剪, 三者保持同序等长。
 """
 sse_formatter — SSE事件格式化工具(纯函数)
 
@@ -81,10 +84,24 @@ def format_agent_sse(step_dict: dict, step: int = None,
         key = "tools" if event_type == "action" else "tool_result"
         tkey = "tool" if event_type == "action" else "tool_name"
         if key in step_dict and isinstance(step_dict[key], list):
-            step_dict[key] = [t for t in step_dict[key]
-                              if not isinstance(t, dict) or visible_in_steps(t.get(tkey, ""))]
+            _items = step_dict[key]
+            _keep = [i for i, t in enumerate(_items)
+                     if not isinstance(t, dict) or visible_in_steps(t.get(tkey, ""))]
+            step_dict[key] = [_items[i] for i in _keep]
             if not step_dict[key]:
                 return ''  # 整轮全是隐藏工具 → 不下发该步(与"不发空工具行"一致)
+            # observation: content(每工具一句)/content_items(每工具一项)与 tool_result 同源同序等长
+            #   (ObservationStep 保证)。必须按同一掩码同步裁剪, 否则并行场景隐藏工具仍残留在
+            #   content 行/content_items 里, 且前端按 action.tools 下标取 content 行会错位显示他人结果。
+            if event_type == "observation":
+                _ci = step_dict.get("content_items")
+                if isinstance(_ci, list) and len(_ci) == len(_items):
+                    step_dict["content_items"] = [_ci[i] for i in _keep]
+                _c = step_dict.get("content")
+                if isinstance(_c, str) and _c:
+                    _lines = _c.split("\n")
+                    if len(_lines) == len(_items):
+                        step_dict["content"] = "\n".join(_lines[i] for i in _keep)
     return format_sse_event(event_type, step_num, step_dict)
 
 
