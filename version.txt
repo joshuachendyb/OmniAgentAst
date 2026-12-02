@@ -1,3 +1,31 @@
+1.18.0
+发布时间: 2026-12-02 15:47:15 - OmniAgent-2026-12-02
+
+## 1.18.0汇总 从上一个 tag v1.7.20(commit aab149293, 2026-12-01)以来全部 19 个 commit(feat 3 / fix 5 / refactor 7 / docs 4); 本批以 Memory 系统全链路收敛与 Subagent 系统对齐 opencode 2.2.5 两条主线: Memory 侧完成记忆工具五件套→两件套收敛与运行时可见性谓词(fail-closed)、候选人工确认范围按风险分类收紧(user_implicit 交频次与超时自动收敛)、记忆句柄 mem_handle 全栈统一与 kind 四分语义对齐、前端落库两类筛选收窄; Subagent 侧完成 model 有就用/无则回落契约与不可用容错、deny_agents 双口拦截、researcher 改名 explore、general 开放 write/edit、时间墙改设置项与独立 client 中断机制; 辅以三堂会审整改(模型不可用回落不报错、按 YAGNI/DRY 删孤儿函数与死常量、文档口径对齐)与多轮存储机制分析/署名统一 - OmniAgent-2026-12-02
+### 1.18.0.1 新增功能
+[feat] feat:SubagentTools general子Agent开放write/edit并显式拒绝question与subagent - 小欧-2026-12-02
+[feat] feat:subagent_runner.py等10文件 对齐opencode2.2.5(可用类型动态描述/model空值容错/模型只看有无/summary嵌入state/通知去重/深度可配/独立deny_agents权限)+时间墙改设置项agent.subagent_timeout_s缺省1小时+中断机制(仅独立client cancel防误杀父请求)+三堂会审整改与文档同步 - 小欧-2026-12-02
+[feat] feat:write_gate.py/memory_routes.py/memory前端 人工确认范围收紧:新增review_plan按风险分类(模型推断/替换已有记忆/外部导入),user_implicit交频次与超时自动收敛不进人工队列,candidates接口附review风险说明与auto_handled计数,前端新增需确认原因列,同步分析文档 - opencode-2026-12-02
+### 1.18.0.2 缺陷修复
+[fix] fix:subagent_runner.py/write_gate.py/tool_constants.py/agent_register.py/subagent_config.py/CandidateQueue.tsx/SubagentTools.md/FUNCTIONS.md/插件定义规范 三堂会审整改:模型不可用回落不报错+按YAGNI/DRY删死代码+文档口径对齐 - 小欧-2026-12-02
+[fix] fix:observation_builder 禁用工具提示自适应只给名单内替代并订正searchtool拼写 - 小沈-2026-12-02
+[fix] fix:memory 前端记忆域对齐后端落库两类: 条目类型筛选收窄为 semantic/preference(移除恒空的情景事件/操作步骤选项,展示映射保留四类兜底), 历史署名 opencode 统一为小沈 - 小沈-2026-12-02
+[fix] fix:write_gate.py/agent_register.py/memory.py 三堂会审复核整改:delete_memory 的 tool_zh/summary 与工具族提示词术语统一为删除/移除,安全门控拦截壳标题改[安全拦截]区分可恢复删除项,仅文案不改契约 - 老杨-2026-12-02
+[fix] fix:memory 三堂会审整改(注释MEM序号剥离+审计单写口DRY+revise_item按SLAP拆分+delete守卫+临期status冲突修复+前向引用) - opencode-2026-12-01
+### 1.18.0.3 重构优化
+[refactor] refactor:SubagentTools.md subagent_config.py agent_register.py researcher 改名 explore，说明改中文只读代码库探索（三档深度+绝对路径+不写文件）与 subagent deny，内置类型清单同步 - 小欧-2026-12-02
+[refactor] refactor:agent_register.py subagent_delegate.py subagent 可用类型按 deny_agents 过滤、空摘要 NO_TEXT 兜底与后台指令文案 - 小欧-2026-12-02
+[refactor] refactor:memory 记忆工具收敛为两件套(search_memory/create_memory):删除 get/update/delete 的注册/入参模型/实现与专属helper,移除无消费者的 mem_handle 返回及 _MEMORY_TOOL_ORDER_HINT,工具随 memory.enabled 显隐;新增运行时 visibility_predicate(fail-closed)并贯通注册表,清理过期注释与文档术语 - 小沈-2026-12-02
+[refactor] refactor:memory 统一记忆系统术语与错误码并修复候选门控/subject臆造 - opencode-2026-12-02
+[refactor] refactor:memory 记忆句柄命名全栈统一 mem_handle(旧 memory_id/item_id/ItemId/id 混用归一为 mem_handle; 函数 resolve_mem_handle/_build_mem_handle/KIND_HANDLE_PREFIX/_handle_slug/_migrate_mem_handles 更名; DB 列 memory_items.id 与 memory_audit/memory_embeddings.item_id 经 ALTER RENAME COLUMN 幂等迁移; 工具schema/API契约 item_ids→mem_handles、ItemIdsIn→MemHandlesIn; 前端 mem_handle/memHandles) - opencode-2026-12-01
+[refactor] refactor:memory 记忆工具改名+kind语义对齐(semantic/preference/episodic/procedural)+profile升preference+procedural实时派生+句柄ID自纠错单事务 - opencode-2026-12-01
+[refactor] refactor:memory 候选组装收敛build_candidate单口(memory_write/ingest/consolidate三写+inject读共用kind策略),删episode升fact死路径,有效期按kind策略(全long不设短TTL),补登FUNCTIONS - opencode-2026-12-01
+### 1.18.0.4 文档
+[docs] docs:frontend 历史署名 opencode 统一为小沈(77处/24文件), 保留 opencodeZenAdapter/对齐 opencode composer 等产品标识6处 - 小沈-2026-12-02
+[docs] docs:Memory系统存储类型与读写机制分析 补充§6.4注入时机/入口/包裹格式审计,proc注入范围修正为project - opencode-2026-12-02
+[docs] docs:agent_schema.py/subagent_runner.py subagent契约文案与注释对齐实现(context软门槛不截断/输出要求归属system), 零逻辑改动 - opencode-2026-12-02
+[docs] docs:Memory系统存储类型与读写机制分析(存储kind四分/落库两类+物理位置+三类写触发路径+核心读写函数) - opencode-2026-12-01
+
 v1.7.20
 发布时间: 2026-12-01 13:24:11 - OmniAgent-2026-12-01
 
