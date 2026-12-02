@@ -205,22 +205,80 @@ _dedup(去重) → _conflict(冲突消解) → _decay(衰减) → _archive(归�
 
 ### 4.3 用户管理页面确认（用户，`app/api/v1/memory_routes.py`）
 
-用户在前端管理页操作，或在对话里回复「记住」。这一类**只做状态转换、不新增正文**，是候选转生效的主要出口。
+用户在前端管理页操作，或在对话里回复「记住」。这一类**只做状态转换、不新增正文**，是候选转生效的主要出口。但"候选"不等于"都要人工确认"：系统能自行判断真假的候选由频次与超时自动收敛，人工只接手系统判断不了真实性的那些。
+
+#### 4.3.1 会产生哪些条目、哪些需人工确认
+
+所有写入都经 `write_gate.propose_candidate → apply_gate` 统一门控落点。按"是否需要人工"分两张表。
+
+**A. 不需要人工确认**（直接生效，或由系统自动收敛）
+
+| 来源/情形 | 实际产生入口 | 门控落点 | 系统如何处理 |
+|---|---|---|---|
+| `user_stated` 用户明说 | 任务收尾 `ingest`（规则抽取，或 LLM 抽取且能在用户原文 grounding） | active / 1.0 | 直接生效 |
+| `tool_observed` 工具观测 | 门控分支预留，**当前无生产入口** | active / 0.8 | 直接生效 |
+| `user_implicit` 用户隐含 | 任务收尾 `ingest`（纠正、偏好等隐含表达） | candidate / 0.7 | 系统自动：`use_count+1 ≥ min_hits`（默认 3）自动确认；未达门槛则随「所有候选统一 30 天超时作废」一并清理 |
+| 任意来源命中危险内容（路径/凭据/裸 token/破坏性操作） | 门控一票否决 | rejected / 0.0 | 直接拒绝，落脱敏壳且不可恢复 |
+
+**B. 需要人工确认**（系统判断不了真实性，交管理页/对话「记住」）
+
+| 来源/情形 | 实际产生入口 | 门控落点 | 确认分类 |
+|---|---|---|---|
+| `agent_inferred` 模型推断 | `create_memory` 工具固定来源；`ingest` 中 LLM 抽取无原文依据时降级 | candidate / 0.5 | `model_inference` |
+| `agent_inferred` + `structured.revises` 修正覆盖 | `update_memory` 对已有记忆做身份变更 | candidate / 0.5 | `overwrite_active`（原条 active 时确认后 superseded；原条仍为 candidate 时生成即自动替代旧候选） |
+| `doc_imported` 外部导入 | 门控分支预留，**当前无生产入口** | candidate / 0.4 | `low_authority`（接入后生效） |
+| 未知 `source_type` | fail-closed | candidate / 0.5 | `model_inference` |
+
+一句话：当前实际落地的条目里，**只有模型推断（`agent_inferred`）及其修正覆盖需要人工确认**；用户明说、工具观测直接生效，隐含偏好由系统自动收敛，危险内容直接拒绝，均不占用人工队列。
+
+#### 4.3.2 人工确认流程（最新逻辑）
+
+**取数与过滤**（`GET /memory/candidates`）：
+
+1. `store.list_candidates` 取全部 `status='candidate'` 候选。
+2. 逐条 `write_gate.review_plan(item)` 判定，返回 `None` 者计入 `auto_handled`、**不返回前端**（本列表只含候选，故实际就是 `user_implicit` 候选）。
+3. 返回 `{items:[{...item, review}], auto_handled}`。`review` 含 `category / label / risk / reason / risk_if_wrong`，即前端"需确认原因"列的数据源。
+
+`review_plan` 判定顺序（先到先得）：
+
+| 顺序 | 条件 | 分类 |
+|---|---|---|
+| 1 | `status != candidate` 或 `source_type == user_implicit` | `None`，交系统自动收敛 |
+| 2 | `structured.revises` 存在 | `overwrite_active` |
+| 3 | `source_type == doc_imported` | `low_authority` |
+| 4 | 其余（`agent_inferred`/未知来源） | `model_inference` |
+
+**需人工确认的三类风险说明**（即 `_REVIEW_META`，随条目下发）：
+
+| 分类 | 风险等级 | 为何需确认 | 确认错的后果 |
+|---|---|---|---|
+| 模型推断 `model_inference` | high | 内容由模型推断，无法追溯到用户原话，系统无从判断真假 | 错误事实参与后续检索与注入，持续误导后续回答 |
+| 替换已有记忆 `overwrite_active` | high | 会用新内容替换一条已有记忆，属破坏性变更 | 新内容有误时原正确记忆被置为已取代，可能丢失 |
+| 外部导入 `low_authority` | medium | 来源未经用户核实 | 错误信息长期保留并参与检索，污染后续判断 |
+
+**状态转换**（每次均写 `memory_audit` 单一写口）：
 
 ```
-                      confirm_items（提升前二次危险校验）
-        candidate ───────────────────────────────────► active（1.0 生效）
-            │                                              
-            │ reject_items                                 
-            │ （确认时命中危险也改走此路）                    
-            ▼                                              
-        rejected ──── restore_item ────► candidate（仍须确认才生效）
+                    confirm_items（提升前二次危险校验）
+      candidate ───────────────────────────────────► active（1.0 生效）
+          │  ▲                                          │
+          │  │ restore_item                             │（structured.revises）
+          │  │                                          ▼
+   reject_items                                       旧条目 superseded
+          ▼
+      rejected
 ```
 
-- `confirm_items`：候选 → 生效（active / 1.0）；提升前再查一次危险内容，命中则改走拒绝。
-- `reject_items`：候选 → 拒绝（rejected）。
-- `restore_item`：拒绝 → 候选（rejected → candidate），恢复后仍需确认才生效。
-- 以上每次转换都经 `memory_audit` 单一写口记录。
+- `POST /memory/candidates/confirm` → `confirm_items`：带 `status='candidate'` 守卫；提升前二次危险校验，命中则改走 `reject_items`；通过则置 active/1.0 并推进 `last_used_at`；若 `structured.revises` 指向旧条目，旧条置 superseded。
+- `POST /memory/candidates/reject` → `reject_items`：仅将仍为候选者置 rejected，非候选跳过，返回真实变更数。
+- `POST /memory/items/{id}/restore` → `restore_item`：rejected → candidate（仅回候选，不直接回 active）；门控直接拒绝的脱敏壳不可恢复。
+- `DELETE /memory/items/{id}` → `delete_item`：置 rejected，保留审计链。
+
+**免人工的自动收敛**（不进人工队列）：
+
+- 隐含偏好频次达标：`propose_candidate` 内 `use_count+1 ≥ min_hits`（默认 3）时自动走 `confirm_items`。
+- 超时作废：`expire_stale_candidates` 把超过 30 天未确认且未再触发的**任一来源**候选经 `reject_items` 置 rejected（B 类待确认候选同样会到期作废）。
+- 收尾提示：`proposal_hint` 只提示 `source_type != user_implicit` 的候选。
 
 ## 五、工具层（LLM 可见接口）
 
@@ -510,7 +568,7 @@ _dedup(去重) → _conflict(冲突消解) → _decay(衰减) → _archive(归�
 |---|---|---|---|
 | user_stated | 用户明说或显式"记住" | active / 1.0 | 最高 |
 | user_implicit | 用户隐含表达（纠正、偏好倾向） | candidate / 0.7，频次达标自动确认 | 中高 |
-| tool_observed | 工具实测观测 | active / 0.8（短 TTL） | 高 |
+| tool_observed | 工具实测观测 | active / 0.8（无显式有效期则长期） | 高 |
 | agent_inferred | 模型推断 | candidate / 0.5 | 低（模型工具写入固定此来源） |
 | doc_imported | 外部文档导入 | candidate / 0.4 | 最低 |
 
@@ -526,7 +584,7 @@ _dedup(去重) → _conflict(冲突消解) → _decay(衰减) → _archive(归�
        │              │                │                │                │
        ▼              ▼                ▼                ▼                ▼
   active / 1.0   active / 0.8    candidate / 0.7  candidate / 0.5  candidate / 0.4
-    直写生效       短 TTL 生效     频次达标自动确认    工具写入固定     禁止自动提升
+    直写生效       直接生效        频次达标自动确认    工具写入固定     禁止自动提升
 
   ────────────────────────────────────────────────────────────────────────────
    全部来源：危险内容（路径 / 凭据 / 破坏性操作）→ 一票否决 rejected

@@ -54,6 +54,9 @@
 #   返回体键 memory_id→mem_handle, memory_items.id 列引用与 memory_audit.item_id 联接同步改 mem_handle;
 #   局部 new_id→new_handle。行为与状态机不变。
 # 2026-12-02 opencode - 术语统一: 超时"降级"→"作废"、软遗忘→遗忘, 仅措辞与日志文案, 状态机与写口不变。
+# 2026-12-02 opencode - 确认范围收紧与风险分类: 新增 review_plan, 只有系统无法自行判断真实性的候选
+#   才交给人工(模型推断/外部导入/修正覆盖), user_implicit 交由频次与超时自动处理, 不进人工队列;
+#   每类附确认原因与确认错的风险说明。状态机与门控落点不变, 仅收敛人工确认面。
 # 2026-12-02 老杨 - 复核整改: 安全门控拦截壳标题改"[安全拦截]", 与用户删除条目的"[已移除]"区分,
 #   避免不可恢复的安全壳被误认为可恢复删除项; 仅展示文案, 门控与状态机不变。
 
@@ -198,6 +201,83 @@ def apply_gate(candidate: Dict[str, Any]) -> Dict[str, Any]:
                 datetime.now() + timedelta(days=config_keys.tool_observed_ttl_days())
             ).isoformat()
     return gated
+
+
+# ---- 确认范围与风险分类：只把系统无法自行判断真实性的候选交人工 ----
+#
+# 候选制保证低权威内容不直写生效，但不等于"所有候选都该打扰用户"。人工确认的价值在于
+# 判断系统判断不了的东西——内容真假、覆盖已生效记忆是否有把握；用户自己表达的隐含偏好
+# 由频次/超时机制自动收敛，不该再让人工复核一遍。故按风险分三类，user_implicit 交系统处理。
+
+_REVIEW_MODEL_INFERENCE = "model_inference"
+_REVIEW_LOW_AUTHORITY = "low_authority"
+_REVIEW_OVERWRITE_ACTIVE = "overwrite_active"
+
+_REVIEW_META: Dict[str, Dict[str, str]] = {
+    _REVIEW_MODEL_INFERENCE: {
+        "category": _REVIEW_MODEL_INFERENCE,
+        "label": "模型推断",
+        "risk": "high",
+        "reason": "内容由模型推断得出，无法追溯到你的原话，系统无法替你判断真假。",
+        "risk_if_wrong": "确认后会被当作事实参与后续所有任务的检索与注入；若为臆造或偏差，会持续误导后续回答。",
+    },
+    _REVIEW_OVERWRITE_ACTIVE: {
+        "category": _REVIEW_OVERWRITE_ACTIVE,
+        "label": "替换已有记忆",
+        "risk": "high",
+        "reason": "这是对一条已有记忆的修正，确认后会用新内容替换原条目。",
+        "risk_if_wrong": "若新内容有误，原条目会被标记为已取代，可能丢失原先正确的记忆。",
+    },
+    _REVIEW_LOW_AUTHORITY: {
+        "category": _REVIEW_LOW_AUTHORITY,
+        "label": "外部导入",
+        "risk": "medium",
+        "reason": "内容来自外部文档导入，来源未经你核实。",
+        "risk_if_wrong": "错误信息会被长期保留并参与检索，污染后续判断。",
+    },
+}
+
+
+def _field(item: Any, key: str, default: Any = None) -> Any:
+    """兼容 dataclass / sqlite3.Row / dict 的字段读取。"""
+    if isinstance(item, dict):
+        return item.get(key, default)
+    try:
+        return item[key]
+    except (KeyError, IndexError, TypeError):
+        return getattr(item, key, default)
+
+
+def _revises_target(item: Any) -> bool:
+    """候选是否为修正版本（structured.revises 指向被替换的旧条目）。"""
+    structured = _field(item, "structured") or "{}"
+    try:
+        data = json.loads(structured) if isinstance(structured, str) else structured
+    except (ValueError, TypeError):
+        return False
+    return isinstance(data, dict) and bool(data.get("revises"))
+
+
+def review_plan(item: Any) -> Optional[Dict[str, Any]]:
+    """判定候选是否需要人工确认；None 表示系统自动处理，不进人工队列。
+
+    - 模型推断(agent_inferred / 未知来源 fail-closed) → model_inference：真实性系统无从判断；
+    - 修正版本(revises 存在) → overwrite_active：会替换已有记忆，破坏性；
+    - 外部导入(doc_imported) → low_authority：来源未核实；
+    - 用户隐含(user_implicit) → None：交频次达标自动确认与超时作废自动收敛，不再人工复核。
+    仅对 status=candidate 生效；已生效/已移除等非候选不进入确认判定。
+    """
+    if _field(item, "status") != "candidate":
+        return None
+    source_type = str(_field(item, "source_type") or "")
+    if source_type == "user_implicit":
+        return None
+    if _revises_target(item):
+        return dict(_REVIEW_META[_REVIEW_OVERWRITE_ACTIVE])
+    if source_type == "doc_imported":
+        return dict(_REVIEW_META[_REVIEW_LOW_AUTHORITY])
+    # agent_inferred 及未知来源(fail-closed)：模型推断，必须人工确认。
+    return dict(_REVIEW_META[_REVIEW_MODEL_INFERENCE])
 
 
 # ---- 候选确认闭环：状态转换唯一入口（对话内确认与管理页批量共用）----
@@ -527,7 +607,8 @@ def proposal_hint(conn, task_id: Optional[str], *, limit: int = 5) -> Optional[s
     rows = conn.execute(
         "SELECT DISTINCT m.title AS title FROM memory_items m"
         " JOIN memory_audit a ON a.mem_handle = m.mem_handle AND a.action = 'propose'"
-        " WHERE a.task_id = ? AND m.status = 'candidate' LIMIT ?",
+        " WHERE a.task_id = ? AND m.status = 'candidate'"
+        " AND m.source_type != 'user_implicit' LIMIT ?",
         (task_id, max(1, min(int(limit), 20)))).fetchall()
     if not rows:
         return None

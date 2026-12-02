@@ -11,6 +11,8 @@
 
 // 2026-12-02 opencode - 标题改口语化: 候选→待确认、生效→已生效、拒绝→已移除; 审计动作去冗余
 //   (propose=写入、confirm=确认、reject=拒绝、delete=删除、forget=遗忘、restore=恢复); 情景记忆→情景事件。
+// 2026-12-02 opencode - 新增待确认风险等级标签与颜色(high 红/medium 橙), 供确认队列标注
+//   "为何需确认"; 分类文案由后端 review.label 给出, 前端只映射风险等级色。
 
 
 export const MEMORY_KIND_LABELS: Record<string, string> = {
@@ -80,6 +82,20 @@ export const MEMORY_SOURCE_COLORS: Record<string, string> = {
   tool_observed: 'blue',
   doc_imported: 'default',
 };
+
+/** 待确认风险等级文案；键与后端 review.risk 对应。 */
+export const MEMORY_REVIEW_RISK_LABELS: Record<string, string> = {
+  high: '高风险',
+  medium: '中风险',
+};
+
+const MEMORY_REVIEW_RISK_COLORS: Record<string, string> = {
+  high: 'red',
+  medium: 'orange',
+};
+
+export const memoryReviewRiskColor = (risk: string): string =>
+  MEMORY_REVIEW_RISK_COLORS[risk] ?? 'default';
 
 /** 排序白名单中文名；键与后端 store._ITEM_SORT 一一对应。 */
 export const MEMORY_SORT_LABELS: Record<string, string> = {

@@ -11,6 +11,8 @@
 #   业务下沉 runtime_view, 路由仍只解包与 db.atxn 离载。
 
 # 2026-12-02 opencode - 术语统一: 恢复软删除→恢复删除、安全拒绝脱敏壳→安全拦截脱敏壳; 历史措辞同步, 路由契约不变。
+# 2026-12-02 opencode - 候选队列收紧: GET /memory/candidates 只返回需人工确认的候选(模型推断/外部导入/
+#   替换记忆)并附 review 风险说明, user_implicit 交频次与超时自动处理、另计 auto_handled, 不占用人工队列。
 
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
@@ -97,9 +99,23 @@ async def memory_runtime(
 
 @router.get("/memory/candidates")
 async def list_candidates(limit: int = Query(default=200, ge=1, le=500)) -> Dict[str, Any]:
-    """候选队列（管理页批量通过/拒绝的数据源）。"""
+    """待确认队列（管理页批量通过/拒绝的数据源）。
+
+    只返回需人工判断真实性的候选（模型推断/外部导入/替换记忆），每条附 review 风险说明；
+    user_implicit 由频次达标自动确认与超时作废自动收敛，不进人工队列，另计 auto_handled。
+    """
     items = await db.atxn("chat", lambda c: store.list_candidates(c, limit=limit))
-    return {"items": [asdict(i) for i in items]}
+    review_items: List[Dict[str, Any]] = []
+    auto_handled = 0
+    for item in items:
+        plan = write_gate.review_plan(item)
+        if plan is None:
+            auto_handled += 1
+            continue
+        payload = asdict(item)
+        payload["review"] = plan
+        review_items.append(payload)
+    return {"items": review_items, "auto_handled": auto_handled}
 
 
 @router.post("/memory/candidates/confirm")

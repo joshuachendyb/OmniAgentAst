@@ -643,7 +643,8 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `write_gate.confirm_items` | 显式确认唯一提升路径：候选→active/1.0 + 审计 | conn, item_ids, *, actor, task_id=None | int |
 | `write_gate.reject_items` | 批量拒绝（管理页/超时共用）：置 rejected + 审计 | conn, item_ids, *, actor, task_id=None | int |
 | `write_gate.expire_stale_candidates` | 30 天超时未确认且未再触发→rejected（不无限堆积，走 reject_items 同一入口） | conn, *, now=None | int |
-| `write_gate.proposal_hint` | 本任务产生且未确认候选的收尾提示文案；无则 None | conn, task_id, *, limit=5 | Optional[str] |
+| `write_gate.proposal_hint` | 本任务产生且未确认候选的收尾提示文案；仅提示需人工确认的候选（排除 `user_implicit`），无则 None | conn, task_id, *, limit=5 | Optional[str] |
+| `write_gate.review_plan` | 候选确认范围与风险分类：`agent_inferred`/未知来源→`model_inference`、`structured.revises`→`overwrite_active`、`doc_imported`→`low_authority`，每条附 label/risk/reason/risk_if_wrong；`user_implicit` 返回 None 交频次与超时自动处理；仅 status=candidate 判定 | item: MemoryItem/ dict / Row | Optional[dict] |
 | `write_gate.revise_item` | 修正已存在记忆：身份变更（正文/类型）走候选新版本 + revises 链，标注变更（title/subject/importance）就地更新并写 amend 审计；危险内容只校验本次新引入字段 | conn, item_id, changes, *, actor, task_id=None | Optional[dict] |
 | `write_gate.forget_item` | 模型主动遗忘：删除（status→rejected）并写审计，不再召回、保留可恢复链 | conn, item_id, *, actor, task_id=None | bool |
 | `write_gate.confirm_phrase_in_session` | 对话内轻确认唯一编排入口（async）：纯「记住」短语 + 开关 + 本会话候选经 confirm_items 提升；非确认/无会话/开关关不触库，失败降级为空 | user_input, session_id, task_id | list[dict] |
@@ -670,7 +671,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `store.row_to_item` | 行→MemoryItem 的公开入口（跨模块统一用此函数，禁止直接引用 `_row_to_item`） | row | MemoryItem |
 | `procedural.task_signature`（变更） | 保留数值区分不同对象，仅归一日期/季度/路径（MEM-43） | user_input: str | str |
 | **二期管理入口**（`app/api/v1/memory_routes.py`，走 `main._mount` 统一 token 鉴权；路由只解包与 `db.atxn` 离载） | | | |
-| `GET /memory/candidates` / `GET /memory/items` | 候选队列 / 条目列表（状态、类型、范围、条数有界） | query 参数 | `{items:[...]}` |
+| `GET /memory/candidates` / `GET /memory/items` | 待确认队列（**仅需人工确认**：模型推断/外部导入/替换记忆，每条附 `review` 风险说明，另返回 `auto_handled` 系统自动处理数）/ 条目列表（状态、类型、范围、条数有界） | query 参数 | `{items:[...]}` / `{items:[...], auto_handled}` |
 | `POST /memory/candidates/confirm` / `reject` | 批量通过 / 拒绝，走 `write_gate` 同一入口 | `{item_ids, task_id?}` | `{ok, changed}` |
 | `DELETE /memory/items/{item_id}` | 删除条目（置 rejected 保留审计，不提供物理删除） | `task_id?` | `{ok}` |
 | `POST /memory/feedback` | 采纳/纠正回写，走 `feedback.apply` 同一入口 | `{item_ids, accepted, task_id?}` | `{ok, changed}` |

@@ -9,8 +9,21 @@
 //   契约对齐 GET /memory/runtime, 前端只回显后端实时派生结果, 不自算签名与情景。
 
 // 2026-12-02 opencode - 术语统一: 软删除→删除、安全拒绝→安全拦截; 仅注释与 docstring, 接口契约不变。
+// 2026-12-02 opencode - 待确认队列收紧: 候选仅返回需人工判断的条目, 每条附 review 风险说明,
+//   并返回 auto_handled(系统自动处理的隐含偏好数); MemoryItem 增可选 review 字段。
 
 import api from './client';
+
+/** 待确认风险说明：为何需要人工确认、分类与确认出错的风险（后端 review_plan 产出）。 */
+export interface MemoryReview {
+  /** model_inference | overwrite_active | low_authority */
+  category: string;
+  label: string;
+  /** high | medium */
+  risk: string;
+  reason: string;
+  risk_if_wrong: string;
+}
 
 /** 与 memory_items 表字段一一对应的只读视图；状态/类型/范围保留后端原值，前端只做标签映射。 */
 export interface MemoryItem {
@@ -34,6 +47,14 @@ export interface MemoryItem {
   last_used_at: string | null;
   use_count: number;
   content_hash: string;
+  /** 仅待确认队列携带：需人工确认的风险说明；其它列表为 undefined。 */
+  review?: MemoryReview | null;
+}
+
+export interface MemoryCandidateResult {
+  items: MemoryItem[];
+  /** 系统自动处理（频次达标/超时作废）的隐含偏好数，无需人工操作。 */
+  auto_handled: number;
 }
 
 export interface MemoryMemHandlesBody {
@@ -134,10 +155,16 @@ const readItems = (data: { items?: MemoryItem[] }): MemoryItem[] =>
   data.items ?? [];
 
 export const memoryApi = {
-  /** 候选队列：管理页批量确认的数据源。 */
-  listCandidates: async (limit = 200): Promise<MemoryItem[]> => {
+  /** 待确认队列：仅需人工判断的候选，附风险说明；隐含偏好由系统自动处理不占队列。 */
+  listCandidates: async (limit = 200): Promise<MemoryCandidateResult> => {
     const response = await api.get('/memory/candidates', { params: { limit } });
-    return readItems(response.data);
+    return {
+      items: readItems(response.data),
+      auto_handled:
+        typeof response.data?.auto_handled === 'number'
+          ? response.data.auto_handled
+          : 0,
+    };
   },
 
   /** 记忆条目：多条件分页查询，返回当前页与同口径总数。 */

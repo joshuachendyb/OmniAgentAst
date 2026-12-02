@@ -11,6 +11,8 @@
 //   纯前端提示, 不改后端契约与管理页既有业务。
 
 // 2026-12-02 opencode - 术语统一: 候选队列→待确认队列、通过→确认、软删除→删除、已拒绝→已移除; 仅改名文案。
+// 2026-12-02 opencode - 待确认队列收紧: listCandidates 现返回 {items, auto_handled}, 队列只含需人工判断的
+//   候选, auto_handled(系统自动处理的隐含偏好)透传给 CandidateQueue 说明, 不占人工操作面。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
@@ -51,6 +53,7 @@ export const MemoryAdminPage: React.FC = () => {
   const navigate = useNavigate();
   const [tab, setTab] = useState<MemoryTabKey>('candidates');
   const [candidates, setCandidates] = useState<MemoryItem[]>([]);
+  const [autoHandled, setAutoHandled] = useState(0);
   const [items, setItems] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<MemoryStats | null>(null);
   const [filters, setFilters] = useState<MemoryFilters>(DEFAULT_MEMORY_FILTERS);
@@ -83,12 +86,15 @@ export const MemoryAdminPage: React.FC = () => {
 
   const loadCandidates = useCallback(async () => {
     const data = await memoryApi.listCandidates();
-    setCandidates(data);
+    setCandidates(data.items);
+    setAutoHandled(data.auto_handled);
     setSelectedCandidateHandles((prev) =>
-      prev.filter((id) => data.some((item) => item.mem_handle === id))
+      prev.filter((id) => data.items.some((item) => item.mem_handle === id))
     );
     setDetailItem((prev) =>
-      prev ? (data.find((item) => item.mem_handle === prev.mem_handle) ?? prev) : prev
+      prev
+        ? (data.items.find((item) => item.mem_handle === prev.mem_handle) ?? prev)
+        : prev
     );
   }, []);
 
@@ -448,6 +454,7 @@ export const MemoryAdminPage: React.FC = () => {
               <CandidateQueue
                 items={candidates}
                 loading={loading}
+                autoHandled={autoHandled}
                 busy={batchBusy}
                 selectedHandles={selectedCandidateHandles}
                 onSelect={setSelectedCandidateHandles}
