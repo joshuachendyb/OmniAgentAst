@@ -24,6 +24,7 @@ subagent — 子Agent委托工具实现（入口函数名 delegateagent 与工�
 2026-11-29 小欧 - 参数名对齐业界：subagent_type→agent、run_in_background→background
 2026-11-29 小欧 - total_tokens 缺失按分项回算；summary 截断计入省略号守住长度上限
 2026-12-02 小欧 - 对齐 opencode 2.2.5: model 空值(None/空dict/空串)视为未传回落父模型; summary 嵌入 state 结构化标识(保留中文口径与前端展示, 不退化)
+2026-12-02 14:17:53 小欧 - 空摘要补 NO_TEXT 兜底；后台返回文案补禁止 sleep/poll/询问状态/重复工作
 """
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -37,6 +38,9 @@ from app.tools.tool_constants import (
     SUBAGENT_SUMMARY_MAX_CHARS,
 )
 from app.tools.tool_response import build_error, build_success, build_warning
+
+# 子 Agent 完成但无文本时的回传兜底 — 小欧 2026-12-02
+NO_TEXT = "子 Agent 完成但未返回文本结果。"
 
 
 def _normalize_params(
@@ -152,7 +156,7 @@ def _build_subagent_llm_data(
     }
     # 上下文隔离：llm_data.summary 给父LLM的回传摘要按上限截断并留省略号；data 的 final.response 全文不截 — 小欧 2026-11-28
     # 2026-11-29 小欧 - 省略号占 1 字，正文截到上限-1，保证含省略号总长不超上限
-    _summary_text = result_text or ""
+    _summary_text = result_text or NO_TEXT
     if len(_summary_text) > SUBAGENT_SUMMARY_MAX_CHARS:
         _summary_text = _summary_text[:SUBAGENT_SUMMARY_MAX_CHARS - 1] + "…"
     return {
@@ -258,7 +262,8 @@ async def delegateagent(
         _delegate_id = result.get("delegate_id", "")
         llm_data = _build_subagent_llm_data(
             code, duration_ms, agent, params, message,
-            result_text=f"已后台启动({_delegate_id})", detail=trunc_detail, hint=trunc_hint,
+            result_text=f"已后台启动({_delegate_id})，请勿 sleep/poll/询问状态或重复该子任务的工作；继续不重叠任务，或告知用户后结束本轮",
+            detail=trunc_detail, hint=trunc_hint,
         )
         data = {
             "status": "running",

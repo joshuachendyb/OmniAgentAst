@@ -35,6 +35,7 @@
 # 2026-12-02 小沈 - 记忆工具收敛为两件套(search_memory/create_memory): 删除 get/update/delete_memory
 #   的注册/入参模型/examples/实现引用; 去掉 ×5 重复的 _MEMORY_TOOL_ORDER_HINT; 两工具随 memory.enabled 显隐。
 # 2026-12-02 小沈 - 复核整改: 描述字典前注释"三件套"→"记忆工具"、_register_agent_tools docstring 补 subagent 与记忆工具, 消除与两件套实现的矛盾。
+# 2026-12-02 14:17:53 小欧 - subagent 可用类型列表按 deny_agents 过滤，禁止类型不进工具描述；静态描述与 examples 保持原口径不动。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -54,6 +55,7 @@ from app.services.memory.config_keys import memory_enabled
 from app.tools.agent.plugin_loader import load_plugins
 from app.tools.agent.question import question
 from app.tools.agent.schedule import schedule
+from app.tools.agent.subagent_baseline import load_deny_agents
 from app.tools.agent.subagent_config import get_subagent_registry
 from app.tools.agent.subagent_delegate import delegateagent
 from app.tools.registry import tool_registry
@@ -177,7 +179,8 @@ def _register_agent_tools():
     def _subagent_desc() -> str:
         base = AGENT_TOOL_DESCRIPTIONS.get("subagent", "")
         registry = get_subagent_registry()
-        available = registry.list_available()
+        denied = load_deny_agents()
+        available = [aid for aid in registry.list_available() if aid not in denied]
         if available:
             base += "\n可用子Agent类型：" + "、".join(
                 f"{aid}（{cfg.capability}）"
