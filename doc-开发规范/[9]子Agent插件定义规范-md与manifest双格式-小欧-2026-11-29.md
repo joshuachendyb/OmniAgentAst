@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-11-29 08:07:02
 **创建人**: 小欧
-**更新时间**: 2026-12-02 13:10:20
+**更新时间**: 2026-12-02 15:37:10
 **更新人**: 小欧
 **适用范围**: 数据目录下 `plugins/` 里的每个插件子目录
 **对齐标准**: Agent Skills（agentskills.io）/ OpenCode agent / Claude Code subagent 的 md+YAML frontmatter 格式
@@ -13,6 +13,7 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V1.18 | 2026-12-02 15:37:10 | 小欧 | 内置类型 researcher 改名 explore，与 SubagentTools.md / BUILTIN_AGENT_IDS 同步（两处正文） |
 | V1.17 | 2026-12-02 12:54:27 | 小欧 | 时间墙唯一真源改设置项 agent.subagent_timeout_s：timeout_s 默认 300→3600 并注明被设置项覆盖；7.2 的 SubagentTools.md 示例删 timeout_s（该文件禁配时间墙） |
 | V1.16 | 2026-11-29 18:15:23 | 小欧 | 两文档一致性审查修正：清除正文残留 DELEGATE_DENY_* 引用（改 SubagentTools.md deny 清单）；内置 Agent 也可配 ruleset 与 7.5 矛盾修正；四层表作用域含内置/自定义；文件缺失文案行为补述 |
 | V1.15 | 2026-11-29 18:06:15 | 小欧 | 新增第八章：插件/Skill 支持能力说明（当前只读、不支持写的原因）与写插件分阶段升级设计（配置开关/路径沙箱/HITL/审计回滚/资源并发） |
@@ -127,7 +128,7 @@ plugins/
 - **两层生效**：① 构造期——`resource` 为工具名的 `deny` 并入工具排除清单、`allow` 并入白名单；② 调用期——子 Agent 每次工具执行前按 `action=工具名`、`resource=参数中的 path/dest/command/url/query/pattern` 判定，`deny`/`ask` 直接拒绝（子 Agent 无交互出口，ask 按 deny 处理）
 - 未识别的字段会记 warning，不静默忽略
 
-**写在哪里**：插件写在子目录的定义文件里，和 `description` 等字段同级——格式 B 写在 `agent.md` 的 YAML frontmatter，格式 A 写在 `manifest.json` 的 `permissions` 键。内置 4 个 Agent（general/researcher/reviewer/kb_analyst）从 `SubagentTools.md` 的 `types.<类型>.permissions` 读，同样可配（配置非法会跳过该类型注册），走既有只读边界。
+**写在哪里**：插件写在子目录的定义文件里，和 `description` 等字段同级——格式 B 写在 `agent.md` 的 YAML frontmatter，格式 A 写在 `manifest.json` 的 `permissions` 键。内置 4 个 Agent（general/explore/reviewer/kb_analyst）从 `SubagentTools.md` 的 `types.<类型>.permissions` 读，同样可配（配置非法会跳过该类型注册），走既有只读边界。
 
 **格式 B 示例**（md frontmatter）：
 
@@ -266,7 +267,7 @@ types:
 - `defaults.system_base`/`default_output_template`：共享文案单一真源（代码无同名常量，缺失返回空串）
 - `types.<类型>.allow_tools`：该类型显式放行的只读工具白名单；`capability`/`system_prompt`/`tool_categories`/`allow_delegate`/`permissions`/`model` 也在此按类型配置，内置 4 类型同样从文件读（时间墙 `timeout_s` 已移出本文件，唯一真源为设置项 `agent.subagent_timeout_s`）
 
-**增删类型**：`types` 下可自由增加自定义子 Agent 类型（需含 `allow_tools` 才进入 allow_map）或删除自定义类型——**加一行即真正可用**：`get_subagent_registry()` 初始化时把 `types` 里有 `allow_tools`、且未在注册表内的类型补注册（capability 缺省回落 agent_id 标识符；配置非法如 allow_delegate 非 bool/permissions 非 list 会被跳过且不牵连其它类型），LLM 通过工具描述末尾的「可用子Agent类型」列表就能看到它。但 `general`/`researcher`/`reviewer`/`kb_analyst` 4 个内置类型（单一真源 `BUILTIN_AGENT_IDS`）必须保留，缺失时程序告警并按空清单处理（放行能力失效）。
+**增删类型**：`types` 下可自由增加自定义子 Agent 类型（需含 `allow_tools` 才进入 allow_map）或删除自定义类型——**加一行即真正可用**：`get_subagent_registry()` 初始化时把 `types` 里有 `allow_tools`、且未在注册表内的类型补注册（capability 缺省回落 agent_id 标识符；配置非法如 allow_delegate 非 bool/permissions 非 list 会被跳过且不牵连其它类型），LLM 通过工具描述末尾的「可用子Agent类型」列表就能看到它。但 `general`/`explore`/`reviewer`/`kb_analyst` 4 个内置类型（单一真源 `BUILTIN_AGENT_IDS`）必须保留，缺失时程序告警并按空清单处理（放行能力失效）。
 
 文件缺失或格式错误时工具清单按**空清单**处理（代码不写死任何名单回落）；写/删/未知工具仍由 `action_kind != read` 的元数据判定拒绝（fail-closed），安全不退化，但显式放行清单失效；文案缺失时 `system_base`/`default_output_template` 返回空串、`capability` 回落 agent_id 标识符（不编造文案）——应尽快修复文件。
 

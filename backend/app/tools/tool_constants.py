@@ -30,6 +30,7 @@
 # 2026-11-24 商量 - SEARCH_PARALLEL_MERGE 默认关→开(False→True): 用户确认默认行为为并行合并(前3家并发+串行尾兜底), 同步 network_schema.py docstring 如实描述默认并行 — 商量-2026-11-24
 # 2026-11-24 商量 - SEARCH_PARALLEL_MERGE 常量删除(改设置项 tool_websearch_parallel_merge, bool 默认开):
 #   开关改由设置页可配(热读 get_config), 代码常量不再承担开关职责; SEARCH_PARALLEL_WIDTH 保留(纯代码常量) — 商量-2026-11-24
+# 2026-12-02 小欧 - 三堂会审整改: 删除随记忆工具收敛已无引用 ERR_MEMORY_GET/NOT_FOUND/UPDATE/DELETE 四常量(YAGNI); 订正 OBS_MEMORY_SEARCH_ROW_LINES 注释对已删除 get_memory 的失实引用。
 
 # 编辑历史:
 # 2026-10-21 - 小欧 - 新增两个读入内存闸门常量：READ_INPUT_MAX_BYTES(5MiB, read 工具读前截断)、
@@ -288,7 +289,7 @@ OBS_READ_MAX_ROW_CHARS: int = 2000  # 【系统级】使用对象: observation_f
 # —— memory 专属观察截断常量（显示域行×列；记忆正文是结果主体, 不走 fallback 单值 1000 盲截） —— 小欧 2026-11-30
 OBS_MEMORY_MAX_ROWS: int = 100          # 【系统级】使用对象: observation_formatter.py(_format_memory_results 检索命中条目数上限)
 OBS_MEMORY_MAX_ROW_CHARS: int = 2000    # 【系统级】使用对象: observation_formatter.py(memory 单条/单行正文上限, 对齐 OBS_READ_MAX_ROW_CHARS)
-OBS_MEMORY_SEARCH_ROW_LINES: int = 20   # 【系统级】使用对象: observation_formatter.py(_format_memory_results 单条正文行数上限, 摘要场景, 超限提示 get_memory 看全文)
+OBS_MEMORY_SEARCH_ROW_LINES: int = 20   # 【系统级】使用对象: observation_formatter.py(_format_memory_results 单条正文行数上限, 摘要场景, 超限按行数上限收口)
 
 # —— edit 专属观察截断常量（显示域行×列；diff 为大文本, Tool 输出不截断, 仅显示域按行×列收口） ——
 OBS_EDIT_MAX_ROWS: int = 200        # 【系统级】使用对象: observation_formatter.py(_format_edit_result edit 行数上限)
@@ -750,11 +751,7 @@ ERR_DELEGATE = "ERR_DELEGATE"
 ERR_PERMISSION_DENIED = "ERR_PERMISSION_DENIED"  # 2026-11-29 小欧 - 子Agent权限ruleset拒绝，与委托工具同域
 # 2026-11-30 小欧 - 记忆工具错误码，与 question/schedule/delegate 同属 AGENT 注册域
 ERR_MEMORY_SEARCH = "ERR_MEMORY_SEARCH"
-ERR_MEMORY_GET = "ERR_MEMORY_GET"
 ERR_MEMORY_CREATE = "ERR_MEMORY_CREATE"
-ERR_MEMORY_NOT_FOUND = "ERR_MEMORY_NOT_FOUND"
-ERR_MEMORY_UPDATE = "ERR_MEMORY_UPDATE"
-ERR_MEMORY_DELETE = "ERR_MEMORY_DELETE"
 
 # --- 网络/URL类 ---
 ERR_INVALID_URL = "ERR_INVALID_URL"

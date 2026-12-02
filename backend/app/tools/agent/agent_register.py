@@ -36,10 +36,12 @@
 #   的注册/入参模型/examples/实现引用; 去掉 ×5 重复的 _MEMORY_TOOL_ORDER_HINT; 两工具随 memory.enabled 显隐。
 # 2026-12-02 小沈 - 复核整改: 描述字典前注释"三件套"→"记忆工具"、_register_agent_tools docstring 补 subagent 与记忆工具, 消除与两件套实现的矛盾。
 # 2026-12-02 14:17:53 小欧 - subagent 可用类型列表按 deny_agents 过滤，禁止类型不进工具描述；静态描述与 examples 保持原口径不动。
+# 2026-12-02 小欧 - 三堂会审整改: import 块按 ruff I001 收口(services 组前移)。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
 from app.logger import logger
+from app.services.memory.config_keys import memory_enabled
 from app.tools.agent.agent_schema import (
     CreateMemoryInput,
     DelegateAgentInput,
@@ -51,7 +53,6 @@ from app.tools.agent.memory import (
     create_memory,
     search_memory,
 )
-from app.services.memory.config_keys import memory_enabled
 from app.tools.agent.plugin_loader import load_plugins
 from app.tools.agent.question import question
 from app.tools.agent.schedule import schedule

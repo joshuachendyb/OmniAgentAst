@@ -6,6 +6,7 @@
 // 2026-12-02 小沈 - 术语统一: 候选→待确认记忆、通过→确认、已拒绝→已移除; 仅展示文案, 交互与批量契约不变。
 // 2026-12-02 小沈 - 确认队列只收需人工判断的候选: 新增"需确认原因"列(风险分类+为何确认+确认错后果),
 //   顶部说明系统自动处理的隐含偏好数; 避免把系统能自行收敛的东西混进人工队列。
+// 2026-12-02 小欧 - 会审整改: auto_handled 文案标注"本批次", 避免被误读为全局累计。
 
 import React from 'react';
 import { Button, Empty, Popconfirm, Space, Table, Tag, Typography } from 'antd';
@@ -66,7 +67,7 @@ export const CandidateQueue: React.FC<Props> = ({
         >
           共 {items.length} 条需你确认
           {autoHandled > 0
-            ? `；另有 ${autoHandled} 条隐含偏好由系统自动处理，无需操作`
+            ? `；本批次另有 ${autoHandled} 条隐含偏好由系统自动处理，无需操作`
             : ''}
           ，已选 {selectedCount} 条
         </span>

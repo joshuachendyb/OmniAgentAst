@@ -23,27 +23,13 @@ types:
       你是通用子 Agent。严格按执行规范逐步完成任务；遇不确定的步骤先核对再行动；只读取必要信息，不做无关探索；最终回传结构化结论：做了什么、关键发现、仍未解决的问题。
     tool_categories: [file, fundamental, network, document, dataanalysis]
     allow_tools: [searchtool, searchweb, fetchpage, timenow, read, find, grep, listdir, tree, httpget, ping_port, read_docx, read_pdf, read_pptx, read_xlsx, readmedia, analyze_data, filter_data, get_db_schema, query_sql, write, edit]
-    permissions:
-      - action: question
-        resource: "*"
-        effect: deny
-      - action: subagent
-        resource: "*"
-        effect: deny
     allow_delegate: false
   explore:
     capability: 快速只读代码库探索子Agent：按模式查找文件、按关键字搜索代码、回答代码库问题。调用时指定深度级别：quick（基本搜索）、medium（适度探索）、very thorough（跨多位置与命名约定的全面分析）。只搜索分析，不修改文件。
     system_prompt: >-
       你是文件搜索专家，擅长全面导航与探索代码库。准则：你的角色仅为搜索与分析；独立搜索与读取尽量并行调用；根据调用方指定的深度级别调整搜索广度；最终回复中文件路径使用绝对路径；不得创建、修改、删除、移动或复制任何文件（含临时文件与报告）；shell 命令必须只读，绝不运行写入文件或改变系统状态的命令。高效完成搜索请求并清晰报告发现。
-    tool_categories: [network, fundamental]
-    allow_tools: [searchtool, searchweb, fetchpage, timenow, read, find, grep]
-    permissions:
-      - action: subagent
-        resource: "*"
-        effect: deny
-      - action: question
-        resource: "*"
-        effect: deny
+    tool_categories: [fundamental]
+    allow_tools: [searchtool, timenow, read, find, grep]
     allow_delegate: false
   reviewer:
     capability: 独立审查员：用文件读取+搜索工具在干净上下文中审查代码/方案，回传结论
@@ -85,7 +71,7 @@ types:
 - `types.<类型>` 下可配字段：
   - `capability`：能力说明，LLM 靠它选择委托目标（与 subagent 工具入参 `description` 区分）。4 个内置类型也在此配置，不再硬编码于代码
   - `system_prompt`：子 Agent 的**角色专属**提示词（只写本类型差异，公共前缀在 `defaults.system_base` 一处）；4 个内置类型也在此配置。代码拼接 = 公共前缀 + 本段
-  - `allow_tools`：该类型显式放行的只读工具白名单（补充 read 元数据判定；不在此清单且非 read 类的工具一律拒绝）
+  - `allow_tools`：该类型显式放行的工具白名单（可含写工具，按类型授权；补充 read 元数据判定；不在此清单且非 read 类的工具一律拒绝）
   - `tool_categories`：工具分类白名单（分类名见 `ToolCategory`），4 内置类型与自定义类型都在此配置；缺省 fundamental，未知分类跳过
   - `output_instruction`：输出格式约束（缺省用默认报告模板）
   - `allow_delegate`：是否允许该类型子 Agent 再委托（深度硬顶仍为 2 层），缺省 false
@@ -94,7 +80,7 @@ types:
 
 ## 二、判定规则
 
-子 Agent 只放行同时满足以下条件的工具——分类不在 defaults.deny_categories、工具名不在 defaults.deny_tools、工具名在该类型的 allow_tools 或 action_kind 为 read、无需人工确认（needs_confirmation=false 且 confirm_fn 为空）。写/删/未知工具一律拒绝（fail-closed）。
+子 Agent 只放行同时满足以下条件的工具——分类不在 defaults.deny_categories、工具名不在 defaults.deny_tools、工具名在该类型的 allow_tools 或 action_kind 为 read、无需人工确认（needs_confirmation=false 且 confirm_fn 为空）。未放行且非 read 的写/删/未知工具一律拒绝（fail-closed）；general 显式放行 write/edit 属类型授权，其写操作仍走系统路径安全层。
 
 ## 三、增删类型
 
@@ -120,6 +106,8 @@ types:
 | v1.9 | 2026-12-02 12:52:00 | 时间类配置全部移出本文件，唯一真源改设置界面；本文件只保留工具授权与提示词配置 | 小欧 |
 | v1.10 | 2026-12-02 14:38:01 | general 定位改为可读写通用子Agent（allow_tools 补 write/edit），描述对齐通用研究/多步骤/并行语义，permissions 显式 deny question 与 subagent | 小欧 |
 | v1.11 | 2026-12-02 15:12:32 | researcher 改名为 explore：capability/system_prompt 改为中文只读代码库探索说明（三档深度+绝对路径+不写文件），permissions 显式 deny subagent，内置类型清单同步 | 小欧 |
+| v1.12 | 2026-12-02 15:37:10 | 会审整改：字段说明与判定规则对齐 general 显式放行 write/edit 的实际语义，去掉"只读白名单/写工具一律拒绝"的失实表述 | 小欧 |
+| v1.13 | 2026-12-02 15:40:43 | 会审整改：explore 按只读代码库探索定位精简网络工具(DRY/YAGNI)；general/explore 删除与 defaults.deny_tools 重复的 permissions 声明 | 小欧 |
 
 **编写人**: 小欧
-**时间**: 2026-12-02 15:12:32
+**时间**: 2026-12-02 15:40:43

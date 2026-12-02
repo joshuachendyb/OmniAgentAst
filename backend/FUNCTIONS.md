@@ -606,7 +606,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 
 ### 3.17 记忆系统（`app/services/memory/`）(2026-11-29 新增 §一期, 小欧 [63]; 2026-11-30 二期扩充; 2026-12-01 小欧 签名核对订正)
 
-一期只读派生，零新表。程序记忆（同类历史任务的可复跑步骤）+ 情景记忆（断点续跑/失败教训/决策溯源/唤醒续跑）经 `db.atxn("chat")` 子线程取数，按 scope 分档预算裁剪后产出 `role=system` 消息，由 `start_step` 的 `_build_injected_msgs` 唯一装配出口追加；开关关闭/任何异常一律返回空结果零退化。二期落库（`memory_items`/`memory_audit`/`memory_injection_log` + 双 FTS + 六触发器）：候选制门控写入、混合检索、语义/画像读取与观测反馈。三期巩固五步（去重/冲突/提炼/衰减/归档）与可选向量/两跳增强，默认关。记忆工具为五件套（`search_memory`/`get_memory`/`create_memory`/`update_memory`/`delete_memory`），统一返回 `{data,llm_data}` 契约。
+一期只读派生，零新表。程序记忆（同类历史任务的可复跑步骤）+ 情景记忆（断点续跑/失败教训/决策溯源/唤醒续跑）经 `db.atxn("chat")` 子线程取数，按 scope 分档预算裁剪后产出 `role=system` 消息，由 `start_step` 的 `_build_injected_msgs` 唯一装配出口追加；开关关闭/任何异常一律返回空结果零退化。二期落库（`memory_items`/`memory_audit`/`memory_injection_log` + 双 FTS + 六触发器）：候选制门控写入、混合检索、语义/画像读取与观测反馈。三期巩固五步（去重/冲突/提炼/衰减/归档）与可选向量/两跳增强，默认关。记忆工具为两件套（`search_memory`/`create_memory`），统一返回 `{data,llm_data}` 契约。
 
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
@@ -645,8 +645,6 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `write_gate.expire_stale_candidates` | 30 天超时未确认且未再触发→rejected（不无限堆积，走 reject_items 同一入口） | conn, *, now=None | int |
 | `write_gate.proposal_hint` | 本任务产生且未确认候选的收尾提示文案；仅提示需人工确认的候选（排除 `user_implicit`），无则 None | conn, task_id, *, limit=5 | Optional[str] |
 | `write_gate.review_plan` | 候选确认范围与风险分类：`agent_inferred`/未知来源→`model_inference`、`structured.revises`→`overwrite_active`、`doc_imported`→`low_authority`，每条附 label/risk/reason/risk_if_wrong；`user_implicit` 返回 None 交频次与超时自动处理；仅 status=candidate 判定 | item: MemoryItem/ dict / Row | Optional[dict] |
-| `write_gate.revise_item` | 修正已存在记忆：身份变更（正文/类型）走候选新版本 + revises 链，标注变更（title/subject/importance）就地更新并写 amend 审计；危险内容只校验本次新引入字段 | conn, item_id, changes, *, actor, task_id=None | Optional[dict] |
-| `write_gate.forget_item` | 模型主动遗忘：删除（status→rejected）并写审计，不再召回、保留可恢复链 | conn, item_id, *, actor, task_id=None | bool |
 | `write_gate.confirm_phrase_in_session` | 对话内轻确认唯一编排入口（async）：纯「记住」短语 + 开关 + 本会话候选经 confirm_items 提升；非确认/无会话/开关关不触库，失败降级为空 | user_input, session_id, task_id | list[dict] |
 | **二期检索/读取** | | | |
 | `retrieve.search` ★核心读口(检索) | 混合检索：先范围过滤（active/valid_to/valid_from/长期 TTL/kind）后词法检索；≥3 字 trigram、=2 字 unicode61，未命中且候选已收敛走候选内 LIKE 兜底（绝不全表）；scope_ref 未限 scope 时保留 global 常驻条目；权重走 `memory.score.*`（可由 weights 传参覆盖，供校准复用同一管道）；同 subject 按来源权威性+记录时间去冗余 | conn, query, *, scope=None, scope_ref=None, kind=None, top_k=None, weights=None | list[MemoryItem] |
@@ -659,12 +657,9 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `consolidate.schedule_after_task` | 任务收尾异步触发一轮巩固（开关关闭直接跳过），强引用防 GC 提前回收 | 无 | Optional[asyncio.Task] |
 | `eval.repeat_error_rate` / `resume_success_rate` / `second_run_cost_ratio` / `precision_at_k` | 四项离线指标：重复犯错率 / 跨会话续做成功率 / 同类任务二次成本 / 检索采纳率（precision 依赖 feedback 回填的 accepted） | conn, 各自 since/limit/k 可选 | dict |
 | `eval.replay_cases` / `calibrate` / `evaluate` | 从真实库派生回放用例、按用例校准检索权重（weights 传参复用 retrieve.search）、四项汇总 | conn, limit=30 / conn, cases, candidates=None, *, k=5 / conn | list[dict] / dict / dict |
-| **二期记忆工具**（`app/tools/agent/memory.py`，经 `agent_register` 注册为五件套 `search_memory`/`get_memory`/`create_memory`/`update_memory`/`delete_memory`，返回统一 `{data,llm_data}` 契约；描述含"历史参考，与当前状态冲突时以当前为准"） | | | |
+| **二期记忆工具**（`app/tools/agent/memory.py`，经 `agent_register` 注册为两件套 `search_memory`/`create_memory`，返回统一 `{data,llm_data}` 契约；描述含"历史参考，与当前状态冲突时以当前为准"） | | | |
 | `search_memory` | 检索记忆（走 `retrieve.search` 同一入口，DRY）；session 范围未给引用时自动绑定当前会话，避免跨会话召回 | query, scope=None, scope_ref=None, top_k=None | dict |
-| `get_memory` | 按 id 读单条记忆全文（含来源溯源与双时态字段） | memory_id: str | dict |
 | `create_memory` | 写记忆候选（经 `build_candidate` 归一后走 `write_gate.propose_candidate` 门控，不绕过确认直写 active；来源固定 `agent_inferred`、不接受模型自证；涉路径/凭据/破坏一律拒绝并只留脱敏审计壳，返回 warning 契约而非成功） | content, title=None, entity_type="fact", tags=None, scope="global", scope_ref="", importance=0.5 | dict |
-| `update_memory` | 修正已存在记忆（走 `write_gate.revise_item` 生成候选，绝不直改 active；身份变更走候选新版本、标注变更就地更新） | memory_id, content=None, title=None, entity_type=None, tags=None, importance=None | dict |
-| `delete_memory` | 遗忘一条记忆（移除 status→rejected，不再召回，保留审计可恢复） | memory_id: str | dict |
 | **2026-12-01 [71] MEM 整改新增/变更** | | | |
 | `write_gate.redact_dangerous` | 系统提炼/摄取产物入库前脱敏路径/凭据（保留结构），脱敏后仍走 classify 全来源拦截（MEM-44/05/06） | text: str | str |
 | `ingest.extract_from_task` | 任务收尾摄取**唯一入口**（async）：规则化必跑 + LLM 抽取按开关追加，经 `propose_candidate` 唯一门控落库；开关关闭/异常静默降级，返回入库条目 id 列表；供 `agent_runner` 收尾调用（已删除零调用方的 ingest_task_by_id 与纯透传 ingest_after_task） | task_id, *, llm_agent=None, status_override=None | list[str] |

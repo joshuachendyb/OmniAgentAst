@@ -51,6 +51,7 @@
  2026-12-02 小欧 - 时间墙改缺省1小时(3600s,校验上限7200); 取消/超时时对独立client用cancel()强关在飞LLM请求补中断缺口(复用父client绝不cancel, 防误杀父请求及_cancelled终态污染)
  2026-12-02 小欧 - 墙钟超时生效值改读设置项 agent.subagent_timeout_s(最高优先级统一覆盖, 缺省/非法回落类型配置); 三处配置同步; 深度键统一 agent.subagent_max_delegate_depth 与超时同段相邻
  2026-12-02 小欧 - _run_child_guarded docstring 补取消场景与作用域说明(超时/用户取消两条路径, 中断只作用于子Agent), 仅注释不改逻辑
+2026-12-02 小欧 - 模型不可用容错: 工具model/config.model 提供方未配置或参数非法时按未传回落父会话/全局模型, 只告警不返回错误体; 跨provider配置解析失败不再拒绝委托; 移除后台通知去重集合(delegate_id 唯一无需去重)
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子Agent会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子Agent会话持久化(现用完即回收, 无持久会话)
@@ -59,7 +60,7 @@ import contextvars
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Optional
 
 from app.logger import logger
 from app.services.agent.universal_agent import UniversalAgent
@@ -112,7 +113,6 @@ _CANCEL_GRACE_S = 5.0         # 取消后等待子任务真正退出的上限；
 # 异步委托后台句柄表（delegate_id -> asyncio.Task） — 小欧 2026-11-28
 # 只持强引用防任务被回收；生命周期由任务自身收口，父取消联动复用 _run_child_guarded 的既有轮询。
 _background_delegates: Dict[str, asyncio.Task] = {}
-_notified_delegates: Set[str] = set()  # 后台完成通知去重(按 delegate_id) — 小欧 2026-12-02
 
 @asynccontextmanager
 async def _delegate_scope(sub_task_id: str):
@@ -266,21 +266,39 @@ def _parent_http_client(parent_llm):
 
 def _resolve_subagent_model(model: Optional[Dict[str, Any]], config_model: Optional[Any],
                             parent_model: Any, agent_id: str) -> Any:
-    """模型决议单一真源：优先级 工具model > config.model > 父模型；返回 ModelRef 或错误体 dict。
-    只判断有没有：传了就按 provider+model 构造，没传回落 config/父模型；不做白名单/类型/variant 校验 — 小欧 2026-12-02"""
+    """模型决议单一真源：优先级 工具model > config.model > 父模型；返回 ModelRef。
+    传了就用（不做白名单/类型/variant 校验）；参数非法或提供方未配置视为不可用，按未传回落
+    下一档，只告警不报错 —— 子Agent不得因指定模型不可用而启动失败 — 小欧 2026-12-02"""
     from app.db.models.chat_models import ModelRef
     from app.services.model.resolver import get_ai_config_resolver
     resolver = get_ai_config_resolver()
 
+    def _usable(candidate: Any, source: str) -> Optional[Any]:
+        """只探测提供方是否可解析（不做白名单校验）；不可用返回 None 由调用方回落下一档。"""
+        try:
+            provider, name = candidate.provider, candidate.model
+        except AttributeError as e:
+            logger.warning(f"[subagent_runner] 子Agent {agent_id} {source}模型格式非法，按未传回落: {e}")
+            return None
+        try:
+            resolver.get_service_config(provider, name)
+            return candidate
+        except Exception as e:
+            logger.warning(f"[subagent_runner] 子Agent {agent_id} {source}模型 "
+                           f"{provider}/{name} 不可用，按未传回落: {e}")
+            return None
+
     chosen: Optional[Any] = None
     if model:
-        # 只判断有无：传了就按 provider+model 构造(格式非法按参数错误处理)，不做白名单/类型/variant 校验 — 小欧 2026-12-02
+        # 传了就用：只按 provider+model 构造，格式非法视为不可用回落 — 小欧 2026-12-02
         try:
             chosen = ModelRef(provider=model["provider"], model=model["model"])
         except Exception as e:
-            return {"status": "error", "summary": f"子Agent {agent_id} 模型参数非法（需 provider+model）: {e}"}
+            logger.warning(f"[subagent_runner] 子Agent {agent_id} 模型参数非法（需 provider+model），按未传回落: {e}")
+        if chosen is not None:
+            chosen = _usable(chosen, "工具指定")
     if chosen is None and config_model is not None:
-        chosen = config_model
+        chosen = _usable(config_model, "配置")
     if chosen is None:
         chosen = parent_model
 
@@ -315,9 +333,8 @@ def _resolve_child_env(config: SubagentConfig, model_ref: Any, provider_differs:
     try:
         pcfg = get_ai_config_resolver().get_service_config(model_ref.provider, model_ref.model)
     except Exception as e:
-        if provider_differs:
-            return {}, {"status": "error",
-                        "summary": f"子Agent {agent_id} 目标 provider {model_ref.provider} 未配置: {e}"}
+        # 配置解析失败不阻断委托：按空配置继续（无鉴权端点既有约定）；模型不可用已在决议阶段回落 — 小欧 2026-12-02
+        logger.warning(f"[subagent_runner] 子Agent {agent_id} provider {model_ref.provider} 配置解析失败，按空配置继续: {e}")
         pcfg = {}
     if provider_differs:
         api_key = "" if is_blank_secret(pcfg.get("api_key")) else str(pcfg["api_key"]).strip()
@@ -441,13 +458,9 @@ async def run_delegate(
                 outcome = f"委派subagent {delegate_id} 失败（{type(e).__name__}）: {e}"
             finally:
                 _background_delegates.pop(delegate_id, None)
-                if session_id and delegate_id not in _notified_delegates:
-                    _notified_delegates.add(delegate_id)
-                    try:
-                        await inject_system_notice(parent_task_id, outcome, session_id)
-                    finally:
-                        _notified_delegates.discard(delegate_id)  # 通知完成即清理，防集合无限增长 — 小欧 2026-12-02
-                elif not session_id:
+                if session_id:
+                    await inject_system_notice(parent_task_id, outcome, session_id)
+                else:
                     logger.warning(
                         f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
                     )
@@ -516,8 +529,6 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     _sub_client = None
     # 模型决议单一函数：优先级 工具 model > config.model > 父模型；ModelRef 是唯一载体（provider+model，端点按 provider 查或回退父端点）— 小欧 2026-11-28
     _model_ref = _resolve_subagent_model(model, config.model, agent.llm_client.llm_model, agent_id)
-    if isinstance(_model_ref, dict):   # 错误体（工具 model 非法）
-        return _model_ref
     # 注意：同一 provider 从 config 查出的 api_base 与父相同，不能据此误判为自定义端点
     _parent_model = agent.llm_client.llm_model
     _provider_differs = _model_ref.provider != _parent_model.provider
