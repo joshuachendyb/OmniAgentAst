@@ -25,6 +25,14 @@
 #   不可用的工具既不该被搜到, 也不该被承诺。
 # 2026-11-27 小欧 description 改读 ToolMetadata.resolved_description(): 描述允许 callable(注册表快照动态生成),
 #   BM25 索引与结果回填两处直接取字段会得到函数对象(callable 拼接抛 TypeError)
+# 2026-12-02 小沈 落地searchtool改进方案v1.8四项P0(召回与可控性):
+#   P0-1 _schema_index_text: schema docstring(能力详情主体)+参数名/描述(末位补充)入BM25索引。
+#     原索引只吃register一句话描述,承载核心能力的docstring整体缺席——搜"五种模式"命中5个全错工具而read自己不在列。
+#   P0-4 _stem_en: 英文词形归一(轻量后缀剥离)接入_tokenize 4处英文token产出点,索引/查询双端统一。
+#     writing files/searching files/listing directories等合法英文表达原全部零召回。
+#   P0-2 searchtool增limit参数(建议返回量非硬截断): _apply_category_floor改limit仅约束分数填充名额、
+#     分类代表reps全保留(原(reps+rest)[:top_n]在limit<分类数时会饿死低分分类);ToolSearchInput加limit字段暴露给LLM。
+#   P0-3 warning分支detail附当前可搜能力面(11分类中文名),避免把检索失败误判为无此能力(业界Hermes available_sources同思路)。
 """
 searchtool — BM25 全文检索搜索工具
 【2026-06-22 小健】从 fundamental_tools.py 拆分为独立文件
@@ -41,6 +49,20 @@ from typing import Any, Dict, List, Tuple
 from app.tools.registry import tool_registry
 from app.tools.tool_constants import ERR_DOC_QUERY_EMPTY, TOOL_SEARCH_INER_RESULTS_TOP
 from app.tools.tool_response import build_error, build_success
+from app.tools.tool_types import ToolCategory
+
+
+def _stem_en(tok: str) -> str:
+    """英文词形归一(轻量后缀剥离), 供 BM25 索引/查询双端统一 — 小沈 2026-12-02
+    只处理长度足够、后缀明确的词, 避免过度剥离(如 bus→bu)。中文 token 不经此函数。
+    """
+    if len(tok) <= 3:
+        return tok                      # 护栏: 过短词不归一
+    for suf in ("ies", "ing", "ed", "es", "s"):
+        if tok.endswith(suf) and len(tok) - len(suf) >= 3:
+            return tok[: -len(suf)]
+    return tok
+
 
 
 def _tokenize(text: str) -> List[str]:
@@ -53,7 +75,7 @@ def _tokenize(text: str) -> List[str]:
     for ch in text.lower():
         if '\u4e00' <= ch <= '\u9fff':
             if buf:
-                tokens.append("".join(buf))
+                tokens.append(_stem_en("".join(buf)))
                 buf.clear()
             chinese_buf.append(ch)
         else:
@@ -67,13 +89,13 @@ def _tokenize(text: str) -> List[str]:
                 chinese_buf.clear()
             if ch == '_':
                 if buf:
-                    tokens.append("".join(buf))
+                    tokens.append(_stem_en("".join(buf)))
                     buf.clear()
             elif ch.isalnum():
                 buf.append(ch)
             else:
                 if buf:
-                    tokens.append("".join(buf))
+                    tokens.append(_stem_en("".join(buf)))
                     buf.clear()
     if chinese_buf:
         # 中文片段收尾: ≥2字生成bigram, =1字保留单字 — 小欧 2026-08-05
@@ -83,8 +105,29 @@ def _tokenize(text: str) -> List[str]:
         else:
             tokens.append(chinese_buf[0])
     if buf:
-        tokens.append("".join(buf))
+        tokens.append(_stem_en("".join(buf)))
     return tokens
+
+
+def _schema_index_text(metadata) -> str:
+    """提取 schema 侧索引文本: docstring(能力详情主体) + 参数名/描述(末位补充) — 小沈 2026-12-02
+    docstring 是主搜索对象之一, 参数说明仅兜底, 故 docstring 在前、参数在后。
+    """
+    schema = metadata.input_schema or {}
+    parts: List[str] = []
+    # 顶层 description = schema 类 docstring = 能力详情主体(主搜索对象)
+    doc = schema.get("description")
+    if doc:
+        parts.append(str(doc))
+    # 参数名 + 参数描述(末位补充, 不主导命中)
+    props = schema.get("properties") or {}
+    for pname, pmeta in props.items():
+        parts.append(str(pname))
+        if isinstance(pmeta, dict):
+            desc = pmeta.get("description")
+            if desc:
+                parts.append(str(desc))
+    return " ".join(parts)
 
 
 def _build_bm25() -> Tuple[List[List[str]], List[str], float, Counter]:
@@ -93,6 +136,10 @@ def _build_bm25() -> Tuple[List[List[str]], List[str], float, Counter]:
     2026-10-02 小欧: 索引文本追加分类名, 使按分类搜也能召回(category 重复率高, IDF 自动压权, 不加权)
     2026-10-14 小欧: 追加 category.name_cn(中文分类名)。2026-10-02 那次加的是 category.value(英文),
       中文分类名从未进索引 —— 实测搜"桌面"零召回 DESKTOP 类全部 11 个工具, 搜"desktop"却全部命中。
+    2026-12-02 小沈: 追加 schema 侧文本(_schema_index_text: docstring 能力详情主体 + 参数名/描述末位补充)。
+      原索引只吃 register 一句话描述, 承载核心能力的 schema docstring 整体缺席 —— 实测搜"五种模式"
+      命中 5 个全错的工具而 read 自己不在列(docstring 未进索引, 工具搜不到自己的能力详情)。
+      拼接按重要性: 工具名(×3) → register 描述 → schema docstring+参数 → 分类名。
     """
     docs: List[List[str]] = []
     tool_names: List[str] = []
@@ -110,6 +157,7 @@ def _build_bm25() -> Tuple[List[List[str]], List[str], float, Counter]:
         text = (
             " ".join([name] * 3)
             + " " + metadata.resolved_description()
+            + " " + _schema_index_text(metadata)
             + " " + metadata.category.value
             + " " + metadata.category.name_cn
         )
@@ -178,11 +226,15 @@ def _build_tool_search_llm_data(exec_code: str, duration_ms: int, query: str,
         }
     if exec_code == "warning":
         # 无命中/纯符号: 正确告知LLM + hint, 避免误导LLM与错误注入 — 小欧 2026-08-05
+        # 2026-12-02 小沈: 附当前可搜的能力面(分类中文名)摘要, 避免把"检索失败"误判为"无此能力" —
+        #   业界 Hermes 在 no-match 时返回 available_sources 同思路; 只列分类中文名(一行), 不列单工具, 体量固定。
+        _available = "、".join(c.name_cn for c in ToolCategory)
         return {
             "summary": f"搜TOOL'{query}'，成功：未匹配到工具（共 {total_tools} 个工具）",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜TOOL), 补"成功"(零匹配是成功执行) — 小欧-2026-10-14
             "action": {"tool": "searchtool", "tool_zh": "搜TOOL", "params": {"query": query}},
             "status": {"exec_code": "warning", "message": "完成-未找到匹配工具", "code": "",
-                       "detail": "未找到与关键词匹配的工具", "hint": "建议更换关键词后重试，或直接描述你要完成的任务"},
+                       "detail": f"未找到与关键词匹配的工具。当前可搜的能力面: {_available}",
+                       "hint": "建议更换关键词后重试（可参考上述能力面），或直接描述你要完成的任务"},
             "duration_ms": duration_ms,
             "metrics": {"matched": {"value": 0, "text": "0个"}, "total": {"value": total_tools, "text": f"{total_tools}个"}},
         }
@@ -195,13 +247,18 @@ def _build_tool_search_llm_data(exec_code: str, duration_ms: int, query: str,
     }
 
 
-def _apply_category_floor(meaningful: List[Dict[str, Any]], top_n: int) -> List[Dict[str, Any]]:
+def _apply_category_floor(meaningful: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
     """分类级名额保底 — 小欧 2026-08-07
 
     多类型混合搜索时, dataanalysis/fundamental 等高分类霸占 top_n 名额,
     把 document/desktop/timer 等低分分类代表挤出 top10, 导致一次搜索注不全分类。
     本函数保证每个"已过阈值"的分类至少 1 个代表入选, 再按分数填充剩余名额。
     meaningful 必须已按 _score 降序排列(由调用方保证)。
+
+    2026-12-02 小沈 改: limit 仅约束"分数填充的 rest 名额", 分类代表 reps 永远全保留。
+      原 (reps+rest)[:top_n] 在 limit<分类数 时会把低分分类直接饿死, 破坏本函数存在的意义。
+      现 len(reps)<=limit 时行为等价于现状; limit<len(reps) 时仍返回全部 reps(保底优先于限额),
+      故 limit 是"建议返回量"而非"硬截断"。
     """
     if not meaningful:
         return []
@@ -216,18 +273,27 @@ def _apply_category_floor(meaningful: List[Dict[str, Any]], top_n: int) -> List[
     reps = sorted(cat_rep.values(), key=lambda x: x["_score"], reverse=True)
     rep_names = {r["name"] for r in reps}
     rest = [r for r in meaningful if r["name"] not in rep_names]
-    return (reps + rest)[:top_n]
+    room = max(0, limit - len(reps))
+    return reps + rest[:room]
 
 
-def searchtool(query: str) -> Dict[str, Any]:
+def searchtool(query: str, limit: int = TOOL_SEARCH_INER_RESULTS_TOP) -> Dict[str, Any]:
     """按关键词搜索匹配的工具列表（BM25 全文检索） — 小健 2026-06-22 拆分独立文件
     小欧 2026-07-04 修复: 增加None/类型校验防止崩溃
+    小沈 2026-12-02: 增 limit 参数(建议返回量, 非硬截断) — 分类代表全保留, limit 仅约束分数填充名额,
+      与 _apply_category_floor 协同; 缺省沿用 TOOL_SEARCH_INER_RESULTS_TOP, 不改变默认行为。
     """
     t0 = time.perf_counter()
     if not isinstance(query, str) or not query.strip():
         duration_ms = int((time.perf_counter() - t0) * 1000)
         llm_data = _build_tool_search_llm_data("error", duration_ms, query, 0, 0, [])
         return build_error(data={}, llm_data=llm_data)
+
+    # limit 规整: 下限1、上限 TOOL_SEARCH_INER_RESULTS_TOP, 避免 LLM 传 1000 — 小沈 2026-12-02
+    try:
+        limit = max(1, min(int(limit), TOOL_SEARCH_INER_RESULTS_TOP))
+    except (TypeError, ValueError):
+        limit = TOOL_SEARCH_INER_RESULTS_TOP
 
     all_tools = tool_registry._tools
     if not all_tools:
@@ -272,7 +338,7 @@ def searchtool(query: str) -> Dict[str, Any]:
         meaningful = [r for r in scored if r["_score"] >= threshold]
     else:
         meaningful = []
-    top_results = _apply_category_floor(meaningful, TOOL_SEARCH_INER_RESULTS_TOP)
+    top_results = _apply_category_floor(meaningful, limit)
 
     if not meaningful:
         # 无命中: 空matches + warning(detail+hint), auto_inject_from_search见空直接return不注入 — 小欧 2026-08-05

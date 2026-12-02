@@ -13,6 +13,9 @@
 # 2026-11-21 小欧 - 后台查询 schema 类再改名(名称不带下划线), 配合工具名同步
 # 2026-11-21 小欧 - 删除后台查询 schema 类: 对应工具一并删除(完成通知已覆盖后台结果,
 #   查询能力仅剩"读内存注册表"一条不可替代, 北京老陈定案删)
+# 2026-12-02 小沈 - ToolSearchInput: 增 limit 字段(1-10,默认10), 配合 searchtool 增 limit 参数落地。
+#   仅改函数签名不加此字段则 limit 不暴露给 LLM(入参 schema 由本 Pydantic 模型驱动), 故必须同步。
+#   description 写明"仅约束分数填充名额、分类代表全保留故实际返回可能略超 limit", 避免被误解为硬截断。
 """
 FUNDAMENTAL Schema - 基础工具参数模型
 
@@ -57,6 +60,7 @@ class ToolSearchInput(BaseModel):
  支持一次搜索多个类型的词, 命中的分类就自动注入该分类的全部工具。
 """
     query: str = Field(..., description="备用工具的关键词,1-3个词即可,可混搜多个类型(如'网络 文档')")
+    limit: int = Field(default=10, ge=1, le=10, description="建议返回的工具数量,1-10(默认10)。仅约束分数填充名额:每个命中分类至少保留1个代表,故实际返回可能略超limit")
 
 
 class TimeNowInput(BaseModel):
