@@ -28,6 +28,8 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 配置校验收口：_config_from_file 严格校验不静默吞错（allow_delegate 非 bool/permissions 非 list 直接抛）；内置与补注册统一走 _register_from_file_safe 的 try/except，单类型非法不牵连全局
 小欧 2026-11-29 注释勘误：上两条中"代码常量保留为兜底/文件缺失返回空串"为中间态，最终已删两文案常量、system_base/output_template 缺失返回空串、capability 缺失回落 agent_id 标识符
 小欧 2026-11-29 清理 4 内置 capability 代码兜底（与文件重复），缺失回落 agent_id；system_prompt 拼接加换行分隔
+小欧 2026-12-02 - timeout_s 缺省改 3600（1小时），校验上限 5..7200，SubagentTools.md 四类型同步
+小欧 2026-12-02 - 上一条的文件同步已撤销：SubagentTools.md 删全部 timeout_s，墙钟真源外移设置项 agent.subagent_timeout_s；dataclass/manifest 仍保留 timeout_s 作回落值
 """
 import json
 import re
@@ -78,7 +80,7 @@ class SubagentConfig:
     # 声明式权限 ruleset：[{action, resource, effect}]，构造期把工具名级 deny/allow 并入排除/白名单 — 小欧 2026-11-29
     permissions: List[Dict[str, str]] = field(default_factory=list)
     model: Optional[ModelRef] = None       # 模型身份唯一载体(provider+model+api_base?+display_name?)，含跨 provider 端点；None=继承父 Agent 会话/全局模型；禁裸 provider/api_base 散字段
-    timeout_s: float = 300.0               # 墙钟超时（秒），由守卫协程强制执行（子 Agent 不设步数上限）
+    timeout_s: float = 3600.0              # 墙钟超时（秒，缺省 1 小时），由守卫协程强制执行（子 Agent 不设步数上限）— 小欧 2026-12-02
     own_task_record: bool = False          # 是否为本 Agent 在 tasks 台账建行（子过程默认不建）— 小欧 2026-11-29 由 track_task 改名
 
     def __post_init__(self) -> None:
@@ -106,8 +108,8 @@ class SubagentConfig:
         # 类型显式：bool 是 int 子类，必须单独排除；禁止 int()/float() 隐式强转（隐式强转会让非法类型静默通过）
         if not isinstance(self.timeout_s, (int, float)) or isinstance(self.timeout_s, bool):
             raise TypeError(f"agent_id={self.agent_id}: timeout_s 必须为数值，收到 {type(self.timeout_s).__name__}")
-        if not 5 <= self.timeout_s <= 1800:
-            raise ValueError(f"agent_id={self.agent_id}: timeout_s={self.timeout_s} 越界（5..1800）")
+        if not 5 <= self.timeout_s <= 7200:
+            raise ValueError(f"agent_id={self.agent_id}: timeout_s={self.timeout_s} 越界（5..7200）")
         if not isinstance(self.tool_categories, (set, frozenset)):
             raise TypeError(f"agent_id={self.agent_id}: tool_categories 必须为集合，收到 {type(self.tool_categories).__name__}")
         if not all(isinstance(c, ToolCategory) for c in self.tool_categories):
@@ -269,7 +271,7 @@ class SubagentRegistry:
                 #   provider 必填来自 model.provider 或顶层 provider；不读取 api_key，避免插件夹带凭据
                 model=_manifest_model(data),
                 # 零隐式强转：类型校验单点在 __post_init__，非法定义由外层跳过+warning
-                timeout_s=data.get("timeout_s", 300.0),
+                timeout_s=data.get("timeout_s", 3600.0),
                 own_task_record=False,   # 插件不得自开台账
             )
         except Exception as e:     # 缺 name / 类型错 / 校验不过 → 跳过该插件
@@ -425,7 +427,7 @@ def _config_from_file(agent_id: str, *, capability: str, system_prompt: str,
         output_instruction=cfg.get("output_instruction"),
         permissions=permissions,
         model=model,
-        timeout_s=cfg.get("timeout_s", 300.0),
+        timeout_s=cfg.get("timeout_s", 3600.0),
     )
 
 

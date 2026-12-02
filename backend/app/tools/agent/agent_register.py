@@ -31,6 +31,7 @@
 #   与工具实现/schema/前端标签同口径, 仅文案不改注册契约。
 # 2026-12-02 老杨 - 复核整改: _MEMORY_TOOL_ORDER_HINT 中 delete_memory 提示词"废弃"改"移除",
 #   与同文件术语统一声明及工具描述同口径; 仅文案不改注册契约。
+# 2026-12-02 小欧 - 对齐 opencode 2.2.5: subagent 可用类型列表改 callable 动态查注册表(热重载新增类型立即可见)
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -211,15 +212,19 @@ def _register_agent_tools():
     # 2026-11-19 小欧 - 前端步骤流隐藏(非业务 tool 共性): 两者都是 agent 与用户的交互, 产出由专属 UI 呈现,
     #   不画通用工具行; 落库/喂 LLM 照常。schedule→notice 清单卡; question→interact 问询浮层。
     hide_from_steps = AGENT_HIDE_FROM_STEPS
-    # 动态生成 subagent 的可用类型列表（含插件扩展），拼进 tool 描述让 LLM 看到全部可选项 — 小欧 2026-11-29
-    _subagent_desc = AGENT_TOOL_DESCRIPTIONS.get("subagent", "")
-    _available = get_subagent_registry().list_available()
-    if _available:
-        _subagent_desc += "\n可用子Agent类型：" + "、".join(
-            f"{aid}（{cfg.capability}）"
-            for aid in _available
-            if (cfg := get_subagent_registry().get(aid)) is not None
-        )
+    # 可用类型列表改 callable 动态生成：每次 resolved_description 查注册表，热重载新增类型立即可见 — 小欧 2026-12-02
+    def _subagent_desc() -> str:
+        base = AGENT_TOOL_DESCRIPTIONS.get("subagent", "")
+        registry = get_subagent_registry()
+        available = registry.list_available()
+        if available:
+            base += "\n可用子Agent类型：" + "、".join(
+                f"{aid}（{cfg.capability}）"
+                for aid in available
+                if (cfg := registry.get(aid)) is not None
+            )
+        return base
+
     for name, method in tool_methods.items():
         base_desc = (_subagent_desc if name == "subagent"
                      else AGENT_TOOL_DESCRIPTIONS.get(name, ""))

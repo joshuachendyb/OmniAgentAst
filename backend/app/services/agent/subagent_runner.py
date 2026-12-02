@@ -19,7 +19,8 @@
 递归防护（fail-closed，三层）：
   1. 配置层：子 Agent 分类先扣拒绝分类（AGENT/SYSTEM/MEDIA/宿主副作用），看不到 subagent 委托工具
   2. 运行层：子作用域内 set_current_delegate_callback(None) → 工具即使被动态灌回也拿不到回调
-  3. 深度层：_current_delegate_depth 硬顶（默认 1 层，精确 allow_delegate 放宽到 2 层），run_delegate 入口校验
+  3. 深度层：_current_delegate_depth 硬顶（基础值取设置项 agent.subagent_max_delegate_depth，缺省 1 层；
+     精确 allow_delegate 放宽到 2 层，硬顶仍 2），run_delegate 入口校验 — 小欧 2026-12-02
   注：第 1 层单独不够 —— auto_inject_from_search 会按 searchtool 结果 load_category 把 AGENT
   整类灌回子 Agent，而 ToolRetryEngine 持有同一个 _tools_dict 引用。
 
@@ -45,14 +46,20 @@
 2026-11-29 小欧 - 后台文案整改：启动摘要改 LLM 视角，inbox 结果按 status 区分完成/失败且硬截留痕，术语统一为委派subagent
 2026-11-29 小欧 - 声明式 ruleset：deny 工具名并入排除清单、allow 并入白名单（构造期）；带通配的路径规则未实现
  2026-11-29 小欧 - 澄清两层边界：构造期只处理纯工具名规则，通配路径规则在 tool_executor 调用期判定
- 2026-12-02 12:05:29 opencode - 修正 build_subagent_messages 组装注释(输出要求在 system 而非 user); 仅注释不改逻辑
+ 2026-12-02 12:05:29 小欧 - 修正 build_subagent_messages 组装注释(输出要求在 system 而非 user); 仅注释不改逻辑
+ 2026-12-02 小欧 - 对齐 opencode 2.2.5: 模型校验简化为仅判断有无(有直接用/无回落config/父模型); 后台通知按delegate_id去重; 基础深度可配置; 委托前权限断言
+ 2026-12-02 小欧 - 时间墙改缺省1小时(3600s,校验上限7200); 取消/超时时对独立client用cancel()强关在飞LLM请求补中断缺口(复用父client绝不cancel, 防误杀父请求及_cancelled终态污染)
+ 2026-12-02 小欧 - 墙钟超时生效值改读设置项 agent.subagent_timeout_s(最高优先级统一覆盖, 缺省/非法回落类型配置); 三处配置同步; 深度键统一 agent.subagent_max_delegate_depth 与超时同段相邻
+ 2026-12-02 小欧 - _run_child_guarded docstring 补取消场景与作用域说明(超时/用户取消两条路径, 中断只作用于子Agent), 仅注释不改逻辑
 """
+# TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
+#   子Agent会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子Agent会话持久化(现用完即回收, 无持久会话)
 import asyncio
 import contextvars
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 
 from app.logger import logger
 from app.services.agent.universal_agent import UniversalAgent
@@ -63,7 +70,7 @@ from app.services.task.task_state import (
     is_cancel_requested,
     reclaim_memory_buffer,
 )
-from app.tools.agent.subagent_baseline import load_baseline
+from app.tools.agent.subagent_baseline import load_baseline, load_deny_agents
 from app.tools.agent.subagent_config import (
     SubagentConfig,
     build_subagent_messages,
@@ -89,6 +96,15 @@ class SubagentAgent(UniversalAgent):
         return getattr(self, "_system_prompt_prefix", "") or "System: 通用助手"
 
 
+def _effective_timeout(config) -> float:
+    """墙钟超时生效值：设置项 agent.subagent_timeout_s 为唯一真源，缺键/非法回落 config.timeout_s（类型默认 3600 / 插件可自定义）— 小欧 2026-12-02"""
+    from app.config import get_config
+    v = get_config().get("agent.subagent_timeout_s", None)
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and 5 <= v <= 7200:
+        return float(v)
+    return float(config.timeout_s)
+
+
 MAX_DELEGATE_DEPTH = 1        # 默认 1 层委托；精确 allow_delegate=True 时放宽到 2 层，仍不超过 2
 _POLL_S = 1.0                 # 取消/超时轮询步长（异步等待，不阻塞事件循环）
 _CANCEL_GRACE_S = 5.0         # 取消后等待子任务真正退出的上限；超时即放弃等待并留错误日志
@@ -96,6 +112,7 @@ _CANCEL_GRACE_S = 5.0         # 取消后等待子任务真正退出的上限；
 # 异步委托后台句柄表（delegate_id -> asyncio.Task） — 小欧 2026-11-28
 # 只持强引用防任务被回收；生命周期由任务自身收口，父取消联动复用 _run_child_guarded 的既有轮询。
 _background_delegates: Dict[str, asyncio.Task] = {}
+_notified_delegates: Set[str] = set()  # 后台完成通知去重(按 delegate_id) — 小欧 2026-12-02
 
 @asynccontextmanager
 async def _delegate_scope(sub_task_id: str):
@@ -115,14 +132,27 @@ async def _delegate_scope(sub_task_id: str):
 
 
 async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
-                             *, parent_task_id: str, timeout_s: float) -> None:
+                             *, parent_task_id: str, timeout_s: float,
+                             cancel_llm: bool = False) -> None:
     """在子作用域内跑子 Agent：递归 fail-closed + 墙钟超时 + 父取消联动，收口在一处
+
+    cancel_llm: 子 Agent 是否持有独立 llm_client（仅独立 client 才允许 cancel；
+      复用父 client 时 cancel 会误杀父请求并污染其 _cancelled 终态）— 小欧 2026-12-02
+
+    取消场景与作用域（中断只作用于子 Agent，父 Agent 不因此被废）：
+      1. 墙钟超时：子 Agent 到时被强制终止并回收，父 Agent 收到失败观察结果后自行决策继续；
+      2. 用户取消父任务：父先停，本收口保证子也真正停下（否则子空跑并往已回收 buffer 写而报错）。
+    两条路径都只在此收口子 Agent，不反向影响父；cancel_llm 仅子持独立 client 时为真，
+    共用父 client 时 cancel 会置 _cancelled 终态（reset_cancel 不清）并把父后续调用全废。
 
     为什么不用 `await asyncio.create_task(...)` 直等：父任务被取消时，等的一方抛
     CancelledError 但**不会**取消被等的任务，子任务会继续跑；而 _delegate_scope 的
     finally 已经回收了 buffer → 子任务下一次 publish/ask_question 直接 RuntimeError。
     所以必须显式持有句柄：取消 → cancel() → 有界等待它真的结束 → 才允许回收
     （宽限期 `_CANCEL_GRACE_S` 内未退出则放弃等待并留错误日志，见 finally）。
+
+    收口顺序（见 finally）：仅独立 client 时先 cancel 子 LLM 连接打断了 TTFB 等待 →
+    再 cancel 子协程 → 有界等待收尾 → 由上层回收 buffer。 — 小欧 2026-12-02
     """
     async def _child():
         # 运行层 fail-closed：子作用域先清空委托回调；若子 Agent 精确放行嵌套委托，
@@ -149,6 +179,15 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
                 raise asyncio.TimeoutError(f"子Agent超时({timeout_s}s)已强制终止")
     finally:
         if not task.done():
+            # 中断收口见本函数 docstring：仅独立 client 先 cancel 子 LLM 连接打断 TTFB，再 cancel 子协程 — 小欧 2026-12-02
+            if cancel_llm:
+                _child_llm = getattr(sub_agent, "llm_client", None)
+                if _child_llm is not None:
+                    try:
+                        await _child_llm.cancel()
+                        logger.info(f"[subagent_runner] 子Agent {sub_agent.task_id} 独立client在飞LLM请求已强制中断")
+                    except Exception as e:
+                        logger.warning(f"[subagent_runner] 子Agent {sub_agent.task_id} 中断LLM请求失败: {e}")
             task.cancel()
             # 有界等待：cancel() 只是"请求取消"，子任务若正卡在同步工具里，取消要等工具返回才生效。
             # 无界 await 会把父任务的超时/取消一起拖长（违背"耗时有界"），故设二次上限。
@@ -228,27 +267,18 @@ def _parent_http_client(parent_llm):
 def _resolve_subagent_model(model: Optional[Dict[str, Any]], config_model: Optional[Any],
                             parent_model: Any, agent_id: str) -> Any:
     """模型决议单一真源：优先级 工具model > config.model > 父模型；返回 ModelRef 或错误体 dict。
-    ModelRef 只构造一次；api_base 未显式给出时按 provider 从 config 查（回退父端点）；白名单不合规回落 — 小欧 2026-11-28"""
+    只判断有没有：传了就按 provider+model 构造，没传回落 config/父模型；不做白名单/类型/variant 校验 — 小欧 2026-12-02"""
     from app.db.models.chat_models import ModelRef
     from app.services.model.resolver import get_ai_config_resolver
     resolver = get_ai_config_resolver()
 
     chosen: Optional[Any] = None
     if model:
+        # 只判断有无：传了就按 provider+model 构造(格式非法按参数错误处理)，不做白名单/类型/variant 校验 — 小欧 2026-12-02
         try:
-            # LLM 入参只认 provider+model（端点/凭据按 provider 从 config 查，不进工具参数）
             chosen = ModelRef(provider=model["provider"], model=model["model"])
         except Exception as e:
             return {"status": "error", "summary": f"子Agent {agent_id} 模型参数非法（需 provider+model）: {e}"}
-        try:
-            pcfg = resolver.get_service_config(chosen.provider, chosen.model)
-            warn = resolver._validate_model_in_list(pcfg, chosen.provider, chosen.model)
-            if warn:
-                logger.warning(f"[subagent_runner] 子Agent {agent_id} 指定模型 {chosen.provider}/{chosen.model} 不在白名单，回落: {warn}")
-                chosen = None
-        except Exception as e:
-            logger.warning(f"[subagent_runner] 子Agent {agent_id} 模型校验失败（provider 未配置），回落: {e}")
-            chosen = None
     if chosen is None and config_model is not None:
         chosen = config_model
     if chosen is None:
@@ -349,11 +379,18 @@ async def run_delegate(
             "summary": f"未知 agent '{agent}'，可用: {available}",
         }
 
-    # 深度硬顶：默认 1 层；精确 allow_delegate 的 Agent 放宽到 2 层
-    # 子作用域 allow_delegate 与目标 agent allow_delegate 任一满足即可进入第 2 层，仍不超过 2 层
+    # 委托前权限断言: 独立 deny_agents 清单(SubagentTools.md defaults), 与工具权限 ruleset 解耦 — 小欧 2026-12-02
+    if agent in load_deny_agents():
+        return {"status": "error", "summary": f"agent={agent} 已被配置为禁止委托"}
+
+    # 深度硬顶：基础深度可配置(agent.subagent_max_delegate_depth)，默认 1 层；
+    # 精确 allow_delegate 的 Agent 放宽到 2 层，仍不超过 2 层 — 小欧 2026-12-02
     depth = _current_delegate_depth.get()
     source_allows_delegate = bool(getattr(parent_agent, "allow_delegate", False))
-    max_depth = 2 if (config.allow_delegate or source_allows_delegate) else MAX_DELEGATE_DEPTH
+    from app.config import get_config
+    _cfg_depth = get_config().get("agent.subagent_max_delegate_depth", MAX_DELEGATE_DEPTH)
+    _base_depth = _cfg_depth if isinstance(_cfg_depth, int) and not isinstance(_cfg_depth, bool) else MAX_DELEGATE_DEPTH
+    max_depth = 2 if (config.allow_delegate or source_allows_delegate) else _base_depth
     if depth >= max_depth:
         return {"status": "error",
                 "summary": f"委托深度超限(当前 {depth}，上限 {max_depth})，子Agent不可再委托"}
@@ -404,9 +441,13 @@ async def run_delegate(
                 outcome = f"委派subagent {delegate_id} 失败（{type(e).__name__}）: {e}"
             finally:
                 _background_delegates.pop(delegate_id, None)
-                if session_id:
-                    await inject_system_notice(parent_task_id, outcome, session_id)
-                else:
+                if session_id and delegate_id not in _notified_delegates:
+                    _notified_delegates.add(delegate_id)
+                    try:
+                        await inject_system_notice(parent_task_id, outcome, session_id)
+                    finally:
+                        _notified_delegates.discard(delegate_id)  # 通知完成即清理，防集合无限增长 — 小欧 2026-12-02
+                elif not session_id:
                     logger.warning(
                         f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
                     )
@@ -532,7 +573,8 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         async with _delegate_scope(sub_task_id) as scope_ctx:
             await _run_child_guarded(
                 sub_agent, sub_task, scope_ctx,
-                parent_task_id=root_task_id, timeout_s=config.timeout_s,
+                parent_task_id=root_task_id, timeout_s=_effective_timeout(config),
+                cancel_llm=(_sub_client is not None),  # 仅独立 client 可安全 cancel，复用父 client 绝不碰 — 小欧 2026-12-02
             )
     except asyncio.TimeoutError as e:
         logger.warning(f"[subagent_runner] 子Agent {agent_id} 超时: {e}")

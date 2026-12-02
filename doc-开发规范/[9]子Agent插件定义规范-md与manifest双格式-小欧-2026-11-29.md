@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-11-29 08:07:02
 **创建人**: 小欧
-**更新时间**: 2026-11-29 18:15:23
+**更新时间**: 2026-12-02 13:10:20
 **更新人**: 小欧
 **适用范围**: 数据目录下 `plugins/` 里的每个插件子目录
 **对齐标准**: Agent Skills（agentskills.io）/ OpenCode agent / Claude Code subagent 的 md+YAML frontmatter 格式
@@ -13,6 +13,7 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V1.17 | 2026-12-02 12:54:27 | 小欧 | 时间墙唯一真源改设置项 agent.subagent_timeout_s：timeout_s 默认 300→3600 并注明被设置项覆盖；7.2 的 SubagentTools.md 示例删 timeout_s（该文件禁配时间墙） |
 | V1.16 | 2026-11-29 18:15:23 | 小欧 | 两文档一致性审查修正：清除正文残留 DELEGATE_DENY_* 引用（改 SubagentTools.md deny 清单）；内置 Agent 也可配 ruleset 与 7.5 矛盾修正；四层表作用域含内置/自定义；文件缺失文案行为补述 |
 | V1.15 | 2026-11-29 18:06:15 | 小欧 | 新增第八章：插件/Skill 支持能力说明（当前只读、不支持写的原因）与写插件分阶段升级设计（配置开关/路径沙箱/HITL/审计回滚/资源并发） |
 | V1.14 | 2026-11-29 17:47:28 | 小欧 | 按最新代码核查修正：agent_id ≤32→≤64；description 映射到内部 capability；license/compatibility/metadata 不落 config；7.2 示例改 defaults+types 结构；内置 Agent 可从文件配 permissions；去"步数"表述；补注册/非法跳过说明 |
@@ -85,7 +86,7 @@ plugins/
 | `tool_names` | list[str] | 否 | 具名工具白名单 |
 | `output_instruction` | str | 否 | 输出格式约束 |
 | `model` | dict 或 str | 否 | `{provider, model}` 或字符串（需顶层 provider）；不传就继承父模型 |
-| `timeout_s` | float | 否 | 墙钟超时秒，默认 300（子 Agent 不设步数上限，靠超时兜底） |
+| `timeout_s` | float | 否 | 墙钟超时秒，默认 3600（1 小时）；运行时被设置界面 `agent.subagent_timeout_s` 统一覆盖（唯一真源），插件填值仅作缺省兜底 |
 
 示例：
 
@@ -180,7 +181,7 @@ permissions:
 ---
 description: 资深代码审查员
 tool_categories: [fundamental, file]
-timeout_s: 300
+timeout_s: 3600   # 可选；运行时被设置项 agent.subagent_timeout_s 覆盖
 ---
 
 你是代码审查专家。
@@ -255,7 +256,6 @@ types:
     system_prompt: 角色专属（公共前缀不重复）
     allow_tools: [searchtool, read, find, grep, query_sql, ...]
     tool_categories: [file, fundamental, network, document, dataanalysis]
-    timeout_s: 240
     allow_delegate: false
 ---
 
@@ -264,7 +264,7 @@ types:
 
 - `defaults.deny_categories`/`deny_tools`：所有类型共享的禁止清单
 - `defaults.system_base`/`default_output_template`：共享文案单一真源（代码无同名常量，缺失返回空串）
-- `types.<类型>.allow_tools`：该类型显式放行的只读工具白名单；`capability`/`system_prompt`/`tool_categories`/`timeout_s`/`allow_delegate`/`permissions`/`model` 也在此按类型配置，内置 4 类型同样从文件读
+- `types.<类型>.allow_tools`：该类型显式放行的只读工具白名单；`capability`/`system_prompt`/`tool_categories`/`allow_delegate`/`permissions`/`model` 也在此按类型配置，内置 4 类型同样从文件读（时间墙 `timeout_s` 已移出本文件，唯一真源为设置项 `agent.subagent_timeout_s`）
 
 **增删类型**：`types` 下可自由增加自定义子 Agent 类型（需含 `allow_tools` 才进入 allow_map）或删除自定义类型——**加一行即真正可用**：`get_subagent_registry()` 初始化时把 `types` 里有 `allow_tools`、且未在注册表内的类型补注册（capability 缺省回落 agent_id 标识符；配置非法如 allow_delegate 非 bool/permissions 非 list 会被跳过且不牵连其它类型），LLM 通过工具描述末尾的「可用子Agent类型」列表就能看到它。但 `general`/`researcher`/`reviewer`/`kb_analyst` 4 个内置类型（单一真源 `BUILTIN_AGENT_IDS`）必须保留，缺失时程序告警并按空清单处理（放行能力失效）。
 

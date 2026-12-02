@@ -23,6 +23,7 @@ subagent — 子Agent委托工具实现（入口函数名 delegateagent 与工�
 2026-11-29 小欧 - 抽 _elapsed_ms 统一耗时计算；失败态不混入警告文案（避免谎报结果详情）
 2026-11-29 小欧 - 参数名对齐业界：subagent_type→agent、run_in_background→background
 2026-11-29 小欧 - total_tokens 缺失按分项回算；summary 截断计入省略号守住长度上限
+2026-12-02 小欧 - 对齐 opencode 2.2.5: model 空值(None/空dict/空串)视为未传回落父模型; summary 嵌入 state 结构化标识(保留中文口径与前端展示, 不退化)
 """
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -84,7 +85,7 @@ def _normalize_params(
         return {}, "background 必须是布尔值", warnings
     norm["background"] = background
 
-    if model is None:
+    if not model:  # None / 空 dict / 空串 均视为未传，回落 config/父模型 — 小欧 2026-12-02
         norm["model"] = None
     else:
         if not isinstance(model, dict):
@@ -139,7 +140,7 @@ def _build_subagent_llm_data(
     metrics: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """subagent 的 llm_data 单一构造出口 — 小欧 2026-11-28
-    summary 动词取 action.tool_zh，统一"委派subagent(<agent>)，<状态>：<结果>"口径；
+    summary 动词取 action.tool_zh，统一"委派subagent(<agent>, state=<exec_code>)，<状态>：<结果>"口径(state 供 LLM 结构化解析, 不退化中文口径)；
     status 五字段齐全，message 由调用处写死状态词；duration_ms/metrics 归 llm_data
     """
     status = {
@@ -155,7 +156,8 @@ def _build_subagent_llm_data(
     if len(_summary_text) > SUBAGENT_SUMMARY_MAX_CHARS:
         _summary_text = _summary_text[:SUBAGENT_SUMMARY_MAX_CHARS - 1] + "…"
     return {
-        "summary": f"委派subagent({agent})，{message}：{_summary_text}",
+        # 中文可读保前端口径 + state 结构化供 LLM 解析 + 恢复 message 状态词(进化不退化) — 小欧 2026-12-02
+        "summary": f"委派subagent({agent}, state={exec_code})，{message}：{_summary_text}",
         "action": {"tool": "subagent", "tool_zh": "委派", "params": params},
         "status": status,
         "duration_ms": duration_ms,

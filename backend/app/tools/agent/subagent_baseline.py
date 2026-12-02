@@ -149,4 +149,20 @@ def load_shared_text(key: str, fallback: str) -> str:
     return value.strip() if isinstance(value, str) and value.strip() else fallback
 
 
-__all__ = ["load_baseline", "load_type_config", "load_shared_text", "BASELINE_FILE"]
+def load_deny_agents() -> Set[str]:
+    """读 defaults.deny_agents：禁止被委托的 Agent id 集合 — 小欧 2026-12-02
+    独立委托权限，与子 Agent 工具权限 ruleset 解耦；文件缺失/非法按空集合处理。"""
+    path = _resolve_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except (FileNotFoundError, PermissionError, IOError):
+        return set()
+    meta = _parse_frontmatter(text)
+    defaults = meta.get("defaults") or {}
+    if not isinstance(defaults, dict):
+        return set()
+    return _as_str_set(defaults.get("deny_agents"))
+
+
+__all__ = ["load_baseline", "load_type_config", "load_shared_text", "load_deny_agents", "BASELINE_FILE"]

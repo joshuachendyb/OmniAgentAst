@@ -40,7 +40,7 @@
 # 2026-12-02 opencode - 撤回 12-01「tags 留空按标题自动生成 subject」: subject 作为破坏性语义键不得臆造,
 #   改为仅显式 tags 作 subject, 留空即 None(仅全文归一去重); 字段/类 docstring 文案同步, 与 create_memory 实现一致。
 # 2026-12-02 opencode - 术语统一: 候选→待确认、软废弃→移除; 仅 docstring 文案, 模型字段与校验不变。
-# 2026-12-02 12:05:29 opencode - DelegateAgentInput.context 文案与软门槛实现对齐(超限全量透传+提示, 无截断); 仅文案不改逻辑
+# 2026-12-02 12:05:29 小欧 - DelegateAgentInput.context 文案改为软门槛建议措辞(建议键≤20/键名≤100/值≤200)，去掉"超出会截断"的不实承诺; 仅文案不改逻辑
 
 
 """
