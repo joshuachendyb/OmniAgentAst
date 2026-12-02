@@ -17,6 +17,8 @@
 #   新增 visible_in_steps(name) 判据(未注册/默认可见零退化), 供 SSE 出口统一查工具行前端可见性。
 # 2026-11-27 - 小欧 - description 类型放宽为 Union[str, Callable[[], str]](register/_update_existing/_register_new 三处贯通);
 #   list_tools 改读 resolved_description(); to_openai_tools 增 exclude 黑名单形参透传(子Agent只读拒绝清单)。
+# 2026-12-02 小沈 - 增 visibility_predicate(运行期可见性谓词), register/register_tool/_update_existing/_register_new 贯通透传;
+#   由 ToolMetadata.visible_to_llm 统一消费, 记忆工具据此随 memory.enabled 显隐。
 """
 工具注册表模块 - 统一入口
 
@@ -155,6 +157,7 @@ class ToolRegistry:
         dependencies: Optional[List[Union[str, Dict[str, Any]]]] = None,
         target_param: Optional[str] = None,
         hide_from_steps: bool = False,
+        visibility_predicate: Optional[Callable] = None,
     ) -> Dict[str, Any]:
         """
         注册工具（单一入口，委托给私有方法）
@@ -178,7 +181,7 @@ class ToolRegistry:
                 input_schema, examples, version, deps,
                 expose_to_llm, failure_hint_fn,
                 needs_confirmation, action_confirmation, confirm_fn, op_param,
-                target_param, missing, hide_from_steps,
+                target_param, missing, hide_from_steps, visibility_predicate,
             )
 
         # 职责2：注册新工具
@@ -187,7 +190,7 @@ class ToolRegistry:
             input_schema, examples, version,
             expose_to_llm, failure_hint_fn,
             needs_confirmation, action_confirmation, confirm_fn, op_param, deps,
-            target_param, missing, hide_from_steps,
+            target_param, missing, hide_from_steps, visibility_predicate,
         )
 
     def _update_existing_tool(
@@ -209,6 +212,7 @@ class ToolRegistry:
         target_param: Optional[str] = None,
         missing_deps: Optional[List[str]] = None,
         hide_from_steps: bool = False,
+        visibility_predicate: Optional[Callable] = None,
     ) -> Dict[str, Any]:
         """更新已注册工具 — chendyg 2026-06-26 修复: 补全所有字段更新和分类索引"""
         _update_tool_metadata(
@@ -227,6 +231,7 @@ class ToolRegistry:
             op_param=op_param,
             target_param=target_param,
             hide_from_steps=hide_from_steps,
+            visibility_predicate=visibility_predicate,
             # 2026-10-15 小欧 - 原缺省直取 .action_kind, 旧实例无该字段会 AttributeError。
             action_kind=_resolve_action_kind(name, getattr(self._tools[name], "action_kind", "write")),
             # 2026-10-19 小欧 - 重注册须一并刷新依赖结论, 否则换依赖后仍沿用旧的 missing_deps。
@@ -257,6 +262,7 @@ class ToolRegistry:
         target_param: Optional[str] = None,
         missing_deps: Optional[List[str]] = None,
         hide_from_steps: bool = False,
+        visibility_predicate: Optional[Callable] = None,
     ) -> Dict[str, Any]:
         """注册新工具"""
         metadata = ToolMetadata(
@@ -275,6 +281,7 @@ class ToolRegistry:
             dependencies=dependencies or [],
             target_param=target_param,
             hide_from_steps=hide_from_steps,
+            visibility_predicate=visibility_predicate,
             # 2026-10-15 小欧 - 动作类型按声明表赋值, 未列者取 fallback(fail-closed 最严档)
             action_kind=_resolve_action_kind(name, "write"),
             # 2026-10-19 小欧 - 依赖检查结论落元数据: 缺库仍注册但对 LLM 不可见。
@@ -472,6 +479,7 @@ def register_tool(
     dependencies: Optional[List[Union[str, Dict[str, Any]]]] = None,
     target_param: Optional[str] = None,
     hide_from_steps: bool = False,
+    visibility_predicate: Optional[Callable] = None,
 ):
     """
     工具注册装饰器
@@ -505,6 +513,7 @@ def register_tool(
             dependencies=dependencies,
             target_param=target_param,
             hide_from_steps=hide_from_steps,
+            visibility_predicate=visibility_predicate,
         )
         return func
 

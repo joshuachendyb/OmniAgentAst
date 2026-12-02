@@ -14,6 +14,9 @@
 # 2026-11-20 - 小欧 - 新增 MEDIA 分类(order 11): generate_image/generate_video 走 generation 端点产多媒体, 不碰文件/网络工具链
 # 2026-11-27 - 小欧 - ToolMetadata.description 放宽为 Union[str, Callable[[], str]] 并新增 resolved_description():
 #   callable 描述由注册表快照动态生成(delegateagent 可用 Agent 列表), 读取方统一走解析点, 直接拼接会得到函数对象
+# 2026-12-02 小沈 - ToolMetadata 新增 visibility_predicate(运行期可见性谓词)并纳入 visible_to_llm 唯一判据:
+#   记忆工具随 memory.enabled 显隐, 关闭态不再对 LLM 暴露(原先仅静态 expose_to_llm, 关着功能仍兜售工具)。
+# 2026-12-02 小沈 - 复核整改: visibility_predicate 异常改为 fail-closed(返回 False), 与"关闭态不暴露"目标一致; 修正逐调用确认策略注释缩进脱离类体。
 """
 工具类型定义 — 单一定义源(OCP:新增分类只需在此文件添加)
 - ToolCategory 枚举
@@ -95,13 +98,16 @@ class ToolMetadata:
     input_schema: Dict[str, Any] = field(default_factory=dict)
     examples: List[Dict[str, Any]] = field(default_factory=list)
     expose_to_llm: bool = True
+    #: 运行期可见性谓词: 返回 False 时工具对 LLM 不可见(如记忆总开关关闭时隐藏记忆工具)。
+    #: 与 expose_to_llm 静态开关互补 —— 本字段承载随配置/运行态变化的动态门控, 由 visible_to_llm 统一消费。
+    visibility_predicate: Optional[Callable[[], bool]] = None
     failure_hint_fn: Optional[Callable] = None
 
     # 【2026-06-16 小沈】Layer 2安全字段（替代5级枚举）
     needs_confirmation: bool = False
     action_confirmation: Optional[Dict[str, bool]] = None
 
-#: 逐调用确认策略: (params) -> (bool, str) —— 要否确认 + 弹窗原因文案。
+    #: 逐调用确认策略: (params) -> (bool, str) —— 要否确认 + 弹窗原因文案。
     #: 与 needs_confirmation 互斥, 设了本项即由回调全权决定。
     #: 放工具侧而非安全层 —— 业务语义(如"哪条 SQL 算破坏")与用户可读文案只有工具知道。
     #: 文案要求: 说明「做什么 / 对什么 / 后果」, 不得只说"需确认"。
@@ -126,7 +132,16 @@ class ToolMetadata:
         同步改多处, 漏一处即口径分裂(清单列了签名而实际调不通)。收口为本属性后,
         各消费方只读这一个判据, 加维度只改这一处。
         """
-        return self.expose_to_llm and self.available
+        if not self.expose_to_llm or not self.available:
+            return False
+        pred = self.visibility_predicate
+        if pred is None:
+            return True
+        try:
+            return bool(pred())
+        except Exception as e:
+            logger.warning(f"[ToolMetadata] 工具 '{self.name}' 可见性谓词执行失败, 按不可见处理(fail-closed): {e}")
+            return False
 
     def resolved_description(self) -> str:
         """取描述文本 —— description 允许 callable 时的唯一解析点 — 小欧 2026-11-27

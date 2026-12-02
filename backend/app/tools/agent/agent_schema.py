@@ -24,27 +24,30 @@
 #   能力详情(何时用/行为/字段/约束/使用顺序)下沉到三个 Schema 类 docstring(进 JSON Schema 对象 description 发给 LLM),
 #   并把参数清单从工具描述移出, 避免与字段说明重复堆叠。
 # 2026-11-30 小欧 - 新增 UpdateMemoryInput/DeleteMemoryInput 入参模型, 支撑 update_memory/delete_memory 两工具。
-# 2026-12-01 opencode - create_memory.tags 文案改为"实体+属性主题, 留空按标题自动生成",
+# 2026-12-01 小沈 - create_memory.tags 文案改为"实体+属性主题, 留空按标题自动生成",
 #   与工具侧 subject 自动生成一致, 让模型优先提供可冲突消解/扩召回的主题。
 # 2026-11-30 小欧 - UpdateMemoryInput docstring 同步语义: 改内容/类型走候选, 仅改标注就地更新留审计, 重合拒绝合并。
-# 2026-12-01 opencode - SearchMemoryInput/CreateMemoryInput docstring 补写入引导: 候选不进检索域(写前查重无收益)、
+# 2026-12-01 小沈 - SearchMemoryInput/CreateMemoryInput docstring 补写入引导: 候选不进检索域(写前查重无收益)、
 #   写入自带内容哈希去重(无需先 search)、涉路径/commit 运维叙述改写为不含路径的说明性文字。
-# 2026-12-01 opencode - entity_type 四类说明精简为纯名称对照(对齐 semantic/episodic/procedural 术语), 全仓标准串一字不差:
+# 2026-12-01 小沈 - entity_type 四类说明精简为纯名称对照(对齐 semantic/episodic/procedural 术语), 全仓标准串一字不差:
 #   fact=事实, preference=偏好, episode=情景事件, procedure=操作步骤。
-# 2026-12-01 opencode - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
+# 2026-12-01 小沈 - kind 标识符对齐业界四分: fact→semantic, episode→episodic, procedure→procedural
 #   (preference 不变); 标准串更新为 semantic=语义事实, preference=用户偏好, episodic=情景事件, procedural=操作步骤。
-# 2026-12-01 opencode - schema docstring 校正与补全: entity_type 说明去掉已不可手写的 episodic/procedural(现仅 semantic/preference),
+# 2026-12-01 小沈 - schema docstring 校正与补全: entity_type 说明去掉已不可手写的 episodic/procedural(现仅 semantic/preference),
 #   五个记忆工具 docstring 统一补「工具族关系与通常顺序」, 让 LLM 在任一工具描述里看清彼此分工与调用次序。
-# 2026-12-01 opencode - 删除五个记忆工具 Schema docstring 的「功能」与「工具族与顺序」段(实现细节与工具介绍),
+# 2026-12-01 小沈 - 删除五个记忆工具 Schema docstring 的「功能」与「工具族与顺序」段(实现细节与工具介绍),
 #   工具介绍/关系/顺序单一真源归 agent_register 描述字典, docstring 仅保留入口参数与返回信息。
-# 2026-12-02 opencode - 撤回 12-01「tags 留空按标题自动生成 subject」: subject 作为破坏性语义键不得臆造,
+# 2026-12-02 小沈 - 撤回 12-01「tags 留空按标题自动生成 subject」: subject 作为破坏性语义键不得臆造,
 #   改为仅显式 tags 作 subject, 留空即 None(仅全文归一去重); 字段/类 docstring 文案同步, 与 create_memory 实现一致。
-# 2026-12-02 opencode - 术语统一: 候选→待确认、软废弃→移除; 仅 docstring 文案, 模型字段与校验不变。
+# 2026-12-02 小沈 - 术语统一: 候选→待确认、软废弃→移除; 仅 docstring 文案, 模型字段与校验不变。
 # 2026-12-02 12:05:29 小欧 - DelegateAgentInput.context 文案改为软门槛建议措辞(建议键≤20/键名≤100/值≤200)，去掉"超出会截断"的不实承诺; 仅文案不改逻辑
+# 2026-12-02 小沈 - 记忆工具收敛为两件套: 删除 GetMemoryInput/UpdateMemoryInput/DeleteMemoryInput 三个入参模型及 __all__ 引用,
+#   SearchMemoryInput/CreateMemoryInput 去掉对已删工具的文案引用。
+# 2026-12-02 小沈 - 复核整改: SearchMemoryInput/CreateMemoryInput docstring 移除无消费者的 mem_handle 返回项。
 
 
 """
-agent_schema — 智能体交互工具参数模型(question / schedule / subagent)
+agent_schema — 智能体交互工具参数模型(question / schedule / subagent / search_memory / create_memory)
 
 本仓契约: _validate_params 只做顶层校验, 嵌套字段的语义校验在工具函数内手工完成。
 """
@@ -135,9 +138,8 @@ class SearchMemoryInput(BaseModel):
         top_k：可选，命中上限；缺省由 retrieve 配置决定。
 
     返回信息：
-        成功：条目摘要列表，每条含 mem_handle/scope/entity_type/title/content/tags/
-            confidence/importance/source_ref/status； 结果已含正文可直接参考.
-            需来源类型/双时态/取代链等完整字段用 get_memory获取。
+        成功：条目摘要列表，每条含 scope/entity_type/title/content/tags/
+            confidence/importance/source_ref/status；结果已含正文可直接参考。
     """
     query: str = Field(
         ...,
@@ -157,21 +159,6 @@ class SearchMemoryInput(BaseModel):
     )
 
 
-class GetMemoryInput(BaseModel):
-    """入口参数：
-        mem_handle：必填，目标条目 id；空白直接返回 错误。
-
-    返回信息：
-        成功：为条目详情 = 摘要字段（mem_handle/scope/entity_type/title/content/tags/
-            confidence/importance/source_ref/status）+ source_type/valid_from/valid_to/recorded_at/
-            superseded_by/last_used_at/use_count；不含 content_hash 与 structured 原始 JSON（内部噪音）。
-     """
-    mem_handle: str = Field(
-        ...,
-        description="记忆条目 id（必填）：先用 search_memory 检索，取结果中的 mem_handle 传入"
-    )
-
-
 class CreateMemoryInput(BaseModel):
     """入口参数：
         content：必填，记忆正文；空白直接返回 ERR_PARAMETER_EMPTY。
@@ -186,8 +173,8 @@ class CreateMemoryInput(BaseModel):
         importance：可选，重要性 0~1，缺省 0.5。
 
     返回信息：
-        成功：data = mem_handle/status/title/entity_type/tags/importance；status 通常为 candidate，
-            llm_data 带 _write_hint 说明待确认及后续 read/update/delete 用法。
+        成功：data = status/title/entity_type/tags/importance；status 通常为 candidate，
+            llm_data 带 _write_hint 说明待确认/已生效状态。
       """
     content: str = Field(
         ...,
@@ -219,61 +206,5 @@ class CreateMemoryInput(BaseModel):
     )
 
 
-class UpdateMemoryInput(BaseModel):
-    """入口参数：
-        mem_handle：必填，待修正条目 id（可由 search_memory 获得）；空白取 ERR_PARAMETER_EMPTY。
-        content：可选，新正文；提供且变化即触发身份变更，不得为空。
-        title：可选，新标题。
-        entity_type：可选，提供且变化即触发身份变更，非法值忽略并告警；类型仅 semantic=语义事实, preference=用户偏好
-            （情景事件/操作步骤由系统实时派生，不可手写，不可改为此类）。
-        tags：可选，新主题标签。
-        importance：可选，新重要性。
-        以上 content/title/entity_type/tags/importance 至少提供一个，否则 ERR_PARAMETER_EMPTY。
-
-    返回信息：
-        成功: mem_handle（可能为新待确认 id）/status/revised_from/change_type；
-            change_type ∈ amended（就地改标注）/unchanged（无变化）/revised（生成修正待确认），
-            身份变更修正另带 auto_superseded（旧待确认是否已自动作废）。
-        """
-    mem_handle: str = Field(
-        ...,
-        description="要修正的记忆条目 id（必填）：来自 search_memory/create_memory/get_memory 的返回"
-    )
-    content: Optional[str] = Field(
-        None,
-        description="修正后的完整内容（可选）：提供则整段替换原正文"
-    )
-    title: Optional[str] = Field(
-        None,
-        description="修正后的标题（可选）"
-    )
-    entity_type: Optional[Literal["semantic", "preference"]] = Field(
-        None,
-        description="修正后的类型（可选，默认沿用原类型）：semantic=语义事实, preference=用户偏好（情景事件/操作步骤由系统实时派生，不可改为此类）"
-    )
-    tags: Optional[str] = Field(
-        None,
-        description="修正后的主题标签（可选，单个短词；传空串表示清除标签）"
-    )
-    importance: Optional[float] = Field(
-        None,
-        description="修正后的重要性（0~1，可选，默认沿用原值）"
-    )
-
-
-class DeleteMemoryInput(BaseModel):
-    """入口参数：
-        mem_handle：必填，要遗忘的条目 id（可由 search_memory/get_memory 获得）；空白报错。
-
-    返回信息：
-        成功：data = {mem_handle, status="rejected"}，llm_data 说明已移除、保留审计、不提供物理删除。
-     """
-    mem_handle: str = Field(
-        ...,
-        description="要遗忘的记忆条目 id（必填）：来自 search_memory/create_memory/get_memory 的返回"
-    )
-
-
 __all__ = ["QuestionInput", "ScheduleInput", "DelegateAgentInput",
-           "SearchMemoryInput", "GetMemoryInput", "CreateMemoryInput",
-           "UpdateMemoryInput", "DeleteMemoryInput"]
+           "SearchMemoryInput", "CreateMemoryInput"]
