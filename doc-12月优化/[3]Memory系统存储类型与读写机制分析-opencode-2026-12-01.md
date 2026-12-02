@@ -11,7 +11,7 @@
 | `semantic` | 语义事实（用户/项目的稳定事实） | 是（KIND_POLICY） | global | long（不写 valid_to） | 走语义通道 |
 | `preference` | 用户偏好 | 是（KIND_POLICY） | global | long | 走偏好通道 |
 | `episodic` | 情景事件 | 否，实时派生 | session | — | session |
-| `procedural` | 操作步骤 | 否，实时派生 | global | — | global |
+| `procedural` | 操作步骤 | 否，实时派生 | global | — | project |
 
 **会话级无 scope_ref** 时回落 global（fail-closed，防无处可检索）。
 
@@ -397,6 +397,62 @@ _dedup(去重) → _conflict(冲突消解) → _decay(衰减) → _archive(归�
 | `procedural.find_similar_tasks` / `render_procedural_block` | 操作步骤只读派生：按任务签名匹配同签名历史已完成任务，取 chat_task_steps 工具步骤渲染块 |
 | `enhance.vector_candidates` / `build_edges` | 可选增强：本地字符 n-gram 哈希向量余弦召回 / scope 共现 + structured.entities 建邻接边 |
 
+
+
+
+### 6.4 注入时机、入口与包裹格式
+
+**两个获取时机（均走同一入口 `build_memory_context`）**
+
+| 时机 | 代码入口 | 触发条件 | 结果去向 |
+|---|---|---|---|
+| 开场装配 | `services/agent/start_step.py` `run_start` | 每次任务启动，受记忆总开关保护 | 挂 `agent._memory_msgs`，只取数不注入 |
+| 插话二次召回 | `services/agent/react_step.py` `_recall_memory_on_interjection` | 长任务中途有新 inbox 文本 `_last_inbox_text` | 传 `exclude_ids` 逐来源排除开场已注入项，只追加新来源 |
+
+`_memory_msgs` 与 `_memory_injected_seen` 每轮由 `initialize_run_state.py` 清零。
+
+**入口参数与下游取数**
+
+`build_memory_context(signature, session_id, task_id, exclude_ids)`：
+- `signature`：`task_signature(user_input)` 归一化签名（去路径/日期/季度/空白，保留数值与引号内对象）。
+- `session_id` / `task_id`：取 `agent._start_meta`。
+- 情景：`recall_episodes(conn, *, session_id, task_id, top_k)` 五场景只读派生，前四场景需 `session_id` 锚定，成功经验同会话优先、缺省跨会话。
+- 程序：`find_similar_tasks(conn, signature, *, session_id, since, exclude_task_id, top_k, candidates)` 只取 `creation_source=user` 且 `status=completed` 的历史任务，签名严格相等，排除当前任务，带回看时间窗 `since_iso()`。
+
+**取数输出与注入落点**
+
+- 情景：`Episode`（scenario/task_id/summary/status/last_step/last_tool/error_message/user_input/created_at/detail）。
+- 程序：`SignatureMatch` + `chat_task_steps` 步骤数组。
+- 二者收敛为 `MemoryBlock`：情景块 scope=session、kind=episodic；程序块 scope=project、kind=procedural（`render_procedural_block`）。
+- `_apply_budget` 按 scope 配额与总量上限裁剪，每块产出一条 `{"role": "system", "content": text}`。
+- 开场经 `_build_injected_msgs` 置于注入区最前（紧贴 system）；插话经 `MessageBuilder.add_system_message` 追加 `conversation_history`。
+
+**包裹格式（纯文本 + 块标签 + 来源行，非 JSON）**
+
+```text
+[情景记忆] 上次同一会话进展：
+任务「…」状态=paused，最后步骤序号N，最后一步=…
+任务「…」失败：…
+延续此前决策：…
+（来源任务 task_xxx）
+```
+
+```text
+[程序性记忆] 同类历史任务的可复跑步骤（仅供参照，需按当前情况核验）：
+任务task_xxx：
+  1. 工具名(关键参数)
+（来源任务 task_xxx，日期）
+```
+
+情景块每个场景只取一条；程序块每任务最多 `procedural_max_steps` 条步骤；超配额截断时保留 `prefix` 与 `source_line`，不截半行。程序块带"仅供参照、需核验"边界语，情景块只有陈述、无边界语，二者不对称。
+
+**为什么恒为 role=system**
+
+记忆是系统提供的背景事实，不是用户原话（user 会污染 `user_message_id` 回填锚点与用户消息四族分类）、不是模型决定（assistant 会诱导重复执行/幻觉）、不是工具结果（tool 须与上条 assistant 的 `tool_calls` 按 `tool_call_id` 严格配对，硬塞触发 provider 400）。故只能是 system；且 `inject_history` 只认 `{"role", "content"}` 两个键的字符串契约、不新增 LLM schema。
+
+**包裹规矩的代码出处与规范文件**
+
+包裹规矩的实际执行点在 `services/agent/message_builder.py`：`add_system_message`（构造 system 消息）、`inject_history`（插入位置：system 之后、task 之前）、`ensure_file_ref_rules`（幂等把格式约定并入 system 消息）；"行为准则属于 system 角色、不放进 user 消息"的 role 约定直接写在 `message_builder.py` 的 docstring 里。`doc-开发规范/` 目录未就此单独成文，定案散见设计文档 `[58]` §3.2.4 与 `[59]` §3.6（纯文本、带标签、带来源、非 JSON）。
 
 
 ## 七、任务中间定时 / 结束处理（系统自动）核查
