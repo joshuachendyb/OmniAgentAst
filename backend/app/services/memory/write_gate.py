@@ -54,6 +54,8 @@
 #   返回体键 memory_id→mem_handle, memory_items.id 列引用与 memory_audit.item_id 联接同步改 mem_handle;
 #   局部 new_id→new_handle。行为与状态机不变。
 # 2026-12-02 opencode - 术语统一: 超时"降级"→"作废"、软遗忘→遗忘, 仅措辞与日志文案, 状态机与写口不变。
+# 2026-12-02 老杨 - 复核整改: 安全门控拦截壳标题改"[安全拦截]", 与用户删除条目的"[已移除]"区分,
+#   避免不可恢复的安全壳被误认为可恢复删除项; 仅展示文案, 门控与状态机不变。
 
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
@@ -217,7 +219,7 @@ def propose_candidate(conn, candidate: Dict[str, Any], *, actor: str,
     payload = {k: v for k, v in gated.items() if k in MemoryItem.__dataclass_fields__}
     if gated.get("status") == "rejected":
         # 拒绝也必须留一行供审计与不召回校验，但原文属敏感/高风险内容，禁止落库与进 FTS。
-        payload.update({"title": "[已移除] 敏感或高风险内容", "subject": None,
+        payload.update({"title": "[安全拦截] 敏感或高风险内容", "subject": None,
                         "content": "该候选涉及路径、凭据或破坏性操作，原始内容未入库。",
                         "structured": "{}"})
     payload["content_hash"] = original_hash

@@ -29,6 +29,8 @@
 #   get_memory 补 mem_handle 可源自 update_memory; search_memory 补指向 get_memory 并去重; ①创建去"自动创建"易误导表述。
 # 2026-12-02 opencode - 记忆工具描述术语统一: 候选→待确认记忆、废弃→移除、程序记忆→操作步骤,
 #   与工具实现/schema/前端标签同口径, 仅文案不改注册契约。
+# 2026-12-02 老杨 - 复核整改: _MEMORY_TOOL_ORDER_HINT 中 delete_memory 提示词"废弃"改"移除",
+#   与同文件术语统一声明及工具描述同口径; 仅文案不改注册契约。
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -112,7 +114,7 @@ _MEMORY_TOOL_ORDER_HINT = (
     "\n记忆是历史参考，与当前状态冲突时以当前为准。记忆工具使用顺序:"
     "\n①创建：需长期留存的新信息时调用 create_memory 新建（自带内容去重）；"
     "\n②使用 search_memory(检索定位) → get_memory(需要时取单条全文); "
-    "\n③更新 update_memory(修正内容/标注, 须先有 mem_handle), 整条不再需要时用 delete_memory 废弃。"
+    "\n③更新 update_memory(修正内容/标注, 须先有 mem_handle), 整条不再需要时用 delete_memory 移除。"
 )
 
 AGENT_INPUT_MODELS = {

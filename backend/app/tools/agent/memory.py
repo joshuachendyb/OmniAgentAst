@@ -70,6 +70,8 @@
 #   的条目误判同主题而被 supersede 静默丢一条。改为只认显式 tags, 未给即 None(仅参与全文归一去重), 契约/文案同步。
 # 2026-12-02 opencode - 术语与错误码对齐: 软废弃/候选→移除/待确认记忆, 危险提示"拒绝写入"→"拦截写入";
 #   错误码随工具动词改 ERR_MEMORY_READ/WRITE/FORGET→ERR_MEMORY_GET/CREATE/DELETE, 仅命名与文案, 逻辑不变。
+# 2026-12-02 老杨 - 复核整改: delete_memory 的 tool_zh 与 summary 动词"遗忘记忆"改"删除记忆",
+#   与工具名 delete_memory、其余四工具 tool_zh 直译规律及 summary 动词取 tool_zh 的契约一致; 逻辑不变。
 """记忆工具（二期）：模型主动检索/读取/创建记忆（待确认门控）。"""
 import logging
 import time as _time_mod
@@ -309,14 +311,14 @@ def _build_delete_memory_llm_data(exec_code: str, duration_ms: int, mem_handle: 
     if exec_code == "error":
         status = {"exec_code": "error", "message": "失败", "code": code,
                   "detail": detail, "hint": hint or "请确认 mem_handle 后重试"}
-        summary = f"遗忘记忆，失败：{detail}"
+        summary = f"删除记忆，失败：{detail}"
     else:
         status = {"exec_code": "success", "message": "成功", "code": "",
                   "detail": "", "hint": hint}
-        summary = f"遗忘记忆，成功：记忆条目 {mem_handle} 已移除，不再召回"
+        summary = f"删除记忆，成功：记忆条目 {mem_handle} 已移除，不再召回"
     return {
         "summary": summary,
-        "action": {"tool": "delete_memory", "tool_zh": "遗忘记忆",
+        "action": {"tool": "delete_memory", "tool_zh": "删除记忆",
                    "params": {"mem_handle": mem_handle}},
         "status": status,
         "duration_ms": duration_ms,
