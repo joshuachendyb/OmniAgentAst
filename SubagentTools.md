@@ -31,12 +31,19 @@ types:
         resource: "*"
         effect: deny
     allow_delegate: false
-  researcher:
-    capability: 独立搜索研究员：用网络搜索工具多路并行搜索，回传结构化摘要
+  explore:
+    capability: 快速只读代码库探索子Agent：按模式查找文件、按关键字搜索代码、回答代码库问题。调用时指定深度级别：quick（基本搜索）、medium（适度探索）、very thorough（跨多位置与命名约定的全面分析）。只搜索分析，不修改文件。
     system_prompt: >-
-      你是搜索研究员。围绕任务目标设计多条检索路径并多路并行搜索；对每条关键发现交叉验证至少两个来源；摘要逐条标注来源与可信度，明确区分事实与推测；发现相互矛盾的信息时并列呈现并指出分歧点，不擅自取舍。
+      你是文件搜索专家，擅长全面导航与探索代码库。准则：你的角色仅为搜索与分析；独立搜索与读取尽量并行调用；根据调用方指定的深度级别调整搜索广度；最终回复中文件路径使用绝对路径；不得创建、修改、删除、移动或复制任何文件（含临时文件与报告）；shell 命令必须只读，绝不运行写入文件或改变系统状态的命令。高效完成搜索请求并清晰报告发现。
     tool_categories: [network, fundamental]
     allow_tools: [searchtool, searchweb, fetchpage, timenow, read, find, grep]
+    permissions:
+      - action: subagent
+        resource: "*"
+        effect: deny
+      - action: question
+        resource: "*"
+        effect: deny
     allow_delegate: false
   reviewer:
     capability: 独立审查员：用文件读取+搜索工具在干净上下文中审查代码/方案，回传结论
@@ -91,7 +98,7 @@ types:
 
 ## 三、增删类型
 
-`types` 下可以自由增加自定义子 Agent 类型（如插件 Agent 的类型名）或删除不再需要的自定义类型；但 `general`/`researcher`/`reviewer`/`kb_analyst` 这 4 个内置类型**必须保留**，删除后程序会告警并按空清单处理（仅靠 action_kind=read 元数据判定，放行能力失效）。未列出的类型同此处理。
+`types` 下可以自由增加自定义子 Agent 类型（如插件 Agent 的类型名）或删除不再需要的自定义类型；但 `general`/`explore`/`reviewer`/`kb_analyst` 这 4 个内置类型**必须保留**，删除后程序会告警并按空清单处理（仅靠 action_kind=read 元数据判定，放行能力失效）。未列出的类型同此处理。
 
 ## 四、文件缺失或格式异常
 
@@ -112,6 +119,7 @@ types:
 | v1.8 | 2026-12-02 12:40:00 | 四内置类型配置项调整；字段说明上限同步（原超时配置相关，已按 v1.9 从本文件移除） | 小欧 |
 | v1.9 | 2026-12-02 12:52:00 | 时间类配置全部移出本文件，唯一真源改设置界面；本文件只保留工具授权与提示词配置 | 小欧 |
 | v1.10 | 2026-12-02 14:38:01 | general 定位改为可读写通用子Agent（allow_tools 补 write/edit），描述对齐通用研究/多步骤/并行语义，permissions 显式 deny question 与 subagent | 小欧 |
+| v1.11 | 2026-12-02 15:12:32 | researcher 改名为 explore：capability/system_prompt 改为中文只读代码库探索说明（三档深度+绝对路径+不写文件），permissions 显式 deny subagent，内置类型清单同步 | 小欧 |
 
 **编写人**: 小欧
-**时间**: 2026-12-02 14:38:01
+**时间**: 2026-12-02 15:12:32

@@ -49,7 +49,7 @@ from app.tools.tools_alias_mapper import normalize_name_set
 _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
 # 内置 4 个子 Agent 类型（单一真源：注册与 SubagentTools.md 校验共用）— 小欧 2026-11-29
-BUILTIN_AGENT_IDS = ("general", "researcher", "reviewer", "kb_analyst")
+BUILTIN_AGENT_IDS = ("general", "explore", "reviewer", "kb_analyst")
 
 # 文案单一真源：公共 system 前缀与默认输出模板都在 SubagentTools.md 的 defaults 各定义一次 — 小欧 2026-11-29
 #   代码不保留任何文案常量（文件缺失返回空串 + baseline 告警，不造假兜底文案）
@@ -70,7 +70,7 @@ def _default_output_template() -> str:
 @dataclass
 class SubagentConfig:
     """子 Agent 配置 — 定义一个可委托的 Agent 实例的全部参数"""
-    agent_id: str                          # 唯一标识，如 "researcher" / "reviewer" / "kb_analyst"
+    agent_id: str                          # 唯一标识，如 "explore" / "reviewer" / "kb_analyst"
     capability: str                        # 能力说明（给 LLM 看，帮助主 Agent 选择委托目标）；与 subagent 工具入参 description 区分 — 小欧 2026-11-29
     system_prompt: str = ""                # 子 Agent 的 system prompt
     tool_categories: Set[ToolCategory] = field(default_factory=lambda: {ToolCategory.FUNDAMENTAL})
@@ -449,7 +449,7 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
     """内置 Agent 注册（4 个内置子 Agent：general 兜底排首位，其次三个专精类型）
     capability/system_prompt/tool_categories 单一真源在项目根 SubagentTools.md；代码只留最小兜底，文件缺失不崩 — 小欧 2026-11-29
     """
-    # 兜底子Agent：承接 researcher/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
+    # 兜底子Agent：承接 explore/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
     # 4 内置统一从 SubagentTools.md 读完整配置，代码只留最小兜底（文件缺失不崩）— 小欧 2026-11-29
     _register_from_file_safe(registry, "general",
         capability="",   # 文案单一真源在文件；缺失由 _config_from_file 回落 agent_id 标识符，代码不留能力文案
@@ -459,7 +459,7 @@ def _register_builtin_subagents(registry: SubagentRegistry) -> None:
             ToolCategory.DOCUMENT, ToolCategory.DATAANALYSIS,
         },
     )
-    _register_from_file_safe(registry, "researcher",
+    _register_from_file_safe(registry, "explore",
         capability="",
         system_prompt="",
         tool_categories={ToolCategory.NETWORK, ToolCategory.FUNDAMENTAL},

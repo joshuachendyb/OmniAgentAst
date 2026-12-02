@@ -133,10 +133,10 @@ AGENT_TOOL_EXAMPLES = {
     ],
     "subagent": [
         {
-            "agent": "researcher",
-            "description": "调研 2026 年 Windows 桌面 Agent 框架的上下文隔离与工具子集设计",
-            "prompt": "按三个步骤执行：①用网络搜索收集近一年内主流 Windows 桌面 Agent 框架资料；②逐一核对各框架的上下文隔离机制与工具子集策略；③输出对照表，每项标注来源与可信度，总字数≤300。",
-            "context": {"focus": "上下文隔离", "time_range": "2026"},
+            "agent": "explore",
+            "description": "定位 API 端点实现位置并给出文件清单",
+            "prompt": "按中等深度探索：①按模式查找 API 端点相关文件；②按关键字搜索端点定义；③回答端点如何实现。返回绝对路径，只搜索分析不修改文件。",
+            "context": {"focus": "API endpoints", "thoroughness": "medium"},
         },
         {
             "agent": "general",
