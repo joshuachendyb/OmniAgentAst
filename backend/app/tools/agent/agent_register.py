@@ -64,18 +64,16 @@ from app.tools.tool_types import ToolCategory
 
 # 描述仅作一句话路由/适用场景说明, 能力详情写在 Schema 类 description(会进 JSON Schema 发给 LLM)。
 AGENT_TOOL_DESCRIPTIONS = {
-    "question": (  # 2026-11-19 小欧: 工具级路由描述; questions 字段规格见 tool_constants.QUESTION_ITEMS_PARAM_DESC
-        "适用于:任务中有不确认的处理方法的时候邀请用户决策"
-        "发问的场景：需要有歧义，指令理解不准确、处理有多个方案，需用户进一步给出准确答复"
-        "questions 为问题数组, 每项含 header(问题标题, 可选)/question(问题描述, 必填)/options(选项数组, 必填)/single(是否单选, 默认true)。"
-        "阻塞等待回答后继续。"
+    # 2026-11-19 小欧: 工具级路由描述; 2026-12-02 小沈 P1-1 能力详情迁到 QuestionInput 类 docstring, register 收敛一句话路由
+    "question": (
+        "适用于:任务中有不确认的处理方法的时候邀请用户决策发问的场景"
+        "（有歧义、指令理解不准确、处理有多个方案，需用户进一步给出准确答复）。"
+        "阻塞等待用户回答后继续; questions 字段结构见 schema。"
     ),
-    "schedule": (  # 2026-11-19 小欧: 工具级路由描述; items 字段规格见 tool_constants.SCHEDULE_ITEMS_PARAM_DESC(schema/失败hint 引用)
-        "适用: 任务含多步骤(≥3)或用户索要计划时; 单一简单步骤严禁使用。"
-        "在长任务中，根据任务进展实时更新及时通知，便于用户掌握任务进展。"
-        "创建/更新/结束当前任务的用户可见的执行计划清单,实时同步任务计划完成状态。"
-        "中途替换-可按需修改每项的content与status, status按实际进度填写即可(pending/in_progress/completed/cancelled)。"
-        "必填 plan_stage 声明本次阶段(init=初建/update=更新进展/finish=结束清空), 需与 items 相符。"
+    # 2026-11-19 小欧: 工具级路由描述; 2026-12-02 小沈 P1-1 能力详情迁到 ScheduleInput 类 docstring, register 收敛一句话路由
+    "schedule": (
+        "适用: 任务含多步骤(≥3)或用户索要计划时创建/更新/结束用户可见执行计划清单, 长任务中实时更新及时通知; 单一简单步骤严禁使用。"
+        "items/plan_stage 字段结构见 schema。"
     ),
     # 2026-11-28 小欧: 工具级路由描述(静态字符串, 同 question/schedule); 可用 agent 取值见 Schema 描述
     "subagent": (

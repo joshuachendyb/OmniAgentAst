@@ -44,6 +44,8 @@
 # 2026-12-02 小沈 - 记忆工具收敛为两件套: 删除 GetMemoryInput/UpdateMemoryInput/DeleteMemoryInput 三个入参模型及 __all__ 引用,
 #   SearchMemoryInput/CreateMemoryInput 去掉对已删工具的文案引用。
 # 2026-12-02 小沈 - 复核整改: SearchMemoryInput/CreateMemoryInput docstring 移除无消费者的 mem_handle 返回项。
+# 2026-12-02 小沈 - P1-1 描述归位: QuestionInput/ScheduleInput 能力详情主体(适用场景/阻塞行为/status/plan_stage 约束)
+#   从 agent_register 描述迁到类 docstring(P0-1 已让 docstring 入检索索引), register 收敛为一句话路由; 字段描述不动。
 
 
 """
@@ -68,6 +70,13 @@ from app.tools.tool_constants import (
 
 
 class QuestionInput(BaseModel):
+    """邀请用户决策发问工具的能力详情主体 — 小沈 2026-12-02
+
+    适用: 任务中有不确认的处理方法、需用户决策发问的场景 —— 需要有歧义、指令理解不准确、处理有多个方案、需用户进一步给出准确答复时。
+    阻塞等待用户回答后继续。
+    questions 为问题数组, 每项含 header(问题标题, 可选)/question(问题描述, 必填)/options(选项数组, 必填)/single(是否单选, 默认 true)。
+    questions 字段结构与 item/options 内联约束见字段 description。
+    """
     questions: List[Dict[str, Any]] = Field(
         ..., description=QUESTION_ITEMS_PARAM_DESC,
         # 2026-11-19 小欧 - 约束前置参数层(同 schedule): item/options 内联 schema
@@ -77,6 +86,14 @@ class QuestionInput(BaseModel):
 
 
 class ScheduleInput(BaseModel):
+    """任务计划清单工具的能力详情主体 — 小沈 2026-12-02
+
+    适用: 任务含多步骤(≥3)或用户索要计划时; 单一简单步骤严禁使用。
+    创建/更新/结束当前任务的用户可见执行计划清单, 长任务中根据任务进展实时更新、及时通知, 便于用户掌握任务进展。
+    中途替换可按需修改每项的 content 与 status, status 按实际进度填写(pending/in_progress/completed/cancelled)。
+    必填 plan_stage 声明本次阶段(init=初建/update=更新进展/finish=结束清空), 需与 items 相符。
+    items 字段结构与 item 内联约束、plan_stage 取值见字段 description。
+    """
     items: List[Dict[str, Any]] = Field(
         ...,
         description=f"任务计划清单及状态说明。{SCHEDULE_ITEMS_PARAM_DESC}",

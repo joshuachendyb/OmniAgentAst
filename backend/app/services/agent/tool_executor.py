@@ -392,7 +392,11 @@ def _log_single_tool(tool_name: str, params: Dict[str, Any], elapsed: float, sta
 
 
 def auto_inject_from_search(agent, result: Dict[str, Any]) -> None:
-    """从searchtool结果自动注入整个工具类给LLM — 小欧 2026-06-23
+    """【候补注入】(Omni 专有名词) 从searchtool结果自动注入整个工具类给LLM — 小欧 2026-06-23 / 小沈 2026-12-02
+
+    Omni 工具注入两套策略(专有名词): 见 universal_agent._INITIAL_CATEGORIES 处定义。
+    本函数是"候补注入"的执行入口: 默认注入(FUNDAMENTAL/FILE/AGENT)之外的分类,
+    靠 searchtool 动态发现后按整类注入。
 
     修复: 匹配到一个工具，就把该工具所在的整个类(如NETWORK)全部注入LLM。
     因为LLM知道类名后就能理解该类的所有工具，无需逐个注入。

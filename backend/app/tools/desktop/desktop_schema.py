@@ -14,6 +14,9 @@
 # 2026-07-31 - 小欧 - 三堂会审增强:MouseClickInput加clicks(Literal[1,2],默认1=单击/2=双击);KeyboardControlInput docstring补单键示例(shortcut支持enter/esc等单键)
 # 2026-08-05 - 小欧 - 三堂会审修复#7/#11: WindowResizeInput width/height 加 ge=0(防负数尺寸); WindowFocus/WindowResize/SetWindowState window_title 加 min_length=1(防空串过schema); MouseMove x/y 保持不约束(多显示器负坐标合法,避免退化)
 # 2026-08-05 - 小欧 - 三堂会审复核: SetWindowStateInput.window_title description补",不能为空", 与WindowFocusInput/WindowResizeInput描述口径一致
+# 2026-12-02 - 小沈 - P1-1 描述归位: MouseClickInput 补类 docstring 承载"x/y同时传或同时不传(validator兜底)/不传则当前位置点击/clicks=2双击用途"
+#   增强信息(符合本文件 docstring 规范例外第3条); desktop_register 描述收敛为一句话路由。
+# 2026-12-02 - 小沈 - 候补注入整改: ScreenCaptureInput docstring 补全三种模式(全屏/指定区域/多显示器)+display与region/dest互斥警告, 承载原 register 的重复互斥说明。
 """
 DESKTOP Schema - 桌面工具参数模型
 
@@ -89,6 +92,12 @@ class SetWindowStateInput(BaseModel):
 
 
 class MouseClickInput(BaseModel):
+    """mouse_click 点击行为的增强说明(非字段冗余) — 小沈 2026-12-02
+
+    x/y 必须同时传入或同时不传(由 validator 兜底拦截只传其一): 都不传则在当前鼠标位置点击, 都传则为屏幕绝对坐标。
+    clicks=2 为双击, 用于双击打开文件/文件夹或双击单元格进入编辑。
+    各字段(x/y/button/clicks)含义见字段 description。
+    """
     x: Optional[int] = Field(
         default=None,
         description="X坐标。必须与y同时传入或同时不传,不传则在当前鼠标位置点击"
@@ -163,7 +172,13 @@ class KeyboardControlInput(BaseModel):
 
 
 class ScreenCaptureInput(BaseModel):
-    """display与region/dest互斥,指定display时严禁传入region或dest"""
+    """截取屏幕截图,支持三种模式:
+    - 全屏: region/dest/display都不传,截取主显示器全屏
+    - 指定区域: 传region{x,y,width,height}(像素)
+    - 多显示器: 传display编号(1=主显示器,2~N=扩展显示器)
+
+    注意: display与region/dest互斥,指定display时严禁传入region或dest(由validator兜底拦截)。
+    """
     dest: Optional[str] = Field(
         default=None,
         description="输出文件路径(绝对路径)。不传则保存到系统临时目录"

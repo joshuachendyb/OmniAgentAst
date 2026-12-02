@@ -35,7 +35,10 @@ from app.tools.tool_retry_engine import ToolRetryEngine
 from app.tools.tool_types import ToolCategory
 from app.utils.cache import TTLCache
 
-# 初始注入分类 — 小健 2026-06-18
+# 【默认注入】(Omni 专有名词) — 小健 2026-06-18 / 小沈 2026-12-02
+# Omni 工具注入两套策略(专有名词):
+#   默认注入 = 启动即注入给 LLM 的分类(_INITIAL_CATEGORIES): FUNDAMENTAL/FILE/AGENT
+#   候补注入 = 其余分类, 靠 searchtool 动态发现后由 auto_inject_from_search 按整类注入
 # 注意：注册(register)和注入(inject)是不同概念：
 # 1. 注册：在ToolRegistry中注册工具函数，所有工具都在启动时注册
 # 2. 注入：将工具描述注入给LLM，只有注入的工具LLM才能看到和使用

@@ -5,6 +5,8 @@
 # 2026-07-25 - 小欧 - Field格式统一: callback/timer_id多余空格清理
 # 2026-07-31 - 小欧 - timer_set.callback加min_length=1防空字符串; time_add.delta加范围指引; query_calendar.year加ge/le约束
 # 2026-08-05 - 小欧 - 修复: time_add.delta补范围指引description(与文档对齐); delay描述错别字"最24小时"→"最多24小时"
+# 2026-12-02 - 小沈 - P1-1 描述归位: TimerSetInput 补类 docstring 承载"会话内自动发起任务 vs 无会话走文本/URL回调"触发分支
+#   (register 有、字段描述无的增强信息, 符合本文件 docstring 规范例外第3条); timer_register 描述收敛为一句话路由。
 """
 Timer Schema - 定时器工具参数模型
 
@@ -27,6 +29,12 @@ from pydantic import BaseModel, Field
 
 
 class TimerSetInput(BaseModel):
+    """timer_set 触发行为的增强说明(非字段冗余) — 小沈 2026-12-02
+
+    到点后的触发路径分会话/无会话两种: 若在会话中设置, 到点会在该会话自动发起任务执行 callback
+    (可用于"到点提醒/到点自己干"); 无会话上下文时按文本提醒或 URL 回调处理。
+    delay/callback 字段含义见字段 description。
+    """
     delay: float = Field(
         ..., ge=1, le=86400,
         description="延迟秒数(1~86400即最多24小时)"

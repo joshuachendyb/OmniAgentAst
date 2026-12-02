@@ -24,6 +24,7 @@ DESKTOP Register - 桌面工具注册点
 # 2026-07-30 - 小欧 - #12:screen_capture描述补充display/region/dest互斥说明
 # 2026-07-31 - 小欧 - 三堂会审修复B17:注册循环加异常隔离,单个工具注册失败不阻断其余11个工具
 # 2026-07-31 - 小欧 - 三堂会审增强:mouse_click描述/示例补clicks双击参数;keyboard_control描述与schema同步单键能力
+# 2026-12-02 - 小沈 - 候补注入整改:set_window_state去action枚举重复、screen_capture去互斥重复(均归schema docstring), register收敛为一句话路由
 """
 
 import importlib
@@ -90,9 +91,11 @@ DESKTOP_TOOL_DESCRIPTIONS = {
 
     "window_resize": """调整指定窗口的大小。window_title为窗口标题,width/height为目标宽高(像素),传0保持原大小。适用场景:需要精确控制窗口尺寸时使用。""",
 
-    "set_window_state": """窗口状态操作。action决定操作类型:maximize(最大化)/minimize(最小化)/restore(还原)/topmost(置顶)/unpin(取消置顶)。window_title支持大小写不敏感的子串匹配。适用场景:需要控制窗口显示状态时使用。""",
+    # 2026-12-02 小沈 候补注入整改: action 5个枚举的中文含义已由 SetWindowStateInput 类 docstring 详列, register 去掉重复的枚举展开, 仅留一句话路由。
+    "set_window_state": """窗口状态操作,action决定操作类型(maximize/minimize/restore/topmost/unpin,各操作含义见schema)。window_title支持大小写不敏感的子串匹配。适用场景:需要控制窗口显示状态时使用。""",
 
-    "mouse_click": """在指定位置进行鼠标单击。x/y为屏幕绝对坐标(可选,不传则在当前位置点击),button为left/right/middle(默认left),clicks为点击次数(1=单击/2=双击,默认1)。适用场景:需要模拟点击按钮、选择菜单项、双击打开文件或单元格时使用。""",
+    # 2026-12-02 小沈 P1-1 描述归位: 点击行为详情(x/y同时传或同时不传/不传则当前位置/clicks=2双击)迁到 MouseClickInput 类 docstring, register 仅留一句话路由。
+    "mouse_click": """在指定位置进行鼠标单击/双击。x/y为屏幕绝对坐标(可选,不传则在当前位置点击),button为left/right/middle(默认left),clicks为点击次数(1=单击/2=双击,默认1)。适用场景:需要模拟点击按钮、选择菜单项、双击打开文件或单元格时使用。""",
 
     "mouse_move": """移动鼠标到指定屏幕坐标位置。x/y为屏幕绝对坐标(像素,左上角为原点)。适用场景:需要将鼠标移动到特定位置进行后续操作时使用。""",
 
@@ -102,7 +105,8 @@ DESKTOP_TOOL_DESCRIPTIONS = {
 
     "keyboard_control": """键盘控制工具。action=type(输入文本)、shortcut(快捷键，支持组合键如ctrl+shift+esc)。适用场景:需要模拟键盘输入、执行快捷键操作时使用。""",
 
-    "screen_capture": """截取屏幕截图,支持全屏、指定区域和多显示器。注意:display参数与region/dest互斥,指定display时不能传region或dest。适用场景:需要截取屏幕内容用于记录或传递给LLM分析时使用。""",
+    # 2026-12-02 小沈 候补注入整改: display/region/dest互斥警告已由 ScreenCaptureInput 类 docstring 承载(并补全三种模式详情), register 去掉重复的互斥说明, 仅留一句话路由。
+    "screen_capture": """截取屏幕截图,支持全屏、指定区域和多显示器。适用场景:需要截取屏幕内容用于记录或传递给LLM分析时使用。""",
 
     "clipboard_control": """剪贴板操作。action决定操作类型:read(读取剪贴板内容)/write(写入内容到剪贴板)。action=write时content参数必填。适用场景:需要读取或写入剪贴板文本时使用。""",
 

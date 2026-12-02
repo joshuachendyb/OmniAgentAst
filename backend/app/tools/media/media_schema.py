@@ -9,6 +9,8 @@
   prompt 引导用 <Picture N>/<Audio N>/<Video N> 指代素材 — 小欧-2026-11-20
 编辑历史: 2026-11-20 小欧 按厂商文档(agnes-image-2.1/2.5-flash)补全生图全能力: GenerateImageInput 加 images(多图合成)/
   size(1K~4K档位)/ratio(8种宽高比); 实测 agnes 档位+ratio、sensenova WIDTHxHEIGHT 由后端按 provider 翻译 — 小欧-2026-11-20
+编辑历史: 2026-12-02 小沈 P1-1 描述归位: 能力详情主体(适用场景/mode语义/model防传错/产物呈现规则)从 register 迁到
+  GenerateImageInput/GenerateVideoInput 类 docstring(P0-1 已让 docstring 入检索索引), register 收敛为一句话路由; 字段级描述不动。
 """
 from typing import Any, Dict, List, Optional
 
@@ -19,6 +21,14 @@ from app.tools.tool_constants import MEDIA_IMAGE_MODEL_HINT, MEDIA_VIDEO_MODEL_H
 
 
 class GenerateImageInput(BaseModel):
+    """生成/编辑图片工具的能力详情主体 — 小沈 2026-12-02
+
+    适用: 用户要求生成/画一张图片, 或基于已有图片编辑(改色/换风格等)时。
+    模式由参考图决定: 参考图全留空=文生图(t2i); 传单张 image=图生图(i2i); 传 images 多张=多图合成(prompt 里说明每张图角色与组合方式)。
+    model 只传生成图像模型(如 agnes-image-2.5-flash/agnes-image-2.1-flash 或 sensenova-u1.5-lite), 切勿传生成视频模型。
+    产物由界面卡片自动呈现(公网URL出缩略图, 本地附件出文件卡), 回复里只需一句话说明已生成, 不要粘贴 URL、不要写 markdown 图片或链接。
+    各字段(prompt/model/image/images/size/ratio/return_base64)含义见字段 description。
+    """
     prompt: str = Field(..., min_length=1, description="图片内容描述(文本生成图像提示词)。写清主体、风格、场景、光线等要素, 越具体出图越贴合; 图生图(i2i)时用来描述想要的改动(如'改成蓝色')")
     model: Optional[str] = Field(default=None, description=MEDIA_IMAGE_MODEL_HINT)
     image: Optional[str] = Field(default=None, description="单张参考图(i2i), 四种都支持: ①本地路径(会话 attachments 目录) ②attachment_id(32位hex) ③公网图片URL ④data URI。留空=文生图(t2i); 传值=图生图(i2i)。后端自动归一, 本地图无需图床。多图合成请用 images")
@@ -30,6 +40,16 @@ class GenerateImageInput(BaseModel):
 
 
 class GenerateVideoInput(BaseModel):
+    """生成/制作视频工具的能力详情主体 — 小沈 2026-12-02
+
+    适用: 用户要求生成/制作视频、让图动起来、按首/尾帧控制、或多模态参考生成时。
+    异步任务, 常需数分钟, 请勿中途重复提交(会重复扣费)。
+    mode 三组语义: t2v/text=纯文本生成视频(媒体字段全留空, 默认); keyframe=首尾帧控制(给 first_frame 和/或 last_frame, 成片以此为真实首/尾帧);
+    i2v/reference=多模态参考(给 images 多图 / audios 音频 / videos 视频至少一类; 单图可用 image, 与 images 合并)。
+    model 只传生成视频模型(如 agnes-video-2.5-flash), 切勿传生成图像模型。
+    产物由界面卡片自动呈现(公网URL出播放器, 本地附件出文件卡), 回复里只需一句话说明已生成, 不要粘贴 URL、不要写 markdown 图片或链接。
+    各字段(prompt/model/mode/image/images/first_frame/last_frame/audios/videos/seconds/size/aspect_ratio/seed/timeout)含义见字段 description。
+    """
     prompt: str = Field(..., min_length=1,
                         description="视频内容描述。写清主体、动作、镜头、风格、声音。参考模式(reference)里用 <Picture N>/<Audio N>/<Video N> 指代素材(从1编号), 如'以 <Picture 1> 的角色风格, 跟随 <Audio 1> 的节奏'")
     model: Optional[str] = Field(default=None, description=MEDIA_VIDEO_MODEL_HINT)
