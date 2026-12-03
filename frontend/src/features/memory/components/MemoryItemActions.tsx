@@ -6,7 +6,7 @@
 // 2026-12-03 小欧 - 决策收口: 新增 allowCandidateDecision(默认 true), 待确认的确认/拒绝仅在决策场景出现,
 //   记忆条目表置 false, 避免与待确认队列重复; 回调改可选, 组件在对应场景才渲染动作, 消除无意义 no-op 传入。
 // 2026-12-03 小欧 - 语义澄清: 采纳/纠正是对已生效记忆的"质量反馈/调权"(非再次确认), 补 Tooltip 讲清后果
-//   (采纳=重要度↑并计一次使用; 纠正=重要度↓, 连续两次有误降回待确认复核), 消除"确认了为何还采纳"的困惑。
+//   (采纳=重要度↑并计一次使用; 否决=重要度↓, 连续两次否决降回待确认复核), 消除"确认了为何还采纳"的困惑。
 // 2026-12-03 小欧 - 新增 onEdit: 编辑入口(active/candidate 可编辑), 正文变更生成修正候选待确认、
 //   仅改标注就地更新, 复用 revise 候选制; 编辑按钮在记忆条目表与详情抽屉共用。
 // 2026-12-03 opencode - 三堂会审落实: 降权反馈按钮/确认文案由"纠正"统一为"有误", 行为不变。
@@ -14,6 +14,7 @@
 //   强二次确认); 全状态暴露, 与 onEdit 一起在记忆条目表/确认列表/详情抽屉共用。
 // 2026-12-03 opencode - 术语精简: 界面按钮/确认文案"彻底删除"→"删除"(2字), 与"丢弃"并排更简洁;
 //   物理不可恢复语义保留在确认弹窗描述与提示中, onPurge 接口与行为不变。
+// 2026-12-03 opencode - 术语定型: 反馈按钮/确认文案→"否决"(动作词, 与"采纳"对仗); accepted=false 语义不变。
 
 import React from 'react';
 import { Button, Popconfirm, Space, Tooltip } from 'antd';
@@ -106,15 +107,15 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
   const correctButton = onFeedback ? (
     <Popconfirm
       key="correct"
-      title="标记该记忆有误？"
-      description="这是质量反馈而非再次确认：重要度下调，连续两次有误将退回待确认复核。"
-      okText="确认有误"
+      title="确认否决这条记忆？"
+      description="质量反馈而非再次确认：重要度下调，连续两次否决将退回待确认复核。"
+      okText="否决"
       cancelText="取消"
       disabled={busy}
       onConfirm={() => onFeedback(item.mem_handle, false)}
     >
       <Button {...buttonProps} danger disabled={busy}>
-        标记有误
+        否决
       </Button>
     </Popconfirm>
   ) : null;

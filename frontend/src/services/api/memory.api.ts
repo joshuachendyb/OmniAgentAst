@@ -73,7 +73,7 @@ export interface MemoryMemHandlesBody {
 }
 
 export interface MemoryFeedbackBody extends MemoryMemHandlesBody {
-  /** true=采纳，false=有误（质量反馈/降权）。 */
+  /** true=采纳，false=否决（质量反馈/降权）。 */
   accepted: boolean;
 }
 
@@ -267,7 +267,7 @@ export const memoryApi = {
     return response.data as MemoryEditResult;
   },
 
-  /** 采纳/有误回写，走 feedback.apply 同一入口。 */
+  /** 采纳/否决回写，走 feedback.apply 同一入口。 */
   submitFeedback: async (
     body: MemoryFeedbackBody
   ): Promise<MemoryBatchResult> => {

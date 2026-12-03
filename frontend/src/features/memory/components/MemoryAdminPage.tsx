@@ -32,6 +32,7 @@
 // 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 新增 purgeIds(逐条 memoryApi.purgeItem 物理不可恢复, 无撤销,
 //   成功后刷新并关闭被删条目详情抽屉), 接 onPurge 到条目表/确认队列/详情抽屉; 丢弃 undo toast 文案改"已丢弃"。
 // 2026-12-03 opencode - 术语精简: purgeIds 成功/失败提示"彻底删除"→"删除"(物理不可恢复语义不变)。
+// 2026-12-03 opencode - 术语定型: 批量反馈提示→"否决"(动作词), 降权语义不变。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
@@ -406,7 +407,7 @@ export const MemoryAdminPage: React.FC = () => {
     void runBatch(
       ids,
       () => memoryApi.submitFeedback({ mem_handles: ids, accepted }),
-      accepted ? '采纳' : '标记有误'
+      accepted ? '采纳' : '否决'
     );
 
   const handleEditSubmit = async (values: MemoryEditValues) => {

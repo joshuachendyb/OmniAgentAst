@@ -26,6 +26,7 @@
 // 2026-12-03 opencode - 列间留白压到最小+正文加宽: 内容列去固定宽改唯一弹性列吃满容器剩余空间,
 //   窄列(状态/类型/范围)压到内容贴合最小宽; scroll.x 仅作窄屏横滚兜底阈值, 列宽取值全取 memoryLayout.columns。
 // 2026-12-03 opencode - 术语精简: 批量丢弃弹窗说明"彻底删除"→"删除"(物理不可恢复, 仍限单条操作)。
+// 2026-12-03 opencode - 术语定型: 批量反馈按钮/确认文案→"否决"(动作词); 降权语义不变。
 
 import React, { useMemo } from 'react';
 import { Button, Empty, Popconfirm, Table, Tag } from 'antd';
@@ -140,9 +141,9 @@ export const MemoryItemTable: React.FC<Props> = ({
             批量采纳
           </Button>
           <Popconfirm
-            title={`标记选中的 ${selectedCount} 条记忆有误？`}
-            description="质量反馈而非再次确认：重要度下调，连续两次有误将退回待确认复核。"
-            okText="确认有误"
+            title={`确认否决选中的 ${selectedCount} 条记忆？`}
+            description="质量反馈而非再次确认：重要度下调，连续两次否决将退回待确认复核。"
+            okText="否决"
             cancelText="取消"
             okButtonProps={{ danger: true }}
             onConfirm={() => onBatchFeedback(selectedHandles, false)}
@@ -151,9 +152,9 @@ export const MemoryItemTable: React.FC<Props> = ({
               size="small"
               danger
               disabled={batchPending || !allActive}
-              title="标记所选记忆有误（质量反馈，非再次确认）：重要度下调，连续两次有误退回待确认。"
+              title="否决所选记忆（质量反馈，非再次确认）：重要度下调，连续两次否决退回待确认。"
             >
-              批量标记有误
+              批量否决
             </Button>
           </Popconfirm>
           <Button
