@@ -47,6 +47,11 @@ tool_executor — 工具执行逻辑
 # 2026-11-28 小欧 - usage 合并容错：子用量非 dict 直接 no-op，脏数值安全归一为 0，不因记账击穿委托结果。
 # 2026-11-28 小欧 - 委托用量合并函数转公开 merge_delegate_usage：异步后台路径(委托运行器)跨模块调用，
 #   私有名下划线不再被外部 import，封装边界与调用关系一致。
+# 2026-12-03 07:41 小欧 - session_id 继承断裂修复: _sid 读 _start_meta 为空时回退 get_current_session_id()
+#   (copy_context 从父继承), 不再 set None 抹掉父会话ID; 不碰 _start_meta 属性本身以免触发 token 累计分支重复计数。
+# 2026-12-03 08:10 小欧 - 权限拒绝分支 ContextVar 泄漏修复: 权限判定前置到任何 ContextVar 注入之前, deny/ask 直接返回,
+#   不再注入 hooks/text/notice/question/generate/session/delegate 七个 token; 原早退只 reset permissions, 其余残留违反 finally 防泄漏契约。
+#   同时对 ruleset 做 list 契约校验(与 subagent_config 同口径), 非法/未注入一律不判定。
 
 import asyncio
 import time
@@ -65,6 +70,7 @@ from app.services.agent.tool_cache_manager import invalidate_tool_cache, patch_s
 from app.services.chat import storage
 from app.tools.context import (
     get_current_precheck_info,  # 2026-11-22 小欧 - 沙箱预检纯静态结果消费
+    get_current_session_id,  # 2026-12-03 小欧 - session_id 继承断裂修复: 子Agent 无 _start_meta 时回退克隆上下文继承值
     reset_current_delegate_callback,  # 2026-11-28 小欧 - 委托回调
     reset_current_generate_callback,  # 2026-11-20 小欧 - 生成回调
     reset_current_hooks,
@@ -138,6 +144,27 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
         _log_single_tool(tool_name, tool_params, time.time() - start, "fail")
         return _missing
 
+    # 2026-12-03 小欧 - 权限判定前置: deny/ask 在注入任何 ContextVar 之前直接拒绝,
+    #   避免早退分支遗留 hooks/text/notice/question/generate/session/delegate token(泄漏)。
+    _agent_rules = getattr(agent, "_permissions", None)
+    if not isinstance(_agent_rules, list):   # 契约: ruleset 为 List[Rule](subagent_config 同校验); 未注入/非法一律不判定
+        _agent_rules = []
+    if _agent_rules:
+        _resources = [
+            str(tool_params[k]) for k in ("path", "dest", "command", "url", "query", "pattern")
+            if k in tool_params and tool_params[k] is not None
+        ] or [normalize_tool_name(tool_name)]   # 无资源键的工具用工具名作 resource，避免空串触发默认 ask 误拒
+        _effect = check_permissions(normalize_tool_name(tool_name), _resources, _agent_rules)
+        if _effect in ("deny", "ask"):
+            return build_error(data={}, llm_data={
+                "summary": f"工具 {tool_name} 被权限规则拒绝",
+                "action": {"tool": tool_name, "tool_zh": "", "params": {}},
+                "status": {"exec_code": "error", "message": "失败",
+                           "code": ERR_PERMISSION_DENIED, "detail": f"权限规则判定={_effect}",
+                           "hint": "该操作不在当前子 Agent 的允许范围内，请改用其他方式或自行处理"},
+                "duration_ms": 0, "metrics": {},
+            })
+
     # 注入安全 hooks 到 ContextVar — 并行/顺序两分支统一覆盖。
     #   getattr 通道: 子类可在 agent 上挂 _security_hooks 自定义实现(OCP), 缺省用 DefaultToolSecurityHooks。
     _hooks = getattr(agent, "_security_hooks", None) or DefaultToolSecurityHooks()
@@ -167,7 +194,12 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
 
     # 2026-11-20 小欧 - 注入生成回调(生图/生视频): 闭包调 invoke_generate, 工具层零越层拿产物。
     #   session_id 从 agent._start_meta 取, 供 b64 产物(如 SenseNova)落盘为 attachment
-    _sid = str((getattr(agent, "_start_meta", None) or {}).get("session_id") or "")
+    # 2026-12-03 小欧 - 继承断裂修复: 子 Agent 无 _start_meta（仅 chat 层 orchestrator 给主 Agent 注入），
+    #   原直接读空串 → set_current_session_id(None) 会把 copy_context 继承的父 session_id 抹掉。
+    #   回退到 ContextVar 继承值，既修断裂又不碰 _start_meta 属性本身
+    #   （避免触发 react_loop/react_step 的 token 累计分支造成重复计数）。
+    _sid = str((getattr(agent, "_start_meta", None) or {}).get("session_id")
+               or get_current_session_id() or "")
 
     async def _invoke_generate(kind: str, model: str, prompt: str, **kwargs):
         return await invoke_generate(kind, model, prompt, session_id=_sid, **kwargs)
@@ -186,27 +218,9 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
             return await run_delegate(parent_agent=agent, **kwargs)
 
         _delegate_token = set_current_delegate_callback(_delegate_cb)
-    # 2026-11-29 小欧 - 注入当前 Agent 的声明式权限 ruleset（子 Agent 由 runner 设 agent._permissions）— 小欧 2026-11-29
-    _agent_rules = getattr(agent, "_permissions", None) or []
+    # 2026-11-29 小欧 - 注入当前 Agent 的声明式权限 ruleset（子 Agent 由 runner 设 agent._permissions）
+    #   判定已在入口前置完成, 此处仅注入供工具经 get_current_permissions 消费
     _perm_token = set_current_permissions(_agent_rules) if _agent_rules else None
-    # 调用期权限判定：action=工具名，resources=参数里的路径/命令等；deny 或 ask(子Agent无出口)直接拒绝，不进重试
-    if _agent_rules:
-        _resources = [
-            str(tool_params[k]) for k in ("path", "dest", "command", "url", "query", "pattern")
-            if k in tool_params and tool_params[k] is not None
-        ] or [normalize_tool_name(tool_name)]   # 无资源键的工具用工具名作 resource，避免空串触发默认 ask 误拒
-        _effect = check_permissions(normalize_tool_name(tool_name), _resources, _agent_rules)
-        if _effect in ("deny", "ask"):
-            if _perm_token is not None:
-                reset_current_permissions(_perm_token)
-            return build_error(data={}, llm_data={
-                "summary": f"工具 {tool_name} 被权限规则拒绝",
-                "action": {"tool": tool_name, "tool_zh": "", "params": {}},
-                "status": {"exec_code": "error", "message": "失败",
-                           "code": ERR_PERMISSION_DENIED, "detail": f"权限规则判定={_effect}",
-                           "hint": "该操作不在当前子 Agent 的允许范围内，请改用其他方式或自行处理"},
-                "duration_ms": 0, "metrics": {},
-            })
     # 2026-11-22 小欧 - 消费沙箱预检纯静态结果(sandbox_resolve 注入): 读取后供 shell 等工具经
     #   get_current_precheck_info 消费, finally 置 None 清理防跨工具泄漏(未注入则 None, 工具自行降级)。
     _precheck_info = get_current_precheck_info()

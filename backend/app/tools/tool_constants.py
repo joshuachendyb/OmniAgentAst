@@ -118,6 +118,8 @@
 # 2026-11-30 小欧 - 记忆工具扩为五件套: 新增 ERR_MEMORY_UPDATE/ERR_MEMORY_DELETE 错误码
 # 2026-12-01 opencode - 记忆工具改名同步: OBS_MEMORY_SEARCH_ROW_LINES 注释已统一为 get_memory。
 # 2026-12-02 opencode - 记忆错误码随工具动词改名: READ→GET、WRITE→CREATE、FORGET→DELETE, 与工具名同口径。
+# 2026-12-03 01:05 小欧 - 新增 SELF_TIMED_TOOLS(subagent/question): 自管超时工具的父层通用保险丝作废, 超时由工具自己控制; 根治 subagent 被 default=60s 抢先掐断
+# 2026-12-03 08:10 小欧 - 订正 EXIT_CODE_MEANING: 3221225786 = 0xC000013A 实为 STATUS_CONTROL_C_EXIT(Ctrl+C 终止), 原误标 STATUS_DATATYPE_MISALIGNMENT
 """
 【工具层常量】— 工具函数运行时常量集中管理 — 北京老陈 2026-05-30
 
@@ -167,6 +169,12 @@ TOOL_TIMEOUT_HINTS = {  # tool 超时时的 LLM hint，指引 LLM 缩小范围�
     #   改为问题侧解法优先(排除大文件/分批), 调大timeout降末位并加前置条件; 详见文件头编辑历史
     "compress": "压缩超时,目标目录可能过大或包含超大文件。建议: 1. 添加 exclude_patterns 排除无关/大文件 2. 将大目录分批压缩,缩小单次范围 3. 确认文件规模合理、非IO瓶颈后, 再考虑增大 timeout 参数",
 }
+
+# 自管超时工具(subagent/question) — 父层通用工具保险丝对这些工具作废 — 小欧 2026-12-03
+#   subagent 自己有墙钟 agent.subagent_timeout_s(缺省3600s), question 自己有 security.hitl.timeout 等待窗;
+#   父层再套 TOOL_TIMEOUTS default=60s 会抢先掐断, 使工具自己的超时配置形同虚设(实测 subagent 60s 被截杀)。
+#   ToolRetryEngine._compute_fuse 见此名单返回 None, _execute_tool_once 对 None 不套 wait_for。
+SELF_TIMED_TOOLS = frozenset({"subagent", "question"})
 
 TOOL_TIMEOUTS = {  # 【tool 级】使用对象: 保险丝超时（ToolRetryEngine 用 asyncio.wait_for 杀整个工具调用）
     # 每个 key=工具注册名, value=最大秒数, 超时整个工具调用被强制终止并走重试/报错。
@@ -429,7 +437,7 @@ SHELL_OUTLIMIT_STDERR_MAX_CHARS: int = SHELL_OUTLIMIT_STDERR_HEAD_CHARS + SHELL_
 EXIT_CODE_MEANING: dict = {
     1: "通用错误", 2: "命令语法错误", 3: "配置错误",
     5: "拒绝访问", 127: "命令未找到", 9009: "命令未找到(cmd)",
-    3221225786: "程序崩溃(STATUS_DATATYPE_MISALIGNMENT)",
+    3221225786: "程序被Ctrl+C中断(STATUS_CONTROL_C_EXIT)",
 }
 # xlsx
 XLSX_OUTLIMIT_ROWS_MAX: int = 1000                    # 使用对象: read_xlsx.py(读取 Excel 行数上限, 超此截断)

@@ -20,6 +20,8 @@
 // 2026-12-02 22:47:13 小欧 - 第三个 Tab 标题「运行时记忆」改「注入的记忆」: 名副其实(展示实际注入的派生记忆); key 与内容不变。
 // 2026-12-02 22:49:16 小欧 - 第三个 Tab 标题再精确化为「情景与步骤注入预览」: 点明内容是情景事件+操作步骤且为现场演算; key 与内容不变。
 // 2026-12-02 22:52:48 小欧 - 第三个 Tab 标题定为「情景与步骤」(简洁), 详见面板内标题; key 与内容不变。
+// 2026-12-03 08:10 小欧 - 修复条目加载态竞态: itemsLoading 改由 loadItems 按请求序号自管,
+//   仅最后发起的请求收起加载态; 原由过滤 effect 的 alive 控制, 与 refreshAll 并发时重复请求/加载态错位。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
@@ -107,19 +109,25 @@ export const MemoryAdminPage: React.FC = () => {
 
   const loadItems = useCallback(async () => {
     const seq = ++itemsReqSeq.current;
-    const result = await memoryApi.listItems(
-      toListParams(filters, page, pageSize)
-    );
-    if (seq !== itemsReqSeq.current) return;
-    setItems(result.items);
-    setTotal(result.total);
-    if (result.items.length === 0 && result.total > 0 && page > 1) {
-      // 末页被删空/筛选后越界：回退一页，避免停留在空页。
-      setPage((prev) => Math.max(1, prev - 1));
+    setItemsLoading(true);
+    try {
+      const result = await memoryApi.listItems(
+        toListParams(filters, page, pageSize)
+      );
+      if (seq !== itemsReqSeq.current) return;
+      setItems(result.items);
+      setTotal(result.total);
+      if (result.items.length === 0 && result.total > 0 && page > 1) {
+        // 末页被删空/筛选后越界：回退一页，避免停留在空页。
+        setPage((prev) => Math.max(1, prev - 1));
+      }
+      setDetailItem((prev) =>
+        prev ? (result.items.find((item) => item.mem_handle === prev.mem_handle) ?? prev) : prev
+      );
+    } finally {
+      // 仅最后发起的请求收起加载态，避免并发请求互相提前清态。
+      if (seq === itemsReqSeq.current) setItemsLoading(false);
     }
-    setDetailItem((prev) =>
-      prev ? (result.items.find((item) => item.mem_handle === prev.mem_handle) ?? prev) : prev
-    );
   }, [filters, page, pageSize]);
 
   const loadStats = useCallback(async () => {
@@ -138,7 +146,6 @@ export const MemoryAdminPage: React.FC = () => {
 
   useEffect(() => {
     let alive = true;
-    setItemsLoading(true);
     loadItems()
       .then(() => {
         if (alive) setLoadError(null);
@@ -147,9 +154,6 @@ export const MemoryAdminPage: React.FC = () => {
         if (alive) {
           setLoadError(error instanceof Error ? error.message : String(error));
         }
-      })
-      .finally(() => {
-        if (alive) setItemsLoading(false);
       });
     return () => {
       alive = false;

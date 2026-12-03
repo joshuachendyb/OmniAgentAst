@@ -100,6 +100,12 @@
 #   且对 analyze_data 等同名参数给出错误建议; 工具特定出路由各工具 schema description 承载, 引擎只给通用改法。
 # 2026-11-27 小欧 - 越界处理最终归位: 引擎层彻底移除数值范围 clamp/报错及配套 helper,
 #   越界容错下沉各工具自行 clamp+warning; 上两条中间方案被本条覆盖, 引擎只保留非法字段/必需参数/类型校验。
+# 2026-12-03 01:05 小欧 - 自管超时工具(subagent/question)父层保险丝作废: _compute_fuse 返回 None, _execute_tool_once 不套 wait_for;
+#   超时完全由工具自己控制(subagent 墙钟 / question 等待窗), 原 question 取 HITL_TIMEOUT+缓冲 的特判收口至此
+# 2026-12-03 07:03 小欧 - 三堂会审收尾: 自管超时拒绝同步函数(线程不可取消, 做不到自管超时), fail-fast 取代 asyncio.to_thread
+#   (避免绕开有界执行器 8100 僵死事故); 顶部设计块补第三类工具说明
+# 2026-12-03 08:10 小欧 - 文档/代码一致性整改: docstring 两处过期保险丝公式 max(inner,CEILING)+BUFFER 更新为现行
+#   inner×(max_retries+1)+BUFFER; _validate_params 类型校验支持数组型 type(如 ["integer","null"])并显式排除 bool 冒充 integer/number。
 
 """
 统一工具重试引擎 — 工具的外部重试机制
@@ -132,6 +138,7 @@ from app.tools.tool_constants import (
     ERR_MISSING_PARAM,
     ERR_TOOL_NOT_FOUND,
     ERR_UNKNOWN,
+    SELF_TIMED_TOOLS,
     TOOL_RETRY_BACKOFF,
     TOOL_RETRY_CONFIG,
     TOOL_TIMEOUT_HINTS,
@@ -179,6 +186,12 @@ from app.utils.json_utils import (  # coerce_json: 反向类型容错复用(DRY,
 #   ② 保险丝超时（asyncio.wait_for 掐整个 tool 调用）→ 由 _compute_fuse 计算，见上文两处
 #   ★ 两值是独立的：例：LLM 传 timeout=60，tool 内部实际收 60，
 #     保险丝 = 60×(0+1)+15 = 75（恒大于内层最坏总耗时，正常执行永不被误杀）。
+#
+# 【第三类：自管超时工具】(subagent/question, 名单 SELF_TIMED_TOOLS) — 小欧 2026-12-03
+#   父层保险丝【作废】：_compute_fuse 返回 None, _execute_tool_once 不套 wait_for,
+#   超时完全由工具自己控制(subagent 墙钟 agent.subagent_timeout_s / question 等待窗 security.hitl.timeout)。
+#   只允许 async 工具：同步函数所在线程无法被取消, 做不到自管超时, 且 asyncio.to_thread 会绕开有界执行器,
+#   故运行时 fail-fast 拒绝(见 _execute_tool_once)。
 # ============================================================
 INSURANCE_BUFFER = 15
 PROGRESSIVE_MAX = 300
@@ -260,6 +273,38 @@ def _build_invalid_param_hint(action: str, invalid_keys: list) -> str:
     return "；".join(_parts)
 
 
+def _schema_type_set(spec: Dict[str, Any]) -> set:
+    """取 schema 声明的类型集合(兼容单值 type 与数组型 ["integer","null"]) — 小欧 2026-12-03"""
+    _t = spec.get("type")
+    if isinstance(_t, list):
+        return {x for x in _t if isinstance(x, str)}
+    return {_t} if isinstance(_t, str) else set()
+
+
+def _value_matches_type(value: Any, _t: str) -> bool:
+    """单类型匹配; bool 与 integer/number 显式互斥(True 不是 1) — 小欧 2026-12-03"""
+    if _t == "string":
+        return isinstance(value, str)
+    if _t == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if _t == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if _t == "boolean":
+        return isinstance(value, bool)
+    if _t == "array":
+        return isinstance(value, list)
+    if _t == "object":
+        return isinstance(value, dict)
+    if _t == "null":
+        return value is None
+    return True
+
+
+def _matches_any_type(value: Any, types: set) -> bool:
+    """类型集合任一命中即通过; 空集合(未声明类型)视为通过 — 小欧 2026-12-03"""
+    return not types or any(_value_matches_type(value, _t) for _t in types)
+
+
 class StructuredToolError(Exception):
     """结构化工具错误 — 小欧 2026-09-20 E-3 修复
     工具以 error dict(code/exec_code="error") 返回失败时构造, 自带分类 category(ToolErrorCategory),
@@ -276,7 +321,7 @@ class ToolRetryEngine:
         self._tools = tools
 
     async def _execute_tool_once(self, tool: Callable, normalized_input: Dict[str, Any],
-                                timeout: float, action: str = "") -> Any:
+                                timeout: Optional[float], action: str = "") -> Any:
         """
         统一单次工具调用 — 小沈 2026-06-08 重构
         小健 2026-06-18 内联_is_async_tool/_execute_async_tool/_execute_sync_tool
@@ -288,6 +333,15 @@ class ToolRetryEngine:
         2026-11-04 小欧: shell 类工具改走专用有界执行器, 不再占用默认 executor
           (默认 executor 被 shell 卡死占满后, getaddrinfo 等短任务同样排不上 → 全站僵死)。
         """
+        # 2026-12-03 小欧 - timeout=None = 自管超时工具: 父层保险丝作废, 直接 await 不套 wait_for
+        if timeout is None:
+            # 自管超时只对 async 工具有意义: 同步函数所在线程无法被取消, 做不到工具内部超时;
+            # 且 asyncio.to_thread 会落到默认 executor, 绕开有界执行器(8100 僵死事故), 故 fail-fast。
+            if not inspect.iscoroutinefunction(tool):
+                raise TypeError(
+                    f"自管超时工具必须由 async 函数实现: {action!r} 是同步函数，无法自管超时"
+                )
+            return await tool(**normalized_input)
         # 治理第0步(2026-10-04 小欧): 同步工具经下方to_thread卸载出事件循环;
         #   禁止把shell()改成async def — 改协程会走本分支直调, 卸载被取消, 阻塞回到事件循环(功能退化)。
         if inspect.iscoroutinefunction(tool):
@@ -391,7 +445,7 @@ class ToolRetryEngine:
             return None
 
     def _compute_fuse(self, action: str, params: Dict[str, Any],
-                      base_timeout: int, attempt: int, max_retries: int = 0) -> int:
+                      base_timeout: int, attempt: int, max_retries: int = 0) -> Optional[int]:
         """计算单次执行保险丝超时（toolretry 引擎外部超时②线）— 按北京老陈 4 条原则：
         本方法只计算②保险丝超时(wait_for掐整个调用); ①传给 tool 的超时随 params 原样传 tool,
         两条超时线见顶部设计注释块【两条超时】。— 小欧 2026-08-06 10:05:21
@@ -405,18 +459,10 @@ class ToolRetryEngine:
         try_once 与 _execute_with_retry 共用, 消除两处重复逻辑(DRY)
         max_retries: 由 _get_retry_config 取得的 per-tool 重试上限, 供计算重试链总预算 — 小欧 2026-10-09
 
-        2026-11-18 商量 - question 特判: 无 timeout 参数, 常规无inner保险丝=min(base*...,300)=60s,
-        而阻塞等待用 security.hitl.timeout(默认120s, 可配更大) → 用户未答完即被截杀。直接取 HITL 超时 + 缓冲。
-        question 不进 TOOL_RETRY_CONFIG(max_retries=0), 不重复弹问。"""
-        if action == "question":
-            from app.config import get_config
-            from app.constants import HITL_TIMEOUT as _D_HITL_TIMEOUT
-
-            try:
-                _hitl_timeout = int(float(get_config().get("security.hitl.timeout", _D_HITL_TIMEOUT)))
-            except (TypeError, ValueError):
-                _hitl_timeout = _D_HITL_TIMEOUT
-            return _hitl_timeout + INSURANCE_BUFFER
+        2026-12-03 小欧 - 自管超时工具(subagent/question): 父层保险丝作废, 返回 None 由 _execute_tool_once 直接 await,
+        超时完全由工具自己控制(subagent 墙钟 / question 等待窗); 原 question 取 HITL_TIMEOUT+缓冲 的特判收口至此。"""
+        if action in SELF_TIMED_TOOLS:
+            return None   # 父层超时作废: 这类工具自己控制超时
         inner = params.get("timeout")
         if not self._is_positive_number(inner):
             schema_default = self._get_schema_timeout_default(action)
@@ -545,7 +591,7 @@ class ToolRetryEngine:
         - 有指数退避：重试间隔backoff_factor^attempt
         - 有on_retry_started回调：每次重试前通知调用方（→前端显示重试状态）
         - 有渐进超时(无inner路径): 每次重试的超时递增base_timeout*(attempt+1), 上限 PROGRESSIVE_MAX=300
-        - 有inner超时参数工具: 保险丝 = max(inner, CEILING) + BUFFER, 恒大于内部超时(外部超时兜底); inner取值: LLM显式传→LLM值(原则2); LLM未传→schema默认值(tool值优先,原则3) — 小欧 2026-08-05
+        - 有inner超时参数工具: 保险丝 = inner×(max_retries+1) + BUFFER, 恒大于内部超时(外部超时兜底); inner取值: LLM显式传→LLM值(原则2); LLM未传→schema默认值(tool值优先,原则3) — 小欧 2026-08-05(公式 2026-10-09 更新)
         超时说明: 本方法负责②保险丝超时(由_compute_fuse计算); ①传给 tool 的超时随 params 原样传 tool,
         两条超时线见顶部设计注释块【两条超时】。— 小欧 2026-08-06 10:05:21
           
@@ -623,13 +669,13 @@ class ToolRetryEngine:
                     spec = props.get(k)
                     if not spec:
                         continue
-                    _t = spec.get("type")
-                    if _t == "string" and not isinstance(v, str):
+                    _types = _schema_type_set(spec)
+                    if "string" in _types and not isinstance(v, str):
                         try:
                             params[k] = safe_json_dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
                         except Exception:
                             pass
-                    elif _t in ("array", "object") and isinstance(v, str):
+                    elif _types & {"array", "object"} and isinstance(v, str):
                         # 反向容错: 期望array/object收到JSON字符串时尝试解析(如write_docx table_data),
                         # 复用公共coerce_json(DRY), 非法JSON原样返回不误改 — 小欧 2026-08-12
                         _coerced = coerce_json(v)
@@ -640,19 +686,11 @@ class ToolRetryEngine:
                     spec = props.get(k)
                     if not spec:
                         continue
+                    _types = _schema_type_set(spec)
+                    if _matches_any_type(v, _types):
+                        continue
                     _t = spec.get("type")
-                    if _t == "string" and not isinstance(v, str):
-                        type_errors.append(f"{k}期望类型为{_t},实际类型为{type(v).__name__}")
-                    elif _t == "array" and not isinstance(v, list):
-                        type_errors.append(f"{k}期望类型为{_t},实际类型为{type(v).__name__}")
-                    elif _t == "integer" and not isinstance(v, int):
-                        type_errors.append(f"{k}期望类型为{_t},实际类型为{type(v).__name__}")
-                    elif _t == "boolean" and not isinstance(v, bool):
-                        type_errors.append(f"{k}期望类型为{_t},实际类型为{type(v).__name__}")
-                    elif _t == "number" and not isinstance(v, (int, float)):
-                        type_errors.append(f"{k}期望类型为{_t},实际类型为{type(v).__name__}")
-                    elif _t == "object" and not isinstance(v, dict):
-                        type_errors.append(f"{k}期望类型为{_t},实际类型为{type(v).__name__}")
+                    type_errors.append(f"{k}期望类型为{_t},实际类型为{type(v).__name__}")
                 if type_errors:
                     _extra = f", 已丢弃的None参数={_none_discarded}" if _none_discarded else ""
                     logger.warning(f"[参数验证] action={action} 类型错误: {type_errors}{_extra}")
@@ -714,10 +752,10 @@ class ToolRetryEngine:
          
         重试策略（遵守KISS-DIRECT原则，简单直线）：
         1. 超时策略统一走 _compute_fuse (北京老陈 4条原则)（②保险丝超时; ①传给tool超时随params走,见顶部【两条超时】）— 小欧 2026-08-06 10:05:21:
-           - [原则2] LLM显式传timeout → inner=LLM值 → max(inner, CEILING)+BUFFER (有inner)
-           - [原则3] 有timeout参数且LLM未传 → inner=schema默认值(tool值优先) → max(inner, CEILING)+BUFFER 【修复】
+           - [原则2] LLM显式传timeout → inner=LLM值 → inner×(max_retries+1)+BUFFER (有inner)
+           - [原则3] 有timeout参数且LLM未传 → inner=schema默认值(tool值优先) → inner×(max_retries+1)+BUFFER 【修复】
            - [原则1] 无timeout参数 → 渐进 base*(attempt+1) cap PROGRESSIVE_MAX (无inner)
-           → 有inner: compress(600)=630, compress(1800)=1830; LLM未传compress=630; 无inner: listdir=60/120/180 cap 300
+           → 有inner: compress(300默认)=315, compress(600)=615, compress(1800)=1815; 无inner: base*(attempt+1) 递增 cap 300
         2. 指数退避等待: 重试间隔 = backoff_factor^attempt（1s, 2s, 4s...）
            → 给小故障足够恢复时间，同时避免立即重试又失败
         3. 分类重试: 只有TOOL_RETRY_CONFIG中retryable列表里的错误类别才会重试
@@ -765,6 +803,7 @@ class ToolRetryEngine:
                 return result
             except Exception as e:
                 last_error = e
+                _timeout_desc = "自管超时" if timeout is None else f"{timeout}秒"
                 error_category = ToolErrorClassifier.classify_tool_error(e)
 
                 if on_attempt_recorded:
@@ -776,7 +815,7 @@ class ToolRetryEngine:
                 should_print_traceback = error_category.name in ("UNKNOWN", "INTERNAL")
                 if max_retries == 0:
                     logger.warning(
-                        f"[Retry][L3] action={action} {error_category.description}:{timeout}秒(无重试) - {str(e)[:100]}",
+                        f"[Retry][L3] action={action} {error_category.description}:{_timeout_desc}(无重试) - {str(e)[:100]}",
                         exc_info=should_print_traceback
                     )
                 else:
