@@ -16,6 +16,8 @@
 
 // 2026-12-02 小沈 - 类型筛选收窄: 新增 MEMORY_FILTER_KIND_LABELS 只留 semantic/preference(落库仅此两类),
 //   条目表筛选不再出现情景事件/操作步骤; 展示映射 MEMORY_KIND_LABELS 仍保留四类兜底旧数据。
+// 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 审计动作 delete 标签改"丢弃"(软删可恢复, 色 orange), 新增
+//   purge="彻底删除"(物理不可恢复, 色 red); 与后端 store.delete_item / store.purge_item 口径对齐。
 
 export const MEMORY_KIND_LABELS: Record<string, string> = {
   semantic: '语义事实',
@@ -118,8 +120,9 @@ export const MEMORY_AUDIT_ACTION_LABELS: Record<string, string> = {
   propose: '写入',
   confirm: '确认',
   reject: '拒绝',
-  delete: '删除',
+  delete: '丢弃',
   forget: '遗忘',
+  purge: '彻底删除',
   restore: '恢复',
   supersede: '被取代',
   archive: '归档',
@@ -133,8 +136,9 @@ const MEMORY_AUDIT_ACTION_COLORS: Record<string, string> = {
   propose: 'gray',
   confirm: 'green',
   reject: 'red',
-  delete: 'red',
+  delete: 'orange',
   forget: 'volcano',
+  purge: 'red',
   restore: 'blue',
   supersede: 'purple',
   archive: 'gray',

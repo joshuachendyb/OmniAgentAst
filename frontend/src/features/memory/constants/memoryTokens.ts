@@ -18,6 +18,8 @@
 // 2026-12-02 22:24:46 小欧 - 修正"标题+摘要双行/保证标题可读"过期注释: 内容列现只显示 content 全文折行。
 // 2026-12-03 09:52 小欧 - 候选列按"决策收件箱"归位: candKind→candScope(均72, 合计仍724),
 //   类型归记忆库、范围(影响面)进候选; 仅列语义调整, 宽度与总宽不变。
+// 2026-12-03 opencode - 彻底删除/编辑入操作列: itemActions 160→184(6 按钮)、candActions 120→156(5 按钮),
+//   tableMinWidth 716→740、candidateTableMinWidth 724→760, 仍无横滚。
 import { BorderWidth, Radius } from '@/utils/stepStyles';
 
 export const memoryLayout = {
@@ -46,7 +48,7 @@ export const memoryLayout = {
     itemStatus: 80, // 单 Tag：已生效/待确认/已移除
     itemKind: 80, // 单 Tag：偏好/语义事实
     itemScope: 96, // 仅 scope 标签；scope_ref 移入详情
-    itemActions: 160, // 最多 4 按钮 wrap
+    itemActions: 184, // 最多 6 按钮 wrap(编辑/采纳/标记有误/丢弃/彻底删除/详情)
     // 候选队列表（CandidateQueue）：决策收件箱，服务"判定"
     //   内容/需确认原因/范围(影响面)/置信重要/记录时间直接可见；类型归记忆库、范围外的分类走详情
     candContent: 200, // 完整折行，窄了也能读
@@ -54,11 +56,11 @@ export const memoryLayout = {
     candScope: 72, // 全局/项目/会话——确认的注入影响面
     candMetric: 116, // MetricPair 双行刻度(标签+64 条+数值)
     candRecordedAt: 136, // 完整时间戳 YYYY-MM-DD HH:MM:SS
-    candActions: 120, // 行内决策：确认/拒绝/详情
+    candActions: 156, // 行内决策：确认/拒绝/编辑/彻底删除/详情
   },
   /** 表格横向滚动总宽=全列 width 之和；全列有 width 触发 fixed 布局锁定列宽。 */
-  tableMinWidth: 716,
-  candidateTableMinWidth: 724,
+  tableMinWidth: 740,
+  candidateTableMinWidth: 760,
 } as const;
 
 export const memoryPagination: {

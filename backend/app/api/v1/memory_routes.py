@@ -19,8 +19,11 @@
 #   不静默合并、纯标注就地 amend); 敏感内容由 revise 内部门控同口径拦截。
 # 2026-12-03 opencode - 三堂会审落实: edit 仅 active/candidate 可编辑(其它状态 reason=invalid_status);
 #   正文/类型变更统一为确认后经 revises 链替换旧条目(候选不再编辑时提前作废)。
+# 2026-12-03 opencode - 管理端彻底删除: 新增 POST /memory/items/{mem_handle}/purge(store.purge_item 物理移除
+#   条目+审计链+向量行, FTS 触发器自清, 不可恢复), 与 DELETE(丢弃=软删可恢复)语义相反; DELETE 仅注释补"丢弃"。
 
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
+import logging
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
@@ -30,6 +33,8 @@ from pydantic import BaseModel, Field
 from app.db.database import db
 from app.services.memory import feedback as feedback_service
 from app.services.memory import runtime_view, store, write_gate
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -181,10 +186,22 @@ async def delete_item(
     mem_handle: str,
     task_id: Optional[str] = Query(default=None),
 ) -> Dict[str, Any]:
-    """删除记忆条目（置 rejected，保留审计链）。"""
+    """丢弃记忆条目（软删、可恢复：置 rejected 保留审计链）。"""
     ok = await db.atxn(
         "chat", lambda c: store.delete_item(
             c, mem_handle, actor="admin", task_id=task_id))
+    return {"ok": ok}
+
+
+@router.post("/memory/items/{mem_handle}/purge")
+async def purge_item(
+    mem_handle: str,
+    task_id: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """彻底删除记忆条目（物理移除、不可恢复）：区别于丢弃（置 rejected 可恢复）。"""
+    ok = await db.atxn(
+        "chat", lambda c: store.purge_item(c, mem_handle))
+    logger.info("memory purge handle=%s ok=%s task_id=%s", mem_handle, ok, task_id)
     return {"ok": ok}
 
 

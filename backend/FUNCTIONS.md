@@ -623,7 +623,8 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | **二期 store** | | | |
 | `store.upsert_item` | 写入条目；同 `(scope,scope_ref,kind,content_hash)` 冲突续期（use_count+1、last_used_at 前进），不重复插入；状态/来源按权威性合并（生效不被降级，用户再次明说可复活 rejected/superseded 并恢复正文） | conn, item: MemoryItem | str（落库 id） |
 | `store.get_item` | 按 id 读完整条目 | conn, item_id: str | Optional[MemoryItem] |
-| `store.delete_item` | 删除条目（置 rejected 并写审计，保留行与审计链可恢复，不提供物理删除通道） | conn, item_id, *, actor, task_id=None, action="delete" | bool |
+| `store.delete_item` | 丢弃条目（软删、可恢复：置 rejected 并写审计，保留行与审计链；管理页称"丢弃"；彻底删除走 `store.purge_item`） | conn, item_id, *, actor, task_id=None, action="delete" | bool |
+| `store.purge_item` | 彻底删除（物理、不可恢复）：依次物理移除 memory_items 主行 + memory_audit 审计链 + memory_embeddings 向量行（增强关闭态库可能无此表，PRAGMA 探测幂等兜底），FTS 由 `_ad` 触发器自动清理；与 delete_item 软删语义相反 | conn, item_id | bool |
 | `store.touch_usage` | 使用命中回写：use_count+1、last_used_at 前进，不改正文 | conn, item_ids: list[str] | None |
 | `store.compute_content_hash` | 正文归一化（去全部空白小写）sha256，供 UNIQUE 去重 | content: str | str |
 | `store.list_items` | 多条件分页列条目（状态/类型/范围/来源/关键字/记录时间窗/置信下探/临期窗口/使用上限 + 排序白名单 + limit/offset 有界） | conn, *, status=None, kind=None, scope=None, source_type=None, q=None, recorded_from=None, recorded_to=None, confidence_below=None, expiring_days=None, max_use_count=None, sort="recorded_desc", limit=200, offset=0 | list[MemoryItem] |
@@ -668,7 +669,8 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | **二期管理入口**（`app/api/v1/memory_routes.py`，走 `main._mount` 统一 token 鉴权；路由只解包与 `db.atxn` 离载） | | | |
 | `GET /memory/candidates` / `GET /memory/items` | 待确认队列（**仅需人工确认**：模型推断/外部导入/替换记忆，每条附 `review` 风险说明，另返回 `auto_handled` 系统自动处理数）/ 条目列表（状态、类型、范围、条数有界） | query 参数 | `{items:[...]}` / `{items:[...], auto_handled}` |
 | `POST /memory/candidates/confirm` / `reject` | 批量通过 / 拒绝，走 `write_gate` 同一入口 | `{item_ids, task_id?}` | `{ok, changed}` |
-| `DELETE /memory/items/{item_id}` | 删除条目（置 rejected 保留审计，不提供物理删除） | `task_id?` | `{ok}` |
+| `DELETE /memory/items/{item_id}` | 丢弃条目（软删、可恢复：置 rejected 保留审计；彻底删除走 `POST .../purge`） | `task_id?` | `{ok}` |
+| `POST /memory/items/{item_id}/purge` | 彻底删除（物理、不可恢复）：`store.purge_item` 物理移除条目+审计链+向量行，FTS 触发器自清；管理端强操作 | `task_id?` | `{ok}` |
 | `POST /memory/feedback` | 采纳/纠正回写，走 `feedback.apply` 同一入口 | `{item_ids, accepted, task_id?}` | `{ok, changed}` |
 | `GET /memory/stats` | 健康度聚合概览（状态/类型/范围计数 + 过期/临期/低置信），承接管理页概览与下钻 | low_confidence=0.5, expiring_days=7 | dict |
 | `GET /memory/runtime` | 运行时记忆只读视图（情景四场景 + 程序同类任务步骤，不落库；任务需属于该会话） | session_id, task_id?, user_input? | `{session_id, task_id, notice, episodes:[...], procedures:[...]}` |

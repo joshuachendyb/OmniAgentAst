@@ -23,6 +23,8 @@
 //   列宽不变(230/90/72/124/140/68, 合计724), 无横向滚动; 概率/时间/详情交互不动。
 // 2026-12-03 小欧 - 操作列补决策主场: 每行渲染 确认/拒绝/详情(复用 MemoryItemActions), 与顶部批量确认/拒绝呼应,
 //   决策不再只能"勾选→批量"; 操作列 68→120, 由内容/原因/指标/时间让宽(200/80/72/116/136), 合计仍 724 无横滚。
+// 2026-12-03 opencode - 决策收件箱补编辑/彻底删除: 每行接 onEdit(候选制修正)+onPurge(物理不可恢复),
+//   与记忆条目表共用 MemoryItemActions; 操作列 120→156 容纳 5 按钮, 总宽 724→760 仍无横滚。
 
 import React from 'react';
 import { Button, Empty, Popconfirm, Space, Table, Tag, Tooltip } from 'antd';
@@ -51,6 +53,10 @@ interface Props {
   onConfirm: (ids: string[]) => void;
   onReject: (ids: string[]) => void;
   onDetail: (item: MemoryItem) => void;
+  /** 逐行编辑(走 revise 候选制); 与记忆条目表共用。 */
+  onEdit: (item: MemoryItem) => void;
+  /** 逐行彻底删除(物理、不可恢复)。 */
+  onPurge: (memHandle: string) => void;
 }
 
 export const CandidateQueue: React.FC<Props> = ({
@@ -63,6 +69,8 @@ export const CandidateQueue: React.FC<Props> = ({
   onConfirm,
   onReject,
   onDetail,
+  onEdit,
+  onPurge,
 }) => {
   const selectedCount = selectedHandles.length;
   return (
@@ -212,6 +220,8 @@ export const CandidateQueue: React.FC<Props> = ({
               busy={busy}
               onConfirm={(id) => onConfirm([id])}
               onReject={(id) => onReject([id])}
+              onEdit={onEdit}
+              onPurge={onPurge}
               onDetail={onDetail}
             />
           )}

@@ -17,6 +17,8 @@
 //   候选待确认、纯标注就地更新、撞活条目报 conflict), 返回 change_type/reason 供前端如实提示。
 // 2026-12-03 opencode - 三堂会审落实: 反馈降权文案统一"有误"; 删 auto_superseded 字段, 修正候选一律
 //   确认后经 revises 链替换旧条目; reason 契约补 invalid_status(非 active/candidate 不可编辑)。
+// 2026-12-03 opencode - 管理端彻底删除: 新增 purgeItem(POST .../purge, 物理移除条目+审计+向量, 不可恢复),
+//   与 deleteItem(丢弃=软删可恢复)并存; deleteItem 注释改"丢弃"。
 
 import api from './client';
 
@@ -225,13 +227,26 @@ export const memoryApi = {
     return response.data;
   },
 
-  /** 删除条目（置 rejected），保留审计链。 */
+  /** 丢弃条目（软删、可恢复：置 rejected），保留审计链。 */
   deleteItem: async (
     memHandle: string,
     taskId?: string
   ): Promise<{ ok: boolean }> => {
     const response = await api.delete(
       `/memory/items/${encodeURIComponent(memHandle)}`,
+      { params: { task_id: taskId } }
+    );
+    return response.data;
+  },
+
+  /** 彻底删除条目（物理移除、不可恢复）：区别于丢弃，后端 ok 为准。 */
+  purgeItem: async (
+    memHandle: string,
+    taskId?: string
+  ): Promise<{ ok: boolean }> => {
+    const response = await api.post(
+      `/memory/items/${encodeURIComponent(memHandle)}/purge`,
+      undefined,
       { params: { task_id: taskId } }
     );
     return response.data;

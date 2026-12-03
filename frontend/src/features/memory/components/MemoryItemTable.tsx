@@ -21,6 +21,8 @@
 // 2026-12-03 小欧 - 语义澄清: 采纳/纠正补 title 说明其"质量反馈/调权"语义(非再次确认); 批量纠正补二次确认, 与单条一致。
 // 2026-12-03 小欧 - 接入编辑: 新增 onEdit 透传 MemoryItemActions, active/candidate 可编辑(正文变更生成修正候选)。
 // 2026-12-03 opencode - 三堂会审落实: 批量降权按钮/确认文案由"纠正"统一为"有误", 行为不变。
+// 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 批量删除文案改"批量丢弃"(软删可恢复); 接 onPurge 逐行彻底删除
+//   (物理移除、不可恢复), 与 MemoryItemActions 共用。
 
 import React, { useMemo } from 'react';
 import { Button, Empty, Popconfirm, Table, Tag } from 'antd';
@@ -50,6 +52,7 @@ interface Props {
   onPageChange: (page: number, pageSize: number) => void;
   onSelect: (ids: string[]) => void;
   onDelete: (memHandle: string) => void;
+  onPurge: (memHandle: string) => void;
   onRestore: (memHandle: string) => void;
   onFeedback: (memHandle: string, accepted: boolean) => void;
   onEdit?: (item: MemoryItem) => void;
@@ -70,6 +73,7 @@ export const MemoryItemTable: React.FC<Props> = ({
   onPageChange,
   onSelect,
   onDelete,
+  onPurge,
   onRestore,
   onFeedback,
   onEdit,
@@ -113,15 +117,15 @@ export const MemoryItemTable: React.FC<Props> = ({
             已选 {selectedCount} 条
           </span>
           <Popconfirm
-            title={`删除选中的 ${selectedCount} 条？`}
-            description="保留审计链，可在「已移除」筛选中恢复。"
-            okText="确认删除"
+            title={`丢弃选中的 ${selectedCount} 条？`}
+            description="软删置「已移除」，可在筛选中恢复；不改动数据库。彻底删除请在单条操作。"
+            okText="确认丢弃"
             cancelText="取消"
             okButtonProps={{ danger: true }}
             onConfirm={() => onBatchDelete(selectedHandles)}
           >
             <Button size="small" danger disabled={batchPending}>
-              批量删除
+              批量丢弃
             </Button>
           </Popconfirm>
           <Button
@@ -236,6 +240,7 @@ export const MemoryItemTable: React.FC<Props> = ({
               onFeedback={onFeedback}
               onEdit={onEdit}
               onDelete={onDelete}
+              onPurge={onPurge}
               onRestore={onRestore}
               onDetail={onDetail}
             />

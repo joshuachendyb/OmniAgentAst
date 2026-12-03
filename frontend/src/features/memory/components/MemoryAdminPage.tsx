@@ -29,6 +29,8 @@
 //   正文变更生成修正候选待确认、仅改标注就地更新、撞活条目报冲突, 结果全按后端返回如实提示。
 // 2026-12-03 opencode - 三堂会审落实: 编辑结果统一"确认后替换"提示(候选/生效同口径); 补 invalid_status
 //   提示(仅 active/candidate 可编辑); 批量降权提示文案由"纠正"改"标记有误"。
+// 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 新增 purgeIds(逐条 memoryApi.purgeItem 物理不可恢复, 无撤销,
+//   成功后刷新并关闭被删条目详情抽屉), 接 onPurge 到条目表/确认队列/详情抽屉; 丢弃 undo toast 文案改"已丢弃"。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
@@ -276,7 +278,7 @@ export const MemoryAdminPage: React.FC = () => {
       duration: 6,
       content: (
         <Space size={Spacing.SM}>
-          <span>{`已删除 ${ids.length} 条记忆条目`}</span>
+          <span>{`已丢弃 ${ids.length} 条记忆条目`}</span>
           <Button
             type="link"
             size="small"
@@ -307,7 +309,7 @@ export const MemoryAdminPage: React.FC = () => {
       });
       if (deletedIds.length > 0) showUndoToast(deletedIds);
       const failed = ids.length - deletedIds.length;
-      if (failed > 0) showWarning(`${failed} 条未删除（可能已不存在）`);
+      if (failed > 0) showWarning(`${failed} 条未丢弃（可能已不存在）`);
       setSelectedMemHandles([]);
       await refreshAll();
       setDetailItem((prev) =>
@@ -315,7 +317,40 @@ export const MemoryAdminPage: React.FC = () => {
       );
     } catch (error) {
       showSaveError(
-        error instanceof Error ? `删除失败：${error.message}` : '删除失败'
+        error instanceof Error ? `丢弃失败：${error.message}` : '丢弃失败'
+      );
+    } finally {
+      removePending(ids);
+    }
+  };
+
+  const purgeIds = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    addPending(ids);
+    try {
+      const results = await Promise.allSettled(
+        ids.map((id) => memoryApi.purgeItem(id))
+      );
+      let purged = 0;
+      results.forEach((result) => {
+        if (result.status === 'fulfilled' && result.value.ok) purged += 1;
+      });
+      if (purged > 0) {
+        showOperationSuccess(`已彻底删除 ${purged} 条记忆（不可恢复）`);
+      }
+      const failed = ids.length - purged;
+      if (failed > 0) showWarning(`${failed} 条未删除（可能已不存在）`);
+      setSelectedMemHandles([]);
+      await refreshAll();
+      // 彻底删除不可恢复：命中被删条目的详情抽屉直接关闭。
+      setDetailItem((prev) =>
+        prev && ids.includes(prev.mem_handle) ? null : prev
+      );
+    } catch (error) {
+      showSaveError(
+        error instanceof Error
+          ? `彻底删除失败：${error.message}`
+          : '彻底删除失败'
       );
     } finally {
       removePending(ids);
@@ -549,6 +584,8 @@ export const MemoryAdminPage: React.FC = () => {
                 onConfirm={handleConfirm}
                 onReject={handleReject}
                 onDetail={setDetailItem}
+                onEdit={setEditingItem}
+                onPurge={(id) => void purgeIds([id])}
               />
             ),
           },
@@ -583,6 +620,7 @@ export const MemoryAdminPage: React.FC = () => {
                   onPageChange={handlePageChange}
                   onSelect={setSelectedMemHandles}
                   onDelete={(memHandle) => void deleteIds([memHandle])}
+                  onPurge={(memHandle) => void purgeIds([memHandle])}
                   onRestore={(memHandle) => void restoreIds([memHandle])}
                   onFeedback={(memHandle, accepted) =>
                     handleFeedback([memHandle], accepted)
@@ -620,6 +658,7 @@ export const MemoryAdminPage: React.FC = () => {
         }
         onEdit={setEditingItem}
         onDelete={(memHandle) => void deleteIds([memHandle])}
+        onPurge={(memHandle) => void purgeIds([memHandle])}
         onRestore={(memHandle) => void restoreIds([memHandle])}
       />
 

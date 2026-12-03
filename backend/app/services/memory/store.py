@@ -39,6 +39,8 @@
 #   不写 valid_to, 二统计恒 0; list 筛选的 expiring_days 作为通用 API 能力保留不改。
 # 2026-12-03 小欧 - 人工编辑走 write_gate.revise_item(候选制修正): 正文/类型变更生成修正候选经
 #   revises 链替换、撞活条目报冲突而非静默合并; store 不再持独立 edit_content 原地改写路径。
+# 2026-12-03 opencode - 管理端彻底删除: 新增 purge_item(物理移除 memory_items+审计链+向量行, FTS 触发器
+#   自清, 不可恢复), 与 delete_item 软删(置 rejected 可恢复)语义相反; 供管理页"彻底删除"强操作走独立写口。
 
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import difflib
@@ -500,7 +502,8 @@ def delete_item(conn, mem_handle: str, *, actor: str,
                 task_id: Optional[str] = None, action: str = "delete") -> bool:
     """删除条目；行存在返回 True，不存在返回 False。
 
-    置 status='rejected' 并写 memory_audit，保留行与审计链可恢复；不提供物理删除通道。
+    置 status='rejected' 并写 memory_audit，保留行与审计链可恢复（管理页称"丢弃"）。
+    彻底删除（物理移除、不可恢复）走 purge_item；本函数保持软删可恢复语义不变。
     action 供审计区分调用方：管理页删除=delete，模型遗忘=forget。
     """
     if not mem_handle:
@@ -572,6 +575,28 @@ def restore_item(conn, mem_handle: str, *, actor: str = "admin",
     audit_log(
         conn, mem_handle, "restore", before=dict(row), after=after,
         actor=actor, task_id=task_id)
+    return True
+
+
+def purge_item(conn: Any, mem_handle: str) -> bool:
+    """彻底删除（管理端强操作）：物理移除该条目在库内的全部痕迹，不可恢复。
+
+    2026-12-03 opencode - 区别于 delete_item(置 rejected 软删可恢复): 依次物理删除
+    memory_audit 审计链 / memory_embeddings 向量行(增强关闭态库可能无此表, PRAGMA 探测幂等兜底) /
+    memory_items 主行(触发 _ad 自动清 FTS 双索引)。不写审计——彻底删除即不留痕。
+    条目不存在返回 False；actor 不入参，本操作不写 memory_audit，由路由层自行记日志。
+    """
+    if not mem_handle:
+        return False
+    exists = conn.execute(
+        "SELECT 1 FROM memory_items WHERE mem_handle=?", (mem_handle,)
+    ).fetchone()
+    if not exists:
+        return False
+    conn.execute("DELETE FROM memory_audit WHERE mem_handle=?", (mem_handle,))
+    if conn.execute("PRAGMA table_info(memory_embeddings)").fetchall():
+        conn.execute("DELETE FROM memory_embeddings WHERE mem_handle=?", (mem_handle,))
+    conn.execute("DELETE FROM memory_items WHERE mem_handle=?", (mem_handle,))
     return True
 
 

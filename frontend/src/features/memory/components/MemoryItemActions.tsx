@@ -10,6 +10,8 @@
 // 2026-12-03 小欧 - 新增 onEdit: 编辑入口(active/candidate 可编辑), 正文变更生成修正候选待确认、
 //   仅改标注就地更新, 复用 revise 候选制; 编辑按钮在记忆条目表与详情抽屉共用。
 // 2026-12-03 opencode - 三堂会审落实: 降权反馈按钮/确认文案由"纠正"统一为"有误", 行为不变。
+// 2026-12-03 opencode - 删除→丢弃(软删可恢复, 原 onDelete 按钮改标签) + 新增 onPurge 彻底删除(物理不可恢复,
+//   强二次确认); 全状态暴露, 与 onEdit 一起在记忆条目表/确认列表/详情抽屉共用。
 
 import React from 'react';
 import { Button, Popconfirm, Space, Tooltip } from 'antd';
@@ -28,7 +30,10 @@ export interface MemoryItemActionsProps {
   onFeedback?: (memHandle: string, accepted: boolean) => void;
   /** 编辑标题/正文/主题：正文变更生成修正候选待确认，仅改标注则就地更新。 */
   onEdit?: (item: MemoryItem) => void;
+  /** 丢弃（软删、可恢复）：置 rejected 保留审计链，可在「已移除」恢复，不改动数据库。 */
   onDelete?: (memHandle: string) => void;
+  /** 彻底删除（物理、不可恢复）：从数据库物理移除该条目及审计/向量行。 */
+  onPurge?: (memHandle: string) => void;
   onRestore?: (memHandle: string) => void;
   onDetail: (item: MemoryItem) => void;
 }
@@ -44,6 +49,7 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
   onFeedback,
   onEdit,
   onDelete,
+  onPurge,
   onRestore,
   onDetail,
 }) => {
@@ -122,19 +128,36 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
     </Tooltip>
   ) : null;
 
-  const deleteButton = onDelete ? (
+  const discardButton = onDelete ? (
     <Popconfirm
-      key="delete"
-      title="删除该记忆条目？"
-      description="保留审计链，可在「已移除」筛选中恢复。"
-      okText="确认删除"
+      key="discard"
+      title="丢弃该记忆条目？"
+      description="软删置「已移除」，不再参与注入，可在「已移除」筛选中恢复；不改动数据库。"
+      okText="确认丢弃"
       cancelText="取消"
       okButtonProps={{ danger: true }}
       disabled={busy}
       onConfirm={() => onDelete(item.mem_handle)}
     >
       <Button {...buttonProps} danger disabled={busy}>
-        删除
+        丢弃
+      </Button>
+    </Popconfirm>
+  ) : null;
+
+  const purgeButton = onPurge ? (
+    <Popconfirm
+      key="purge"
+      title="彻底删除该记忆条目？"
+      description="将从数据库中物理删除该条目及其审计记录，不可恢复。"
+      okText="彻底删除"
+      cancelText="取消"
+      okButtonProps={{ danger: true }}
+      disabled={busy}
+      onConfirm={() => onPurge(item.mem_handle)}
+    >
+      <Button {...buttonProps} danger disabled={busy}>
+        彻底删除
       </Button>
     </Popconfirm>
   ) : null;
@@ -162,14 +185,19 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
       if (rejectButton) actions.push(rejectButton);
     }
     if (editButton) actions.push(editButton);
+    if (purgeButton) actions.push(purgeButton);
   }
   if (item.status === 'active') {
     if (editButton) actions.push(editButton);
     if (adoptButton) actions.push(adoptButton);
     if (correctButton) actions.push(correctButton);
-    if (deleteButton) actions.push(deleteButton);
+    if (discardButton) actions.push(discardButton);
+    if (purgeButton) actions.push(purgeButton);
   }
-  if (item.status === 'rejected' && restoreButton) actions.push(restoreButton);
+  if (item.status === 'rejected') {
+    if (restoreButton) actions.push(restoreButton);
+    if (purgeButton) actions.push(purgeButton);
+  }
   if (showDetail) {
     actions.push(
       <Button key="detail" {...buttonProps} onClick={() => onDetail(item)}>
