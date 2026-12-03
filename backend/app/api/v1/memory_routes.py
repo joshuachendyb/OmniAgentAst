@@ -23,6 +23,8 @@
 #   条目+审计链+向量行, FTS 触发器自清, 不可恢复), 与 DELETE(丢弃=软删可恢复)语义相反; DELETE 仅注释补"丢弃"。
 # 2026-12-03 opencode - 三堂会审修正: edit 契约明确为标题/正文/主题(不含 kind/importance), 修正候选再编辑
 #   时后端继承原 revises 目标准确替换原活条目; 补 rejected 结果的 dangerous 兜底, 不把门控拒绝误报为 revised。
+# 2026-12-03 opencode - 三堂会审核实整改: 反馈术语统一为"加分/减分", FeedbackIn.accepted 描述与
+#   submit_feedback docstring 对齐前端及 [70] 文档; accepted 语义与升降权行为不变。
 
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 import logging
@@ -48,7 +50,7 @@ class MemHandlesIn(BaseModel):
 
 class FeedbackIn(BaseModel):
     mem_handles: List[str] = Field(..., description="被标注的记忆条目 id 列表")
-    accepted: bool = Field(..., description="True=采纳，False=纠正")
+    accepted: bool = Field(..., description="True=加分，False=减分（质量评价/升降权）")
     task_id: Optional[str] = Field(default=None, description="关联任务 id（可选，用于观测回填）")
 
 
@@ -235,7 +237,7 @@ async def list_item_audit(
 
 @router.post("/memory/feedback")
 async def submit_feedback(body: FeedbackIn) -> Dict[str, Any]:
-    """采纳/纠正回写：走 feedback.apply 同一入口。"""
+    """加分/减分回写：走 feedback.apply 同一入口。"""
     changed = await db.atxn(
         "chat", lambda c: feedback_service.apply(
             c, mem_handles=body.mem_handles, accepted=body.accepted,

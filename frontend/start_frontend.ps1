@@ -6,6 +6,8 @@
 #   Now: listening -> health check (page + proxy), healthy -> skip, unhealthy -> kill tree and restart, no window.
 # 2026-12-03 opencode - 三堂会审修正: 前端存活只以页面 200 为判据; 后端代理 /api/v1/health 5xx(后端未起/
 #   重启中)不再触发 taskkill, 否则误杀正常前端并丢失会话; 代理异常降级为只读告警。启动后校验同理。
+# 2026-12-03 opencode - 三堂会审核实整改: (1) 修正失实注释——页面探测只判进程存活, 半 HMR 僵尸页面仍返回
+#   200, 不属本启动器处置范围; (2) 启动后页面探测包 try/catch, 异常时输出日志尾部并 exit 1, 不在 Stop 偏好下静默终止。
 param(
     [int]$Port = 5173,
     [int]$TimeoutSeconds = 90
@@ -19,7 +21,7 @@ $pidFile = Join-Path $logDir 'frontend-dev.pid'
 
 # 1) 先探测页面: 200 说明前端进程活着, 直接跳过; 页面不可达才判定前端已死, 杀旧进程树重启。
 #    后端代理健康只作只读告警, 不参与存活判定 —— 后端未起/重启时代理 5xx 与前端无关,
-#    若据此 taskkill 会误杀正常前端并丢失会话(半 HMR 僵尸仍由页面探测兜底)。
+#    若据此 taskkill 会误杀正常前端并丢失会话; 页面探测只判进程存活, 半 HMR 僵尸不属本启动器处置范围。
 #    注意: 不用 Get-NetTCPConnection 判活 —— -File 脚本内该 cmdlet 对 Listen 查询偶发返回空(实测),
 #    页面探测本身就是最可靠的"前端在不在"判据; 仅在需要杀进程时才按端口查 PID。
 $pageOk = $false
@@ -81,7 +83,13 @@ if (-not $conn) {
 }
 
 # 4) 启动后校验: 页面 200 即启动成功; 代理仅只读告警, 后端未起不判启动失败(前端页面本身已可用)
-$page = Invoke-WebRequest -Uri "http://localhost:$Port/" -TimeoutSec 20 -UseBasicParsing
+try {
+    $page = Invoke-WebRequest -Uri "http://localhost:$Port/" -TimeoutSec 20 -UseBasicParsing
+} catch {
+    "启动失败: :$Port 页面探测异常 (launcher PID $($launcher.Id))"
+    if (Test-Path $outLog) { '--- 日志尾部 ---'; Get-Content $outLog -Tail 30 }
+    exit 1
+}
 '启动成功'
 "  页面  http://localhost:$Port  HTTP $($page.StatusCode)"
 try {

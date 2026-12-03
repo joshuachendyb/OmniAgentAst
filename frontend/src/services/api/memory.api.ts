@@ -20,6 +20,8 @@
 // 2026-12-03 opencode - 管理端彻底删除: 新增 purgeItem(POST .../purge, 物理移除条目+审计+向量, 不可恢复),
 //   与 deleteItem(丢弃=软删可恢复)并存; deleteItem 注释改"丢弃"。
 // 2026-12-03 opencode - 术语精简: purgeItem 注释"彻底删除"→"删除"(物理移除语义/接口不变)。
+// 2026-12-03 opencode - 三堂会审核实整改: 后端编辑契约已收敛为标题/正文/主题(删 kind/importance), 历史条目中
+//   "类型变更"措辞为当时设计记录不删; 当前契约以 MemoryEditBody 三字段为准。
 
 import api from './client';
 
