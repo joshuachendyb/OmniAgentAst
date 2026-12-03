@@ -20,6 +20,8 @@
 //   类型归记忆库、范围(影响面)进候选; 仅列语义调整, 宽度与总宽不变。
 // 2026-12-03 opencode - 彻底删除/编辑入操作列: itemActions 160→184(6 按钮)、candActions 120→156(5 按钮),
 //   tableMinWidth 716→740、candidateTableMinWidth 724→760, 仍无横滚。
+// 2026-12-03 opencode - 内容列改唯一弹性列(不设固定宽)吃满容器剩余空间: 正文加宽、窄列间留白压到最小;
+//   窄列(状态/类型/范围/需确认原因)压到内容贴合的最小宽, 内容 floor+选择列 仅作文本横滚阈值。
 import { BorderWidth, Radius } from '@/utils/stepStyles';
 
 export const memoryLayout = {
@@ -38,29 +40,32 @@ export const memoryLayout = {
   detailLabelWidth: 96,
   statCardMinWidth: 148,
   /**
-   * 条目表/候选队列表各列固定宽度（单位 px）。
-   * 内容列给足宽度容纳折行全文，不省略；窄列按实际内容收紧，把省下的宽度转给内容列。
-   * 全列都有 width 才触发 antd fixed 布局锁定列宽，避免窄屏被均分挤压。
+   * 条目表/候选队列表列宽（单位 px）。
+   * 内容列不设固定宽、作唯一弹性列吃满容器剩余空间(正文加宽、列间留白压到最小)；
+   * 窄列按实际内容收紧到最小宽, 省下的宽度全转给弹性内容列；scroll.x 仅作窄屏横向滚动兜底阈值。
    */
   columns: {
-    // 条目表（MemoryItemTable）：来源/信号/置信重要/使用/记录时间已移入详情
-    itemContent: 300, // 完整折行显示 content 全文，不截断
-    itemStatus: 80, // 单 Tag：已生效/待确认/已移除
-    itemKind: 80, // 单 Tag：偏好/语义事实
-    itemScope: 96, // 仅 scope 标签；scope_ref 移入详情
+    /** 行选择(勾选)列宽。 */
+    rowSelectionWidth: 40,
+    // 条目表（MemoryItemTable）窄列压到内容贴合的最小宽, 省下的宽度全转给弹性内容列
+    itemStatus: 84, // 状态 Tag：待确认/已生效/已移除(3字)/已被取代(4字)
+    itemKind: 84, // 类型 Tag：用户偏好/语义事实(4字)
+    itemScope: 56, // 范围 纯文本：全局/项目/会话(2字)，压到最小
     itemActions: 184, // 最多 6 按钮 wrap(编辑/采纳/标记有误/丢弃/彻底删除/详情)
-    // 候选队列表（CandidateQueue）：决策收件箱，服务"判定"
-    //   内容/需确认原因/范围(影响面)/置信重要/记录时间直接可见；类型归记忆库、范围外的分类走详情
-    candContent: 200, // 完整折行，窄了也能读
-    candReviewReason: 80, // 仅风险标签，等级/原因/后果在悬停提示
-    candScope: 72, // 全局/项目/会话——确认的注入影响面
-    candMetric: 116, // MetricPair 双行刻度(标签+64 条+数值)
+    // 候选队列表（CandidateQueue）窄列同样压到最小, 让弹性内容列吃满剩余空间
+    candReviewReason: 80, // 需确认原因 单风险 Tag(4字)，等级/原因/后果在悬停提示
+    candScope: 56, // 范围 纯文本(2字)——确认的注入影响面，压到最小
+    candMetric: 116, // 置信/重要 双行刻度(标签+64 条+数值)
     candRecordedAt: 136, // 完整时间戳 YYYY-MM-DD HH:MM:SS
     candActions: 156, // 行内决策：确认/拒绝/编辑/彻底删除/详情
+    // 内容列弹性下限(floor)：内容列不设固定宽、作唯一弹性列吃满容器剩余空间(正文加宽、列间留白压到最小)；
+    //   实际宽度=容器宽-窄列合计-选择列, 仅当容器 < scroll.x(窄列+此 floor+选择列) 才横向滚动且内容列收至 floor。
+    itemContentFloor: 200,
+    candContentFloor: 180,
   },
-  /** 表格横向滚动总宽=全列 width 之和；全列有 width 触发 fixed 布局锁定列宽。 */
-  tableMinWidth: 740,
-  candidateTableMinWidth: 760,
+  /** 表格横向滚动阈值=窄列合计+内容 floor+选择列；内容列弹性吃满容器剩余空间, 此值仅作窄屏横滚兜底。 */
+  tableMinWidth: 84 + 84 + 56 + 184 + 200 + 40, // = 648, 条目表
+  candidateTableMinWidth: 80 + 56 + 116 + 136 + 156 + 180 + 40, // = 764, 候选表
 } as const;
 
 export const memoryPagination: {

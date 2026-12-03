@@ -23,6 +23,8 @@
 // 2026-12-03 opencode - 三堂会审落实: 批量降权按钮/确认文案由"纠正"统一为"有误", 行为不变。
 // 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 批量删除文案改"批量丢弃"(软删可恢复); 接 onPurge 逐行彻底删除
 //   (物理移除、不可恢复), 与 MemoryItemActions 共用。
+// 2026-12-03 opencode - 列间留白压到最小+正文加宽: 内容列去固定宽改唯一弹性列吃满容器剩余空间,
+//   窄列(状态/类型/范围)压到内容贴合最小宽; scroll.x 仅作窄屏横滚兜底阈值, 列宽取值全取 memoryLayout.columns。
 
 import React, { useMemo } from 'react';
 import { Button, Empty, Popconfirm, Table, Tag } from 'antd';
@@ -199,7 +201,7 @@ export const MemoryItemTable: React.FC<Props> = ({
       >
         <Table.Column
           title="内容"
-          width={memoryLayout.columns.itemContent}
+          // 唯一弹性列: 不设固定宽, 吃满容器剩余空间(正文加宽、列间留白压到最小); 窄列取 memoryLayout.columns 收紧到最小。
           render={(_, item: MemoryItem) => (
             <MemoryContentCell content={item.content} />
           )}

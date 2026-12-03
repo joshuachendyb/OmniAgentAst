@@ -25,6 +25,8 @@
 //   决策不再只能"勾选→批量"; 操作列 68→120, 由内容/原因/指标/时间让宽(200/80/72/116/136), 合计仍 724 无横滚。
 // 2026-12-03 opencode - 决策收件箱补编辑/彻底删除: 每行接 onEdit(候选制修正)+onPurge(物理不可恢复),
 //   与记忆条目表共用 MemoryItemActions; 操作列 120→156 容纳 5 按钮, 总宽 724→760 仍无横滚。
+// 2026-12-03 opencode - 列间留白压到最小+正文加宽: 内容列去固定宽改唯一弹性列吃满容器剩余空间,
+//   窄列(需确认原因/范围/置信/时间)压到内容贴合最小宽; scroll.x 仅作窄屏横滚兜底阈值, 列宽取值全取 memoryLayout.columns。
 
 import React from 'react';
 import { Button, Empty, Popconfirm, Space, Table, Tag, Tooltip } from 'antd';
@@ -157,7 +159,7 @@ export const CandidateQueue: React.FC<Props> = ({
       >
         <Table.Column
           title="内容"
-          width={memoryLayout.columns.candContent}
+          // 唯一弹性列: 不设固定宽, 吃满容器剩余空间(正文加宽、列间留白压到最小); 窄列取 memoryLayout.columns 收紧到最小。
           render={(_, item: MemoryItem) => (
             <MemoryContentCell content={item.content} />
           )}
