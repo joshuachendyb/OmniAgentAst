@@ -21,6 +21,7 @@
 #   与实现(app.utils.glob_pattern.expand_braces)对齐, 让 LLM 知道该能力可用
 # 2026-11-27 小欧 - ReadInput 互斥规则补说明: 同时传 tail 与 offset/limit 时按 tail 执行并忽略其余(返回警告),
 #   让 LLM 事前知道归约行为, 减少无效重试
+# 2026-12-03 17:12:50 小欧 - ReadmediaInput docstring 去重(删与 register 重复的 Base64 句), 保留格式清单与 URL/PDF→fetchpage 边界 — 小欧-2026-12-03
 """
 File Schema - 文件工具参数模型
 
@@ -141,7 +142,7 @@ class WriteInput(BaseModel):
 # ============================================================
 
 class ReadmediaInput(BaseModel):
-    """支持本地图片(JPG/PNG/GIF/BMP/WebP/SVG/ICO/TIFF)、音频(MP3/WAV/OGG/M4A/FLAC/AAC)、视频(MP4/AVI/MOV/MKV)。返回Base64编码数据。不支持PDF文件和URL——网页中的图片/PDF请用fetchpage获取"""
+    """支持本地图片(JPG/PNG/GIF/BMP/WebP/SVG/ICO/TIFF)、音频(MP3/WAV/OGG/M4A/FLAC/AAC)、视频(MP4/AVI/MOV/MKV)。只接受本地文件路径,不支持PDF与URL;网页中的图片/PDF请用fetchpage获取"""
     path: str = Field(
         description="本地媒体文件的完整路径(不支持URL)"
     )

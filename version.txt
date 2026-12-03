@@ -1,3 +1,54 @@
+1.18.1
+发布时间: 2026-12-03 17:20:38 - OmniAgent-2026-12-01
+
+## 1.18.1汇总 从上一个 tag 1.18.0(commit 1c4f88fdf6, 2026-12-03)以来全部 22 个 commit(feat 5 / fix 5 / refactor 6 / docs 5 / perf 1); 本批以安全配置禁区目录名清单配置化、纯字面量变量赋值早退防误判写禁区、读线改权限矩阵、前端文本型危险键二次确认、memory编辑契约收敛与候选制修正三条主线: 安全侧完成禁区目录名配置化、纯字面量赋值早退、读线权限矩阵改写、前端危险键二次确认; memory侧完成编辑契约收敛、候选制修正、表格列精简与弹性列宽; Subagent侧完成 model 有就用/无则回落、deny_agents 双口拦截、时间墙改设置项与独立 client 中断机制; 辅以 searchtool 改进 v1.8 落地、启动器自愈与多轮三堂会审整改 - OmniAgent-2026-12-03
+### 1.18.1.1 新增功能
+[feat] feat:安全配置禁区目录名清单配置化(系统/非系统禁区目录名改为设置项,配置优先常量兜底,清空回退默认)+纯字面量变量赋值早退防误判写禁区+读线移除系统源外泄拦截改权限矩阵+前端文本型危险键二次确认 - 小欧-2026-12-03
+[feat] feat:memory管理页 revise候选制修正(找回write_gate.revise_item+原状态白名单仅active/candidate可编辑+候选编辑不作废旧候选由confirm revises链替换+撞活报conflict不合并)+编辑弹窗+候选队列决策收件箱列+降权反馈术语正名有误 - opencode-2026-12-03
+[feat] feat:memory设置项 notice技术精准化+设置页高级折叠分层 - 商量-2026-12-02
+[feat] feat:tool_search.py/fundamental_schema.py 落地searchtool改进方案v1.8四项P0:schema docstring+参数入BM25索引(修搜五种模式召回不到read)、英文词形归一_stem_en接入_tokenize(修writing files等零召回)、增limit参数与分类保底协同(reps全保留不饿死分类)、零命中回能力面摘要 - 小沈-2026-12-02
+[feat] feat:SubagentTools general子Agent开放write/edit并显式拒绝question与subagent - 小欧-2026-12-02
+[feat] feat:subagent_runner.py等10文件 对齐opencode2.2.5(可用类型动态描述/model空值容错/模型只看有无/summary嵌入state/通知去重/深度可配/独立deny_agents权限)+时间墙改设置项agent.subagent_timeout_s缺省1小时+中断机制(仅独立client cancel防误杀父请求)+三堂会审整改与文档同步 - 小欧-2026-12-02
+[feat] feat:write_gate.py/memory_routes.py/memory前端 人工确认范围收紧:新增review_plan按风险分类(模型推断/替换已有记忆/外部导入),user_implicit交频次与超时自动收敛不进人工队列,candidates接口附review风险说明与auto_handled计数,前端新增需确认原因列,同步分析文档 - opencode-2026-12-02
+### 1.18.1.2 缺陷修复
+[fix] fix:fetch_webpage.py/file_register.py/file_schema.py file协议错误文案与readmedia描述优化 - 小欧-2026-12-03
+[fix] fix:start_frontend.ps1 启动器自愈:端口监听改健康探测(页面+代理双200),不健康杀旧进程树再重启无窗口,杜绝半HMR僵尸进程误报running - opencode-2026-12-03
+[fix] fix:tool_executor/tool_retry_engine/tool_constants 权限拒绝ContextVar泄漏+类型校验支持数组type及排除bool+超时公式注释订正+EXIT_CODE释义订正+memory列表加载竞态 - 小欧-2026-12-03
+[fix] fix:sse_formatter.py observation 帧按同一掩码同步裁剪 content/content_items, 消除并行隐藏工具残留与前端按 action.tools 下标取行错位 - 小沈-2026-12-02
+[fix] fix:subagent_runner.py/write_gate.py/tool_constants.py/agent_register.py/subagent_config.py/CandidateQueue.tsx/SubagentTools.md/FUNCTIONS.md/插件定义规范 三堂会审整改:模型不可用回落不报错+按YAGNI/DRY删死代码+文档口径对齐 - 小欧-2026-12-02
+[fix] fix:observation_builder 禁用工具提示自适应只给名单内替代并订正searchtool拼写 - 小沈-2026-12-02
+[fix] fix:memory 前端记忆域对齐后端落库两类: 条目类型筛选收窄为 semantic/preference(移除恒空的情景事件/操作步骤选项,展示映射保留四类兜底), 历史署名 opencode 统一为小沈 - 小沈-2026-12-02
+[fix] fix:write_gate.py/agent_register.py/memory.py 三堂会审复核整改:delete_memory 的 tool_zh/summary 与工具族提示词术语统一为删除/移除,安全门控拦截壳标题改[安全拦截]区分可恢复删除项,仅文案不改契约 - 老杨-2026-12-02
+[fix] fix:memory 三堂会审整改(注释MEM序号剥离+审计单写口DRY+revise_item按SLAP拆分+delete守卫+临期status冲突修复+前向引用) - opencode-2026-12-01
+### 1.18.1.3 重构优化
+[refactor] refactor:memory 反馈操作名词改为加分/减分(评分语义,替代采纳/否决) - opencode-2026-12-03
+[refactor] refactor:memory 反馈术语定为否决(采纳/否决对仗) - opencode-2026-12-03
+[refactor] refactor:memory 术语精简 彻底删除→删除(2字) - opencode-2026-12-03
+[refactor] refactor:agent_schema/agent_register subagent入参隐藏model,LLM不可再指定模型 - 小欧-2026-12-03
+[refactor] refactor:memory管理页 表格列精简+列宽令牌化+删过期临期死字段 - 小沈-2026-12-02
+[refactor] refactor:工具描述归位整改 register收敛为路由 schema承载能力详情 - 商量-2026-12-02
+[refactor] refactor:SubagentTools.md subagent_config.py agent_register.py researcher 改名 explore，说明改中文只读代码库探索（三档深度+绝对路径+不写文件）与 subagent deny，内置类型清单同步 - 小欧-2026-12-02
+[refactor] refactor:agent_register.py subagent_delegate.py subagent 可用类型按 deny_agents 过滤、空摘要 NO_TEXT 兜底与后台指令文案 - 小欧-2026-12-02
+[refactor] refactor:memory 记忆工具收敛为两件套(search_memory/create_memory):删除 get/update/delete 的注册/入参模型/实现与专属helper,移除无消费者的 mem_handle 返回及 _MEMORY_TOOL_ORDER_HINT,工具随 memory.enabled 显隐;新增运行时 visibility_predicate(fail-closed)并贯通注册表,清理过期注释与文档术语 - 小沈-2026-12-02
+[refactor] refactor:memory 统一记忆系统术语与错误码并修复候选门控/subject臆造 - opencode-2026-12-02
+[refactor] refactor:memory 记忆句柄命名全栈统一 mem_handle(旧 memory_id/item_id/ItemId/id 混用归一为 mem_handle; 函数 resolve_mem_handle/_build_mem_handle/KIND_HANDLE_PREFIX/_handle_slug/_migrate_mem_handles 更名; DB 列 memory_items.id 与 memory_audit/memory_embeddings.item_id 经 ALTER RENAME COLUMN 幂等迁移; 工具schema/API契约 item_ids→mem_handles、ItemIdsIn→MemHandlesIn; 前端 mem_handle/memHandles) - opencode-2026-12-01
+[refactor] refactor:memory 记忆工具改名+kind语义对齐(semantic/preference/episodic/procedural)+profile升preference+procedural实时派生+句柄ID自纠错单事务 - opencode-2026-12-01
+[refactor] refactor:memory 候选组装收敛build_candidate单口(memory_write/ingest/consolidate三写+inject读共用kind策略),删episode升fact死路径,有效期按kind策略(全long不设短TTL),补登FUNCTIONS - opencode-2026-12-01
+### 1.18.1.4 性能优化
+[perf] perf:记忆两表 内容列改弹性列吃满容器宽(正文加宽), 窄列(状态/类型/范围/需确认原因)压到最小, 列间留白压缩 - opencode-2026-12-03
+### 1.18.1.5 文档
+[docs] docs:[67]子Agent 5.7 session_id继承断裂改已修复(v1.9,tool_executor回退get_current_session_id)+[70]记忆前端文档同步候选队列决策收件箱/编辑弹窗/术语有误+[6]知识库文档微调 - opencode-2026-12-03
+[docs] docs:[67]子Agent流程分析更新+新增[6]知识库设计实施说明 - 小欧-2026-12-03
+[docs] docs:[4]searchtool改进方案/[5]业界tool search调研 方案校准至v1.8/v1.2:P0-1定位为schema docstring主体入索引、P1-1补描述双载体分工实测与迁移依赖顺序、新增业界双载体vs单载体对照、全文一致性交叉核查修5处章节间不一致 - 小沈-2026-12-02
+[docs] docs:[8]系统新增能力详细说明-从v1.7.8到v1.18.0 - 小欧-2026-12-02
+[docs] docs:version.txt 1.18.0版本汇总(从上一个tag v1.7.20以来全部19个commit: feat 3/fix 5/refactor 7/docs 4, Memory全链路收敛与Subagent对齐opencode2.2.5两条主线) - 小欧-2026-12-02
+[docs] docs:frontend 历史署名 opencode 统一为小沈(77处/24文件), 保留 opencodeZenAdapter/对齐 opencode composer 等产品标识6处 - 小沈-2026-12-02
+[docs] docs:Memory系统存储类型与读写机制分析 补充§6.4注入时机/入口/包裹格式审计,proc注入范围修正为project - opencode-2026-12-02
+[docs] docs:agent_schema.py/subagent_runner.py subagent契约文案与注释对齐实现(context软门槛不截断/输出要求归属system), 零逻辑改动 - opencode-2026-12-02
+[docs] docs:Memory系统存储类型与读写机制分析(存储kind四分/落库两类+物理位置+三类写触发路径+核心读写函数) - opencode-2026-12-01
+
+1.18.0
+
 1.18.0
 发布时间: 2026-12-02 15:47:15 - OmniAgent-2026-12-02
 

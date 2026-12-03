@@ -6,6 +6,7 @@
 # 2026-10-02 - 小欧 - 归组调整: category 改读 TOOL_CATEGORY_OVERRIDE(extract/compress/readmedia 归 DOCUMENT) — 小欧-2026-10-02
 # 2026-10-02 - 小欧 - 注册名收敛: write→write, edit→edit, read→read(仅对外注册名, 函数名/Schema类名不动)
 # 2026-11-13 商量 - grep 示例补花括号用法({"glob": "*.{py,ts,tsx}"}), 让 LLM 从示例学到多扩展名过滤能力
+# 2026-12-03 17:12:50 小欧 - readmedia 描述改"直接传本地路径 + 已注入附件无需再读", 去掉空泛的"适用场景"句 — 小欧-2026-12-03
 """
 File Register - 文件工具注册点 v3.0
 
@@ -97,7 +98,7 @@ FILE_TOOL_DESCRIPTIONS = {
     "write": """创建或修改文本文件。适用场景:需要写入代码、配置、日志等内容到文件时使用。""",
 
     # 2026-12-02 小沈 候补注入整改: 不支持URL/PDF、用fetchpage获取的限制已由 ReadmediaInput 类 docstring 承载, register 去掉重复说明, 仅留一句话路由。
-    "readmedia": """读取本地媒体文件(图片/音频/视频),返回Base64编码数据。适用场景:需要分析本地图片、音频、视频文件时使用。""",
+    "readmedia": """读取本地媒体文件(图片/音频/视频),返回Base64编码数据。直接传本地文件路径即可;会话中已注入的附件无需再读。""",
 
     "edit": """替换/插入文本文件中的指定内容。mode=once(只替换第一个), all(替换全部), before(在锚点前插入), after(在锚点后插入)。适用场景:需要精确修改函数名/变量/配置值,或在代码前后插入新逻辑。""",
 

@@ -52,6 +52,8 @@
 #   新增 _fetch_via_tavily_extract(REST /extract, key 复用 searchweb 的 tool_websearch_Tavily_key) — 商量-2026-11-24
 # 2026-11-24 商量 - DRY修复: SPA回退分支单点直调 Jina 改走 _fetch_via_external_providers 统一链,
 #   消除绕链第二实现, 反爬 SPA 站 Firecrawl/Tavily 云端代抓得以出场 — 商量-2026-11-24
+# 2026-12-03 17:12:50 小欧 - file:// 被拒时 detail/hint 点名 readmedia 与已注入附件: 2026-12-02
+#   实测模型连试 file/回环/内网四次失败、绕8分钟, 只因错误文案未指明本地工具 — 小欧-2026-12-03
 """
 N3: fetchpage — 获取和处理网页内容
 
@@ -902,7 +904,14 @@ async def fetchpage(
         is_valid, error_msg, warning_msg = validate_url(url)
         if not is_valid:
             duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
-            llm_data = _build_fetch_webpage_llm_data("error", duration_ms, url, extract_format, err_code=ERR_INVALID_URL, detail=error_msg or "URL格式无效", hint="请检查URL格式", prompt=prompt, js_render=js_render, timeout=timeout, proxy=proxy)
+            _detail = error_msg or "URL格式无效"
+            _hint = "请检查URL格式"
+            # 2026-12-03 17:12:50 小欧 - file:// 被拒时点名本地工具: 2026-12-02 实测模型连试
+            #   file/回环/内网四次全失败、绕8分钟, 只因错误文案没告诉它该用 readmedia。
+            if str(url).strip().lower().startswith("file:"):
+                _detail = f"{_detail}；本工具不支持file:m模式读取文件"
+                _hint = "读取本地文件用 readmedia 等read工具,或已注入附件；读取网页用 http/https"
+            llm_data = _build_fetch_webpage_llm_data("error", duration_ms, url, extract_format, err_code=ERR_INVALID_URL, detail=_detail, hint=_hint, prompt=prompt, js_render=js_render, timeout=timeout, proxy=proxy)
             return build_error(data={}, llm_data=llm_data)
         if warning_msg:
             logger.warning(f"[fetchpage] {warning_msg}")
