@@ -689,6 +689,8 @@ security:
     enabled: true                    # 安全模块总闸: 关=不做路径/命令权限判定, 工具直接执行(参数合法性初查与工具直调兜底仍生效)
     forbidden_system_path_block: true      # 禁区系统目录拦截: 关=不拦磁盘根与系统保护目录
     forbidden_non_system_path_block: true  # 禁区非系统目录拦截: 关=不拦代码目录及允许根上级
+    forbidden_system_dir_names: "windows, programdata, boot, recovery, winnt, system32, system"  # 系统禁区目录名: 只填目录名, 逗号分隔; 清空=回退默认
+    forbidden_non_system_dir_names: "program files, program files (x86)"  # 非系统禁区目录名: 写需任务级授权; 只填目录名; 清空=回退默认
     white_list_block: true                 # 白名单外路径拦截: 关=白名单外路径的写/删/递归删直接放行
     shell_danger_block: true               # bash 高危命令拦截: 关=不拦磁盘写入/关机/执行等
     shell_risk_block: true                 # bash 中风险命令拦截: 关=不再对中风险命令发起人工确认

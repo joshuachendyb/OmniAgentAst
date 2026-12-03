@@ -129,7 +129,7 @@ def _forbidden_non_system_text() -> str:
     """禁区·非系统清单(全路径, 按 label 分组合并) — 小欧 2026-10-20
 
     数据源: 系统目录名单 path_dir_lists 禁区·非系统(_build_forbidden_non_system_path):
-    代码目录(含下级) + 允许根自身(self_only, 删硬拦) + 用户自启动目录(含下级)。
+    程序安装目录(含下级) + 代码目录(含下级) + 允许根自身(self_only, 删硬拦) + 用户自启动目录(含下级)。
     单行「、」连接(表格单元格约束, 见 _forbidden_system_text 同款说明)。
     """
     groups: Dict[str, List[str]] = {}

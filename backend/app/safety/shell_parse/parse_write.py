@@ -17,6 +17,10 @@
   (`python build.py 2>&1` 误判 build.py 为写)。现 fd 复制/空设备不计重定向; 写目标只来自
   写动词参数与真实重定向目标(lexer.redirect_targets), 扫描器与删线共用。
 
+2026-12-03 16:04:37 小欧 - 纯字面量变量赋值早退: `$7z = "C:\\Program Files\\7-Zip\\7z.exe"`
+  因变量名/路径含 "7z" 命中写动词正则, extract_paths 又抽出赋值右侧路径, 使赋值语句被
+  误判为"写系统禁区文件"(安装打印机组实测)。赋值不写盘, 纯字面量形态直接早退。
+
 分层: 本文件只出 write 动作, 不判权限。
 """
 import re
@@ -55,6 +59,13 @@ _COPY_VERBS_BY_SHELL: Dict[str, tuple] = {PS: COPY_VERBS_PS, CMD: COPY_VERBS_CMD
 SHELL_COPY_RE = build_verb_re(_COPY_VERBS_BY_SHELL)
 _COPY_DEST_SWITCHES = frozenset({"-destination", "-dest"})
 
+# 纯字面量变量赋值: `$7z = "C:\\Program Files\\7-Zip\\7z.exe"` 不写盘, 不产写动作 — 小欧-2026-12-03
+#   变量名/右侧路径里的动词字样(7z/tar/wget 等)会误命中 SHELL_WRITE_RE,
+#   extract_paths 又抽出赋值右侧路径, 二者叠加即把赋值语句误判为"写该文件"。
+#   只认右侧为纯字面量(引号串/简单词)且整句无重定向; 带命令动词的赋值($x=Copy-Item a b)不在此列。
+_ASSIGN_LITERAL_RE = re.compile(
+    r"^\s*\$\{?[\w]+\}?\s*=\s*(?:\"[^\"]*\"|'[^']*'|[0-9A-Za-z_.:\\-]+)\s*;?\s*$")
+
 
 def parse_write_action(statement: str, shell: str, cwd) -> List[PathAction]:
     """解析一条语句中的写动作, 返回 write 动作清单 — 小欧 2026-10-18
@@ -62,6 +73,9 @@ def parse_write_action(statement: str, shell: str, cwd) -> List[PathAction]:
     无写动词且无重定向 → 空清单。重定向与写动词同权。
     复制类(COPY 套): 源出 READ、目标出 WRITE; 重定向目标亦补为 WRITE。
     """
+    # 2026-12-03 16:04:37 小欧 - 纯字面量赋值不写盘, 早退交读线/无动作(见 _ASSIGN_LITERAL_RE)
+    if _ASSIGN_LITERAL_RE.match(statement):
+        return []
     intent = lexer.blank_quotes(statement)
     has_write_verb = bool(SHELL_WRITE_RE.search(intent) or _WRITE_SPECIAL_RE.search(intent))
     has_redirect = lexer.has_file_redirect(statement)

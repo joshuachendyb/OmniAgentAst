@@ -53,15 +53,16 @@
 # 2026-11-27 小欧 - 合并结果补全: ①文案追加"同批动作共 N 项 + 一并授权的全部路径"(原只留首个动作说明,
 #   用户看不出同时授了写目录); ②auth_paths 统一走 all_auth_paths() 单源(原手写 auth_paths or auth_path 双份兜底);
 #   ③sandbox_required 取任一(原只取首个, 多动作时可能漏走沙箱预检) — 小欧-2026-11-27
+# 2026-12-03 15:55:55 小欧 - 依北京老陈令, 读线移除系统源外泄拦截: 权限矩阵禁区·系统 读=PASS,
+#   bash 通道读系统目录按矩阵放行(装打印机需查看 spool\drivers / Program Files\Canon);
+#   删/写线判定零改动, SCOPE_FORBIDDEN_SYSTEM 仍用于 cwd 禁止执行。
 """
 shell_path_check — shell 命令路径检查(通道 B, 动作清单消费层)
 
 bash 属 FUNDAMENTAL, 不经 action_kind 分派, 单独立此通道:
   【解析】shell_parse.parse_shell_action(command, shell_type, cwd) → List[PathAction]
   【判定】对每个动作按 kind 调 read/write/delete_path_check 的唯一封装口
-  【额外一道】系统源外泄拦截 —— 读线放行系统目录, 但命令不得以系统目录为数据源
-             (如 cat/less/copy 指向系统目录), 故 read 动作额外判一次 scope 是否为
-             禁区·系统, 命中即 blocked(PATH_FORBIDDEN)
+  【读线】按目录名单权限矩阵判定: 系统禁区 读=PASS, 无额外外带硬拦(2026-12-03 改)
 判定与解析零耦合, 本层只编排。
 """
 
@@ -154,24 +155,16 @@ def _judge_actions(actions: List[PathAction], command: str) -> Optional[SafetyRe
                            f"path={action.path}, command={command.strip()[:200]}")
             return SafetyResult(blocked=True, safety_level=SafetyLevel.BLOCK_COMMAND,
                                 message=f"路径含非法 shell 元字符, 拒绝执行: {action.path}")
-        # 系统源外泄拦截: 读线处处放行(含系统目录), 但命令内**读取系统路径**即内容外带通道
-        #   (cat/less/copy C:\Windows\x . 都能把系统文件内容带出), 与 dual_path_check 的
-        #   「系统源外泄拦截」同口径 —— 两通道判定必须一致, 否则同一动作工具拦、shell 不拦。
-        # 2026-10-19 小欧 - 目录名单收口: 改查名单; 2026-10-19 去冗余: 改一次 validate_read 取回 scope,
-        #   免原 read_permission + classify_path 两次 realpath; 归属文案改取 SCOPE_TEXT(与判定同源)。
-        _ok, _msg, _scope = read_path_check.validate_read(action.path)
+        # 2026-12-03 15:55:55 小欧 - 依北京老陈令移除系统源外泄拦截: 权限矩阵禁区·系统 读=PASS,
+        #   bash 通道读系统目录按矩阵放行(cat/Get-ChildItem 等只读探查不再硬拦)。
+        #   危险外带由命令层/写线/删线判定, 读线不另立一道; dual_path_check 仍保留同口径拦截。
+        _ok, _msg, _ = read_path_check.validate_read(action.path)
         if not _ok:
             # 2026-10-28 小欧 - 北京老陈令「解析失败都放行」: 读路径非法(空值/穿越/格式化/判定异常)
             #   属解析失败/非法输入, 改放行(原硬拦)。读线本无授权可给, 放行即交给执行层真实结果。
-            #   注: 系统源外泄拦截仍保留(下一分支), 那是确定危险非解析失败。
             logger.warning(f"[shell_path_check] bash读路径非法(放行): path={action.path}, "
                            f"command={command.strip()[:200]}")
             continue
-        if _scope == SCOPE_FORBIDDEN_SYSTEM:
-            logger.warning(f"[shell_path_check] bash读系统源(拦截): path={action.path}, "
-                           f"command={command.strip()[:200]}")
-            return SafetyResult(blocked=True, safety_level=SafetyLevel.PATH_FORBIDDEN,
-                                message=f"路径位于{SCOPE_TEXT[_scope]}, 禁止作为源路径: {action.path}")
     if not pending_confirms:
         return None
     # 全部目标一次列全, 一次点击全部授齐(逐个点击是被禁止的); 分类取首个(删线在前 = 最严档)

@@ -152,6 +152,12 @@ key 全局唯一，加载自检重复直接拒启。
      score.relatedness 原与 scope_match 表述雷同, 点明为「同范围引用匹配度」(非全局条目 scope_ref 与查询引用一致度);
      preference.enabled 补「当前项目」(inject.load_preference 取全局+当前项目) — 商量-2026-12-02
 
+   2026-12-03 16:18:33 小欧 - security.system 组新增两份禁区目录名清单配置
+      (forbidden_system_dir_names / forbidden_non_system_dir_names, textarea): 判定侧 path_dir_lists
+      读同键、常量兜底、清空回退默认; 三处同步 config.yaml.example/本文件/config.yaml — 小欧-2026-12-03
+   2026-12-03 16:26:16 小欧 - 三堂会审整改: 两项 notice 补"填写即完全替换默认(非追加)";
+     forbidden_non_system_path_block notice 补程序安装目录; 两项加入前端危险键二次确认 — 小欧-2026-12-03
+
 """
 from typing import Any, Dict, List, Optional
 
@@ -172,6 +178,14 @@ from app.config import ENV_INJECTED_KEYS
 # 2026-10-31 小欧 - llm.context_limit_default 默认值引系统级常量(单一真源, 消魔法数字 262144):
 #   与 runtime 兜底(lifecycle/service.parse_model_params)同源, 改值只改一处
 from app.constants import DEFAULT_CONTEXT_LENGTH
+
+# 2026-12-03 16:18:33 小欧 - 禁区目录名清单的配置默认值, 与判定侧 path_dir_lists 同源
+from app.safety.path_dir_lists import (
+    FORBIDDEN_NON_SYSTEM_DIR_NAMES as _FORBIDDEN_NON_SYSTEM_DIR_NAMES,
+)
+from app.safety.path_dir_lists import (
+    SYSTEM_PROTECTED_DIR_NAMES as _SYSTEM_PROTECTED_DIR_NAMES,
+)
 
 # 只读免确认白名单的**默认展示值**取自安全层内置清单(services→safety 依赖方向合法, 与本包
 # security_docs 引 SYSTEM_PROTECTED_DIR_NAMES 同款)。取内置而非空串: 该清单命中即免弹窗+免沙箱,
@@ -339,7 +353,15 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("security.system.forbidden_system_path_block", "bool", "禁区系统目录拦截", True,
               notice="关闭后不再拦截磁盘根与系统保护目录。此项不影响禁区非系统目录拦截与 bash 危险命令拦截"),
         _item("security.system.forbidden_non_system_path_block", "bool", "禁区非系统目录拦截", True,
-              notice="关闭后不再拦截代码目录及其内部子级、允许根集自身及其上级。此项不影响禁区系统目录拦截"),
+              notice="关闭后不再拦截程序安装目录、代码目录及其内部子级、允许根集自身及其上级。此项不影响禁区系统目录拦截"),
+        # 2026-12-03 16:18:33 小欧 - 两份禁区目录名清单改为设置项(判定侧 path_dir_lists 读同一键):
+        #   只填目录名(拼在系统盘根下), 逗号/分号/换行分隔; 清空回退内置默认(不放空禁区)。
+        _item("security.system.forbidden_system_dir_names", "textarea", "系统禁区目录名",
+              ", ".join(_SYSTEM_PROTECTED_DIR_NAMES),
+              notice="系统保护目录名清单（填写即完全替换内置默认清单，不是追加；只填目录名，不填完整盘符路径；逗号/分号/换行分隔）。命中的目录及其下级为系统禁区：写入与删除硬拒、读放行。清空=回退内置默认清单，不会清空防护；删掉 windows/system32 等核心项会降低防护等级。保存后约 10 秒自动生效，无需重启"),
+        _item("security.system.forbidden_non_system_dir_names", "textarea", "非系统禁区目录名",
+              ", ".join(_FORBIDDEN_NON_SYSTEM_DIR_NAMES),
+              notice="非系统禁区目录名清单（填写即完全替换内置默认清单，不是追加；格式同上）。命中的目录及其下级：写入需任务级授权、删除硬拒、读放行；程序安装目录 Program Files 默认在此。清空=回退内置默认清单。保存后约 10 秒自动生效，无需重启"),
         _item("security.system.white_list_block", "bool", "白名单外路径拦截", True,
               notice="关闭后白名单档不判：白名单外路径的写/删/递归删均直接放行。禁区系统/非系统目录仍由各自开关控制"),
         _item("security.system.shell_danger_block", "bool", "bash 危险命令拦截", True,

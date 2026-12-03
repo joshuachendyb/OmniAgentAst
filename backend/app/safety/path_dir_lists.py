@@ -34,12 +34,19 @@
 #   快照内容未变则跳过重复 UPDATE — 小欧-2026-10-20
 # 2026-11-27 11:15:24 小欧 - SCOPE_TEXT 文案订正: 非系统禁区的实际语义是"仅支持任务级临时授权",
 #   原文案"不允许授权"与弹窗仍可"允许执行+任务级临时授权"的行为自相矛盾 — 小欧-2026-11-27
+# 2026-12-03 16:08:43 小欧 - 决策: Windows/System32 等维持系统禁区写 DENY; Program Files
+#   移入非系统禁区走原生 CONFIRM 写档(装程序/驱动场景)。
+# 2026-12-03 16:10:35 小欧 - 非系统禁区目录名集合收口为常量 FORBIDDEN_NON_SYSTEM_DIR_NAMES,
+#   构建函数不再内联字面量; 该集合可继续追加其它目录。
+# 2026-12-03 16:18:33 小欧 - 两份目录名清单改为设置项(security.system.forbidden_*_dir_names):
+#   配置优先、常量兜底; 清空回退默认(不能把禁区清空)。只读展示侧复用本模块 build 函数, 自动同源。
+# 2026-12-03 16:31:26 小欧 - SCOPE_TEXT 文案订正: 非系统禁区加"程序安装目录"(装程序/驱动场景) — 小欧-2026-12-03
 """
 path_dir_lists · 目录数组清单 + 归属判定(全系统唯一)
 
 三个一维数组(每个都是一个 Tuple[DirRule, ...] 只读变量):
-  forbidden_system_path     禁区·系统     平台根 + 系统保护目录 + 跨平台禁区(常量清单产出)
-  forbidden_non_system_path 禁区·非系统   代码目录 + 允许根自身
+  forbidden_system_path     禁区·系统     平台根 + 系统保护目录(配置清单, 常量兜底) + 跨平台禁区
+  forbidden_non_system_path 禁区·非系统   程序安装目录(配置清单, 常量兜底) + 代码目录 + 允许根自身
   whitelist_path            白名单        用户目录 + 临时目录 + 允许根, 全系统唯一允许范围
 
 名单项字段:
@@ -73,6 +80,9 @@ from app.safety.safety_switch import (
     safety_switch,  # 2026-10-20 小欧 - 三个名单开关: 关闭 = 对应名单置空
 )
 from app.session_workspace import session_workspace_paths
+from app.utils.allowlist import (
+    normalize,  # 2026-12-03 小欧 - 配置清单归一复用唯一实现, 不另写分隔符逻辑
+)
 
 #: 盘根 label 标识 —— 该条目只判自身(模块内私有, 外部零使用); 行为靠 self_only, label 仅文案
 _DISK_ROOT_LABEL = "磁盘根目录"
@@ -90,9 +100,13 @@ _STARTUP_LABEL = "用户自启动目录"
 
 #: 系统保护目录名: 与盘符/挂载点无关的纯名字, 构建期才拼成完整路径
 SYSTEM_PROTECTED_DIR_NAMES: tuple = (
-    "windows", "program files", "program files (x86)",
-    "programdata", "boot", "recovery", "winnt", "system32", "system",
+    "windows", "programdata", "boot", "recovery", "winnt", "system32", "system",
 )
+# 2026-12-03 16:08:43 小欧 - Program Files 移出系统禁区: 安装目录写走非系统禁区的任务级授权档;
+#   Windows/System32/ProgramData 等仍系统禁区 DENY。
+# 2026-12-03 16:11:23 小欧 - 非系统禁区目录名集合(单一真源, 可继续追加): 命中自身+下级;
+#   归属为非系统禁区, 写档 CONFIRM(任务级授权), 删档 DENY。
+FORBIDDEN_NON_SYSTEM_DIR_NAMES: tuple = ("program files", "program files (x86)")
 
 #: 跨平台系统禁区·文件(精确, 仅自身)
 FORBIDDEN_SYSTEM_EXACT: tuple = (
@@ -131,7 +145,7 @@ LINE_READ, LINE_WRITE, LINE_DELETE, LINE_DELETE_RECURSIVE = range(4)
 #: 归属 → 中文文案(供提示消息查用; 禁止把英文枚举值直接插进面向用户的消息)
 SCOPE_TEXT: dict = {
     SCOPE_FORBIDDEN_SYSTEM:     "系统禁区, 禁止操作",
-    SCOPE_FORBIDDEN_NON_SYSTEM: "受保护的代码目录或允许根, 仅支持任务级临时授权",
+    SCOPE_FORBIDDEN_NON_SYSTEM: "受保护程序安装目录或允许根, 仅支持任务级临时授权",
     SCOPE_WHITELIST_SELF:       "允许范围根目录本身",
     SCOPE_WHITELIST_SUB:        "允许范围内的目录",
     SCOPE_OUTSIDE:              "允许范围之外",
@@ -331,14 +345,29 @@ def _platform_root() -> str:
     return (_get_system_drive() + "\\") if os.name == "nt" else "/"
 
 
+def _configured_dir_names(key: str, fallback: tuple) -> tuple:
+    """目录名清单: 配置优先, 空值回退内置默认(清空≠全放行) — 小欧 2026-12-03
+
+    配置值来自设置页 textarea, 只收目录名(构建期拼在平台根下), 不收完整路径。
+    分隔符归一复用 app.utils.allowlist.normalize(与配置写侧同口径), 不另写一套。
+    判空回退是安全底线: 用户清空输入框不能把禁区名单清空而失去防护。
+    get_config() 自带 mtime 缓存, 保存设置后下一次名单构建即生效(在 loop 入口构建)。
+    """
+    raw = get_config().get(key, None)
+    if not isinstance(raw, str):
+        return fallback
+    return tuple(normalize(raw)) or fallback
+
+
 def _build_forbidden_system_path() -> List[DirRule]:
-    """构建禁区·系统一维数组 —— 来源是模块级常量清单, 跨平台同一套代码
+    """构建禁区·系统一维数组 —— 来源是配置清单(常量兜底), 跨平台同一套代码
 
     构建规则:
       (1) 磁盘根 —— label 磁盘根目录, 判定时只判自身(否则整盘命中)
       (2) 系统保护目录名 -> 拼在平台根下; 下级候选跳过(不下级)
       (3) 跨平台系统禁区: 文件精确 / 目录含下级
-    将来接配置化时, 在 (3) 之后并入 _configured_forbidden_extra() 即可, 结构不变。
+    2026-12-03 小欧 - (2) 的目录名清单已接配置: security.system.forbidden_system_dir_names,
+    空值回退 SYSTEM_PROTECTED_DIR_NAMES; 结构不变。
     """
     rules: List[DirRule] = []
     plat_root = _platform_root()
@@ -350,7 +379,8 @@ def _build_forbidden_system_path() -> List[DirRule]:
 
     # (2) 系统保护目录 —— 自身+下级; 下级候选跳过
     #   2026-10-20 小欧 - 跳过条件改用结构字段 self_only(原靠 label != 磁盘根目录)
-    for name in SYSTEM_PROTECTED_DIR_NAMES:
+    for name in _configured_dir_names(
+            "security.system.forbidden_system_dir_names", SYSTEM_PROTECTED_DIR_NAMES):
         p = _complete(os.path.join(plat_root, name))
         if p is None:
             continue
@@ -376,8 +406,18 @@ def _build_forbidden_non_system_path() -> List[DirRule]:
 
     2026-10-20 小欧 - 允许根自身集只用 项目根+授权目录(不含会话工作区): 会话目录需被任务
       创建/写入, 其可写性由白名单自身档承载; 构建异常上抛, 由安全入口单点转 blocked。
+    2026-12-03 小欧 - 程序安装目录名清单已接配置: security.system.forbidden_non_system_dir_names,
+      空值回退 FORBIDDEN_NON_SYSTEM_DIR_NAMES。
     """
     rules: List[DirRule] = []
+    # 2026-12-03 16:08:43 小欧 - Program Files 改挂禁区·非系统(自身+下级): 装程序/驱动写入走
+    #   任务级授权(CONFIRM), 不再系统禁区永不授权。
+    _plat_root = _platform_root()
+    for _name in _configured_dir_names(
+            "security.system.forbidden_non_system_dir_names", FORBIDDEN_NON_SYSTEM_DIR_NAMES):
+        _p = _complete(os.path.join(_plat_root, _name))
+        if _p is not None:
+            rules.append(DirRule(_p, "程序安装目录"))
     code_root = get_code_root()
     full = _complete(code_root) if code_root else None
     if full is not None:
@@ -621,7 +661,7 @@ __all__ = [
     # ── 档位(外部真正比较的两个 + 禁区集合) + 归属中文文案 ──
     "SCOPE_FORBIDDEN_SYSTEM", "SCOPE_FORBIDDEN_NON_SYSTEM", "FORBIDDEN_SCOPES", "SCOPE_TEXT",
     # ── 名单常量(设置页文档渲染用) ──
-    "SYSTEM_PROTECTED_DIR_NAMES",
+    "SYSTEM_PROTECTED_DIR_NAMES", "FORBIDDEN_NON_SYSTEM_DIR_NAMES",
     # ── loop 作用域管理(替代原先 build/get/get_or_build 三个取值口 + ContextVar 外露) ──
     "directory_lists_scope",
 ]
