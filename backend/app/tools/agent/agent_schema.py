@@ -46,6 +46,7 @@
 # 2026-12-02 小沈 - 复核整改: SearchMemoryInput/CreateMemoryInput docstring 移除无消费者的 mem_handle 返回项。
 # 2026-12-02 小沈 - P1-1 描述归位: QuestionInput/ScheduleInput 能力详情主体(适用场景/阻塞行为/status/plan_stage 约束)
 #   从 agent_register 描述迁到类 docstring(P0-1 已让 docstring 入检索索引), register 收敛为一句话路由; 字段描述不动。
+# 2026-12-03 00:47 小欧 - subagent 入参完全隐藏 model: LLM 不再可选择模型(实测照抄 schema 示例产生 deepseek-chat 幻觉参数); 后端 run_delegate 保留 model 入参供内部/未来模型池使用
 
 
 """
@@ -131,18 +132,6 @@ class DelegateAgentInput(BaseModel):
     background: bool = Field(
         False,
         description="是否在后台异步运行：false（默认）=前台同步，本轮阻塞等子Agent完成并返回摘要+用量；true=立即返回 delegate_id（本次委托标识），子Agent后台执行、结果经 inbox 在后续轮次回灌，本轮拿不到结果不要基于它作答。当后续步骤依赖子Agent结果时用 false，不依赖结果、希望本轮继续做别的事时用 true。注：本轮为混合并行（subagent 与普通工具同轮）时，无论传 true/false 均强制前台同步执行，以保证时序确定。"
-    )
-    model: Optional[Dict[str, Any]] = Field(
-        None,
-        description="本次委托使用的模型（可选）：{provider: 供应商, model: 模型ID}，两个字段必填；不传则沿用子Agent配置或父Agent的会话/全局模型。端点与凭据按 provider 从配置查，勿在入参填；模型不在白名单会回落并告警。",
-        json_schema_extra={
-            "properties": {
-                "provider": {"type": "string", "description": "模型供应商（如 deepseek / qiniu / moonshot / zhipuai）"},
-                "model": {"type": "string", "description": "模型 ID（如 deepseek-chat / kimi-k2.6 / glm-4.5）"},
-            },
-            "required": ["provider", "model"],
-            "additionalProperties": False,
-        },
     )
 
 

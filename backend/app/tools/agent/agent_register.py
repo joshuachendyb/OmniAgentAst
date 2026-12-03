@@ -37,6 +37,7 @@
 # 2026-12-02 小沈 - 复核整改: 描述字典前注释"三件套"→"记忆工具"、_register_agent_tools docstring 补 subagent 与记忆工具, 消除与两件套实现的矛盾。
 # 2026-12-02 14:17:53 小欧 - subagent 可用类型列表按 deny_agents 过滤，禁止类型不进工具描述；静态描述与 examples 保持原口径不动。
 # 2026-12-02 小欧 - 三堂会审整改: import 块按 ruff I001 收口(services 组前移)。
+# 2026-12-03 00:47 小欧 - subagent 工具描述去掉 model 参数说明, 与 DelegateAgentInput 隐藏保持一致(LLM 不可再指定模型)
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
 """
@@ -79,7 +80,7 @@ AGENT_TOOL_DESCRIPTIONS = {
     "subagent": (
         "适用于: 把可独立完成的只读子任务交给子Agent在隔离上下文执行，完成后回传摘要供本Agent整合；"
         "类似的多步子任务:搜索多来源研究分析 、独立审查验证、特殊场景特殊专门工具集子任务、知识库多域对照及其它未归类子任务。"
-        "参数: agent(目标子Agent类型) + description(任务本身描述，做什么) + prompt(执行规范要求，怎么做：步骤/约束/输出) + context(可选附加上下文) + background(同步/异步模式，详见参数说明) + model(可选模型结构)。"
+        "参数: agent(目标子Agent类型) + description(任务本身描述，做什么) + prompt(执行规范要求，怎么做：步骤/约束/输出) + context(可选附加上下文) + background(同步/异步模式，详见参数说明)。"
         "[不建议] 在并行执行中使用本tool工具。"
     ),
     # 2026-11-30 小欧: 记忆工具描述收敛为一句话路由(对齐 question/schedule/subagent); 能力详情(何时用/行为/字段/约束)下沉到 Schema 类 docstring。
