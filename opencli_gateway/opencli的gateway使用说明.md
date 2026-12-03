@@ -1,8 +1,17 @@
 # opencli gateway 使用说明 — 小欧 2026-11-09
 
-**来源**：https://github.com/jasonxu114514/opencode2api — opencode2api **v1.4.8**（上游 commit `159d7fdf`，2026-11-16 释出；上一版 v1.4.7 / `b296a61d`，2026-11-05）。完整台账、校验值与回滚包见 2.1。
+**来源**：https://github.com/jasonxu114514/opencode2api — opencode2api **v1.5.2**（上游 commit `fc7744a`，2026-11-30 释出；上一版 v1.5.1 / `6575c62`，2026-11-20）。**入库源码快照**：`F:\agenttool\opencode2api\`（139 个文件，钉版细节见该目录 `PINNED.md`），装机 exe 由这棵树本地编译产出。完整台账、校验值与回滚包见 2.1。
 
-**本次更新（2026-11-17，小欧）**
+**本次更新（2026-12-04，小欧）**
+
+- 调查上游：本地原跑 v1.5.1，上游已到 **v1.5.2**（commit `fc7744a`，2026-11-30）。本次网关本体 v1.5.1 → **v1.5.2**。
+- **源码快照落位到 `F:\agenttool\opencode2api\`**（此前文档记的 `backup\opencli_gateway-src_源码转存_20261117\gateway-src\` 在本机不存在，本次重建）：下载官方 tag 源码包 `v1.5.2.zip`（SHA-256 `D22B0693…F1870E`，git clone 因网络 curl 28 连接重置改走 HTTPS 源码包，内容与 tag 一致），解压后 139 个文件、不含 `.git`，钉版信息见该目录 `PINNED.md`。
+- 装机 exe 由这棵树本地编译产出（Go 1.25.6，`-trimpath -buildvcs=false -ldflags="-s -w -X main.version=v1.5.2"`，14,337,024 B，SHA-256 `40B50D49…814FD`），母本 `opencli_gateway\` 与运行目录 `E:\OmniAgent-SPA\opencli\` 两份同哈希。官方 Release 包 `opencode2api_v1.5.2_windows_amd64.zip`（SHA-256 `623aa460…ec68b`）仅记录备查，本次未走"先换官方包验证通路"那步，直接本地编译替换。
+- 配置两处启用（见 7.16）：`retry.stream_resume_enabled=true`（匿名 Chat 流中断续传，免费不耗额度）、`logging.file_path=opencli_gateway.log`（轮替文件日志，排障不再依赖易丢的 stdout）。其余 v1.5.x 新增字段（付费相关、`strip_free_suffix`、`active_probes`、`warp.proxy_fallback`、`dump_request_bodies` 等）逐项定夺后均不启用，理由见 7.16。`warp.enabled` 仍为 true，anonymous 车道继续走内置 WARP 出口。
+- 落地验证（对最终装机的本地编译 exe）：`/healthz` 报 `version=v1.5.2`、`ready=true`、`warp.status=ready`（ipv6 双出口注册成功）；`/v1/models` 返回 9 个暴露模型（上游免费清单已变动，升级前 v1.5.1 同为 9 个，非本次退化）；`deepseek-v4.1-flash-free` 普通对话 2 秒返回 `pong`。
+- 启动方式提示：网关须以脱离启动会话的方式常驻（本次用 WMI `Win32_Process.Create` 拉起并重定向 stdout 到运行目录 `gateway_stdout.log`）。用 `Start-Process` 从临时 shell 拉起会被连带终止，表现为首检 ready、会话结束即掉线。
+
+**上一轮更新（2026-11-17，小欧）**
 
 - 网关本体 v1.4.7 → **v1.4.8**。分两步走：先换官方 Release `opencode2api_v1.4.8_windows_amd64.zip`（与官方 SHA-256 比对通过）验证通路，再把源码快照前移到 `159d7fdf`、用这棵树本地编译后替换——**最终装机的是本地编译产物**（Go 1.25.6，13,972,480 B），母本 `opencli_gateway\` 与运行目录 `opencli\` 两份同哈希。
 - 源码快照前移：全源码去 .git 落库 `backup\opencli_gateway-src_源码转存_20261117\gateway-src\`（125 个文件），20261109 旧快照保留不动。审计链由此恢复为"exe 由入库源码编出"，钉版信息见该目录 `PINNED.md`。
@@ -19,6 +28,8 @@
 | 2026-11-09 | 小欧 | 初稿：网关模式与链路、部署、配置字段、WARP 出口池实测 |
 | 2026-11-17 | 小欧 | 网关升至 v1.4.8；源码快照前移到 `159d7fdf` 并改由本地编译产出；管理台 listen 收紧；新增 2.1 台账；7.8／7.13／第 1 章补充；第 9 章外网出口内容收拢到 `OmniVPN\OmniVPN使用说明.md` 后移除该章（连带第 10 章） |
 | 2026-11-17 | 小欧 | `warp.enabled` 默认改为 true：anonymous 车道改走内置 WARP 出口池（ipv6 双出口 /64 轮换，启动一次成功，实测请求一次通过、延迟 6~16 秒）；第 1 章出口转发、第 3 章场景与场景边界、第 4 章出网放行、7.6 同步改写；第 8 章补 8.3 启用复验、8.4 启用状态与回退；第 2 章运行目录维护口径与 6.2 重启步骤措辞对齐 |
+| 2026-12-04 | 小欧 | 网关升至 v1.5.2（上游 commit `fc7744a`，2026-11-30）；**源码快照落位 `F:\agenttool\opencode2api\`**（官方 tag 源码包解压，139 文件，含 `PINNED.md`），本地编译产出装机 exe（14,337,024 B）；2.1 台账校正为 v1.5.2 并补注 v1.4.8→v1.5.1 文档未同步的断层；新增 v1.5.0/1/2 对本部署相关变更表；第 2 章补源码位置与运行目录实际路径 `E:\OmniAgent-SPA\opencli\`；头部与"本次更新"块同步 |
+| 2026-12-04 | 小欧 | 启用两项 v1.5.x 免费字段（母本与运行目录 config.json 同改）：`retry.stream_resume_enabled=true`（匿名 Chat 流中断续传）、`logging.file_path=opencli_gateway.log`（轮替文件日志）；重启网关后 `/healthz` 验通过、文件日志落盘、真实匿名流式对话复验 OK；新增 7.16「v1.5.x 新增字段取舍」表，逐项记录启用/不启用及理由 |
 
 ---
 
@@ -54,13 +65,13 @@ opencli 网关 (opencode2api.exe, 只听 127.0.0.1:8080, 管理台 8081)
 
 ## 2 代码介绍
 
-**opencode2api.exe** 是网关本体：单文件程序（v1.4.8 版 13.3MB，由入库钉版源码本地编译产出），开箱即用，免安装免运行库。它是 Go 程序，源码来自上游 GitHub 仓库 **https://github.com/jasonxu114514/opencode2api**（README 与 Release 下载都在该仓库）。当前版本、上游 commit、exe 来源与校验值见 2.1 台账。铁律：源码只读钉版、禁止手改，所有运行定制都通过 `config.json` 完成（车道/出口/轮换/模型目录这类配置能表达的定制不进源码）；升级时按新 tag 重新钉版转存并本地编译（官方 Release 包可先用来验证通路）。
+**opencode2api.exe** 是网关本体：单文件程序（v1.5.2 版约 13.7MB，由入库钉版源码本地编译产出），开箱即用，免安装免运行库。它是 Go 程序，源码来自上游 GitHub 仓库 **https://github.com/jasonxu114514/opencode2api**（README 与 Release 下载都在该仓库），**入库源码快照在 `F:\agenttool\opencode2api\`**（钉版细节见该目录 `PINNED.md`）。当前版本、上游 commit、exe 来源与校验值见 2.1 台账。铁律：源码只读钉版、禁止手改，所有运行定制都通过 `config.json` 完成（车道/出口/轮换/模型目录这类配置能表达的定制不进源码）；升级时按新 tag 重新下载源码覆盖 `F:\agenttool\opencode2api\` 并本地编译（官方 Release 包可先用来验证通路）。
 
 仓库里这套东西存了两份，职责不同：
 
 `opencli_gateway\` 是**入库母本**，git 跟踪五个文件：opencode2api.exe（网关程序）、config.json（配置基准）、opencli_gateway_start.bat（启动壳）、opencli_gateway_stop.bat（停止壳）、opencli_gateway_stop.ps1（停止逻辑，被停止壳调用），外加本文档。它回答"这套东西的定义是什么"，**是唯一维护对象**。
 
-`opencli\` 是**部署后的运行目录**（母本拷出去跑起来的那份），运行期还会自动生成状态缓存（`config.json.models.catalog.json`、`config.json.*.availability.json`、`config.json.rotation.json` 等）。该目录及其内容**不在维护范围**——本文档与维护动作只针对母本；运行目录里的状态缓存既不进版本库也不记录，母本 config.json 改动后按同值覆盖运行目录那一份即可，两份保持同值，不分别维护。
+`E:\OmniAgent-SPA\opencli\` 是**部署后的运行目录**（母本拷出去跑起来的那份），运行期还会自动生成状态缓存（`config.json.models.catalog.json`、`config.json.*.availability.json`、`config.json.rotation.json` 等）。该目录及其内容**不在维护范围**——本文档与维护动作只针对母本；运行目录里的状态缓存既不进版本库也不记录，母本 config.json 改动后按同值覆盖运行目录那一份即可，两份保持同值，不分别维护。
 
 两个 bat 都是启动壳：opencli_gateway_start.bat 先查重（端口 8080 已监听则提示已在运行、不重复启动），否则前台拉起 `opencode2api.exe -config config.json`，窗口先列出服务端点/管理台/配置/停止方式再显示运行日志，关窗即停，进程意外退出时给出排查提示；opencli_gateway_stop.bat 按端口 8080/8081 找到监听进程，逐进程列出端口/角色/pid 后结束，杀完复检端口并给出明确结论（已停止/未在运行/未完全停止）。
 
@@ -70,31 +81,37 @@ opencli 网关 (opencode2api.exe, 只听 127.0.0.1:8080, 管理台 8081)
 
 | 项 | 值 |
 |----|----|
-| 现用版本 | **v1.4.8** |
-| 上游仓库 | https://github.com/jasonxu114514/opencode2api （Release：https://github.com/jasonxu114514/opencode2api/releases/tag/v1.4.8） |
-| 上游 commit | `159d7fdf0fa30274cac6ea0112cd827833819e2c`（2026-11-16T21:28:09Z） |
-| 上游释出 | 2026-11-16T21:34Z（北京 11-17 05:34） |
-| 源码快照 | `backup\opencli_gateway-src_源码转存_20261117\gateway-src\`（全源码去 .git，125 个文件；钉版细节见该目录 `PINNED.md`，20261109 旧快照保留） |
-| exe 来源 | **本地编译**：上述快照 + Go 1.25.6 `go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=v1.4.8" ./cmd/opencode2api`（参数与上游 `release.yml` 对齐） |
-| exe SHA-256 | `b5b7c6b3f8bd77a7e992358977708561037b381a7b8121e8d223168465e093fc`（13,972,480 B） |
-| 官方参考包 | `opencode2api_v1.4.8_windows_amd64.zip`，包 SHA-256 `ed77549a28b7922b24b39988f0803c1b088a75cae15306583ce116f1c79803f2`（下载后已比对通过），包内 exe `a211589e…2d81`／13,897,728 B／Go 1.24.13。**仅用于先验证通路，未最终装机** |
-| 升级日期 | 2026-11-17，执行人 小欧 |
-| 升级前版本 | v1.4.7（commit `b296a61d`，2026-11-05），exe 19,396,608 B，SHA-256 `15801b5d…b4c9` |
-| 回滚包 | `backup\opencli_gateway\v1.4.7_before_upgrade_v1.4.8_20261117_134639\`（母本 exe/config + 运行目录 exe/config 四件） |
+| 现用版本 | **v1.5.2** |
+| 上游仓库 | https://github.com/jasonxu114514/opencode2api （Release：https://github.com/jasonxu114514/opencode2api/releases/tag/v1.5.2） |
+| 上游 commit | `fc7744a50945244c4bb0e0946c5154d1ced801b1`（tag 对象 `8403c95b…7cd53`，2026-11-30T00:03:37Z） |
+| 上游释出 | 2026-11-30T00:06Z（北京 11-30 08:06） |
+| 源码快照 | **`F:\agenttool\opencode2api\`**（官方 tag 源码包 `v1.5.2.zip` 解压，139 个文件，不含 `.git`；钉版细节见该目录 `PINNED.md`） |
+| 源码包 SHA-256 | `D22B0693C86687E38D0A7E23EC2C9079DF96203153395D5E5E75FB0A79F1870E`（567,021 B） |
+| exe 来源 | **本地编译**：上述快照 + Go 1.25.6 `go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=v1.5.2" ./cmd/opencode2api`（参数与上游 `release.yml` 对齐；编译时经 `goproxy.cn` 拉取依赖） |
+| exe SHA-256 | `40B50D49B0D2FC045C2C0B6FB63555EDB91DC7BDEC8770D7D74FDC6C614814FD`（14,337,024 B） |
+| 官方参考包 | `opencode2api_v1.5.2_windows_amd64.zip`，包 SHA-256 `623aa4607d9c82c62337feb38d254abe31b5fb9223f064b3705a6d35e88ec68b`。本次仅记录备查，**未下载验证、未装机** |
+| 升级日期 | 2026-12-04，执行人 小欧 |
+| 升级前版本 | v1.5.1（commit `6575c62`，2026-11-20），exe 14,131,200 B，SHA-256 `A685C100…5EE31` |
+| 回滚包 | `backup\opencli_gateway\v1.5.1_before_upgrade_v1.5.2_20261204\`（母本 exe/config + 运行目录 exe/config 四件） |
 
-升级分两步走：先换官方 Release 包（本章许可的两条路之一）验证 v1.4.8 通路，再把源码快照前移到 `159d7fdf` 并本地编译替换。**审计链已恢复**——现在装机的 exe 就是拿 2.1 那个快照、按表里那条命令编出来的，"exe 由入库源码编出"成立，查实现不必再跑去上游仓库翻 commit。
+> 注：文档 2026-11-17 那轮记的是 v1.4.8，但本机实际早已跑到 v1.5.1（exe `A685C100…`、`/healthz` 自报 v1.5.1），当时文档未同步。本次一并校正为 v1.5.2 现状。v1.4.8 → v1.5.1 之间的源码快照未在本机留存，审计链以本次 `F:\agenttool\opencode2api\`（v1.5.2）为起点。
 
-本地 Go 1.25.6 与官方 CI 的 Go 1.24.13 编出的体积与哈希不同（13,972,480 B vs 13,897,728 B），属工具链差异，不是源码差异：`gateway-src\` 内容与 tag `v1.4.8` 一致（`git clone --depth 1 --branch v1.4.8` 后剔 `.git`，未改一行）。`-X main.version=v1.4.8` 是必带项，省了二进制自报 `dev`，`/healthz` 就分不出跑的是哪一版。
+本次走的是"直接本地编译替换"一条路：源码快照落位 `F:\agenttool\opencode2api\`（v1.5.2 / `fc7744a`），本地编译后替换母本与运行目录两份 exe。**审计链成立**——装机的 exe 就是拿 2.1 那个快照、按表里那条命令编出来的，"exe 由入库源码编出"成立，查实现直接看 `F:\agenttool\opencode2api\`，不必再跑去上游仓库翻 commit。
 
-v1.4.8 对本套部署的实际影响（只列有关的三条，其余为 Responses 协议整形、legacy `functions` 转换、Go 订阅 OAuth 登录，与本部署无关）：
+本地 Go 1.25.6 与官方 CI 的 Go 1.24.x 编出的体积与哈希不同，属工具链差异，不是源码差异：快照内容与 tag `v1.5.2` 一致（官方源码包解压，未改一行）。`-X main.version=v1.5.2` 是必带项，省了二进制自报 `dev`，`/healthz` 就分不出跑的是哪一版。依赖拉取经 `goproxy.cn`（默认 `proxy.golang.org` 在本机 IPv6 下连不通）。
 
-| 变更 | 对我们的意义 |
-|------|-------------|
-| 工具线上名由 `clint_` 改为 `mcp_` 命名空间（上游 PR #182） | 直接冲着免费层被拒的 `429 FreeUsageLimitError` 去的，我们跑 anonymous 车道正是吃这条修复。网关在中间改名、回程还原，宿主看到的工具名不变（实测带 tools 的请求往返后仍是客户端声明的名字） |
-| 重试保留最近一次上游 HTTP 响应、状态码与 `Retry-After`；重试前释放旧连接与 WARP lease | 三次重试若全为传输失败，不再被通用网络错误掩盖——日志里能拿到真实 429，判"该换桶"还是"模型挂了"终于有据 |
-| 新增可选 `upstream.prompt_environment` 与顶层 `go_subscription` | 两项均 `omitempty`，不填即保持原行为；**旧 config.json 原样可跑新 exe**，升级当时未改任何车道/重试/出口配置（`warp.enabled` 另在 2026-11-17 单独改为 true，见第 8 章） |
+v1.5.0 / v1.5.1 / v1.5.2 对本套部署的实际影响（anonymous + WARP、无付费键、无 OAuth，只列有关条目）：
 
-升级后的落地验证（2026-11-17，两次都跑过：官方包一次、最终装机的本地编译 exe 再跑一次，结论一致）：启动日志与 `/healthz` 均报 `version=v1.4.8`、`ready=true`、`exposed=12`；`/v1/models` 返回 12 个暴露模型（与升级前一致）；`deepseek-v4.1-flash-free` 普通对话 2 秒返回 `pong`；带 `tools` 的请求 3 秒返回 `finish_reason=tool_calls`，工具名与参数完整还原。以上是 `warp.enabled=false` 裸线直连下的数据，启用 WARP 后同一套请求的延迟升至 6~16 秒（见 8.3）。验证完即停掉进程，8080／8081 不留占用。
+| 版本 | 变更 | 对我们的意义 |
+|------|------|-------------|
+| v1.5.1 | 工具顶层描述中的普通空格默认替换为 NBSP（`U+00A0`，上游 #188） | 续接 v1.4.8 的 `mcp_` 改名，进一步治免费层 `429 FreeUsageLimitError`——有的工具光改名还不够，描述文本也会被拒。我们跑 anonymous 车道带 tools 正是吃这条 |
+| v1.5.1 | 客户端环境隔离（上游 #190） | 提示词里的 `<env>` 块不再拿网关进程自己的工作目录/平台/git 状态冒充客户端环境，缺失标 `unknown`；请求可带顶层 `client_environment`，`upstream.prompt_environment` 仍作部署级默认保留。7.8 的说明据此仍成立，但默认值语义已变 |
+| v1.5.2 | 新增 `retry.stream_resume_enabled`（默认 false，上游 #75） | 匿名 Chat 文字流的断流续传，默认关。本部署未启用，保持原行为 |
+| v1.5.2 | 新增 `warp.proxy_fallback`（默认 false，上游 #196） | 仅显式开启才允许匿名车道在 429/封 IP/出口不可用后回退 `proxies`。本部署未开启，WARP 失败仍 fail-closed，行为不变 |
+| v1.5.2 | 退役模型可能返回 410（上游 #196） | 上游下线的模型不再混在目录里，客户端需处理 410 |
+| v1.5.0 | OAuth 字段改名 `go_subscription`→`go_oauth`、`zen_subscription`→`zen_oauth`；anonymous 默认关闭 | 本部署无 OAuth、无付费键，且 `anonymous: true` 是显式设置（升级保留），config.json 原样可跑新 exe，无需改动 |
+
+升级后的落地验证（2026-12-04，对最终装机的本地编译 exe，`warp.enabled=true` 走 WARP 出口）：启动日志与 `/healthz` 均报 `version=v1.5.2`、`ready=true`、`warp.status=ready`（ipv6 双出口 `2a09:bac5:1f48:183c::…`、`2a09:bac1:1980:58::…` 注册成功）；`/v1/models` 返回 9 个暴露模型（上游免费清单已变动，升级前 v1.5.1 同为 9 个，非本次退化）；`deepseek-v4.1-flash-free` 普通对话 2 秒返回 `pong`。验证后网关保持常驻（WMI 拉起，stdout 重定向到运行目录 `gateway_stdout.log`），8080／8081 在跑。
 
 ## 3 使用场景
 
@@ -190,6 +207,8 @@ anonymous 是我们的上游；zen 那个参与状态文件名指纹，勿改。
 
 除日期外，其余四项都可被 v1.4.8 新增的可选项 `prompt_environment`（`working_directory`／`workspace_root`／`platform`／`is_git_repo`）覆写。默认值全部运行时算出，不落在配置里：`working_directory` 与 `workspace_root` 取网关进程启动时的当前目录（`os.Getwd()`，每进程只算一次，取不到才回落 `/workspace`）；`is_git_repo` 恒为 `yes`，照官方客户端文本写死，与实际是不是仓库无关；`platform` 取 `runtime.GOOS`，Windows 归一为 `win32`。
 
+> **v1.5.1 起语义已变（上游 #190 客户端环境隔离），本节上文描述的是 v1.4.8 行为。** 现行 v1.5.2：网关不再拿自己的工作目录/平台/git 状态冒充客户端环境——宿主请求没带客户端信息时，这些字段标 `unknown`，工作目录也不再直接当作工作区根。客户端可在推理请求顶层带 `client_environment`（`working_directory`／`workspace_root`／`platform`／`is_git_repo` 四项，文本≤4096 bytes，平台 linux/darwin/win32，格式不符回 400），网关在协议转换前读取并剥离、不转发上游；也会识别 system/developer 指令里格式明确的 `<env>` 块与独立 user 消息里的 `<environment_context>`，最后一次独立更新优先。`upstream.prompt_environment` 仍作**部署级默认**保留，客户端已明确提供的环境不被部署默认覆盖。环境只属当前请求、不跨请求缓存。
+
 因为跟着启动目录走，**换机器或换部署目录都不用改配置**：两个启动壳开头的 `cd /d "%~dp0"` 会把当前目录切到脚本所在处，环境块随之自动指向新位置。只有从计划任务、服务、快捷方式或任意目录直接拉起 exe 时，当前目录可能是 `C:\Windows\System32` 之类，环境块就会写成那个目录。
 
 需要钉死时（上一种启动方式，或想让它指向真正干活的后端目录）写：
@@ -211,6 +230,8 @@ anonymous 是我们的上游；zen 那个参与状态文件名指纹，勿改。
 
 max_attempts=3，timeout_seconds=300，与宿主 timeout=300 对齐。
 
+v1.5.2 起启用 `stream_resume_enabled=true`（匿名流续传）。这是 v1.5.2 新增能力，**专用于匿名 Chat 车道**：上游 SSE 流中途断掉（免费车道常见）时，网关拿已收到的部分文本回调上游续传后续内容，对客户端表现为一条连续的流，而不是直接报错。配套 `stream_resume_max_attempts=1`（最多续传 1 次）、`stream_resume_timeout=60`（单次续传 60 秒）取默认。续传只在匿名 + Chat 协议下生效，带工具调用的流、非 Chat 协议、诊断请求自动跳过续传。免费不耗额外额度，属"断线重连续讲"，对本机纯匿名车道是直接可靠性增益。
+
 ### 7.10 models（模型目录）
 
 refresh_seconds=300，每 5 分钟刷新；free_only=false，清单全出（现暴露 12 个，穿 WARP 实测 11 个可用，见第 8 章）。
@@ -221,7 +242,9 @@ refresh_seconds=300，每 5 分钟刷新；free_only=false，清单全出（现�
 
 ### 7.12 logging（日志）
 
-level=info，ring_size=2000。
+level=info，ring_size=2000。v1.5.2 起启用 `file_path=opencli_gateway.log`（相对路径，落在各自 config 同目录）：网关除 stdout 外同时把日志写入该文件，单文件 32MB 上限，写满轮替为 `.1` 备份（`opencli_gateway.log.1`），加活动文件共约 64MB 封顶，不会无限涨。info 级只记请求事件（路由、耗时、车道、token 数、WARP 出口等），**不含对话正文**；`dump_request_bodies=false` 保持关闭（那句才落对话内容，敏感）。文件日志解决此前"只有 stdout、控制台一关日志就丢"的排障痛点。
+
+> 注：`logging.file_path` 不得指向 config.json、`.bak`、`.models.catalog.json`、proxyfile 等运行数据文件，否则网关拒绝启动（防日志覆盖配置）。
 
 ### 7.13 webui（管理台）
 
@@ -236,6 +259,31 @@ level=info，ring_size=2000。
 ### 7.15 reasoning（推理力度）
 
 effort=high。
+
+### 7.16 v1.5.x 新增字段取舍（本机启用/不启用）
+
+v1.5.0／1／2 一路新增的可选字段，按"对本机（纯匿名免费车道、WARP 出口、无付费键、宿主已按 `-free` 后缀对接）是否有价值"逐项定夺，2026-12-04 落定。新增字段全部可选（`omitempty`），不写走默认，旧 config 原样可跑新 exe。
+
+**已启用（有价值、免费、不破坏现状）：**
+
+| 字段 | 取值 | 价值 |
+|------|------|------|
+| `retry.stream_resume_enabled` | `true` | 匿名 Chat 流中断续传，免费不耗额度（见 7.9） |
+| `logging.file_path` | `opencli_gateway.log` | 轮替文件日志，排障不再依赖易丢的 stdout（见 7.12） |
+
+**不启用（付费相关 / 破坏现状 / 耗额度 / 破坏隔离）：**
+
+| 字段 | 为什么不用 |
+|------|-----------|
+| `go_oauth`／`zen_oauth` | v1.5.0 由 `go/zen_subscription` 改名而来，存 OAuth 连接。本机无付费订阅，用不到 |
+| `keys_direct` | v1.5.0 新增，付费键位直连不走出口池。本机无付费键 |
+| `proxy_bindings` | v1.5.0 新增，按付费键指纹绑定出口。本机无付费键 |
+| `models.strip_free_suffix`／`models.aliases` | v1.5.0 新增，把公开模型 ID 的 `-free` 后缀去掉或映射成自定义名。本机宿主已按 `-free` 后缀对接，启用会改变公开模型名、破坏现有对接 |
+| `models.active_probes` | v1.5.0 新增，后台主动发推理探测模型健康。会消耗免费额度；默认被动从真实请求学健康状态已够 |
+| `warp.proxy_fallback` | v1.5.2 新增，WARP 出口"打光"时回退到 proxies 直连。触发条件（源码 `upstream.go:455`、`shouldFallbackWARP`）：仅当 WARP 落到上游 429（免费额度打爆）／免费车道 IP 被封／WARP 出口不可用，且仅对匿名免费车道生效（诊断请求、钉死出口的请求一律不回退）。默认 false=fail-closed（WARP 失效就直接失败，绝不退回裸代理）；开了会在 IP 已被上游盯上时退回 `direct` 裸 IP 直连，正是最不该裸奔时破功，故保持关闭 |
+| `logging.dump_request_bodies` | 落盘上游请求体（含对话正文），敏感，保持关闭 |
+
+> 其余 v1.5.x 字段（`stream_resume_max_attempts`／`stream_resume_timeout`、`models.anonymous_backoff`、`webui` OAuth 相关）取默认或本机场景不涉及，无需显式配置。`models.anonymous_backoff`（匿名车道熔断）默认即启用，无需写。
 
 ## 8 网关内置 WARP 出口池
 

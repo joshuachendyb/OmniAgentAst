@@ -45,7 +45,8 @@
                  },
     "retry":  {
                   "max_attempts":  3,
-                  "timeout_seconds":  300
+                  "timeout_seconds":  300,
+                  "stream_resume_enabled":  true
               },
     "models":  {
                    "refresh_seconds":  300,
@@ -69,6 +70,7 @@
     "logging":  {
                     "level":  "info",
                     "ring_size":  2000,
+                    "file_path":  "opencli_gateway.log",
                     "dump_request_bodies":  false
                 },
     "webui":  {
