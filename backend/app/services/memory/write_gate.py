@@ -67,6 +67,9 @@
 # 2026-12-03 opencode - 三堂会审落实: revise_item 加原状态白名单(仅 active/candidate 可编辑,
 #   rejected/superseded/archived 不再可借编辑复活或改标注绕过治理); 候选编辑取消 auto-supersede,
 #   与 active 统一为确认时经 revises 链替换旧条目, 修复新候选被拒后旧候选卡 superseded 不可恢复的死链。
+# 2026-12-03 opencode - 三堂会审修正: (1) 编辑契约收敛为标题/正文/主题, 移除路由不可达的 kind/importance
+#   分支(importance 唯一写口为 feedback 加减分, kind 重分类非编辑职责, 消除半截未接线能力);
+#   (2) 修正候选再编辑时继承原 revises 目标并作废中间候选, 杜绝确认后原活条目与修正版双生效的断链。
 
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
@@ -498,10 +501,12 @@ def revise_item(conn, mem_handle: str, changes: Dict[str, Any], *, actor: str,
                 task_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """对已存在记忆提出修正（按身份/标注两类分流，均留审计，绝不静默丢弃）。
 
-    记忆身份 = (kind, content_hash)，正文或类型变化即身份变更：
+    编辑契约仅标题/正文/主题（kind 重分类与 importance 调分不属本入口：前者改变记忆身份、
+    后者唯一写口为 feedback 加减分）。
+    记忆身份 = (kind, content_hash)，正文变化即身份变更：
       - 身份变更：走候选制生成新版本，旧条目(active/candidate)待用户确认后由 confirm 的 revises 链接
         superseded；若新身份已归属其它活条目（active/candidate）返回 conflict_with，不合并、不改动原条目。
-      - 标注变更（title/subject/importance，身份不变）：就地更新并写 amend 审计，可追溯可回滚。
+      - 标注变更（title/subject，身份不变）：就地更新并写 amend 审计，可追溯可回滚。
     返回 None=条目不存在；{'error':'empty_content'|'invalid_status'}=正文清空/状态不可编辑；其余见各分支 dict。
     """
     row = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
@@ -537,30 +542,28 @@ def revise_item(conn, mem_handle: str, changes: Dict[str, Any], *, actor: str,
 
 
 def _plan_revision(orig: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
-    """计算修正后的字段与身份/标注变更标记；正文清空返回 {'error':'empty_content'}。"""
+    """计算修正后的字段与身份/标注变更标记；正文清空返回 {'error':'empty_content'}。
+
+    只接受标题/正文/主题三个可编辑字段；kind 与 importance 不在此受理（见 revise_item）。
+    """
     new_content = str(changes["content"] if changes.get("content") is not None
                       else orig["content"]).strip()
     if not new_content:
         return {"error": "empty_content"}
     new_title = str(changes["title"] if changes.get("title") is not None
                     else orig["title"]).strip() or new_content[:40].replace("\n", " ")
-    new_kind = str(changes.get("kind") or orig["kind"]).strip()
     new_subject = changes["subject"] if "subject" in changes else orig["subject"]
     if new_subject is not None:
         new_subject = str(new_subject).strip() or None
-    new_importance = (float(changes["importance"]) if changes.get("importance") is not None
-                      else float(orig["importance"]))
-    # 身份以 (kind, content_hash) 为准；正文仅空白差异归一为同 hash, 视为未改内容。
+    # 身份以 (kind, content_hash) 为准；kind 不可经此编辑，正文仅空白差异归一为同 hash 视为未改内容。
     new_hash = store.compute_content_hash(new_content)
-    identity_changed = (new_hash != (orig["content_hash"] or "")) or (new_kind != orig["kind"])
+    identity_changed = new_hash != (orig["content_hash"] or "")
     annotations_changed = (new_title != orig["title"]
-                           or new_subject != orig["subject"]
-                           or new_importance != float(orig["importance"]))
+                           or new_subject != orig["subject"])
     return {
-        "new_content": new_content, "new_title": new_title, "new_kind": new_kind,
-        "new_subject": new_subject, "new_importance": new_importance,
-        "new_hash": new_hash, "identity_changed": identity_changed,
-        "annotations_changed": annotations_changed,
+        "new_content": new_content, "new_title": new_title,
+        "new_subject": new_subject, "new_hash": new_hash,
+        "identity_changed": identity_changed, "annotations_changed": annotations_changed,
     }
 
 
@@ -568,12 +571,13 @@ def _revise_identity(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str
                      *, actor: str, task_id: Optional[str]) -> Dict[str, Any]:
     """身份变更分支：冲突查重→同身份墓碑复活或新建候选；返回结果 dict。
 
-    修正只生成候选并写 structured.revises，旧条目(active/candidate)待确认时由 confirm 的
-    revises 链 supersede，编辑阶段不作废旧条目。
+    修正只生成候选并写 structured.revises。旧条目为 active 时待确认由 confirm 的 revises 链
+    supersede；旧条目本身是候选（对某条活记忆的未确认提案）时，新提案继承原 revises 目标并
+    立即作废该中间候选，避免确认后原活条目与修正版双生效的断链。
     """
-    new_kind, new_hash = plan["new_kind"], plan["new_hash"]
+    new_kind, new_hash = orig["kind"], plan["new_hash"]
     new_title, new_content = plan["new_title"], plan["new_content"]
-    new_subject, new_importance = plan["new_subject"], plan["new_importance"]
+    new_subject, new_importance = plan["new_subject"], orig["importance"]
     # 冲突只认仍有效的同身份条目；archived/rejected/superseded 是同身份墓碑，不构成活冲突。
     other = conn.execute(
         "SELECT mem_handle FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
@@ -588,7 +592,14 @@ def _revise_identity(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str
             structured = {}
     except (ValueError, TypeError):
         structured = {}
-    structured["revises"] = mem_handle
+    # 候选若是某条活记忆的修正提案（revises 指向原条），再编辑应继续指向原条而非中间候选；
+    # 否则确认只会取代中间候选，原活条目仍生效，出现双生效。
+    revise_target = mem_handle
+    if orig["status"] == "candidate":
+        inherited = structured.get("revises")
+        if isinstance(inherited, str) and inherited and inherited != mem_handle:
+            revise_target = inherited
+    structured["revises"] = revise_target
     candidate = {
         "title": new_title, "content": new_content, "kind": new_kind,
         "scope": orig["scope"], "scope_ref": orig["scope_ref"],
@@ -619,22 +630,22 @@ def _revise_identity(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str
         new_handle = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
     new_row = conn.execute("SELECT status FROM memory_items WHERE mem_handle=?", (new_handle,)).fetchone()
     new_status = new_row["status"] if new_row else "candidate"
-    # 修正一律生成候选，active/candidate 同口径：待确认时由 confirm 的 revises 链替换旧条目，
-    # 不在编辑时提前作废旧候选，避免新候选被拒后旧候选已卡 superseded、两条均不可恢复的死链。
+    # 旧条目为独立候选(revises 指向自身)时保留, 令新候选被拒后仍可确认, 不产生无活条目的死链;
+    # 旧条目是中间修正提案(revise_target 指向原活条)时立即作废, 消除队列并列并防确认后双生效。
+    if orig["status"] == "candidate" and revise_target != mem_handle:
+        store.supersede_item(conn, mem_handle, new_handle, actor=actor, task_id=task_id)
     return {"mem_handle": new_handle, "status": new_status, "revised_from": mem_handle,
             "prev_status": orig["status"]}
 
 
 def _revise_annotations(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str, Any],
                         *, actor: str, task_id: Optional[str]) -> Dict[str, Any]:
-    """标注变更分支（身份不变）：就地更新 title/subject/importance 并写 amend 审计（可回滚）。"""
+    """标注变更分支（身份不变）：就地更新 title/subject 并写 amend 审计（可回滚）。"""
     conn.execute(
-        "UPDATE memory_items SET title=?, subject=?, importance=? WHERE mem_handle=?",
-        (plan["new_title"], plan["new_subject"], plan["new_importance"], mem_handle))
+        "UPDATE memory_items SET title=?, subject=? WHERE mem_handle=?",
+        (plan["new_title"], plan["new_subject"], mem_handle))
     store.audit_log(conn, mem_handle, "amend", actor=actor, task_id=task_id,
-                    before={"title": orig["title"], "subject": orig["subject"],
-                            "importance": orig["importance"]},
-                    after={"title": plan["new_title"], "subject": plan["new_subject"],
-                           "importance": plan["new_importance"]})
+                    before={"title": orig["title"], "subject": orig["subject"]},
+                    after={"title": plan["new_title"], "subject": plan["new_subject"]})
     return {"mem_handle": mem_handle, "status": orig["status"],
             "revised_from": mem_handle, "amended": True}

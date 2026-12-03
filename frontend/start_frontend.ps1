@@ -4,6 +4,8 @@
 # Edit history: 2026-12-03 09:10 XiaoOu - step1 self-heal: old "port listening then exit 0" skipped health check.
 #   Stale process with half-applied HMR reports "running" but is unusable (2026-12-03 task list not refreshed).
 #   Now: listening -> health check (page + proxy), healthy -> skip, unhealthy -> kill tree and restart, no window.
+# 2026-12-03 opencode - 三堂会审修正: 前端存活只以页面 200 为判据; 后端代理 /api/v1/health 5xx(后端未起/
+#   重启中)不再触发 taskkill, 否则误杀正常前端并丢失会话; 代理异常降级为只读告警。启动后校验同理。
 param(
     [int]$Port = 5173,
     [int]$TimeoutSeconds = 90
@@ -15,21 +17,27 @@ $logDir  = Join-Path $root 'logs'
 $outLog  = Join-Path $logDir 'frontend-dev.log'
 $pidFile = Join-Path $logDir 'frontend-dev.pid'
 
-# 1) 先健康探测页面+代理: 200/200 说明服务在且健康, 直接跳过; 否则杀掉旧进程树再重启, 保持无窗口
+# 1) 先探测页面: 200 说明前端进程活着, 直接跳过; 页面不可达才判定前端已死, 杀旧进程树重启。
+#    后端代理健康只作只读告警, 不参与存活判定 —— 后端未起/重启时代理 5xx 与前端无关,
+#    若据此 taskkill 会误杀正常前端并丢失会话(半 HMR 僵尸仍由页面探测兜底)。
 #    注意: 不用 Get-NetTCPConnection 判活 —— -File 脚本内该 cmdlet 对 Listen 查询偶发返回空(实测),
-#    健康探测本身就是最可靠的"服务在不在"判据; 仅在需要杀进程时才按端口查 PID。
-$healthy = $false
+#    页面探测本身就是最可靠的"前端在不在"判据; 仅在需要杀进程时才按端口查 PID。
+$pageOk = $false
 try {
     $pg = Invoke-WebRequest -Uri "http://localhost:$Port/" -TimeoutSec 10 -UseBasicParsing
-    $px = Invoke-WebRequest -Uri "http://localhost:$Port/api/v1/health" -TimeoutSec 10 -UseBasicParsing
-    $healthy = ($pg.StatusCode -eq 200 -and $px.StatusCode -eq 200)
-} catch { $healthy = $false }
-if ($healthy) {
-    "前端已在运行且健康: http://localhost:$Port"
+    $pageOk = ($pg.StatusCode -eq 200)
+} catch { $pageOk = $false }
+if ($pageOk) {
+    "前端已在运行: http://localhost:$Port"
+    # 代理链路只读告警: 后端未起/重启中不影响前端存活, 绝不触发杀进程
+    try {
+        $px = Invoke-WebRequest -Uri "http://localhost:$Port/api/v1/health" -TimeoutSec 10 -UseBasicParsing
+        if ($px.StatusCode -ne 200) { "提示: 后端代理 /api/v1/health 返回 $($px.StatusCode), 前端不受影响" }
+    } catch { "提示: 后端代理暂不可用(后端可能未启动或重启中), 前端不受影响" }
     exit 0
 }
-# 不健康: 杀掉旧进程树(优先 pid 文件里的 launcher, 其次按端口查 PID), 等端口释放后走下方重启
-"前端 :$Port 健康校验失败, 杀掉旧进程树后重启"
+# 页面探测失败: 前端确实不在或半死, 杀掉旧进程树(优先 pid 文件里的 launcher, 其次按端口查 PID), 等端口释放后走下方重启
+"前端 :$Port 页面探测失败, 杀掉旧进程树后重启"
 $killPid = 0
 if (Test-Path $pidFile) {
     $oldLauncher = Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -72,11 +80,15 @@ if (-not $conn) {
     exit 1
 }
 
-# 4) 健康校验: 页面链路 + 后端代理链路, 两条都通才算真的起来了
-$page  = Invoke-WebRequest -Uri "http://localhost:$Port/" -TimeoutSec 20 -UseBasicParsing
-$proxy = Invoke-WebRequest -Uri "http://localhost:$Port/api/v1/health" -TimeoutSec 20 -UseBasicParsing
+# 4) 启动后校验: 页面 200 即启动成功; 代理仅只读告警, 后端未起不判启动失败(前端页面本身已可用)
+$page = Invoke-WebRequest -Uri "http://localhost:$Port/" -TimeoutSec 20 -UseBasicParsing
 '启动成功'
 "  页面  http://localhost:$Port  HTTP $($page.StatusCode)"
-"  代理  /api/v1/health -> 后端 :$(if ($env:BACKEND_PORT) { $env:BACKEND_PORT } else { 8100 })  HTTP $($proxy.StatusCode)"
+try {
+    $proxy = Invoke-WebRequest -Uri "http://localhost:$Port/api/v1/health" -TimeoutSec 20 -UseBasicParsing
+    "  代理  /api/v1/health -> 后端 :$(if ($env:BACKEND_PORT) { $env:BACKEND_PORT } else { 8100 })  HTTP $($proxy.StatusCode)"
+} catch {
+    "  代理  后端暂不可用(未启动或重启中), 前端页面不受影响"
+}
 "  进程  vite PID $($conn.OwningProcess) / launcher PID $($launcher.Id)"
 "  日志  $outLog"

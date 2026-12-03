@@ -21,6 +21,8 @@
 #   正文/类型变更统一为确认后经 revises 链替换旧条目(候选不再编辑时提前作废)。
 # 2026-12-03 opencode - 管理端彻底删除: 新增 POST /memory/items/{mem_handle}/purge(store.purge_item 物理移除
 #   条目+审计链+向量行, FTS 触发器自清, 不可恢复), 与 DELETE(丢弃=软删可恢复)语义相反; DELETE 仅注释补"丢弃"。
+# 2026-12-03 opencode - 三堂会审修正: edit 契约明确为标题/正文/主题(不含 kind/importance), 修正候选再编辑
+#   时后端继承原 revises 目标准确替换原活条目; 补 rejected 结果的 dangerous 兜底, 不把门控拒绝误报为 revised。
 
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 import logging
@@ -150,9 +152,9 @@ async def edit_item(
 ) -> Dict[str, Any]:
     """人工编辑条目正文/标题/主体：走 write_gate.revise_item 候选制修正。
 
-    仅 active/candidate 可编辑, 其它状态返回 invalid_status；正文/类型变更生成修正候选，经 revises
+    仅 active/candidate 可编辑, 其它状态返回 invalid_status；正文变更生成修正候选，经 revises
     链在确认后替换旧条目；撞活条目返回 conflict 不静默合并；纯标注就地 amend；命中敏感内容返回
-    dangerous。返回 change_type 供前端提示。
+    dangerous。返回 change_type 供前端提示。kind 重分类与 importance 调分不在此入口受理。
     """
     changes = body.model_dump(exclude_unset=True)
     if not changes:
@@ -167,6 +169,9 @@ async def edit_item(
         return {"ok": False, "reason": reason, "mem_handle": mem_handle}
     if "conflict_with" in result:
         return {"ok": False, "reason": "conflict", **result}
+    # 兜底: 门控若把修正落为 rejected(非预期), 按 dangerous 如实返回, 不误报为 revised 成功。
+    if result.get("status") == "rejected":
+        return {"ok": False, "reason": "dangerous", "mem_handle": mem_handle}
     change_type = ("amended" if result.get("amended")
                    else "unchanged" if result.get("unchanged") else "revised")
     return {"ok": True, "change_type": change_type, **result}

@@ -41,6 +41,8 @@
 #   revises 链替换、撞活条目报冲突而非静默合并; store 不再持独立 edit_content 原地改写路径。
 # 2026-12-03 opencode - 管理端彻底删除: 新增 purge_item(物理移除 memory_items+审计链+向量行, FTS 触发器
 #   自清, 不可恢复), 与 delete_item 软删(置 rejected 可恢复)语义相反; 供管理页"彻底删除"强操作走独立写口。
+# 2026-12-03 opencode - 三堂会审修正: purge_item 文档收敛为"主行+自身审计链+向量行", 不再夸大"全部痕迹"
+#   (历史注入日志与他条审计快照的句柄属既有事实, 残留无功能副作用), 行为不变。
 
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import difflib
@@ -579,11 +581,13 @@ def restore_item(conn, mem_handle: str, *, actor: str = "admin",
 
 
 def purge_item(conn: Any, mem_handle: str) -> bool:
-    """彻底删除（管理端强操作）：物理移除该条目在库内的全部痕迹，不可恢复。
+    """彻底删除（管理端强操作）：物理移除该条目的主行、自身审计链与向量行，不可恢复。
 
     2026-12-03 opencode - 区别于 delete_item(置 rejected 软删可恢复): 依次物理删除
-    memory_audit 审计链 / memory_embeddings 向量行(增强关闭态库可能无此表, PRAGMA 探测幂等兜底) /
-    memory_items 主行(触发 _ad 自动清 FTS 双索引)。不写审计——彻底删除即不留痕。
+    memory_audit 中该 mem_handle 的审计链 / memory_embeddings 向量行(增强关闭态库可能无此表,
+    PRAGMA 探测幂等兜底) / memory_items 主行(触发 _ad 自动清 FTS 双索引)。不写审计——彻底删除即不留痕。
+    历史注入日志 injected_ids 与他条审计快照中的句柄属既有事实记录, 不在本操作清除范围;
+    残留句柄仅作历史追溯, 确认链路 supersede 对已删目标幂等无副作用。
     条目不存在返回 False；actor 不入参，本操作不写 memory_audit，由路由层自行记日志。
     """
     if not mem_handle:
