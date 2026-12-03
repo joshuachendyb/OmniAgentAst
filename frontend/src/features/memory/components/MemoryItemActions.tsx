@@ -15,6 +15,8 @@
 // 2026-12-03 opencode - 术语精简: 界面按钮/确认文案"彻底删除"→"删除"(2字), 与"丢弃"并排更简洁;
 //   物理不可恢复语义保留在确认弹窗描述与提示中, onPurge 接口与行为不变。
 // 2026-12-03 opencode - 术语定型: 反馈按钮/确认文案→"否决"(动作词, 与"采纳"对仗); accepted=false 语义不变。
+// 2026-12-03 opencode - 术语再定型: 反馈按钮/确认文案"采纳/否决"→"加分/减分"(评分语义, 比二元裁决更贴切);
+//   accepted 语义与升降权行为不变, 仅改界面文案与提示。
 
 import React from 'react';
 import { Button, Popconfirm, Space, Tooltip } from 'antd';
@@ -92,14 +94,14 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
   const adoptButton = onFeedback ? (
     <Tooltip
       key="adopt"
-      title="标记这条记忆有用：重要度上调并计一次使用；它是对已生效记忆的质量反馈，不是再次确认。"
+      title="给这条记忆加分：重要度上调并计一次使用；它是对已生效记忆的质量评价，不是再次确认。"
     >
       <Button
         {...buttonProps}
         disabled={busy}
         onClick={() => onFeedback(item.mem_handle, true)}
       >
-        采纳
+        加分
       </Button>
     </Tooltip>
   ) : null;
@@ -107,15 +109,15 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
   const correctButton = onFeedback ? (
     <Popconfirm
       key="correct"
-      title="确认否决这条记忆？"
-      description="质量反馈而非再次确认：重要度下调，连续两次否决将退回待确认复核。"
-      okText="否决"
+      title="确认减分这条记忆？"
+      description="质量评价而非再次确认：重要度下调，连续两次减分将退回待确认复核。"
+      okText="减分"
       cancelText="取消"
       disabled={busy}
       onConfirm={() => onFeedback(item.mem_handle, false)}
     >
       <Button {...buttonProps} danger disabled={busy}>
-        否决
+        减分
       </Button>
     </Popconfirm>
   ) : null;

@@ -27,6 +27,8 @@
 //   窄列(状态/类型/范围)压到内容贴合最小宽; scroll.x 仅作窄屏横滚兜底阈值, 列宽取值全取 memoryLayout.columns。
 // 2026-12-03 opencode - 术语精简: 批量丢弃弹窗说明"彻底删除"→"删除"(物理不可恢复, 仍限单条操作)。
 // 2026-12-03 opencode - 术语定型: 批量反馈按钮/确认文案→"否决"(动作词); 降权语义不变。
+// 2026-12-03 opencode - 术语再定型: 批量反馈按钮/确认文案"采纳/否决"→"加分/减分"(评分语义);
+//   批量反馈接口与升降权行为不变, 仅改界面文案与提示。
 
 import React, { useMemo } from 'react';
 import { Button, Empty, Popconfirm, Table, Tag } from 'antd';
@@ -135,15 +137,15 @@ export const MemoryItemTable: React.FC<Props> = ({
           <Button
             size="small"
             disabled={batchPending || !allActive}
-            title="标记所选记忆有用（质量反馈，非再次确认）：重要度上调并计一次使用。"
+            title="给所选记忆加分（质量评价，非再次确认）：重要度上调并计一次使用。"
             onClick={() => onBatchFeedback(selectedHandles, true)}
           >
-            批量采纳
+            批量加分
           </Button>
           <Popconfirm
-            title={`确认否决选中的 ${selectedCount} 条记忆？`}
-            description="质量反馈而非再次确认：重要度下调，连续两次否决将退回待确认复核。"
-            okText="否决"
+            title={`确认减分选中的 ${selectedCount} 条记忆？`}
+            description="质量评价而非再次确认：重要度下调，连续两次减分将退回待确认复核。"
+            okText="减分"
             cancelText="取消"
             okButtonProps={{ danger: true }}
             onConfirm={() => onBatchFeedback(selectedHandles, false)}
@@ -152,9 +154,9 @@ export const MemoryItemTable: React.FC<Props> = ({
               size="small"
               danger
               disabled={batchPending || !allActive}
-              title="否决所选记忆（质量反馈，非再次确认）：重要度下调，连续两次否决退回待确认。"
+              title="给所选记忆减分（质量评价，非再次确认）：重要度下调，连续两次减分退回待确认。"
             >
-              批量否决
+              批量减分
             </Button>
           </Popconfirm>
           <Button
