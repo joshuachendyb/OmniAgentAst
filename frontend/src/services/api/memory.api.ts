@@ -19,6 +19,7 @@
 //   确认后经 revises 链替换旧条目; reason 契约补 invalid_status(非 active/candidate 不可编辑)。
 // 2026-12-03 opencode - 管理端彻底删除: 新增 purgeItem(POST .../purge, 物理移除条目+审计+向量, 不可恢复),
 //   与 deleteItem(丢弃=软删可恢复)并存; deleteItem 注释改"丢弃"。
+// 2026-12-03 opencode - 术语精简: purgeItem 注释"彻底删除"→"删除"(物理移除语义/接口不变)。
 
 import api from './client';
 
@@ -239,7 +240,7 @@ export const memoryApi = {
     return response.data;
   },
 
-  /** 彻底删除条目（物理移除、不可恢复）：区别于丢弃，后端 ok 为准。 */
+  /** 删除条目（物理移除、不可恢复）：区别于丢弃，后端 ok 为准。 */
   purgeItem: async (
     memHandle: string,
     taskId?: string

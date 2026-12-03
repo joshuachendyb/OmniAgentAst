@@ -57,7 +57,7 @@ interface Props {
   onDetail: (item: MemoryItem) => void;
   /** 逐行编辑(走 revise 候选制); 与记忆条目表共用。 */
   onEdit: (item: MemoryItem) => void;
-  /** 逐行彻底删除(物理、不可恢复)。 */
+  /** 逐行删除(物理、不可恢复)。 */
   onPurge: (memHandle: string) => void;
 }
 

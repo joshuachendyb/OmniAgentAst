@@ -18,6 +18,7 @@
 //   条目表筛选不再出现情景事件/操作步骤; 展示映射 MEMORY_KIND_LABELS 仍保留四类兜底旧数据。
 // 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 审计动作 delete 标签改"丢弃"(软删可恢复, 色 orange), 新增
 //   purge="彻底删除"(物理不可恢复, 色 red); 与后端 store.delete_item / store.purge_item 口径对齐。
+// 2026-12-03 opencode - 术语精简: 审计动作 purge 标签"彻底删除"→"删除"(物理不可恢复语义/色 red 不变)。
 
 export const MEMORY_KIND_LABELS: Record<string, string> = {
   semantic: '语义事实',
@@ -122,7 +123,7 @@ export const MEMORY_AUDIT_ACTION_LABELS: Record<string, string> = {
   reject: '拒绝',
   delete: '丢弃',
   forget: '遗忘',
-  purge: '彻底删除',
+  purge: '删除',
   restore: '恢复',
   supersede: '被取代',
   archive: '归档',

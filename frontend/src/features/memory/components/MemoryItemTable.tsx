@@ -25,6 +25,7 @@
 //   (物理移除、不可恢复), 与 MemoryItemActions 共用。
 // 2026-12-03 opencode - 列间留白压到最小+正文加宽: 内容列去固定宽改唯一弹性列吃满容器剩余空间,
 //   窄列(状态/类型/范围)压到内容贴合最小宽; scroll.x 仅作窄屏横滚兜底阈值, 列宽取值全取 memoryLayout.columns。
+// 2026-12-03 opencode - 术语精简: 批量丢弃弹窗说明"彻底删除"→"删除"(物理不可恢复, 仍限单条操作)。
 
 import React, { useMemo } from 'react';
 import { Button, Empty, Popconfirm, Table, Tag } from 'antd';
@@ -120,7 +121,7 @@ export const MemoryItemTable: React.FC<Props> = ({
           </span>
           <Popconfirm
             title={`丢弃选中的 ${selectedCount} 条？`}
-            description="软删置「已移除」，可在筛选中恢复；不改动数据库。彻底删除请在单条操作。"
+            description="软删置「已移除」，可在筛选中恢复；不改动数据库。删除请在单条操作。"
             okText="确认丢弃"
             cancelText="取消"
             okButtonProps={{ danger: true }}

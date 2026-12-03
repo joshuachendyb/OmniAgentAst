@@ -22,6 +22,7 @@
 //   tableMinWidth 716→740、candidateTableMinWidth 724→760, 仍无横滚。
 // 2026-12-03 opencode - 内容列改唯一弹性列(不设固定宽)吃满容器剩余空间: 正文加宽、窄列间留白压到最小;
 //   窄列(状态/类型/范围/需确认原因)压到内容贴合的最小宽, 内容 floor+选择列 仅作文本横滚阈值。
+// 2026-12-03 opencode - 术语精简: 列宽注释内按钮名"彻底删除"→"删除"(宽度值不变)。
 import { BorderWidth, Radius } from '@/utils/stepStyles';
 
 export const memoryLayout = {
@@ -51,13 +52,13 @@ export const memoryLayout = {
     itemStatus: 84, // 状态 Tag：待确认/已生效/已移除(3字)/已被取代(4字)
     itemKind: 84, // 类型 Tag：用户偏好/语义事实(4字)
     itemScope: 56, // 范围 纯文本：全局/项目/会话(2字)，压到最小
-    itemActions: 184, // 最多 6 按钮 wrap(编辑/采纳/标记有误/丢弃/彻底删除/详情)
+    itemActions: 184, // 最多 6 按钮 wrap(编辑/采纳/标记有误/丢弃/删除/详情)
     // 候选队列表（CandidateQueue）窄列同样压到最小, 让弹性内容列吃满剩余空间
     candReviewReason: 80, // 需确认原因 单风险 Tag(4字)，等级/原因/后果在悬停提示
     candScope: 56, // 范围 纯文本(2字)——确认的注入影响面，压到最小
     candMetric: 116, // 置信/重要 双行刻度(标签+64 条+数值)
     candRecordedAt: 136, // 完整时间戳 YYYY-MM-DD HH:MM:SS
-    candActions: 156, // 行内决策：确认/拒绝/编辑/彻底删除/详情
+    candActions: 156, // 行内决策：确认/拒绝/编辑/删除/详情
     // 内容列弹性下限(floor)：内容列不设固定宽、作唯一弹性列吃满容器剩余空间(正文加宽、列间留白压到最小)；
     //   实际宽度=容器宽-窄列合计-选择列, 仅当容器 < scroll.x(窄列+此 floor+选择列) 才横向滚动且内容列收至 floor。
     itemContentFloor: 200,

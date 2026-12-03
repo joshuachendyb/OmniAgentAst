@@ -12,6 +12,8 @@
 // 2026-12-03 opencode - 三堂会审落实: 降权反馈按钮/确认文案由"纠正"统一为"有误", 行为不变。
 // 2026-12-03 opencode - 删除→丢弃(软删可恢复, 原 onDelete 按钮改标签) + 新增 onPurge 彻底删除(物理不可恢复,
 //   强二次确认); 全状态暴露, 与 onEdit 一起在记忆条目表/确认列表/详情抽屉共用。
+// 2026-12-03 opencode - 术语精简: 界面按钮/确认文案"彻底删除"→"删除"(2字), 与"丢弃"并排更简洁;
+//   物理不可恢复语义保留在确认弹窗描述与提示中, onPurge 接口与行为不变。
 
 import React from 'react';
 import { Button, Popconfirm, Space, Tooltip } from 'antd';
@@ -32,7 +34,7 @@ export interface MemoryItemActionsProps {
   onEdit?: (item: MemoryItem) => void;
   /** 丢弃（软删、可恢复）：置 rejected 保留审计链，可在「已移除」恢复，不改动数据库。 */
   onDelete?: (memHandle: string) => void;
-  /** 彻底删除（物理、不可恢复）：从数据库物理移除该条目及审计/向量行。 */
+  /** 删除（物理、不可恢复）：从数据库物理移除该条目及审计/向量行；界面按钮简称"删除"。 */
   onPurge?: (memHandle: string) => void;
   onRestore?: (memHandle: string) => void;
   onDetail: (item: MemoryItem) => void;
@@ -148,16 +150,16 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
   const purgeButton = onPurge ? (
     <Popconfirm
       key="purge"
-      title="彻底删除该记忆条目？"
+      title="删除该记忆条目？"
       description="将从数据库中物理删除该条目及其审计记录，不可恢复。"
-      okText="彻底删除"
+      okText="删除"
       cancelText="取消"
       okButtonProps={{ danger: true }}
       disabled={busy}
       onConfirm={() => onPurge(item.mem_handle)}
     >
       <Button {...buttonProps} danger disabled={busy}>
-        彻底删除
+        删除
       </Button>
     </Popconfirm>
   ) : null;

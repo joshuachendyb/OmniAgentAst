@@ -31,6 +31,7 @@
 //   提示(仅 active/candidate 可编辑); 批量降权提示文案由"纠正"改"标记有误"。
 // 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 新增 purgeIds(逐条 memoryApi.purgeItem 物理不可恢复, 无撤销,
 //   成功后刷新并关闭被删条目详情抽屉), 接 onPurge 到条目表/确认队列/详情抽屉; 丢弃 undo toast 文案改"已丢弃"。
+// 2026-12-03 opencode - 术语精简: purgeIds 成功/失败提示"彻底删除"→"删除"(物理不可恢复语义不变)。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
@@ -336,21 +337,19 @@ export const MemoryAdminPage: React.FC = () => {
         if (result.status === 'fulfilled' && result.value.ok) purged += 1;
       });
       if (purged > 0) {
-        showOperationSuccess(`已彻底删除 ${purged} 条记忆（不可恢复）`);
+        showOperationSuccess(`已删除 ${purged} 条记忆（不可恢复）`);
       }
       const failed = ids.length - purged;
       if (failed > 0) showWarning(`${failed} 条未删除（可能已不存在）`);
       setSelectedMemHandles([]);
       await refreshAll();
-      // 彻底删除不可恢复：命中被删条目的详情抽屉直接关闭。
+      // 删除不可恢复：命中被删条目的详情抽屉直接关闭。
       setDetailItem((prev) =>
         prev && ids.includes(prev.mem_handle) ? null : prev
       );
     } catch (error) {
       showSaveError(
-        error instanceof Error
-          ? `彻底删除失败：${error.message}`
-          : '彻底删除失败'
+        error instanceof Error ? `删除失败：${error.message}` : '删除失败'
       );
     } finally {
       removePending(ids);
