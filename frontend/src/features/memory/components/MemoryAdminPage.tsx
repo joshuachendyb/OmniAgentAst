@@ -22,6 +22,13 @@
 // 2026-12-02 22:52:48 小欧 - 第三个 Tab 标题定为「情景与步骤」(简洁), 详见面板内标题; key 与内容不变。
 // 2026-12-03 08:10 小欧 - 修复条目加载态竞态: itemsLoading 改由 loadItems 按请求序号自管,
 //   仅最后发起的请求收起加载态; 原由过滤 effect 的 alive 控制, 与 refreshAll 并发时重复请求/加载态错位。
+// 2026-12-03 09:35 小欧 - 修复 Tab 标题与内容错位: candidates(首Tab)渲染待确认队列却标"记忆条目"、
+//   items(Tab2)渲染条目表却标"待确认队列"; 恢复为 candidates→待确认队列(带未确认Badge)、items→记忆条目,
+//   标题与内容及设计一致; 内容/默认Tab/pickQuick 切 items 逻辑均不变。
+// 2026-12-03 小欧 - 接入编辑弹窗: MemoryEditModal 走 revise 候选制修正, 成功后刷新并按 change_type 提示;
+//   正文变更生成修正候选待确认、仅改标注就地更新、撞活条目报冲突, 结果全按后端返回如实提示。
+// 2026-12-03 opencode - 三堂会审落实: 编辑结果统一"确认后替换"提示(候选/生效同口径); 补 invalid_status
+//   提示(仅 active/candidate 可编辑); 批量降权提示文案由"纠正"改"标记有误"。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Space, Tabs, Tag, message } from 'antd';
@@ -35,12 +42,15 @@ import type {
 } from '@/services/api/memory.api';
 import { settingsApi } from '@/services/api/settings.api';
 import {
+  showInfo,
   showOperationSuccess,
   showSaveError,
   showWarning,
 } from '@/utils/chatMessages';
 import { Colors, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
 import { CandidateQueue } from './CandidateQueue';
+import { MemoryEditModal } from './MemoryEditModal';
+import type { MemoryEditValues } from './MemoryEditModal';
 import { MemoryItemDetailDrawer } from './MemoryItemDetailDrawer';
 import { MemoryItemTable } from './MemoryItemTable';
 import { MemoryStatsBar } from './MemoryStatsBar';
@@ -70,9 +80,9 @@ export const MemoryAdminPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(memoryPagination.defaultPageSize);
   const [total, setTotal] = useState(0);
-  const [selectedCandidateHandles, setSelectedCandidateHandles] = useState<string[]>(
-    []
-  );
+  const [selectedCandidateHandles, setSelectedCandidateHandles] = useState<
+    string[]
+  >([]);
   const [selectedMemHandles, setSelectedMemHandles] = useState<string[]>([]);
   const [pendingHandles, setPendingHandles] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -80,6 +90,8 @@ export const MemoryAdminPage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [memoryEnabled, setMemoryEnabled] = useState<boolean | null>(null);
   const [detailItem, setDetailItem] = useState<MemoryItem | null>(null);
+  const [editingItem, setEditingItem] = useState<MemoryItem | null>(null);
+  const [editSubmitting, setEditSubmitting] = useState(false);
   const itemsReqSeq = useRef(0);
 
   const loadMemoryEnabled = useCallback(async () => {
@@ -102,7 +114,8 @@ export const MemoryAdminPage: React.FC = () => {
     );
     setDetailItem((prev) =>
       prev
-        ? (data.items.find((item) => item.mem_handle === prev.mem_handle) ?? prev)
+        ? (data.items.find((item) => item.mem_handle === prev.mem_handle) ??
+          prev)
         : prev
     );
   }, []);
@@ -122,7 +135,10 @@ export const MemoryAdminPage: React.FC = () => {
         setPage((prev) => Math.max(1, prev - 1));
       }
       setDetailItem((prev) =>
-        prev ? (result.items.find((item) => item.mem_handle === prev.mem_handle) ?? prev) : prev
+        prev
+          ? (result.items.find((item) => item.mem_handle === prev.mem_handle) ??
+            prev)
+          : prev
       );
     } finally {
       // 仅最后发起的请求收起加载态，避免并发请求互相提前清态。
@@ -240,7 +256,9 @@ export const MemoryAdminPage: React.FC = () => {
       setSelectedMemHandles([]);
       await refreshAll();
       // 状态已变的条目关闭详情，避免抽屉停留在旧状态。
-      setDetailItem((prev) => (prev && ids.includes(prev.mem_handle) ? null : prev));
+      setDetailItem((prev) =>
+        prev && ids.includes(prev.mem_handle) ? null : prev
+      );
     } catch (error) {
       showSaveError(
         error instanceof Error ? `恢复失败：${error.message}` : '恢复失败'
@@ -292,7 +310,9 @@ export const MemoryAdminPage: React.FC = () => {
       if (failed > 0) showWarning(`${failed} 条未删除（可能已不存在）`);
       setSelectedMemHandles([]);
       await refreshAll();
-      setDetailItem((prev) => (prev && ids.includes(prev.mem_handle) ? null : prev));
+      setDetailItem((prev) =>
+        prev && ids.includes(prev.mem_handle) ? null : prev
+      );
     } catch (error) {
       showSaveError(
         error instanceof Error ? `删除失败：${error.message}` : '删除失败'
@@ -322,7 +342,9 @@ export const MemoryAdminPage: React.FC = () => {
       setSelectedCandidateHandles([]);
       setSelectedMemHandles([]);
       await refreshAll();
-      setDetailItem((prev) => (prev && ids.includes(prev.mem_handle) ? null : prev));
+      setDetailItem((prev) =>
+        prev && ids.includes(prev.mem_handle) ? null : prev
+      );
     } catch (error) {
       showSaveError(
         error instanceof Error ? `${verb}失败：${error.message}` : `${verb}失败`
@@ -350,8 +372,63 @@ export const MemoryAdminPage: React.FC = () => {
     void runBatch(
       ids,
       () => memoryApi.submitFeedback({ mem_handles: ids, accepted }),
-      accepted ? '采纳' : '纠正'
+      accepted ? '采纳' : '标记有误'
     );
+
+  const handleEditSubmit = async (values: MemoryEditValues) => {
+    if (!editingItem) return;
+    const handle = editingItem.mem_handle;
+    setEditSubmitting(true);
+    addPending([handle]);
+    try {
+      const result = await memoryApi.editItem(handle, values);
+      if (result.ok) {
+        if (result.change_type === 'revised') {
+          showOperationSuccess(
+            '已生成修正候选，请到「待确认队列」确认后替换原记忆'
+          );
+        } else if (result.change_type === 'amended') {
+          showOperationSuccess('已更新标题/主题等标注，正文未变');
+        } else {
+          showInfo('内容无变化');
+        }
+        setEditingItem(null);
+        setDetailItem((prev) =>
+          prev && prev.mem_handle === handle ? null : prev
+        );
+        await refreshAll();
+      } else {
+        switch (result.reason) {
+          case 'conflict':
+            showWarning(
+              `新内容与已有记忆（${result.conflict_with ?? '其它条目'}）重复，未合并；请先处理该重复条目或调整内容`
+            );
+            break;
+          case 'dangerous':
+            showSaveError('内容涉及路径/凭据/破坏性操作，已拒绝保存');
+            break;
+          case 'empty_content':
+            showSaveError('正文不能为空');
+            break;
+          case 'not_found':
+            showWarning('该记忆已不存在，请刷新');
+            break;
+          case 'invalid_status':
+            showWarning('该记忆当前状态不可编辑，请刷新后重试');
+            break;
+          default:
+            showSaveError('保存失败，请重试');
+        }
+      }
+    } catch (error) {
+      showSaveError(
+        error instanceof Error ? `保存失败：${error.message}` : '保存失败'
+      );
+    } finally {
+      setEditSubmitting(false);
+      removePending([handle]);
+    }
+  };
 
   const batchBusy = pendingHandles.length > 0;
 
@@ -453,7 +530,7 @@ export const MemoryAdminPage: React.FC = () => {
             key: 'candidates',
             label: (
               <span>
-                记忆条目{' '}
+                待确认队列{' '}
                 <Badge
                   count={candidates.length}
                   size="small"
@@ -477,7 +554,7 @@ export const MemoryAdminPage: React.FC = () => {
           },
           {
             key: 'items',
-            label: '待确认队列',
+            label: '记忆条目',
             children: (
               <Space
                 direction="vertical"
@@ -505,13 +582,12 @@ export const MemoryAdminPage: React.FC = () => {
                   selectedHandles={selectedMemHandles}
                   onPageChange={handlePageChange}
                   onSelect={setSelectedMemHandles}
-                  onConfirm={handleConfirm}
-                  onReject={handleReject}
                   onDelete={(memHandle) => void deleteIds([memHandle])}
                   onRestore={(memHandle) => void restoreIds([memHandle])}
                   onFeedback={(memHandle, accepted) =>
                     handleFeedback([memHandle], accepted)
                   }
+                  onEdit={(item) => setEditingItem(item)}
                   onBatchDelete={(ids) => void deleteIds(ids)}
                   onBatchRestore={(ids) => void restoreIds(ids)}
                   onBatchFeedback={(ids, accepted) =>
@@ -533,13 +609,26 @@ export const MemoryAdminPage: React.FC = () => {
       <MemoryItemDetailDrawer
         item={detailItem}
         open={detailItem !== null}
-        busy={detailItem ? pendingHandles.includes(detailItem.mem_handle) : false}
+        busy={
+          detailItem ? pendingHandles.includes(detailItem.mem_handle) : false
+        }
         onClose={() => setDetailItem(null)}
         onConfirm={(memHandle) => handleConfirm([memHandle])}
         onReject={(memHandle) => handleReject([memHandle])}
-        onFeedback={(memHandle, accepted) => handleFeedback([memHandle], accepted)}
+        onFeedback={(memHandle, accepted) =>
+          handleFeedback([memHandle], accepted)
+        }
+        onEdit={setEditingItem}
         onDelete={(memHandle) => void deleteIds([memHandle])}
         onRestore={(memHandle) => void restoreIds([memHandle])}
+      />
+
+      <MemoryEditModal
+        item={editingItem}
+        open={editingItem !== null}
+        submitting={editSubmitting}
+        onCancel={() => setEditingItem(null)}
+        onSubmit={(values) => void handleEditSubmit(values)}
       />
     </Card>
   );

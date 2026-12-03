@@ -20,7 +20,10 @@
 # 2026-12-01 opencode - 移除 memory_injection_log.accepted 死列(建表已删+启动 _drop_column 清理), 消除兼容残留。
 # 2026-12-01 opencode - 10大规范整改: 反馈与降级审计改走 store.audit_log 单写口
 #   (原 feedback/downgrade 内联 INSERT 收敛), 消除 memory_audit 重复写链。
-"""记忆二期观测：注入日志落表与采纳/纠正反馈回写。"""
+# 2026-12-03 小欧 - 术语正名: accepted=False 由"纠正"改称"有误"(质量反馈/降权), 与"编辑内容"区分;
+#   行为不变(importance-0.10、连续两次有误回退候选复核), 仅注释/文案口径对齐。
+# 2026-12-03 opencode - 三堂会审落实: 降权反馈口径统一为"有误"(文档串与注释), 行为不变。
+"""记忆二期观测：注入日志落表与采纳/有误反馈回写。"""
 import json
 from typing import List, Optional
 
@@ -28,7 +31,7 @@ from app.services.memory import store
 from app.services.memory.models import InjectionResult
 from app.utils.time_utils import get_local_iso_timestamp as _now_iso
 
-# 反馈降权阈值：连续被纠正达到此次数即置 candidate 待复核。
+# 反馈降权阈值：连续有误达到此次数即置 candidate 待复核。
 _REJECT_DOWNGRADE_THRESHOLD = 2
 
 
@@ -51,7 +54,7 @@ def log_injection(conn, *, task_id: str, result: InjectionResult) -> None:
 
 def apply(conn, *, mem_handles: List[str], accepted: bool, actor: str = "user",
           task_id: Optional[str] = None) -> int:
-    """采纳/纠正回写唯一入口：importance 升降、连续纠正降级并写审计。
+    """采纳/有误反馈回写唯一入口：importance 升降、连续有误降级并写审计。
 
     返回受影响条目数；条目不存在不计入。调用方负责事务边界。
     """
@@ -78,7 +81,7 @@ def apply(conn, *, mem_handles: List[str], accepted: bool, actor: str = "user",
             task_id=task_id)
         changed += 1
     if not accepted:
-        # 连续被纠正达到阈值才置 candidate 待复核：只数最近连续 reject，
+        # 连续有误达到阈值才置 candidate 待复核：只数最近连续 reject，
         # 中间一旦被采纳即中断连续，避免按历史累计误降权。
         for mem_handle in mem_handles or []:
             recent = conn.execute(

@@ -61,6 +61,12 @@
 #   避免不可恢复的安全壳被误认为可恢复删除项; 仅展示文案, 门控与状态机不变。
 # 2026-12-02 小欧 - 三堂会审整改: 删除无调用方的 revise_item/forget_item 及三个专属 helper(YAGNI);
 #   保留 confirm_items 仍用的 _supersede_revised_target 与 review_plan 的覆写风险分支(处理存量 revises 数据)。
+# 2026-12-03 小欧 - 找回 revise_item/_plan_revision/_revise_identity/_revise_annotations(2026-12-02 因无
+#   调用方按 YAGNI 删除), 供管理页人工修正: 正文/类型变更走候选新版本+revises 链, 撞活条目报 conflict_with
+#   不静默合并, 标注就地 amend; 术语正名: 反馈降权由"纠正"改称"有误"(质量反馈非内容修正), 门控落点不变。
+# 2026-12-03 opencode - 三堂会审落实: revise_item 加原状态白名单(仅 active/candidate 可编辑,
+#   rejected/superseded/archived 不再可借编辑复活或改标注绕过治理); 候选编辑取消 auto-supersede,
+#   与 active 统一为确认时经 revises 链替换旧条目, 修复新候选被拒后旧候选卡 superseded 不可恢复的死链。
 
 """记忆二期写入门控：来源分级与候选制判定（唯一分派口径）。"""
 import json
@@ -484,3 +490,151 @@ async def confirm_phrase_in_session(user_input: str, session_id: str,
     return await db.atxn(
         "chat", lambda c: confirm_pending_for_session(
             c, session_id, actor="user", task_id=task_id))
+
+
+# ---- 人工修正（管理页编辑入口）：找回按 YAGNI 删除的 revise 能力 ----
+
+def revise_item(conn, mem_handle: str, changes: Dict[str, Any], *, actor: str,
+                task_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """对已存在记忆提出修正（按身份/标注两类分流，均留审计，绝不静默丢弃）。
+
+    记忆身份 = (kind, content_hash)，正文或类型变化即身份变更：
+      - 身份变更：走候选制生成新版本，旧条目(active/candidate)待用户确认后由 confirm 的 revises 链接
+        superseded；若新身份已归属其它活条目（active/candidate）返回 conflict_with，不合并、不改动原条目。
+      - 标注变更（title/subject/importance，身份不变）：就地更新并写 amend 审计，可追溯可回滚。
+    返回 None=条目不存在；{'error':'empty_content'|'invalid_status'}=正文清空/状态不可编辑；其余见各分支 dict。
+    """
+    row = conn.execute("SELECT * FROM memory_items WHERE mem_handle=?", (mem_handle,)).fetchone()
+    if not row:
+        return None
+    # 仅 active/candidate 可编辑：rejected/superseded/archived 属治理终结态，禁止借编辑复活内容或
+    # 改写标注而绕过删除/拒绝/替换动作，保持状态迁移单一真源。
+    if row["status"] not in ("active", "candidate"):
+        return {"error": "invalid_status", "mem_handle": mem_handle, "status": row["status"]}
+    orig = dict(row)
+    plan = _plan_revision(orig, changes)
+    if "error" in plan:
+        return plan
+    if not plan["identity_changed"] and not plan["annotations_changed"]:
+        return {"mem_handle": mem_handle, "status": orig["status"],
+                "revised_from": mem_handle, "unchanged": True}
+
+    # 危险内容只校验本次新引入的字段：不改动原有可信内容，只堵住借修正写入的路径/凭据/
+    # 破坏性指令；命中即整条拒绝，不落脱敏壳占位，避免同身份槽位被垃圾墓碑长期占用。
+    introduced: Dict[str, Any] = {}
+    if plan["new_hash"] != (orig["content_hash"] or ""):
+        introduced["content"] = plan["new_content"]
+    if plan["new_title"] != orig["title"]:
+        introduced["title"] = plan["new_title"]
+    if plan["new_subject"] != orig["subject"]:
+        introduced["subject"] = plan["new_subject"]
+    if introduced and _looks_dangerous(introduced):
+        return {"error": "dangerous_content", "mem_handle": mem_handle}
+
+    if plan["identity_changed"]:
+        return _revise_identity(conn, mem_handle, orig, plan, actor=actor, task_id=task_id)
+    return _revise_annotations(conn, mem_handle, orig, plan, actor=actor, task_id=task_id)
+
+
+def _plan_revision(orig: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
+    """计算修正后的字段与身份/标注变更标记；正文清空返回 {'error':'empty_content'}。"""
+    new_content = str(changes["content"] if changes.get("content") is not None
+                      else orig["content"]).strip()
+    if not new_content:
+        return {"error": "empty_content"}
+    new_title = str(changes["title"] if changes.get("title") is not None
+                    else orig["title"]).strip() or new_content[:40].replace("\n", " ")
+    new_kind = str(changes.get("kind") or orig["kind"]).strip()
+    new_subject = changes["subject"] if "subject" in changes else orig["subject"]
+    if new_subject is not None:
+        new_subject = str(new_subject).strip() or None
+    new_importance = (float(changes["importance"]) if changes.get("importance") is not None
+                      else float(orig["importance"]))
+    # 身份以 (kind, content_hash) 为准；正文仅空白差异归一为同 hash, 视为未改内容。
+    new_hash = store.compute_content_hash(new_content)
+    identity_changed = (new_hash != (orig["content_hash"] or "")) or (new_kind != orig["kind"])
+    annotations_changed = (new_title != orig["title"]
+                           or new_subject != orig["subject"]
+                           or new_importance != float(orig["importance"]))
+    return {
+        "new_content": new_content, "new_title": new_title, "new_kind": new_kind,
+        "new_subject": new_subject, "new_importance": new_importance,
+        "new_hash": new_hash, "identity_changed": identity_changed,
+        "annotations_changed": annotations_changed,
+    }
+
+
+def _revise_identity(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str, Any],
+                     *, actor: str, task_id: Optional[str]) -> Dict[str, Any]:
+    """身份变更分支：冲突查重→同身份墓碑复活或新建候选；返回结果 dict。
+
+    修正只生成候选并写 structured.revises，旧条目(active/candidate)待确认时由 confirm 的
+    revises 链 supersede，编辑阶段不作废旧条目。
+    """
+    new_kind, new_hash = plan["new_kind"], plan["new_hash"]
+    new_title, new_content = plan["new_title"], plan["new_content"]
+    new_subject, new_importance = plan["new_subject"], plan["new_importance"]
+    # 冲突只认仍有效的同身份条目；archived/rejected/superseded 是同身份墓碑，不构成活冲突。
+    other = conn.execute(
+        "SELECT mem_handle FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
+        " AND content_hash=? AND mem_handle<>? AND status IN ('active','candidate')",
+        (orig["scope"], orig["scope_ref"], new_kind, new_hash, mem_handle)).fetchone()
+    if other:
+        return {"conflict_with": other["mem_handle"], "mem_handle": mem_handle,
+                "revised_from": mem_handle}
+    try:
+        structured = json.loads(orig["structured"] or "{}")
+        if not isinstance(structured, dict):
+            structured = {}
+    except (ValueError, TypeError):
+        structured = {}
+    structured["revises"] = mem_handle
+    candidate = {
+        "title": new_title, "content": new_content, "kind": new_kind,
+        "scope": orig["scope"], "scope_ref": orig["scope_ref"],
+        "subject": new_subject, "importance": new_importance,
+        "structured": json.dumps(structured, ensure_ascii=False),
+        "source_type": "agent_inferred",
+        "source_ref": task_id or "admin:edit_memory",
+    }
+    # 同身份墓碑占位时复用该行复活为候选；否则 UNIQUE 约束会让 upsert 只续期墓碑、生成不了候选。
+    tomb = conn.execute(
+        "SELECT mem_handle FROM memory_items WHERE scope=? AND scope_ref=? AND kind=?"
+        " AND content_hash=? AND mem_handle<>?",
+        (orig["scope"], orig["scope_ref"], new_kind, new_hash, mem_handle)).fetchone()
+    if tomb:
+        gated = apply_gate(candidate)
+        # 门控判拒绝时绝不写回墓碑正文（拒绝态只能留脱敏壳），直接返回可识别错误。
+        if gated["status"] == "rejected":
+            return {"error": "dangerous_content", "mem_handle": mem_handle}
+        payload = {k: v for k, v in gated.items() if k in MemoryItem.__dataclass_fields__}
+        payload["content_hash"] = new_hash
+        new_handle = tomb["mem_handle"]
+        store.revive_item(conn, new_handle, MemoryItem(**payload),
+                          actor=actor, task_id=task_id)
+        store.audit_log(conn, new_handle, "propose", actor=actor, task_id=task_id,
+                        after={"status": gated["status"], "confidence": gated["confidence"],
+                               "source_type": gated.get("source_type")})
+    else:
+        new_handle = propose_candidate(conn, candidate, actor=actor, task_id=task_id)
+    new_row = conn.execute("SELECT status FROM memory_items WHERE mem_handle=?", (new_handle,)).fetchone()
+    new_status = new_row["status"] if new_row else "candidate"
+    # 修正一律生成候选，active/candidate 同口径：待确认时由 confirm 的 revises 链替换旧条目，
+    # 不在编辑时提前作废旧候选，避免新候选被拒后旧候选已卡 superseded、两条均不可恢复的死链。
+    return {"mem_handle": new_handle, "status": new_status, "revised_from": mem_handle,
+            "prev_status": orig["status"]}
+
+
+def _revise_annotations(conn, mem_handle: str, orig: Dict[str, Any], plan: Dict[str, Any],
+                        *, actor: str, task_id: Optional[str]) -> Dict[str, Any]:
+    """标注变更分支（身份不变）：就地更新 title/subject/importance 并写 amend 审计（可回滚）。"""
+    conn.execute(
+        "UPDATE memory_items SET title=?, subject=?, importance=? WHERE mem_handle=?",
+        (plan["new_title"], plan["new_subject"], plan["new_importance"], mem_handle))
+    store.audit_log(conn, mem_handle, "amend", actor=actor, task_id=task_id,
+                    before={"title": orig["title"], "subject": orig["subject"],
+                            "importance": orig["importance"]},
+                    after={"title": plan["new_title"], "subject": plan["new_subject"],
+                           "importance": plan["new_importance"]})
+    return {"mem_handle": mem_handle, "status": orig["status"],
+            "revised_from": mem_handle, "amended": True}

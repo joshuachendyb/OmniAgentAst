@@ -2,6 +2,7 @@
 //   把此前只躺在数据里的 source_ref/validity/superseded_by/last_used_at/content_hash 显式呈现;
 //   操作复用 MemoryItemActions, 审计复用后端 listItemAudit, 抽屉不另造状态。
 // 2026-12-02 21:45:21 小欧 - 溯源区补范围引用(scope_ref): 表格范围列只留 scope 标签, 会话ID 在此完整可见。
+// 2026-12-03 小欧 - 接入编辑: 新增 onEdit 透传 MemoryItemActions, 详情抽屉可直接编辑正文/标题/主题。
 import React, { useEffect, useState } from 'react';
 import { Alert, Drawer, Spin, Tag, Timeline, Typography } from 'antd';
 import type { MemoryAuditEntry, MemoryItem } from '@/services/api/memory.api';
@@ -43,6 +44,7 @@ interface Props {
   onConfirm: (memHandle: string) => void;
   onReject: (memHandle: string) => void;
   onFeedback: (memHandle: string, accepted: boolean) => void;
+  onEdit?: (item: MemoryItem) => void;
   onDelete: (memHandle: string) => void;
   onRestore: (memHandle: string) => void;
 }
@@ -124,6 +126,7 @@ export const MemoryItemDetailDrawer: React.FC<Props> = ({
   onConfirm,
   onReject,
   onFeedback,
+  onEdit,
   onDelete,
   onRestore,
 }) => {
@@ -178,6 +181,7 @@ export const MemoryItemDetailDrawer: React.FC<Props> = ({
             onConfirm={onConfirm}
             onReject={onReject}
             onFeedback={onFeedback}
+            onEdit={onEdit}
             onDelete={onDelete}
             onRestore={onRestore}
             onDetail={() => undefined}

@@ -13,6 +13,10 @@
 //   并返回 auto_handled(系统自动处理的隐含偏好数); MemoryItem 增可选 review 字段。
 // 2026-12-02 22:35:13 小欧 - 删 MemoryStats.expired/expiring_soon: 后端 stats 同步去此二恒零字段。
 // 2026-12-02 22:58:17 小欧 - 删 MemoryListParams.expiring_days 死字段, getStats 注释去过期/临期措辞。
+// 2026-12-03 小欧 - 新增 editItem: 人工编辑走 write_gate.revise_item 候选制修正(正文/类型变更生成修正
+//   候选待确认、纯标注就地更新、撞活条目报 conflict), 返回 change_type/reason 供前端如实提示。
+// 2026-12-03 opencode - 三堂会审落实: 反馈降权文案统一"有误"; 删 auto_superseded 字段, 修正候选一律
+//   确认后经 revises 链替换旧条目; reason 契约补 invalid_status(非 active/candidate 不可编辑)。
 
 import api from './client';
 
@@ -66,8 +70,29 @@ export interface MemoryMemHandlesBody {
 }
 
 export interface MemoryFeedbackBody extends MemoryMemHandlesBody {
-  /** true=采纳，false=纠正。 */
+  /** true=采纳，false=有误（质量反馈/降权）。 */
   accepted: boolean;
+}
+
+/** 人工编辑入参：仅传需改动的字段；标题/主题留空表示不改，正文清空会被后端拒绝。 */
+export interface MemoryEditBody {
+  title?: string;
+  content?: string;
+  subject?: string | null;
+}
+
+/** 人工编辑结果：change_type 区分修正候选/标注就地更新/无变化；reason 用于失败提示。 */
+export interface MemoryEditResult {
+  ok: boolean;
+  change_type?: 'revised' | 'amended' | 'unchanged';
+  mem_handle?: string;
+  status?: string;
+  revised_from?: string;
+  /** revised 时回带原状态(active/candidate)：均需到待确认队列确认后替换旧条目。 */
+  prev_status?: string;
+  /** ok=false 时：conflict | dangerous | empty_content | not_found | empty_changes | invalid_status | internal_error */
+  reason?: string;
+  conflict_with?: string;
 }
 
 export interface MemoryListParams {
@@ -212,7 +237,21 @@ export const memoryApi = {
     return response.data;
   },
 
-  /** 采纳/纠正回写，走 feedback.apply 同一入口。 */
+  /** 人工编辑正文/标题/主题：走 write_gate.revise_item 候选制修正，返回 change_type 供提示。 */
+  editItem: async (
+    memHandle: string,
+    body: MemoryEditBody,
+    taskId?: string
+  ): Promise<MemoryEditResult> => {
+    const response = await api.post(
+      `/memory/items/${encodeURIComponent(memHandle)}/edit`,
+      body,
+      { params: { task_id: taskId } }
+    );
+    return response.data as MemoryEditResult;
+  },
+
+  /** 采纳/有误回写，走 feedback.apply 同一入口。 */
   submitFeedback: async (
     body: MemoryFeedbackBody
   ): Promise<MemoryBatchResult> => {

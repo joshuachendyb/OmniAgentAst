@@ -3,8 +3,16 @@
 
 // 2026-12-02 小沈 - 术语统一: 通过→确认、软删除→删除、候选→待确认记忆、已拒绝→已移除; 仅文案, 分流逻辑不变。
 
+// 2026-12-03 小欧 - 决策收口: 新增 allowCandidateDecision(默认 true), 待确认的确认/拒绝仅在决策场景出现,
+//   记忆条目表置 false, 避免与待确认队列重复; 回调改可选, 组件在对应场景才渲染动作, 消除无意义 no-op 传入。
+// 2026-12-03 小欧 - 语义澄清: 采纳/纠正是对已生效记忆的"质量反馈/调权"(非再次确认), 补 Tooltip 讲清后果
+//   (采纳=重要度↑并计一次使用; 纠正=重要度↓, 连续两次有误降回待确认复核), 消除"确认了为何还采纳"的困惑。
+// 2026-12-03 小欧 - 新增 onEdit: 编辑入口(active/candidate 可编辑), 正文变更生成修正候选待确认、
+//   仅改标注就地更新, 复用 revise 候选制; 编辑按钮在记忆条目表与详情抽屉共用。
+// 2026-12-03 opencode - 三堂会审落实: 降权反馈按钮/确认文案由"纠正"统一为"有误", 行为不变。
+
 import React from 'react';
-import { Button, Popconfirm, Space } from 'antd';
+import { Button, Popconfirm, Space, Tooltip } from 'antd';
 import type { MemoryItem } from '@/services/api/memory.api';
 import { Spacing } from '@/utils/stepStyles';
 
@@ -13,11 +21,15 @@ export interface MemoryItemActionsProps {
   busy?: boolean;
   variant?: 'link' | 'button';
   showDetail?: boolean;
-  onConfirm: (memHandle: string) => void;
-  onReject: (memHandle: string) => void;
-  onFeedback: (memHandle: string, accepted: boolean) => void;
-  onDelete: (memHandle: string) => void;
-  onRestore: (memHandle: string) => void;
+  /** 待确认的确认/拒绝是否在行内暴露; 记忆库表格置 false, 决策统一收口到待确认队列。 */
+  allowCandidateDecision?: boolean;
+  onConfirm?: (memHandle: string) => void;
+  onReject?: (memHandle: string) => void;
+  onFeedback?: (memHandle: string, accepted: boolean) => void;
+  /** 编辑标题/正文/主题：正文变更生成修正候选待确认，仅改标注则就地更新。 */
+  onEdit?: (item: MemoryItem) => void;
+  onDelete?: (memHandle: string) => void;
+  onRestore?: (memHandle: string) => void;
   onDetail: (item: MemoryItem) => void;
 }
 
@@ -26,9 +38,11 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
   busy = false,
   variant = 'link',
   showDetail = true,
+  allowCandidateDecision = true,
   onConfirm,
   onReject,
   onFeedback,
+  onEdit,
   onDelete,
   onRestore,
   onDetail,
@@ -37,7 +51,8 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
     variant === 'link'
       ? { type: 'link' as const, size: 'small' as const }
       : { size: 'small' as const };
-  const confirmButton = (
+
+  const confirmButton = onConfirm ? (
     <Button
       key="confirm"
       {...buttonProps}
@@ -46,8 +61,9 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
     >
       确认
     </Button>
-  );
-  const rejectButton = (
+  ) : null;
+
+  const rejectButton = onReject ? (
     <Popconfirm
       key="reject"
       title="拒绝该待确认记忆？"
@@ -62,33 +78,51 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
         拒绝
       </Button>
     </Popconfirm>
-  );
-  const adoptButton = (
-    <Button
+  ) : null;
+
+  const adoptButton = onFeedback ? (
+    <Tooltip
       key="adopt"
-      {...buttonProps}
-      disabled={busy}
-      onClick={() => onFeedback(item.mem_handle, true)}
+      title="标记这条记忆有用：重要度上调并计一次使用；它是对已生效记忆的质量反馈，不是再次确认。"
     >
-      采纳
-    </Button>
-  );
-  const correctButton = (
+      <Button
+        {...buttonProps}
+        disabled={busy}
+        onClick={() => onFeedback(item.mem_handle, true)}
+      >
+        采纳
+      </Button>
+    </Tooltip>
+  ) : null;
+
+  const correctButton = onFeedback ? (
     <Popconfirm
       key="correct"
-      title="标记为纠正？"
-      description="会降低该条重要性；连续被纠正两次以上降为待确认待复核。"
-      okText="确认纠正"
+      title="标记该记忆有误？"
+      description="这是质量反馈而非再次确认：重要度下调，连续两次有误将退回待确认复核。"
+      okText="确认有误"
       cancelText="取消"
       disabled={busy}
       onConfirm={() => onFeedback(item.mem_handle, false)}
     >
       <Button {...buttonProps} danger disabled={busy}>
-        纠正
+        标记有误
       </Button>
     </Popconfirm>
-  );
-  const deleteButton = (
+  ) : null;
+
+  const editButton = onEdit ? (
+    <Tooltip
+      key="edit"
+      title="编辑标题/正文/主题：正文变更会生成修正候选，确认后替换原记忆；仅改标题/主题则就地更新。"
+    >
+      <Button {...buttonProps} disabled={busy} onClick={() => onEdit(item)}>
+        编辑
+      </Button>
+    </Tooltip>
+  ) : null;
+
+  const deleteButton = onDelete ? (
     <Popconfirm
       key="delete"
       title="删除该记忆条目？"
@@ -103,8 +137,9 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
         删除
       </Button>
     </Popconfirm>
-  );
-  const restoreButton = (
+  ) : null;
+
+  const restoreButton = onRestore ? (
     <Popconfirm
       key="restore"
       title="恢复该记忆条目？"
@@ -118,22 +153,30 @@ export const MemoryItemActions: React.FC<MemoryItemActionsProps> = ({
         恢复
       </Button>
     </Popconfirm>
-  );
+  ) : null;
 
   const actions: React.ReactNode[] = [];
-  if (item.status === 'candidate') actions.push(confirmButton, rejectButton);
-  if (item.status === 'active')
-    actions.push(adoptButton, correctButton, deleteButton);
-  if (item.status === 'rejected') actions.push(restoreButton);
-  actions.push(
-    ...(showDetail
-      ? [
-          <Button key="detail" {...buttonProps} onClick={() => onDetail(item)}>
-            详情
-          </Button>,
-        ]
-      : [])
-  );
+  if (item.status === 'candidate') {
+    if (allowCandidateDecision) {
+      if (confirmButton) actions.push(confirmButton);
+      if (rejectButton) actions.push(rejectButton);
+    }
+    if (editButton) actions.push(editButton);
+  }
+  if (item.status === 'active') {
+    if (editButton) actions.push(editButton);
+    if (adoptButton) actions.push(adoptButton);
+    if (correctButton) actions.push(correctButton);
+    if (deleteButton) actions.push(deleteButton);
+  }
+  if (item.status === 'rejected' && restoreButton) actions.push(restoreButton);
+  if (showDetail) {
+    actions.push(
+      <Button key="detail" {...buttonProps} onClick={() => onDetail(item)}>
+        详情
+      </Button>
+    );
+  }
 
   return (
     <Space size={Spacing.XS} wrap>

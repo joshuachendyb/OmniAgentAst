@@ -16,6 +16,11 @@
 //   表格只显示一次 content 并用主文本色, 消除黑/灰两行重影; title 仍作详情抽屉标题。
 // 2026-12-02 22:04:32 小欧 - 内容列不再省略: 完整折行显示多行(内容不截断), 颜色提至 STRONG#333 加深可读性。
 // 2026-12-02 22:24:46 小欧 - 内容列 span 与候选队列完全重复, 抽 MemoryContentCell 公用组件(DRY)。
+// 2026-12-03 小欧 - 职责收口: 记忆库表格不再重复待确认的确认/拒绝(决策属待确认队列), candidate 行只留详情;
+//   移除本表 onConfirm/onReject, 由 MemoryItemActions 的 allowCandidateDecision=false 控制, 治理动作(采纳/纠正/删除/恢复)不变。
+// 2026-12-03 小欧 - 语义澄清: 采纳/纠正补 title 说明其"质量反馈/调权"语义(非再次确认); 批量纠正补二次确认, 与单条一致。
+// 2026-12-03 小欧 - 接入编辑: 新增 onEdit 透传 MemoryItemActions, active/candidate 可编辑(正文变更生成修正候选)。
+// 2026-12-03 opencode - 三堂会审落实: 批量降权按钮/确认文案由"纠正"统一为"有误", 行为不变。
 
 import React, { useMemo } from 'react';
 import { Button, Empty, Popconfirm, Table, Tag } from 'antd';
@@ -44,11 +49,10 @@ interface Props {
   selectedHandles: string[];
   onPageChange: (page: number, pageSize: number) => void;
   onSelect: (ids: string[]) => void;
-  onConfirm: (ids: string[]) => void;
-  onReject: (ids: string[]) => void;
   onDelete: (memHandle: string) => void;
   onRestore: (memHandle: string) => void;
   onFeedback: (memHandle: string, accepted: boolean) => void;
+  onEdit?: (item: MemoryItem) => void;
   onBatchDelete: (ids: string[]) => void;
   onBatchRestore: (ids: string[]) => void;
   onBatchFeedback: (ids: string[], accepted: boolean) => void;
@@ -65,11 +69,10 @@ export const MemoryItemTable: React.FC<Props> = ({
   selectedHandles,
   onPageChange,
   onSelect,
-  onConfirm,
-  onReject,
   onDelete,
   onRestore,
   onFeedback,
+  onEdit,
   onBatchDelete,
   onBatchRestore,
   onBatchFeedback,
@@ -124,18 +127,28 @@ export const MemoryItemTable: React.FC<Props> = ({
           <Button
             size="small"
             disabled={batchPending || !allActive}
+            title="标记所选记忆有用（质量反馈，非再次确认）：重要度上调并计一次使用。"
             onClick={() => onBatchFeedback(selectedHandles, true)}
           >
             批量采纳
           </Button>
-          <Button
-            size="small"
-            danger
-            disabled={batchPending || !allActive}
-            onClick={() => onBatchFeedback(selectedHandles, false)}
+          <Popconfirm
+            title={`标记选中的 ${selectedCount} 条记忆有误？`}
+            description="质量反馈而非再次确认：重要度下调，连续两次有误将退回待确认复核。"
+            okText="确认有误"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => onBatchFeedback(selectedHandles, false)}
           >
-            批量纠正
-          </Button>
+            <Button
+              size="small"
+              danger
+              disabled={batchPending || !allActive}
+              title="标记所选记忆有误（质量反馈，非再次确认）：重要度下调，连续两次有误退回待确认。"
+            >
+              批量标记有误
+            </Button>
+          </Popconfirm>
           <Button
             size="small"
             disabled={batchPending || !allRejected}
@@ -219,9 +232,9 @@ export const MemoryItemTable: React.FC<Props> = ({
             <MemoryItemActions
               item={item}
               busy={pendingSet.has(item.mem_handle)}
-              onConfirm={(id) => onConfirm([id])}
-              onReject={(id) => onReject([id])}
+              allowCandidateDecision={false}
               onFeedback={onFeedback}
+              onEdit={onEdit}
               onDelete={onDelete}
               onRestore={onRestore}
               onDetail={onDetail}

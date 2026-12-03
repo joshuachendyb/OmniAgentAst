@@ -16,6 +16,8 @@
 // 2026-12-02 22:14:25 小欧 - 候选表加回置信重要/记录时间: 原因列只剩标签可压至 90, 腾出的宽度容纳两列且不横向滚动;
 //   各列改为 230/72/90/124/140/68, 合计仍 724(含选择列 752)。
 // 2026-12-02 22:24:46 小欧 - 修正"标题+摘要双行/保证标题可读"过期注释: 内容列现只显示 content 全文折行。
+// 2026-12-03 09:52 小欧 - 候选列按"决策收件箱"归位: candKind→candScope(均72, 合计仍724),
+//   类型归记忆库、范围(影响面)进候选; 仅列语义调整, 宽度与总宽不变。
 import { BorderWidth, Radius } from '@/utils/stepStyles';
 
 export const memoryLayout = {
@@ -45,13 +47,14 @@ export const memoryLayout = {
     itemKind: 80, // 单 Tag：偏好/语义事实
     itemScope: 96, // 仅 scope 标签；scope_ref 移入详情
     itemActions: 160, // 最多 4 按钮 wrap
-    // 候选队列表（CandidateQueue）：范围/来源仍只在详情；置信重要/记录时间列内直接可见
-    candContent: 230, // 完整折行，窄了也能读
-    candKind: 72,
-    candReviewReason: 90, // 仅风险标签，等级/原因/后果在悬停提示
-    candMetric: 124, // MetricPair 双行刻度(标签+64 条+数值)
-    candRecordedAt: 140, // 完整时间戳 YYYY-MM-DD HH:MM:SS
-    candActions: 68, // 仅「详情」单按钮
+    // 候选队列表（CandidateQueue）：决策收件箱，服务"判定"
+    //   内容/需确认原因/范围(影响面)/置信重要/记录时间直接可见；类型归记忆库、范围外的分类走详情
+    candContent: 200, // 完整折行，窄了也能读
+    candReviewReason: 80, // 仅风险标签，等级/原因/后果在悬停提示
+    candScope: 72, // 全局/项目/会话——确认的注入影响面
+    candMetric: 116, // MetricPair 双行刻度(标签+64 条+数值)
+    candRecordedAt: 136, // 完整时间戳 YYYY-MM-DD HH:MM:SS
+    candActions: 120, // 行内决策：确认/拒绝/详情
   },
   /** 表格横向滚动总宽=全列 width 之和；全列有 width 触发 fixed 布局锁定列宽。 */
   tableMinWidth: 716,

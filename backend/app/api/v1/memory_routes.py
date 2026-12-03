@@ -14,6 +14,11 @@
 # 2026-12-02 opencode - 候选队列收紧: GET /memory/candidates 只返回需人工确认的候选(模型推断/外部导入/
 #   替换记忆)并附 review 风险说明, user_implicit 交频次与超时自动处理、另计 auto_handled, 不占用人工队列。
 # 2026-12-02 22:35:13 小欧 - GET /memory/stats 删 expiring_days 查询参数(恒零统计已移除)。
+# 2026-12-03 小欧 - 新增 POST /memory/items/{mem_handle}/edit: 人工编辑正文/标题/主体, 走
+#   write_gate.revise_item 候选制修正(正文/类型变更生成修正候选经 revises 链替换、撞活条目报 conflict
+#   不静默合并、纯标注就地 amend); 敏感内容由 revise 内部门控同口径拦截。
+# 2026-12-03 opencode - 三堂会审落实: edit 仅 active/candidate 可编辑(其它状态 reason=invalid_status);
+#   正文/类型变更统一为确认后经 revises 链替换旧条目(候选不再编辑时提前作废)。
 
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 from dataclasses import asdict
@@ -124,6 +129,42 @@ async def confirm_candidates(body: MemHandlesIn) -> Dict[str, Any]:
         "chat", lambda c: write_gate.confirm_items(
             c, body.mem_handles, actor="admin", task_id=body.task_id))
     return {"ok": True, "changed": changed}
+
+
+class EditItemIn(BaseModel):
+    title: Optional[str] = Field(default=None, description="新标题（可选，缺省不改）")
+    content: Optional[str] = Field(default=None, description="新正文（可选，缺省不改）")
+    subject: Optional[str] = Field(default=None, description="新主题（可选，缺省不改）")
+
+
+@router.post("/memory/items/{mem_handle}/edit")
+async def edit_item(
+    mem_handle: str,
+    body: EditItemIn,
+    task_id: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """人工编辑条目正文/标题/主体：走 write_gate.revise_item 候选制修正。
+
+    仅 active/candidate 可编辑, 其它状态返回 invalid_status；正文/类型变更生成修正候选，经 revises
+    链在确认后替换旧条目；撞活条目返回 conflict 不静默合并；纯标注就地 amend；命中敏感内容返回
+    dangerous。返回 change_type 供前端提示。
+    """
+    changes = body.model_dump(exclude_unset=True)
+    if not changes:
+        return {"ok": False, "reason": "empty_changes"}
+    result = await db.atxn(
+        "chat", lambda c: write_gate.revise_item(
+            c, mem_handle, changes, actor="admin", task_id=task_id))
+    if result is None:
+        return {"ok": False, "reason": "not_found"}
+    if "error" in result:
+        reason = "dangerous" if result["error"] == "dangerous_content" else result["error"]
+        return {"ok": False, "reason": reason, "mem_handle": mem_handle}
+    if "conflict_with" in result:
+        return {"ok": False, "reason": "conflict", **result}
+    change_type = ("amended" if result.get("amended")
+                   else "unchanged" if result.get("unchanged") else "revised")
+    return {"ok": True, "change_type": change_type, **result}
 
 
 @router.post("/memory/candidates/reject")

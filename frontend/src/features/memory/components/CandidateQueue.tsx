@@ -18,6 +18,11 @@
 // 2026-12-02 22:08:35 小欧 - 需确认原因列只显示风险标签, 风险等级/原因/误判后果移入悬停提示, 列面不再堆长文。
 // 2026-12-02 22:14:25 小欧 - 加回置信重要/记录时间两列直接可见: 原因列压缩腾出宽度, 总宽不变仍无横向滚动。
 // 2026-12-02 22:24:46 小欧 - 内容列 span 与条目表完全重复, 抽 MemoryContentCell 公用组件(DRY)。
+// 2026-12-03 09:52 小欧 - 列按"决策收件箱"归位: 删除「类型」(分类是记忆库浏览维度), 改用「范围」列暴露
+//   确认的注入影响面(全局/项目/会话); 需确认原因前置到内容后, 决策顺序=内容→为何确认→影响面→置信→时效→详情。
+//   列宽不变(230/90/72/124/140/68, 合计724), 无横向滚动; 概率/时间/详情交互不动。
+// 2026-12-03 小欧 - 操作列补决策主场: 每行渲染 确认/拒绝/详情(复用 MemoryItemActions), 与顶部批量确认/拒绝呼应,
+//   决策不再只能"勾选→批量"; 操作列 68→120, 由内容/原因/指标/时间让宽(200/80/72/116/136), 合计仍 724 无横滚。
 
 import React from 'react';
 import { Button, Empty, Popconfirm, Space, Table, Tag, Tooltip } from 'antd';
@@ -25,14 +30,14 @@ import type { MemoryItem } from '@/services/api/memory.api';
 import { formatTimestampSec } from '@/utils/time';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
 import {
-  MEMORY_KIND_COLORS,
-  MEMORY_KIND_LABELS,
   MEMORY_REVIEW_RISK_LABELS,
+  MEMORY_SCOPE_LABELS,
   memoryLabelOf,
   memoryReviewRiskColor,
 } from '../constants/labels';
 import { memoryLayout, memoryPagination } from '../constants/memoryTokens';
 import { MemoryContentCell } from './MemoryContentCell';
+import { MemoryItemActions } from './MemoryItemActions';
 import { MetricPair } from './MemoryMetrics';
 
 interface Props {
@@ -150,15 +155,6 @@ export const CandidateQueue: React.FC<Props> = ({
           )}
         />
         <Table.Column
-          title="类型"
-          width={memoryLayout.columns.candKind}
-          render={(_, item: MemoryItem) => (
-            <Tag color={MEMORY_KIND_COLORS[item.kind]}>
-              {memoryLabelOf(MEMORY_KIND_LABELS, item.kind)}
-            </Tag>
-          )}
-        />
-        <Table.Column
           title="需确认原因"
           width={memoryLayout.columns.candReviewReason}
           render={(_, item: MemoryItem) => {
@@ -169,8 +165,8 @@ export const CandidateQueue: React.FC<Props> = ({
                 title={
                   <div>
                     <div>
-                      {memoryLabelOf(MEMORY_REVIEW_RISK_LABELS, review.risk)}
-                      ：{review.reason}
+                      {memoryLabelOf(MEMORY_REVIEW_RISK_LABELS, review.risk)}：
+                      {review.reason}
                     </div>
                     <div>误判后果：{review.risk_if_wrong}</div>
                   </div>
@@ -182,6 +178,13 @@ export const CandidateQueue: React.FC<Props> = ({
               </Tooltip>
             );
           }}
+        />
+        <Table.Column
+          title="范围"
+          width={memoryLayout.columns.candScope}
+          render={(_, item: MemoryItem) =>
+            memoryLabelOf(MEMORY_SCOPE_LABELS, item.scope)
+          }
         />
         <Table.Column
           title="置信 / 重要"
@@ -204,9 +207,13 @@ export const CandidateQueue: React.FC<Props> = ({
           title="操作"
           width={memoryLayout.columns.candActions}
           render={(_, item: MemoryItem) => (
-            <Button type="link" size="small" onClick={() => onDetail(item)}>
-              详情
-            </Button>
+            <MemoryItemActions
+              item={item}
+              busy={busy}
+              onConfirm={(id) => onConfirm([id])}
+              onReject={(id) => onReject([id])}
+              onDetail={onDetail}
+            />
           )}
         />
       </Table>

@@ -37,6 +37,8 @@
 # 2026-12-02 opencode - 术语统一: 软删除/软恢复/检测删除→删除/恢复, 仅注释与文档措辞, 读写行为不变。
 # 2026-12-02 22:35:13 小欧 - stats 删 expired/expiring_soon 及 expiring_days 参数: 落库 kind 全为 ttl=long
 #   不写 valid_to, 二统计恒 0; list 筛选的 expiring_days 作为通用 API 能力保留不改。
+# 2026-12-03 小欧 - 人工编辑走 write_gate.revise_item(候选制修正): 正文/类型变更生成修正候选经
+#   revises 链替换、撞活条目报冲突而非静默合并; store 不再持独立 edit_content 原地改写路径。
 
 """记忆二期 store：memory_items 增删改查、冲突续期与审计。"""
 import difflib
