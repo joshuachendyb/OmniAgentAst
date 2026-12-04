@@ -2,7 +2,7 @@
 
 > 基于 ReAct 架构的 AI 桌面智能体全栈 Web 应用（React + FastAPI），提供 Windows 桌面自动化能力（非独立桌面客户端）
 
-**系统版本**: v1.7.10 | **更新时间**: 2026-11-24 13:37 | **作者**: 北京老陈团队 | **更新人**: 商量-2026-11-24（核对最新本地代码同步：版本号对齐 version.txt、工具数 67、调优键 41、E2E 手册 v2.20 与文档目录归位、新增 tool_websearch_* 配置键、前端 E2E 用例 24 个、补充 Tool 注入策略与首次注入清单）
+**系统版本**: v1.18.1 | **更新时间**: 2026-12-04 | **作者**: 北京老陈团队 | **更新人**: 小欧-2026-12-04（版本号对齐 version.txt v1.18.1；工具数 67→70、AGENT 类 2→5、首次注入 19→22、调优子组 10→9；第九章补知识库独立开发环境 .venv-kb）
 
 ## 一、项目概述
 
@@ -10,7 +10,7 @@
 
 | 能力 | 说明 |
 |------|------|
-| 工具函数 | 67 个，覆盖 file / network / system / desktop / document / dataanalysis / fundamental / win_registry / timer / agent / media 共 11 类 |
+| 工具函数 | 70 个，覆盖 file / network / system / desktop / document / dataanalysis / fundamental / win_registry / timer / agent / media 共 11 类 |
 | 推理引擎 | thought → action → observation 循环推理 |
 | Agent | 单一 UniversalAgent（BaseAgent 子类，配置驱动） |
 | AI Provider | 多模型适配：OpenCode、智谱AI、DeepSeek、Kimi 等 OpenAI 兼容 API |
@@ -20,20 +20,20 @@
 
 ### 1.1 Tool 注入策略
 
-"注册"与"注入"是两个不同概念：全部 67 个工具在启动时**注册**到 ToolRegistry，但只有被**注入**（写进 LLM 请求的 tools 字段）的工具，LLM 才能看到并调用。系统采用"首次注入少量核心工具 + 其余按需动态注入"的策略，避免一次性把 67 个工具塞进上下文：
+"注册"与"注入"是两个不同概念：全部 70 个工具在启动时**注册**到 ToolRegistry，但只有被**注入**（写进 LLM 请求的 tools 字段）的工具，LLM 才能看到并调用。系统采用"首次注入少量核心工具 + 其余按需动态注入"的策略，避免一次性把 70 个工具塞进上下文：
 
-- **首次注入**：只注入 FUNDAMENTAL（基础）、FILE（文件操作）、AGENT（智能体交互）3 个分类共 19 个工具（清单见下表），开箱即可完成基础文件读写、命令执行、网络请求与问询/计划交互。定义在 `universal_agent.py::_INITIAL_CATEGORIES`，`UniversalAgent` 实例化时经 `ToolLoader.init_tools()` 加载。
+- **首次注入**：只注入 FUNDAMENTAL（基础）、FILE（文件操作）、AGENT（智能体交互）3 个分类共 22 个工具（清单见下表），开箱即可完成基础文件读写、命令执行、网络请求与问询/计划交互。定义在 `universal_agent.py::_INITIAL_CATEGORIES`，`UniversalAgent` 实例化时经 `ToolLoader.init_tools()` 加载。
 - **动态注入**：其余分类不预先注入；`patch_search_desc()` 把"当前未加载分类"追加进 `searchtool` 工具描述，LLM 需要时调用 `searchtool` 搜索，命中后由 `ToolLoader.load_category()` 把对应分类的工具动态加入 `_tools_dict`。
 - **可见性判据**：工具是否进 LLM 工具列表由 `visible_to_llm`（= `expose_to_llm and available`，依赖齐备）统一判定；缺库工具仍注册但对 LLM 不可见，避免试调白耗一轮。
 - **缓存**：已注入的工具定义经 TTL 缓存（`tuning.live_front.tool_cache_ttl`），工具注册/注销或动态加载后失效重算。
 
-首次注入的 3 个分类与 19 个工具清单：
+首次注入的 3 个分类与 22 个工具清单：
 
 | 分类（value） | 中文名 | 数量 | 工具列表 |
 |---------------|--------|------|----------|
 | FILE（file） | 文件操作工具 | 11 | read、write、edit、listdir、tree、find、grep、move、copy、delete、rename |
 | FUNDAMENTAL（fundamental） | 基础工具 | 6 | bash、fetchpage、notify、searchtool、searchweb、timenow |
-| AGENT（agent） | 智能体交互工具 | 2 | question、schedule |
+| AGENT（agent） | 智能体交互工具 | 5 | create_memory、question、schedule、search_memory、subagent |
 
 ## 二、技术架构
 
@@ -62,7 +62,7 @@
 编排层（services/chat/stream_orchestrator → agent_runner → run_react_cycle）
         │
         ├── Agent：agent_runner → UniversalAgent + tool_loader
-        ├── Tool：tool_executor（统一执行入口），ToolRegistry 11 类 67 工具
+        ├── Tool：tool_executor（统一执行入口），ToolRegistry 11 类 70 工具
         └── LLM 客户端（app/llm，httpx 多 Provider）
         ▼
 安全层（app/safety）L0-L3：全局开关 → 安全级别 → 已知风险 → DB 事务编排
@@ -140,9 +140,9 @@ api/v1 ──> services ──> tools ──> utils / db / logger / config / con
 
 ---
 
-## 三、工具体系（67个）
+## 三、工具体系（70个）
 
-### 3.1 工具分类（11 类 67 工具）
+### 3.1 工具分类（11 类 70 工具）
 
 | 分类 | 数量 | 说明 |
 |------|------|------|
@@ -152,12 +152,12 @@ api/v1 ──> services ──> tools ──> utils / db / logger / config / con
 | DESKTOP | 11 | 窗口管理、鼠标键盘控制、截屏、剪贴板 |
 | DOCUMENT | 11 | PDF/Word/Excel/PPT读写、压缩解压、媒体读取 |
 | DATAANALYSIS | 6 | SQL查询/执行、图表生成、数据筛选分析 |
-| FUNDAMENTAL | 7 | Shell执行、网页抓取、搜索工具、通知 |
+| FUNDAMENTAL | 6 | Shell执行、网页抓取、搜索工具、通知 |
 | WIN_REGISTRY | 3 | 注册表读/写/删 |
 | TIMER | 6 | 定时器设置/清除/列出、时间计算 |
-| AGENT | 2 | question 阻塞问询、schedule 智能体交互（hide_from_steps，走 notice 通道） |
+| AGENT | 5 | question 阻塞问询、schedule 智能体交互（hide_from_steps，走 notice 通道）、记忆写入/检索（create_memory/search_memory）、子 Agent 委派（subagent） |
 | MEDIA | 2 | 生成图像、生成视频（经 context 回调拿产物，不碰文件/网络工具链） |
-| 合计 | 67 | |
+| 合计 | 70 | |
 
 ### 3.2 工具注册架构
 
@@ -498,7 +498,7 @@ OmniAgentAs-01/
 | `logging` | 日志级别与轮转（level、debug、max_file_size、backup_count） |
 | `security` | 安全体系（`security.system.*` 硬拦开关 / `security.hitl.*` 人工确认与只读白名单 / `security.trust.ttl_days`） |
 | `sandbox` | 沙箱预检（工具执行前资源约束） |
-| `tuning` | 调优参数（41 键，10 子组：LLM 语义/网络/并发/后台命令/Agent/裁剪/压缩/流任务/HITL/内容） |
+| `tuning` | 调优参数（43 键，9 子组 + 3 直属键：LLM 语义/网络/并发/后台前台命令/Agent/裁剪/压缩/流任务/HITL/内容） |
 | `system` | 系统（chat_retention_days 对话历史保留天数，0=不清理） |
 | `tool_websearch_Tavily_key` | 顶层键：Web搜索 Tavily 密钥（env `TAVILY_API_KEY` 覆盖；留空不启用 Tavily 源，系统组「工具」小节展示） |
 | `tool_websearch_parallel_merge` | 顶层键：Web搜索并行合并开关（bool 默认开；开=前3家 exa/tavily/parallel 并发+串行尾兜底，关=回退原串行链；热读即时生效） |
@@ -681,15 +681,15 @@ location /api/ {
 
 > 前后端不同源且无反代时，改为设 `VITE_API_BASE_URL=http://<后端地址>:8100` 显式直连（此时需后端 CORS 白名单含前端来源，见 `backend/app/constants.py` `DEFAULT_CORS_ORIGINS`）。
 
-### 7.7 `tuning` — 调优参数（41 键，10 子组）
+### 7.7 `tuning` — 调优参数（43 键，9 子组 + 3 直属键）
 
 | 子组 | 键前缀 | 数量 | 说明 |
 |------|--------|------|------|
 | LLM 语义参数 | `tuning.llm.` | 5 | tool_choice, stream_max_retries, response_fallback, response_retries, stream_options |
 | LLM 网络/超时/连接池 | `tuning.llm_net.` | 7 | read_timeout, connect_timeout, write_timeout, pool_timeout, max_connections, max_keepalive, stream_total_timeout |
 | 并发配额 | `tuning.concurrency.` | 3 | soft_pool_wait_timeout, shell_max_processes, shell_max_background |
-| 后台命令输出/保留 | `tuning.shell_bg_*` | 2 | shell_bg_max_output_mb, shell_bg_result_retain_hours |
-| Agent 循环参数 | `tuning.agent.` | 2 | max_chunks_without_promote, disabled_tools |
+| 后台/前台命令输出与保留（tuning 直属键） | `tuning.shell_*` | 3 | shell_bg_max_output_mb, shell_bg_result_retain_hours, shell_fg_max_output_mb |
+| Agent 循环参数 | `tuning.agent.` | 3 | max_chunks_without_promote, disabled_tools, plugins_dir |
 | 裁剪 | `tuning.trim.` | 5 | max_rounds, trigger_ratio, compaction_buffer, keep_recent_rounds, tools_token_reserve |
 | 压缩 | `tuning.compaction.` | 4 | start_enabled, start_limit_ratio, summary_feed_max_chars, keep_tail |
 | 前后端之间的流/任务/缓存 | `tuning.live_front.` | 5 | heartbeat_interval, task_timeout_hours, tool_cache_ttl, max_cache_size, journal_retention_days |
@@ -1130,6 +1130,8 @@ npm run test:e2e      # 整组（先 lint + format）
 | npm | ≥ 9.0 | — |
 
 > **虚拟环境建议**：Python 后端用虚拟环境隔离依赖，方便清理与复现（推荐）。
+>
+> **知识库重型栈独立环境（可选）**：知识库的多模态重型依赖（torch / transformers / 嵌入 / ASR / 视觉 / 说话人分离）体积大、版本敏感，**不装进主程序的全局解释器**，单独建 `backend\.venv-kb`（`--system-site-packages` 继承全局 base，venv 内安装不回写全局）。仅开发/调试知识库重型功能时需要；普通启动前后端用全局 Python 即可，无需此环境。模型权重放 `E:\AI-Models\`（见 9.6）。搭建步骤、实测验证与隔离边界详见《知识库子系统开发环境搭建方法》。主程序与知识库环境的完整归属对照见 9.7。
 
 ### 9.2 开发环境使用说明
 
@@ -1357,6 +1359,29 @@ pip install mss imageio numpy
 - **如何指向**：代码按绝对路径或环境变量加载模型（路径约定见 `E:\AI-Models\README.md`）；仓库只保留依赖清单 `requirements-kb-base.txt` / `requirements-kb-heavy.txt`。
 - **下载落点**：运行一次 `E:\AI-Models\set-model-env.ps1` 后，HuggingFace / ModelScope 新下载的权重自动落到本目录（`huggingface\`、`modelscope\`），不写 C 盘。
 - **可重建资产**：向量库 / 索引 / 知识库数据在数据目录（`~/.omniagent` 等同源解析点）生成，删后可由原文件重建，同样不入库。
+
+### 9.7 知识库环境总览（哪些环境属于知识库）
+
+知识库功能依赖一套**独立于主程序**的环境。第九章里散落的知识库相关环境信息在此汇总，用下表快速判断某个解释器 / 依赖清单 / 目录是否知识库专属：
+
+| 环境组成 | 归属 | 位置 / 文件 | 说明 |
+|------|------|------|------|
+| 主程序解释器 | 主程序 | 全局 Python 或 `backend\.venv` | 跑前后端、普通工具，不含知识库重型栈 |
+| 知识库重型栈虚拟环境 | 知识库 | `backend\.venv-kb` | torch / transformers / 嵌入 / ASR / 视觉 / 说话人分离；`--system-site-packages` 继承全局 base，仅开发调试知识库重型功能时用（见 9.1） |
+| 主程序依赖清单 | 主程序 | `requirements.txt` | 前后端运行所需 |
+| 主程序可选依赖清单 | 主程序 | `requirements-optional.txt` | 二级工具按需补装（见 9.5） |
+| 知识库依赖清单 | 知识库 | `requirements-kb-base.txt` / `requirements-kb-heavy.txt` | 知识库 base / heavy 两级依赖，装进 `.venv-kb` |
+| 模型权重目录 | 知识库 | `E:\AI-Models\` | ASR / embedding / vision / vlm / llm 权重，不入库（见 9.6） |
+| 向量库 / 索引 / 知识库数据 | 知识库（可重建） | 数据目录 `~/.omniagent` | 删后可由原文件重建，不入库（见 9.6） |
+
+**判断口诀**：
+
+- **只启动前后端、用普通工具** → 只需主程序解释器 + `requirements.txt`，**无需** `.venv-kb` 与 `E:\AI-Models\`。
+- **开发 / 调试知识库重型功能**（入库、检索、ASR、视觉、跨模态）→ 需要 `.venv-kb` + `E:\AI-Models\` 对应子目录。
+
+`.venv-kb` 的搭建步骤、实测验证与隔离边界详见《知识库子系统开发环境搭建方法》；模型权重的子目录划分与下载落点见 9.6。
+
+**运行形态（与 Agent 服务本质不同）**：Agent 是常驻进程，无任务也挂着；知识库**不是常驻进程**，是"静态产物 + 按需拉起、用完即退"。运行期分**生产（磨粉，加载重型栈）/ 使用（用粉，轻量查询）/ 反馈（异步回流）**三段，**重型栈只在磨粉时加载、磨完即停**，用粉与平时都不驻留。运行形态、三阶段（开发/测试/生成）指导与易混点澄清详见《知识库运行形态指导原则》。
 
 ---
 

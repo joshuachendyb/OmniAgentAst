@@ -160,3 +160,6 @@ backend/e2etests/e2emodel/.e2e_shared_session_id
 OmniVPN/mihomo-single/cache.db*
 # 2026-11-30 小欧: 后端本地验证用例(local_63_*_tdd 等)属本地资产, 按 [63] 9.1 方案A 不入库 - 小欧-2026-11-30
 backend/tests/local_*
+
+# 2026-12-04 小欧: 知识库重型栈独立虚拟环境(继承全局base, 隔离torch/transformers/pyannote等), 不入库 - 小欧-2026-12-04
+backend/.venv-kb/
