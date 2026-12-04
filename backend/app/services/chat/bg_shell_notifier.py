@@ -8,6 +8,8 @@
 # 2026-11-21 小欧 - 后台查询工具删除后, 落盘兜底的说明同步: 输出文件保留供后续直接读取
 # 2026-11-21 小欧 - 降级落盘落实: 四条投递失败路径(无会话归属/inbox满/续跑失败)原只写日志,
 #   通知正文实际丢失; 改为追加进输出文件尾部(shell_background.persist_notice_text) — 小欧-2026-11-21
+# 2026-12-04 小欧 - 路由入口无条件播报 bg_shell_done(前端即时对账); 僵尸判定用 is_task_stale(DB终态∪Journal有final)
+#   决定注入或续跑, 清僵尸归位编排层; 关键分叉留日志 — 小欧-2026-12-04
 """
 S: bg_shell_notifier — 后台命令完成后的业务路由
 
@@ -19,11 +21,14 @@ S: bg_shell_notifier — 后台命令完成后的业务路由
 from app.db import db
 from app.logger import logger
 from app.services.chat.storage import get_task_session_id
+from app.services.chat.stream_event_journal import is_task_stale
 from app.services.chat.stream_orchestrator import resume_session_with_notice
+from app.services.task.event_bus import EVENT_BG_SHELL_DONE, publish_event
 from app.services.task.task_registry import (
     has_active_task_in_session,
     inject_system_notice,
 )
+from app.services.task.task_state import get_running_task_status
 from app.tools.fundamental.shell_background import persist_notice_text
 
 
@@ -43,20 +48,44 @@ async def notify_bg_shell_done(*, shell_id: str, task_id: str, notice_id: str,
         logger.warning(f"[bg_shell] {shell_id} 任务已清理/无会话归属, 通知降级落盘: {output_file}")
         persist_notice_text(output_file, text)
         return
+    # 无条件播报后台完成: 前端收到即对账, 与后续注入/续跑/落盘路由解耦 — 小欧-2026-12-04
+    publish_event(EVENT_BG_SHELL_DONE, {
+        "source_task_id": task_id,
+        "shell_id": shell_id,
+        "notice_id": notice_id,
+    }, session_id)
+
     active_tid = await has_active_task_in_session(session_id)
+    logger.info(
+        f"[bg_shell] {shell_id} 路由入口 source_task={task_id} session={session_id} "
+        f"active={active_tid or '-'} notice={notice_id or '-'}"
+    )
     if active_tid is not None:
-        ok = await inject_system_notice(active_tid, text)
-        if ok:
-            return
-        # 注入失败两种成因: 目标任务恰在窗口内终态 / inbox 满(任务仍活跃)。
-        #   仅前者可改走续跑; 后者再发只会被 register 守卫挡回, 保持落盘兜底 — 商量-2026-11-14
-        if await has_active_task_in_session(session_id) is not None:
-            logger.warning(f"[bg_shell] {shell_id} 注入失败(inbox满), 降级落盘: {output_file}")
-            persist_notice_text(output_file, text)
-            return
-        logger.info(f"[bg_shell] {shell_id} 目标任务已终态, 改走续跑唤醒")
+        # is_task_stale 判活: 真活跃才注入, 僵尸跳过注入走续跑(清僵尸归位编排层) — 小欧-2026-12-04
+        _stale = await is_task_stale(active_tid)
+        logger.info(
+            f"[bg_shell] {shell_id} 目标任务僵死判定 target={active_tid} stale={_stale}"
+        )
+        if not _stale:
+            ok = await inject_system_notice(active_tid, text)
+            logger.info(f"[bg_shell] {shell_id} 注入结果 target={active_tid} ok={ok}")
+            if ok:
+                return
+            # 注入失败精确判活：仅注册表仍 running/paused 才是真 inbox 满 → 落盘。
+            if await get_running_task_status(active_tid) in ("running", "paused"):
+                logger.warning(f"[bg_shell] {shell_id} 注入失败且目标任务仍活跃, 降级落盘: {output_file}")
+                persist_notice_text(output_file, text)
+                return
+        # 目标僵死(或注入失败但已非活跃): 会话若有新活跃任务(期间发了新消息)优先注入, 否则续跑
+        new_active = await has_active_task_in_session(session_id)
+        if new_active and new_active != active_tid and not await is_task_stale(new_active):
+            logger.info(f"[bg_shell] {shell_id} 改注入新活跃任务 {new_active}")
+            if await inject_system_notice(new_active, text):
+                return
+        logger.info(f"[bg_shell] {shell_id} 目标僵死, 改走续跑唤醒")
     ok = await resume_session_with_notice(
         session_id, text, notice_id=notice_id, source_task_id=task_id)
+    logger.info(f"[bg_shell] {shell_id} 续跑结果 ok={ok}")
     if not ok:
         logger.warning(f"[bg_shell] {shell_id} 续跑发起失败, 降级落盘: {output_file}")
         persist_notice_text(output_file, text)

@@ -277,6 +277,8 @@
 #   供 resolver 本地 image/audio 原生物化判定 — 小欧-2026-11-14
 # 2026-11-24 商量 - 并发闸门接线: _create_and_launch_task 唯一启动出口由 run_agent_in_background 改
 #   run_agent_gated(agent_runner 外层 Semaphore 包装, 超限排队); 本层其余零改动 — 商量-2026-11-24
+# 2026-12-04 小欧 - 续跑僵尸清理归位编排层: 活跃任务守卫用 is_task_stale 判僵尸, 终态即清理后续跑;
+#   与通知路由层共用单一口径 — 小欧-2026-12-04
 """
 stream_orchestrator — 聊天流编排器(services 层)
 
@@ -289,6 +291,8 @@ import uuid
 from dataclasses import dataclass
 from typing import AsyncGenerator, Optional
 
+# 2026-11-14 小欧 插话 plans 贯通: 计划器与首发同源, 编排层算 _iplans 后透传装配 — 小欧-2026-11-14
+from app.attachments.contract import plan_refs
 from app.config import get_config
 
 # 引用链路 4 口(首发/插话共用, 原两处函数内 import 上提) — 小欧 2026-10-30
@@ -314,8 +318,6 @@ from app.monitoring.agent_telemetry import (
 )
 from app.services import get_scope  # 唯一所有者入口(经 get_service 惰性建代) — 小欧-2026-09-25
 from app.services.agent.agent_runner import run_agent_gated
-# 2026-11-14 小欧 插话 plans 贯通: 计划器与首发同源, 编排层算 _iplans 后透传装配 — 小欧-2026-11-14
-from app.attachments.contract import plan_refs
 from app.services.agent.capability import profile
 
 # 2026-10-31 小欧 - 注入装配单一化: 目录块渲染留在编排层(首发/插话各一次, 便于同批写日志与提示),
@@ -360,6 +362,7 @@ from app.services.chat.stream_event_journal import (
     PAGE_SIZE,
     get_persisted_task_status,
     is_producer_alive,
+    is_task_stale,
     read_after,
 )
 from app.services.chat.stream_event_journal import (  # [63] 3.6.4 Journal 四口
@@ -407,6 +410,7 @@ from app.session_workspace import (  # 会话 Workspace 任务级快照(中立�
     reset_current_session_workspaces,
     set_current_session_workspaces,
 )
+
 # 2026-11-28 小欧 - SSE 出口注入工具可见性判据: sse_formatter 属 utils 层, 不得反向 import tools;
 #   过滤语义上移到本层调用点, 由注册表统一出口提供 visible_in_steps — 小欧-2026-11-28
 from app.tools.registry import tool_registry
@@ -1149,8 +1153,13 @@ async def resume_session_with_notice(
 
     _active = await has_active_task_in_session(session_id)
     if _active:
-        logger.info(f"[chat] 续跑跳过: 会话 {session_id} 已有活跃任务 {_active}(notice={notice_id})")
-        return False
+        # 僵尸判定归位编排层(register_task/B-3 守卫辖属): is_task_stale 终态即清僵尸后续跑 — 小欧-2026-12-04
+        if await is_task_stale(_active):
+            logger.info(f"[chat] 续跑遇注册表僵尸 {_active}, 清理后继续")
+            await cleanup_task(_active)
+        else:
+            logger.info(f"[chat] 续跑跳过: 会话 {session_id} 已有活跃任务 {_active}(notice={notice_id})")
+            return False
 
     task_id = generate_task_id()
     _context_link_mode, _context_root_task_id, _history_root = await resolve_resume_link_context(

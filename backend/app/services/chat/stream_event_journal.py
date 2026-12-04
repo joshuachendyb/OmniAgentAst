@@ -6,6 +6,8 @@
 #   只告警不自动修(反推业务步需重放落库过滤判定 = 第二套真源, 违反 DRY/SRP) — 文档[5] 5.3 D2 — 小欧-2026-10-03
 # 编辑历史: 2026-11-04 小欧 - append 的 atxn 补 retry_locked=3: 每 SSE 事件逐条高频写, 5 会话并发实测撞锁
 #   (database.py:293 ×4), atxn 已有退避仅显式开启 — 小欧-2026-11-04
+# 编辑历史: 2026-12-04 小欧 - 新增 is_task_stale: 僵尸判定唯一口径(DB终态∪Journal有final), 供通知路由层
+#   与续跑编排层共用, 堵住 agent 产出 final 到 DB 落库窗口内的 inbox 注入无人吸收缺陷 — 小欧-2026-12-04
 import json
 from datetime import datetime, timedelta
 from typing import Optional
@@ -65,6 +67,15 @@ async def get_persisted_task_status(task_id: str):
         row = get_task_detail(conn, task_id)
         return row.get("status") if row else None
     return await db.atxn("chat", _q)
+
+
+async def is_task_stale(task_id: str) -> bool:
+    """僵尸判定唯一口径: DB 终态 ∪ Journal 有 final/final_stats(两者共用) — 小欧-2026-12-04"""
+    _persisted = await get_persisted_task_status(task_id)
+    if _persisted in TERMINAL:
+        return True
+    _, _has_terminal, _ = await read_after(task_id, 0, 1)
+    return _has_terminal
 
 
 async def is_producer_alive(task_id: str, window_seconds: int = 60) -> bool:
