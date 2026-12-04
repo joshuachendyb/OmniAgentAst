@@ -203,6 +203,9 @@
 # 2026-11-27 小欧 - stderr 输出截断改头尾双向: _truncate_shell_field 增可选 tail_chars
 #   (默认0保原 head-only, stdout 零退化), 头预算由总量减尾预算派生, 两端行边界收口, 中段说明写明保留量;
 #   stderr 取头400+尾1100=1500(原2000), 修 head-only 丢尾部异常类型; 诊断窗口取头尾同形并补换行防接缝粘词 — 小欧-2026-11-27
+# 2026-12-04 小欧 - shell_type 判定收口到调用层 normalize_params: 参数字典里没显式写 shell_type
+#   则注入 None 走本函数自动校正, 写了则严格不改; schema 默认值保持 ps7 不动。删三路静默路由,
+#   _looks_like_bash 的 ls/grep/head/tail 判据锚到语句起始, 排除 git 子命令与路径子串误判。 — 小欧-2026-12-04
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -917,10 +920,10 @@ def _looks_like_bash(command: str) -> bool:
     bash_patterns = [
         r'\bmkdir -p\b',           # mkdir -p 目录
         r'\bfind\b.*-name\b',      # find . -name
-        r'\bgrep\b',               # grep
-        r'\bgrep -E\b',           # grep -E
-        r'\bhead\b',              # head -n
-        r'\btail\b',              # tail -n
+        # 2026-12-04 小欧 - 命令名锚到语句起始, 排除 git 子命令/路径子串误命中(git grep / ls-remote):
+        r'(?:^|[;&|])\s*grep\b',  # grep(git grep 是 git 子命令, 非行首不命中)
+        r'(?:^|[;&|])\s*head\b',  # head -n
+        r'(?:^|[;&|])\s*tail\b',  # tail -n
         r'\bchmod\b',             # chmod
         r'(?:^|[;&|])\s*python(?=\s+(?:\.?/|~/))',  # python+Linux风格路径(/|./|~/): 裸python是跨平台命令(Windows ps7同样合法), 仅当带Linux风格路径才判bash — 小欧 2026-08-06 BugFix
         r'(?:^|[;&|])\s*python3\b',      # python3(Linux独有解释器, Windows无python3可执行) — 小欧 2026-08-06
@@ -940,7 +943,7 @@ def _looks_like_bash(command: str) -> bool:
         r'\brm\s+-rf\b',          # rm -rf
         r'\bmv\s+.*\.\.\b',       # mv ./to/../
         # ── 新增: ls/wc（CMD用dir/find /c替代，bash独有） ── 小欧 2026-07-30
-        r'\bls\b',                # ls -la（CMD用dir）
+        r'(?:^|[;&|])\s*ls\b(?!-)',  # ls -la; (?!-) 排除 git ls-remote 等子命令 — 小欧-2026-12-04
         r'\bwc\b',                # wc -l（CMD用find /c）
     ]
 
@@ -1094,7 +1097,7 @@ def _run_in_host(argv, cwd, env, remaining):
 
 
 def shell(
-    command: str, shell_type: Literal["ps7", "ps5", "cmd", "bash", None] = "ps7",
+    command: str, shell_type: Literal["ps7", "ps5", "cmd", "bash", None] = None,
     timeout: Optional[int] = None, cwd: Optional[str] = None,
     success_codes: Optional[list[int]] = None,
     background: bool = False,
@@ -1103,7 +1106,7 @@ def shell(
 
     参数:
         command:     命令字符串
-        shell_type:  "ps7"(默认), "ps5", "cmd" 或 "bash"
+        shell_type:  "ps7"/"ps5"/"cmd"/"bash" 显式指定则严格使用; None(默认)=按命令特征自动校正
         timeout:     超时秒数, 范围 1-600; None=未显式传(前台兜底60秒, 后台无超时) — 商量-2026-11-13
         cwd:         工作目录绝对路径
         background:  True=后台运行并立即返回(默认无超时, 显式 timeout 才生效)
@@ -1153,8 +1156,7 @@ def shell(
             shell_type, ERR_PARAMETER_INVALID, "shell_type仅支持ps7/ps5/cmd/bash",
             timeout=timeout, cwd=cwd or "", hint="shell_type仅支持ps7/ps5/cmd/bash", cmd_short=cmd_short)
         return build_error(data={}, llm_data=llm)
-    if shell_type is None:
-        shell_type = "ps7"
+    # shell_type=None 保留到阶段 1.1 做自动校正; 显式传的类型全程不改。
 
     stripped_command = command.strip() if command else ""
     processed_command = stripped_command
@@ -1183,58 +1185,37 @@ def shell(
     # ── 阶段总览 ── 小欧 2026-08-06; 2026-11-15 删除 stage 1.2
     #   stage 1.0  参数校验
     #   stage 1.0a 通用预处理（python3→python 确定性名称映射，仅此一处）
-    #   stage 1.1  三路检测+路由（所有 shell_type 统一；只改 shell_type，不碰命令文本）
+    #   stage 1.1  shell_type 尊重调用方（不做自动改写；不匹配由失败 hint 引导）
     #   stage 2    安全检查
     #   stage 3    执行（ps7/ps5引擎 / cmd.bat / bash 非登录 shell，三路无嵌套检测）
     #   stage 4    后处理
     #
-    # ── 阶段 1.1【通用】: 三路类型检测 + 路由 ── 小欧 2026-07-29; 2026-08-06 位置修正 ──
-    #  以LLM选的shell_type为"第一猜测"，匹配则直接执行；不匹配则尝试其他类型。
-    #  路由只改 shell_type，不改命令文本；"都不像"保持原 type 让 LLM 承担。
-    #  路由结果必须回报给LLM(params.shell_type_requested + metrics.shell_type_switch):
-    #  否则同命令下次仍按原 type 猜错, LLM也无法学习"命令特征→执行器"的对应关系。
+    # ── 阶段 1.1【通用】: 仅未指定(None)自动校正, 显式指定严格尊重 ── 小欧 2026-12-04
+    #   三路检测原对显式类型也静默改写: 命令名跨平台(ls-remote 是 git 子命令、python 四种 shell
+    #   都合法), 关键词判据必然误判, 且调用方看不到改写原因而反复绕圈(2026-12-04 实测)。
+    #   现改为: 显式指定则原样执行; 未指定(None)才按收紧后的判据推断, 都不像回落 ps7。
+    #   校正结果经 shell_type_requested/shell_type_switch 回报供调用方学习; 显式模式无留痕。
     _requested_shell_type = shell_type
-    _route_reason = ""
-    if shell_type in ("ps7", "ps5"):
-        # ── PS分支：最接近PS，其次CMD，最后Bash ──
-        if _looks_like_ps(processed_command):
-            pass  # 匹配PS语法→保持shell_type，直接执行
-        elif _looks_like_cmd(processed_command):
-            logger.info(f"[Shell] 三路检测: PS→CMD, cmd={cmd_short}")
-            shell_type = "cmd"
-            _route_reason = "command 命令是 cmd 特征"
-        elif _looks_like_bash(processed_command) and _find_bash():
-            logger.info(f"[Shell] 三路检测: PS→Bash, cmd={cmd_short}")
-            shell_type = "bash"
-            _route_reason = "command 命令是 bash 特征"
-    elif shell_type == "cmd":
-        # ── CMD分支：最接近CMD，其次Bash，最后PS ──
-        if _looks_like_cmd(processed_command):
-            shell_type = "cmd"  # 保持不变
-        elif _looks_like_bash(processed_command) and _find_bash():
-            logger.info(f"[Shell] 三路检测: CMD→Bash, cmd={cmd_short}")
-            shell_type = "bash"
-            _route_reason = "command 命令是 bash 特征"
-        elif _looks_like_ps(processed_command):
-            logger.info(f"[Shell] 三路检测: CMD→PS, cmd={cmd_short}")
-            shell_type = "ps7"
-            _route_reason = "command 命令是 PowerShell 特征"
-    elif shell_type == "bash":
-        # ── Bash分支：最接近Bash，其次CMD，最后PS ──
-        if _looks_like_bash(processed_command) and _find_bash():
-            shell_type = "bash"  # 保持不变
-        elif _looks_like_cmd(processed_command):
-            logger.info(f"[Shell] 三路检测: Bash→CMD, cmd={cmd_short}")
-            shell_type = "cmd"
-            _route_reason = "command 命令是 cmd 特征"
-        elif _looks_like_ps(processed_command):
-            logger.info(f"[Shell] 三路检测: Bash→PS, cmd={cmd_short}")
-            shell_type = "ps7"
-            _route_reason = "command 命令是 PowerShell 特征"
-
     _shell_type_switch = ""
-    if _requested_shell_type and _requested_shell_type != shell_type:
-        _shell_type_switch = f"{_route_reason}，shelltype 改为 {shell_type}（原 {_requested_shell_type}；仅切换执行器，命令文本未改）"
+    if shell_type is None:
+        _route_reason = ""
+        if _looks_like_bash(processed_command) and _find_bash():
+            shell_type = "bash"
+            _route_reason = "command 命令是 bash 特征"
+        elif _looks_like_cmd(processed_command):
+            shell_type = "cmd"
+            _route_reason = "command 命令是 cmd 特征"
+        elif _looks_like_ps(processed_command):
+            shell_type = "ps7"
+            _route_reason = "command 命令是 PowerShell 特征"
+        else:
+            shell_type = "ps7"
+        _requested_shell_type = "auto"
+        _shell_type_switch = (
+            f"{_route_reason}，自动选用 {shell_type}" if _route_reason
+            else f"无明确特征，默认选用 {shell_type}"
+        )
+        logger.info(f"[Shell] 默认模式自动校正: {_shell_type_switch}, cmd={cmd_short}")
 
     # ── 阶段 2【通用】: 安全检查 ──
     # 2026-10-16: 危险层与中风险层已独立, 两层都查取最严(危险层优先)。

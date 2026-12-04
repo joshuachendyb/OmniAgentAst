@@ -45,6 +45,8 @@
 # 2026-11-28 小欧 - PARAM_INVERT_ALIASES 补 subagent.wait→background(bool 取反), 复用既有反转机制
 # 2026-11-29 小欧 - TOOL_NAME_ALIASES 补业界只读工具 PascalCase 名(Read/Grep/Glob/LS/WebSearch/WebFetch/View)→注册名, 外部 Agent Skills 的 allowed-tools 可直接用
 # 2026-12-02 小沈 - 现状描述订正: 禁用命中措辞已随 2026-11-11 改为"已禁用", 同步 get_disabled/UNAVAILABLE 的注释与 is_disabled_tool docstring(原写"禁止使用"与实现漂移)
+# 2026-12-04 07:38:03 小欧 - normalize_params 补 bash 的 shell_type 显式性标记: 键缺失注入 None
+#   供 shell() 走"未指定→自动校正", 显式写了原样保留; 判据是键出现性, schema 默认值保持 ps7 不动。 — 小欧-2026-12-04
 """
 参数名别名映射 - 解决LLM返回参数名不匹配问题
 
@@ -217,6 +219,10 @@ PARAM_ALIASES = {
         "work_dir": "cwd",
         "working_directory": "cwd",
         "directory": "cwd",
+        # shell_type 常见变体收敛到规范名 — 小欧 2026-12-04
+        "shellType": "shell_type",
+        "shelltype": "shell_type",
+        "shell-type": "shell_type",
     },
     # 路径参数统一: download 目标参数 destination_path→dest — 小欧 2026-07-12
     "download": {
@@ -716,6 +722,13 @@ def normalize_params(tool_name: str, params: Dict[str, Any]) -> Tuple[Dict[str, 
         logger.info(
             f"[param_alias] {tool_name}: 参数名映射 {mapped_keys}"
         )
+
+    # 2026-12-04 小欧 - bash: shell_type 未显式提供时注入 None, 让 shell() 走"未指定→按命令特征自动校正";
+    #   必须在清洗/别名映射之后判定, 否则 /shell_type 等变体会被误判为未传而覆盖显式值。
+    #   判据基于归一后的键出现性, schema 默认值保持 ps7 不动。
+    if normalize_tool_name(tool_name) == "bash" and "shell_type" not in normalized:
+        normalized["shell_type"] = None
+        has_mapping = True
 
     # 2026-11-11 小欧 - 官方edit跨键收编: replaceAll(bool)→mode(true→all/false→删键不设, EditInput缺省即once);
     #   OpenCode签名无mode键, replaceAll与本系统mode枚举是同一开关的两种形状, 值依赖改名故不能进PARAM_ALIASES
