@@ -138,6 +138,11 @@
 #   memory_embeddings.item_id→mem_handle; 建表列名同步, 存量库经 PRAGMA 探测后 ALTER RENAME COLUMN 幂等迁移;
 #   _migrate_memory_ids 更名 _migrate_mem_handles 并同步级联 SQL。
 
+# 2026-12-04 opencode - 帧类型迁移补一次性守卫: _migrate_step_type_context_rename 复用 migrate_steps 的
+#   _is_migration_applied/_mark_migration_applied, 成功回灌后登记 schema_migrations, 后续启动直接跳过(原每次
+#   全表 LIKE 扫描+逐行 JSON 解析在大库实测 44s 持写锁, 并发请求撞 database is locked); 异常路径不标记防半迁移
+#   永久跳过。
+
 """
 db_initializer — 数据库初始化
 
@@ -1183,8 +1188,20 @@ def _migrate_step_type_context_rename(conn: sqlite3.Connection) -> None:
 
     2026-10-04 小欧 - 帧类型改名(令)的一次性数据迁移: 旧行不改则 type 旧名不在前端 META_STEP_TYPES,
     isBusinessStep 取反即误判业务步, 历史回放会渲染出未知卡片。异常降级不阻断启动(同 _migrate_model_ref_columns)。
+    2026-12-04 opencode - 补 schema_migrations 一次性守卫(复用 migrate_steps 既有 _is_migration_applied/
+      _mark_migration_applied): 原每次启动全表 LIKE 扫描+逐行 JSON 解析, 大库实测 44s 持写锁致并发请求
+      database is locked; 迁移成功后标记, 后续启动直接跳过; 异常路径不标记避免半迁移永久跳过。
     """
+    from app.services.chat.migrate_steps import (
+        _is_migration_applied,
+        _mark_migration_applied,
+    )
+
+    _name = "migrate_step_type_context_rename"
     try:
+        if _is_migration_applied(conn, _name):
+            logger.info(f"[帧类型迁移] {_name} 已执行过, 跳过")
+            return
         rows = conn.execute(
             "SELECT id, step_json FROM chat_task_steps WHERE step_json LIKE '%context_overview%'"
         ).fetchall()
@@ -1201,6 +1218,7 @@ def _migrate_step_type_context_rename(conn: sqlite3.Connection) -> None:
                 )
         if rows:
             logger.info(f"[帧类型迁移] context_overview→history_context 回灌 {len(rows)} 行(其中含非该 type 的其他文本命中)")
+        _mark_migration_applied(conn, _name)
     except Exception as e:
         logger.warning(f"[帧类型迁移] chat_task_steps 回灌失败(降级不阻断启动): {e}")
 
