@@ -101,10 +101,23 @@ v1.0 的 L0/L1/L2 分级、20 万 token 阈值、规模自适应注入是根本�
 
 **核心动作（必需）**
 
-- `kb.resolve(query, *, scope?, modal?) -> EvidencePack`：取粉。返回已磨好的证据包（命中片段/摘要/证据节点 + `source_uri` + `locator` + `doc_version` + `freshness/status` + `confidence` + `degradation`）。Agent 默认只消费此结果，不直接加工原文件。
+- `kb.resolve(query, *, scope?, modal?) -> EvidencePack`：取粉。返回已磨好的证据包（命中片段/摘要/证据节点）。Agent 默认只消费此结果，不直接加工原文件。
 - `kb.fetch(locator, *, range?) -> RawSlice`：按需回源。仅在需要原文核对、上下文扩展、查看多模态原件（图/音视频片段）或证据不足时调用，返回**精确切片**而非整文件。
 
-`EvidencePack` 必须携带 `source`、`locator`、`trust_level`、新鲜度/状态信息，保证结论可追溯且可判断是否需要回源。**不设独立 `kb.ask` 契约**：问答由调用方（Agent）在 `kb.resolve` 取回证据后自行生成答案，知识库只提供证据、不产成品答案，避免契约分叉。
+`EvidencePack` 是取粉的统一出参，字段口径全文唯一（5.3/5.4/8.4 均引用本表，不另立）：
+
+| 字段 | 含义 |
+|---|---|
+| `source_uri` | 来源文件统一键 |
+| `locator` | 稳定定位锚点（回源用） |
+| `doc_version` | 材料版本（稳定 ID） |
+| `trust_level` | 可信分级 |
+| `score` | 召回相关性得分 |
+| `confidence` | 证据置信度 |
+| `freshness` | 新鲜度/状态 |
+| `degradation` | 降级标记（缺件/受限时显式标注） |
+
+**不设独立 `kb.ask` 契约**：问答由调用方（Agent）在 `kb.resolve` 取回证据后自行生成答案，知识库只提供证据、不产成品答案，避免契约分叉。
 
 **可选动作（按需）**
 
@@ -261,7 +274,7 @@ v1.0 的 L0/L1/L2 分级、20 万 token 阈值、规模自适应注入是根本�
 人规整原始资料（分领域归集主目录、命名、去重、识别零散资料并声明归属）
   → 规整的领域主目录 + 零散归属声明（纳入前置条件）
   → 物理目录树（只读忠实映射，登记清单）
-  → 预检分拣 + 多模态解析（见第四章）
+  → 预检分拣（见 5.1 材料层）+ 多模态解析（见第四章 4.1）
   → 语义重整 → 知识目录树（两级领域：主目录内容 + 零散归属文件）
   → 递归摘要 → RAPTOR 抽象树（多粒度）
   → 统一向量空间索引（见第四章 4.4）
@@ -354,12 +367,12 @@ MaterialPacket = {
 - 多模态混合：文本向量 + 词法 BM25 + 原始模态向量三路召回；
 - 树层检索：折叠树策略取多粒度节点（高层主题 + 叶子细节）；
 - 融合：RRF 合并、双重去重（`chunk_id` + `content_hash`）、单文档限流、可信级过滤；
-- 出参：带 `source`/`locator`/`score`/`trust_level` 的证据包。
+- 出参：`EvidencePack`（字段口径见 2.2 权威表，含 `source_uri`/`locator`/`score`/`trust_level`）。
 
 ### 5.4 契约侧（决定体验）
 
 - 能力经稳定契约暴露，取粉（`kb.resolve`）与按需回源（`kb.fetch`）为两个基本动作，调用方无差别；
-- 问答所需状态随证据包返回（`freshness`/`degraded`）；`kb.status()` 仅供作业/规模/健康查询，不参与问答链路；
+- 问答所需状态随证据包返回（`freshness`/`degradation`，字段口径见 2.2 权威表）；`kb.status()` 仅供作业/规模/健康查询，不参与问答链路；
 - 长作业（批量入库、视频解析）属生产管线，返回 `job_id` 后异步执行，不占问答链路；
 - 检索失败明确返回 `degraded`，不让调用方拿到空结果还以为正常。
 
@@ -377,7 +390,7 @@ MaterialPacket = {
 | 全文索引 | SQLite FTS5（trigram + unicode61） | 精确编号、术语、中文 2 字查询 |
 | 文本/多模态嵌入 | 本地多模态 embedding（文本+图像同空间） | 统一向量空间，跨模态检索 |
 | 视觉嵌入 | 视觉模型（图片/视频帧） | 保留 VLM 描述丢失的视觉细节 |
-| 音频 | 本地 ASR（Whisper 类）+ 说话人分离 | 转录 + 时间戳 + speaker |
+| 音频 | 本地 ASR 双引擎（SenseVoice 中文首选 + faster-whisper 多语种/时间戳）+ 说话人分离 | 转录 + 时间戳 + speaker |
 | 版面/OCR | 本地 OCR + 版面解析（PDF/扫描件） | 表格、公式、图文混排 |
 | 视觉理解 | 本地 VLM | 图片/视频帧描述、扫描件理解 |
 | 结构化 | 表格/公式解析器 | 转结构化 + 语义描述 |
@@ -407,19 +420,19 @@ MaterialPacket = {
 | RapidOCR（onnxruntime 后端） | 扫描件 / 版面 OCR（模型小、无 GPU） | 已装 |
 | jieba | 中文分词 | 已装 |
 | imageio-ffmpeg | 音视频解码/转码（自带 ffmpeg 二进制） | 已装 |
-| av（PyAV） | 音视频容器多流探测与解码（音频流/视频流统一读取） | base 文件新增，本机已装 |
+| av（PyAV） | 音视频容器多流探测与解码（音频流/视频流统一读取） | base 文件新增，本机已装（`>=16,<19`，见 6.4） |
 | SQLite 实体/关系表 | 知识图谱承载，无额外依赖 | 内置 |
 
 **重型依赖表**（`requirements-kb-heavy.txt`，按阶段启用，禁止并入主程序打包）
 
 | 依赖 | 用途 | 引入阶段 |
 |---|---|---|
-| torch(CPU) + sentence-transformers + 多语小模型 | 文本嵌入 | 第一阶段（待装） |
-| faster-whisper + ctranslate2 | ASR（多语种 + 原生分段时段时间戳） | 第二阶段（运行时已装） |
-| sherpa-onnx + SenseVoice-small | ASR 中文首选（免 torch，复用 onnxruntime，简体+ITN，实测最快） | 第二阶段（运行时已装，模型按需下载） |
-| torch + open_clip / SigLIP | 视觉嵌入（图片/视频帧） | 第二阶段（待装） |
-| pyannote.audio | 说话人分离（依赖 torch） | 第二阶段（待装） |
-| transformers + 小尺寸 VLM（SmolVLM / Moondream / Qwen-VL） | 图片/帧描述 | 第三阶段（待装） |
+| torch(CPU) + sentence-transformers + 多语小模型 | 文本嵌入 | 第一阶段（已装于 `.venv-kb`） |
+| faster-whisper + ctranslate2 | ASR（多语种 + 原生分段时段时间戳） | 第二阶段（已装于 `.venv-kb`） |
+| sherpa-onnx + SenseVoice-small | ASR 中文首选（免 torch，复用 onnxruntime，简体+ITN，实测最快） | 第二阶段（已装于 `.venv-kb`，模型按需下载） |
+| torch + open_clip / SigLIP | 视觉嵌入（图片/视频帧） | 第二阶段（已装于 `.venv-kb`） |
+| pyannote.audio | 说话人分离（依赖 torch） | 第二阶段（已装于 `.venv-kb`） |
+| transformers + 小尺寸 VLM（SmolVLM / Moondream / Qwen-VL） | 图片/帧描述 | 第三阶段（transformers 已装于 `.venv-kb`，具体 VLM 按需下载） |
 | 复用既有 LLM 或本地 llama.cpp GGUF | RAPTOR 递归摘要 | 重型可选（优先复用既有 LLM） |
 
 ### 6.3 本机资源实况与硬件基线
@@ -431,8 +444,8 @@ MaterialPacket = {
 | GPU | 仅 Intel 核显（无 NVIDIA/CUDA） |
 | 磁盘 | C/E/F/G 可用 150–230 GB |
 | Python | 3.13.11（Windows 11） |
-| 已装 | numpy、opencv-python、Pillow、PyMuPDF、pdfplumber、python-docx、openpyxl、python-pptx、RapidOCR（onnxruntime 后端）、onnxruntime、tree-sitter（+js/ts/python/java/go/rust/c/cpp/json/yaml/bash grammar）、jieba、imageio-ffmpeg、av、qdrant-client、sherpa-onnx、faster-whisper/ctranslate2 |
-| 待装 | torch、sentence-transformers、transformers、open_clip、pyannote.audio（说话人分离，随 torch 启用） |
+| 已装 | numpy、opencv-python、Pillow、PyMuPDF、pdfplumber、python-docx、openpyxl、python-pptx、RapidOCR（onnxruntime 后端）、onnxruntime、tree-sitter（+js/ts/python/java/go/rust/c/cpp/json/yaml/bash grammar）、jieba、imageio-ffmpeg、av、qdrant-client（基础栈，装全局/主程序环境）；torch 2.15.0+cpu、torchvision 0.29.2+cpu、transformers 5.26.0、sentence-transformers 6.3.0、open_clip 4.2.2、pyannote.audio 4.2.0、faster-whisper 1.2.1、ctranslate2 4.9.1、sherpa-onnx（重型栈，装独立隔离环境 `backend\.venv-kb`） |
+| 待装 | 无（重型栈已随 v2.12 装入 `.venv-kb`；具体模型权重如 SenseVoice、VLM、嵌入模型按需从 hf-mirror 下载，非 pip 依赖） |
 
 结论：文本全链路、小模型嵌入、FTS、Qdrant 本地、RapidOCR、faster-whisper small/medium（int8）、小尺寸 VLM 可跑；大尺寸 VLM、Whisper large、大模型本地 LLM 与多模态嵌入**不适合同机常驻并发**。
 
@@ -459,7 +472,7 @@ MaterialPacket = {
 "架构不分级"指运行时不存在两套模式、不按规模切换；"部署分阶段"指按资源逐步启用能力，二者不矛盾：
 
 - **第一阶段（当前机器可承载）**：文本全模态解析 + FTS + 文本向量 + Qdrant 本地 + 目录树/知识树；嵌入与摘要用小模型或复用既有 LLM。
-- **第二阶段**：接入 RapidOCR、视觉嵌入、faster-whisper（int8）；音视频双通道；摘要仍复用既有 LLM。
+- **第二阶段**：启用 OCR 解析通道（RapidOCR 基础栈已就绪，见 6.2）、视觉嵌入、ASR 双引擎（SenseVoice 中文首选 + faster-whisper 多语种/时间戳，见 6.4）；音视频双通道；摘要仍复用既有 LLM。
 - **第三阶段**：小尺寸 VLM 本地化；若追求高质量 VLM/大 ASR/大 LLM，需扩容（GPU/更大内存）或改用外部服务。
 
 **降级语义**（替代"资源不足即提示扩容"的硬边界）：
@@ -580,6 +593,8 @@ RRF 融合、去重、限流、可信级过滤后产出证据包。
 
 关键顺序：先独立、再全模态、后建树——避免 v1.0"一上来就给文本建索引"的路径依赖。
 
+**两套"阶段"的关系**：本章五步是**建设交付顺序**（先立骨架、再铺能力、后建树与检索）；6.5 三阶段是按本机资源的**能力启用节奏**（第一阶段文本全链路、第二阶段 OCR/视觉/ASR、第三阶段 VLM）。二者维度不同、相互独立：第二步的多模态解析能力按 6.5 第二/三阶段逐步启用，不要求一步到位。
+
 ---
 
 ## 第十一章 创新点与合规对照
@@ -627,7 +642,7 @@ RRF 融合、去重、限流、可信级过滤后产出证据包。
 
 ## 内容签名
 
-+编写人：小沈 + 签名：小沈-2026-12-03；+更新人：小欧 + 签名：小欧-2026-12-04
++编写人：小沈 + 签名：小沈-2026-12-03；+更新人：小欧 + 签名：小欧-2026-12-04（v2.5~v2.13）
 
 ---
 
@@ -652,3 +667,5 @@ RRF 融合、去重、限流、可信级过滤后产出证据包。
 - 2026-12-04 小欧 - 补充 v2.11：补 SenseVoice-small 实测并立双引擎并存——经 sherpa-onnx 2.0.3（免 torch，复用 onnxruntime）跑 int8 SenseVoice，同一段 7.79s 中文语音识别约 0.17s、输出简体且 ITN（"三点"→"3点"）、内容 100% 正确；与 faster-whisper（约 4.1s、繁体、多语种+时间戳）对比后确立中文首选 SenseVoice、多语种/时间戳用 faster-whisper；重型依赖加 sherpa-onnx>=2.0，6.2 重型表、6.3 已装清单、6.4 ASR 实测同步；模型经 hf-mirror 下载（int8 约 239MB）
 
 - 2026-12-04 小欧 - 补充 v2.12：开发环境整改——重型栈从全局共享解释器 `E:\Appsw\python31311` 移入独立 venv `backend\.venv-kb`（`--system-site-packages` 继承全局 base，venv 内安装不回写全局），全局回干净基线（numpy 2.5.2 / h11 0.14.0 / click 8.3.3 / matplotlib 3.10.9 / huggingface_hub 1.16.1）；venv 内 torch 2.15.0+cpu、torchvision 0.29.2+cpu、transformers 5.26.0、sentence-transformers 6.3.0、open_clip 4.2.2、pyannote.audio 4.2.0 导入与张量运算通过；新增《知识库子系统开发环境搭建方法》；2.5 补模型目录解析点、6.2 补重型依赖隔离安装、6.6 修正模型与索引分离表述
+
+- 2026-12-04 小欧 - 补充 v2.13：设计一致性审查整改 7 处——6.2 重型表"待装"改"已装于 `.venv-kb`"、6.3 已装/待装清单同步 v2.12 实装状态（重型栈已全装，待装清空）；6.5 第二阶段补 ASR 双引擎 SenseVoice 并厘清 RapidOCR 为基础栈已就绪的"启用"而非"接入"；6.1 音频行体现双引擎；6.2 基础表 av 行标 `>=16,<19` 上限；2.2 建立 EvidencePack 唯一权威字段表并统一 5.3/5.4 引用（`source`→`source_uri`、`degraded`→`degradation`）；3.6 修正"预检分拣"引用至 5.1 材料层；第十章补五步建设顺序与 6.5 三阶段启用节奏的关系说明
