@@ -69,6 +69,9 @@
 // 编辑历史: 2026-12-04 小欧 - 续传单飞改"句柄制": resumeStreamRequest 拆为单飞包装 + runResume 主体,
 //   在飞态由 s.resumeDone 承载(替代 resumeInFlight 布尔, 一事实一字段); 句柄供 store 接流闸门
 //   等待旧续传真正退出, 根治"新任务已锚定但被单飞守卫弹回 → 无人接流" — 小欧-2026-12-04
+// 编辑历史: 2026-12-04 小欧 - 三堂会审整改: 两道早退守卫(pending_draft/recovering)+pollSignal 复位抽为
+//   precheckResume 单点, 由包装层在建句柄**之前**调用——原主体内早退时句柄已置位, 会留一个微任务的
+//   有效期让 hasInflightWork/对账活流闸误判"续传在飞"而跳过恢复 — 小欧-2026-12-04
 
 import { processSSEData } from '@/features/chat/services/sseParser';
 import {
@@ -346,6 +349,33 @@ async function readToEnd(body: ReadableStream<Uint8Array>): Promise<void> {
 }
 
 /**
+ * 续传前置守卫（单点、幂等）：复位轮询信号 + 两项早退判定；返回 null 表示可建流。
+ *
+ * 2026-09-30 小欧 - GET 续传入口补复位 pollSignal（与 POST 首连同形态）：否则终态收尾/
+ * 宽限期满置位后，本路径的 observeByPolling 首行即 return 'aborted' → 轮询降级永久失效。
+ * 位置须在两道守卫**之前**：守卫弹回说明调用方还会再来（重试/换发），此时不复位则随后
+ * 降级的 observeByPolling 会捕获到 aborted 对象并立即中止（轮询直接失效）。
+ * "复位会不会复活刚被中止的旧轮询"已由 observeByPolling 捕获本轮信号对象根治：
+ * 换对象不影响在跑的旧轮询（它只看自己那一个），置位则必然被它看到。
+ *
+ * 2026-12-04 小欧 - 抽为单点供包装层与主体共用：包装层据此在**建句柄前**早退，
+ * 使 resumeDone 严格保持"存在 ⟺ 真在飞"，不留一个微任务的有效期被 hasInflightWork/
+ * 对账活流闸误读为"续传在飞"。
+ */
+function precheckResume(s: ChatStreamSession): ResumeResult | null {
+  resetPollSignal(s);
+  if (!s.serverTaskId) return 'pending_draft';
+  // 2026-09-30 07:58 小欧 - 控制器所有权：读循环在飞时不得抢占 abortController。
+  //   下方循环每次 attempt 都 commit d.abortController = ctl，旧流就此失去唯一 abort 句柄——
+  //   stop()/clearCompleted() 只能断新流，旧流继续吐帧并继续 emitEvent（双事件 + 连接泄漏）。
+  //   判据只用瞬态标志 pumpActive（读循环单飞位，退出即 false）。
+  //   不可并用 isConnected：它非瞬态，仅在终态/错误路径才置 false，断线后残留 true，
+  //   会把合法重连一并挡掉（实测 8 项重连/轮询用例由该误判转红）。
+  if (s.pumpActive) return 'recovering';
+  return null;
+}
+
+/**
  * 恢复状态机 ACTIVE + GET_* 分支（resume 委派）：按 after_seq 续传同一流态缓冲，绝不重新 POST。
  * 不可重试错误类型不进循环；可重试耗尽后转轮询观察终态（2026-07-12 约定：不自动 cancel）。
  *
@@ -358,6 +388,9 @@ export function resumeStreamRequest(
   s: ChatStreamSession
 ): Promise<ResumeResult> {
   if (s.resumeDone) return s.resumeDone; // 在飞复用：不建第二路 GET
+  // 早退路径直接返回、不建句柄（守卫同源 precheckResume，幂等）— 小欧-2026-12-04
+  const early = precheckResume(s);
+  if (early !== null) return Promise.resolve(early);
   const p = runResume(s).finally(() => {
     if (s.resumeDone === p) s.resumeDone = null;
   });
@@ -367,21 +400,9 @@ export function resumeStreamRequest(
 
 /** 续传主体（只由 resumeStreamRequest 单飞包装调用）— 小欧-2026-12-04 */
 async function runResume(s: ChatStreamSession): Promise<ResumeResult> {
-  // 2026-09-30 小欧 - GET 续传入口补复位 pollSignal（与 POST 首连同形态）：否则终态收尾/
-  //   宽限期满置位后，本路径的 observeByPolling 首行即 return 'aborted' → 轮询降级永久失效。
-  //   位置须在三道守卫**之前**：守卫弹回说明调用方还会再来（重试/换发），此时不复位则随后
-  //   降级的 observeByPolling 会捕获到 aborted 对象并立即中止（轮询直接失效）。
-  //   "复位会不会复活刚被中止的旧轮询"已由 observeByPolling 捕获本轮信号对象根治：
-  //   换对象不影响在跑的旧轮询（它只看自己那一个），置位则必然被它看到。
-  resetPollSignal(s);
-  if (!s.serverTaskId) return 'pending_draft';
-  // 2026-09-30 07:58 小欧 - 控制器所有权：读循环在飞时不得抢占 abortController。
-  //   下方循环每次 attempt 都 commit d.abortController = ctl，旧流就此失去唯一 abort 句柄——
-  //   stop()/clearCompleted() 只能断新流，旧流继续吐帧并继续 emitEvent（双事件 + 连接泄漏）。
-  //   判据只用瞬态标志 pumpActive（读循环单飞位，退出即 false）。
-  //   不可并用 isConnected：它非瞬态，仅在终态/错误路径才置 false，断线后残留 true，
-  //   会把合法重连一并挡掉（实测 8 项重连/轮询用例由该误判转红）。
-  if (s.pumpActive) return 'recovering';
+  // 守卫与包装层同源（幂等）：包装层已过时此处再判一次，防主体被其它入口直接调用时失去守卫
+  const early = precheckResume(s);
+  if (early !== null) return early;
   try {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       const ctl = new AbortController();

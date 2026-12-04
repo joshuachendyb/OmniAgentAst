@@ -158,18 +158,18 @@ export function useChatInit(opts: {
   //   修法：以「URL 无 session_id」为唯一触发条件，在会话被解析出来之后补一次 resume()。
   //   为什么这个触发条件是精确且无竞态的（关键，三堂会审定案）：
   //   「URL 无参」⟺「本会话是从后端采用来的既有会话」。因为 handleNewSession 成功分支
-  //   useChatSession.ts:538 **必定** onUrlSessionChange(newSessionId) 写 URL，
+  //   useChatSession 的 handleNewSessionInternal 成功分支**必定** onUrlSessionChange(newSessionId) 写 URL，
   //   故凡本标签页新建的会话，urlSessionId 必然非空 → 本 effect 一律早退 → 永不介入，
   //   "新建会话后立即发送"的 POST/GET 竞态窗口从根上不存在（不必再动 sendMessage 的
   //   isProcessing 守卫，也不必给 store 加探测口）。而 URL 无参时必然是场景2/场景3 采用既有会话，
   //   此时用户尚未发起发送（无内容可发），只读续传安全。
   //   为什么幂等、可扩展、可靠：
-  //   幂等——chatStreamStore.ts:691 活流守卫(泵/发送/续传三瞬态 + reconnectTimeout≠null) 与
-  //        transport.ts:239/246 的 resumeDone/pumpActive 双守卫，使与上方 URL 预调用共存；
+  //   幂等——hasInflightWork 活流守卫(泵/发送/续传三瞬态 + reconnectTimeout≠null) 与
+  //        resumeStreamRequest 的 precheckResume 双守卫，使与上方 URL 预调用共存；
   //        URL 带参时两处二调均回读当前状态（resumeResultOf），不重复建流、不重复 loadSession。
-  //   只读——transport.ts:267-274 续传只发 GET after_seq，永不 POST；
-  //        chatStreamStore.ts:422-434 findLiveTask 仅 listTasks 读，不改后端状态。
-  //   无环——resume 只写 store（chatStreamStore.ts:693/972），从不回写 chatState.sessionId
+  //   只读——runResume 续传只发 GET after_seq，永不 POST；
+  //        findLiveTask 仅 listTasks 读，不改后端状态。
+  //   无环——resume 只写 store（setServerTaskId 等 commit 口），从不回写 chatState.sessionId
   //        （后者唯一写口是 useChatSession 的 setSessionId），故不构成 effect 自激。
   //   可扩展——新增任何"采用会话"分支（未来场景、或不经 URL 的跳转），只要经 setSessionId
   //        落地就自动获得恢复能力，无需在每个分支各补一次 resume（避免 call-site 逐个打补丁）。

@@ -94,7 +94,6 @@
 //     不再留一个微任务的有效期 resumeDone, 防 hasInflightWork/对账闸②同 tick 误判"续传在飞";
 //   ③断旧流单一出口: clearCompleted/purgeSessionEntry 改调 cutOldStream, 删三处手抄 — 小欧-2026-12-04
 
-
 import type { ExecutionStep } from '@/types/execution';
 // 2026-10-21 小杨 - refs 随消息上行（类型来自 types/chat，勿在本文件另立形状）
 import type { ChatRefPayload } from '@/types/chat';
@@ -621,6 +620,9 @@ export interface ChatStreamSession extends SessionSnapshot {
    *  换任务接流时必须等它真正退出，否则 resumeStreamRequest 的单飞守卫会把新任务弹回 'recovering'
    *  → 新任务已锚定却无人接流，直到刷新 — 小欧-2026-12-04 */
   resumeDone: Promise<ResumeResult> | null;
+  /** 换锚代次：每次 reanchorToTask 自增。kickStream 异步续接时比对代次，
+   *  过期代次不得再复位状态（等待期间可能已换到更新的锚点）— 小欧-2026-12-04 */
+  anchorSeq: number;
   // 订阅与快照
   snapshot: SessionSnapshot;
   listeners: Set<() => void>;
@@ -888,6 +890,7 @@ function reanchorToTask(
   taskId: string,
   createdAt: string
 ): void {
+  s.anchorSeq += 1; // 换锚代次自增：旧代次的 kickStream 异步续接据此作废
   commit(s, (d) => {
     d.serverTaskId = taskId;
     // 2026-11-03 小欧 - 附着任务的排序键取 DB created_at(任务自身常量), 不用"此刻"
@@ -901,6 +904,7 @@ function reanchorToTask(
  *  接流请求弹回 'recovering'，新任务就此无人接流；pump 同理会被 pumpActive 单飞守卫弹回。
  *  旧泵退出前可能已把上一任务的帧(seq/steps/正文)写进新任务缓冲，故接新流前再整体复位一次。 */
 function kickStream(s: ChatStreamSession): void {
+  const gen = s.anchorSeq; // 记住本代次：等待期间若又换锚，续接权归新代次
   const waits = [s.pumpDone, s.resumeDone].filter(
     (p): p is Promise<ResumeResult> => p !== null
   );
@@ -909,6 +913,9 @@ function kickStream(s: ChatStreamSession): void {
     return;
   }
   void Promise.allSettled(waits).then(() => {
+    // 代次已变说明等待期间又发生一次换锚：新代次已自行复位并接流，
+    // 此处再 resetTaskStreamState 会清掉它已收的 seq/steps(步骤重复渲染)，故直接退出 — 小欧-2026-12-04
+    if (s.anchorSeq !== gen) return;
     resetTaskStreamState(s);
     detachResumeStream(s);
   });
@@ -979,11 +986,8 @@ function clearSessionTimers(s: ChatStreamSession): void {
  *  2026-09-30 小欧 - 抽此函数以免 evictSession 与 evictOverflow 兜底各抄一份清理逻辑（DRY）。
  *  判据由调用方各自负责：evictSession 有终态/订阅守卫；evictOverflow 兜底已自证零订阅零在飞。 */
 function purgeSessionEntry(sessionId: string, s: ChatStreamSession): void {
-  s.intentionalAbort = true;
-  s.abortController?.abort();
-  s.abortController = null;
+  cutOldStream(s); // 断流四件套单一出口(置主动中断+abort+清控制器+中止轮询)
   clearSessionTimers(s);
-  s.pollSignal.aborted = true;
   sessions.delete(sessionId);
   missingViews.delete(sessionId); // 与条目同生命周期回收缺会话活视图，防该表独立增长
 }
@@ -1156,6 +1160,7 @@ export const chatStreamStore = {
       pumpActive: false,
       pumpDone: null,
       resumeDone: null,
+      anchorSeq: 0,
       snapshot: EMPTY_SNAPSHOT,
       listeners: new Set(),
       eventListeners: new Set(),
@@ -1631,9 +1636,10 @@ export const chatStreamStore = {
   clearCompleted(sessionId: string): void {
     const s = sessions.get(sessionId);
     if (!s || !isTerminalStatus(s.status)) return;
-    s.intentionalAbort = true; // 2026-09-29 小欧：主动断连接前置标志，否则 AbortError 被判为连接故障弹错误/复活重连
-    s.abortController?.abort();
-    s.abortController = null;
+    // 2026-09-29 小欧：主动断连接前置标志，否则 AbortError 被判为连接故障弹错误/复活重连。
+    // 2026-12-04 小欧 - 收敛到 cutOldStream 单一出口(置主动中断+abort+清控制器+中止轮询), 与
+    //   releaseLocks/purgeSessionEntry 同源; 原此处手抄三行、pollSignal 另在下文再置一次。
+    cutOldStream(s);
     // 2026-09-30 小欧 - 定时器清理收敛到单一出口（原手抄 5 个、字段集与另两处不一致）
     clearSessionTimers(s);
     // 2026-09-30 小欧 - 收尾两字段在此统一关闭：原先只在 stop() 的两处分支各写 isReceiving，
@@ -1644,7 +1650,6 @@ export const chatStreamStore = {
     // 2026-09-30 小欧 - clearSessionTimers 清掉了 terminalEvictTimer，但 TTL 仅在"终态跃迁"
     //   与"退订补排"两处排期，此处不重排则订阅常驻时该条目只能靠零订阅淘汰（实际永不删）→ 就地重排。
     this.scheduleTerminalEviction(sessionId);
-    s.pollSignal.aborted = true; // 中止轮询观察
     s.isProcessing = false;
     // 2026-09-30 小欧 - 删对 pumpActive/resumeDone 的越权写入：abort() 只发信号、由各自
     //   finally 复位，提前置 false 会让双泵守卫失效而可建双流。isProcessing 保留（须能立即重发）
