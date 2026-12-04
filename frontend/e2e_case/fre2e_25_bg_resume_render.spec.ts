@@ -1,6 +1,13 @@
 // 编辑历史: 2026-12-04 小欧 - 新建: 后台续跑新任务前端自动渲染 E2E。验证 task_started 推送 +
 //   DB 权威对账(reconcileSession)让前端自动锚定"别处发起"的新任务, 无需手动点任务/刷新 — 小欧-2026-12-04
+// 编辑历史: 2026-12-04 小欧 - 三堂会审整改: ①判据③改浏览器实际 GET /chat/stream/{B} 且 RES 200 的硬证据
+//   (原靠 console 帧计数且 statusB==='executing' 才判, 任务跑完即静默跳过 = 漏判"没接流");
+//   ②判据④改断言发送钮可见/停止钮不可见(直接判 UI 解锁, 原只看 textarea 可见可输);
+//   ③直连发起的响应体改后台 drain(不读会 TCP 背压卡死后端 agent 的 SSE 写);
+//   ④超时预算 900s→1500s(最坏累计约 1230s, 原值必超时); ⑤探针产物 afterEach 清理 — 小欧-2026-12-04
 import { test, expect } from '@playwright/test';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import {
   API_BASE,
   ChatPage,
@@ -36,8 +43,8 @@ import {
  * 【判据】
  *   ① 列表出现新 task_id B(≠A)
  *   ② activeTaskId 自动变成 B —— 无需点左侧任务、无需刷新(本 case 的核心)
- *   ③ B 执行中前端真的渲染了它的步骤(SSE 帧流入)
- *   ④ B 完成后前端 UI 解锁(isReceiving 翻 false, 发送钮回来), 不卡在"中断暂停"
+ *   ③ 前端真的接上了 B 的流: 浏览器实际发出 GET /chat/stream/{B} 且响应 200(网络硬证据, 不看帧计数)
+ *   ④ B 完成后前端 UI 解锁: 发送钮可见 + 停止钮不可见(直接判回到可发送态), 不卡在"中断暂停"
  *
  * 【隔离】M-A 普通模式: vite :5173 + 后端 :8100(BACKEND_PORT), 真 config 只读。
  */
@@ -48,13 +55,28 @@ const BACKEND_DIR = 'F:\\OmniAgentAs-01\\backend';
 const PROMPT_A = '请只回答两个字: 完成。不要调用任何工具, 不要多说。';
 /** 别处发起的任务 B: 有可见步骤(调一次真实文件工具), 给前端接管与渲染窗口 */
 const PROMPT_B =
-  '请严格按两步执行: 第一步, 用文件工具在当前工作目录创建一个名为 e2e_bg_resume_probe.md 的文件, 内容写 "B"; ' +
+  '请严格按两步执行: 第一步, 用文件工具创建文件 E:/test_dir/e2e_bg_resume_probe.md, 内容写 "B"; ' +
   '第二步, 回答一句话说明已创建。不要做其他事。';
 
-/** node 层直连后端在同 session 发起任务(带 token), 不消费 SSE body —— 模拟"别处发起" */
-async function launchTaskFromElsewhere(sessionId: string, content: string): Promise<void> {
+/** B 的探针产物: 显式绝对路径(真项目根 E:\\test_dir, 与 fre2e_19/21 同口径),
+ *  用例结束(无论成败)必须清掉, 否则污染真项目根 — 小欧-2026-12-04 */
+const PROBE_FILE = 'e2e_bg_resume_probe.md';
+const PROBE_PATHS = [
+  'E:\\test_dir',
+  'F:\\OmniAgentAs-01',
+  BACKEND_DIR,
+  FRONTEND_DIR,
+].map((dir) => path.join(dir, PROBE_FILE));
+
+/** node 层直连后端在同 session 发起任务(带 token), 只借响应头确认建任务, body 后台 drain —— 模拟"别处发起" */
+async function launchTaskFromElsewhere(
+  sessionId: string,
+  content: string
+): Promise<void> {
   const token = getE2eToken();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
   if (token) headers.Authorization = `Bearer ${token}`;
   const resp = await fetch(`${API_BASE}/chat/stream`, {
     method: 'POST',
@@ -68,14 +90,39 @@ async function launchTaskFromElsewhere(sessionId: string, content: string): Prom
     }),
   });
   if (!resp.ok) {
-    throw new Error(`[E2E] 直连发起任务失败 HTTP ${resp.status}: ${await resp.text()}`);
+    throw new Error(
+      `[E2E] 直连发起任务失败 HTTP ${resp.status}: ${await resp.text()}`
+    );
   }
-  // 响应头到达即证明后端已建任务; 不消费 body(让 agent 在独立后台任务继续跑)。
+  // 响应头到达即证明后端已建任务。响应体必须后台 drain: 不读会触发 TCP 背压, 把后端 agent 的
+  // SSE 写阻塞住(任务卡死/超时), 这是"别处发起"最容易被忽略的假失败源 — 小欧-2026-12-04
+  const drain = async (): Promise<void> => {
+    const reader = resp.body?.getReader();
+    if (!reader) return;
+    try {
+      for (;;) {
+        const { done } = await reader.read();
+        if (done) return;
+      }
+    } catch {
+      /* 连接结束即止: 本用例只借它建任务, 不消费内容 */
+    }
+  };
+  void drain();
 }
 
 test.describe('[25] 后台续跑新任务 · 前端自动渲染', () => {
-  test('别处发起的新任务 → 前端 task_started 自动锚定渲染, 无需点/刷新', async ({ page }) => {
-    test.setTimeout(900_000);
+  // 探针产物清理: 无论用例成败都删, 避免把 B 造的文件留在仓库里 — 小欧-2026-12-04
+  test.afterEach(async () => {
+    for (const p of PROBE_PATHS) {
+      await rm(p, { force: true }).catch(() => undefined);
+    }
+  });
+
+  test('别处发起的新任务 → 前端 task_started 自动锚定渲染, 无需点/刷新', async ({
+    page,
+  }) => {
+    test.setTimeout(1_500_000); // 最坏累计约 1230s(各阶段超时之和), 900s 必超时 — 小欧-2026-12-04
 
     const chat = new ChatPage(page);
     const diag = attachStreamDiag(page);
@@ -92,17 +139,25 @@ test.describe('[25] 后台续跑新任务 · 前端自动渲染', () => {
     await chat.waitDone(180_000);
     const taskIdA = await activeTaskId(page);
     if (!taskIdA) {
-      throw new Error('[E2E] 读不到任务A 的 task_id —— 左侧无 active 项, 不当通过处理');
+      throw new Error(
+        '[E2E] 读不到任务A 的 task_id —— 左侧无 active 项, 不当通过处理'
+      );
     }
     const sessionId = await sessionIdOfTask(taskIdA);
     if (!sessionId) {
-      throw new Error(`[E2E] 反查不到任务A(${taskIdA}) 的 session_id, 不当通过处理`);
+      throw new Error(
+        `[E2E] 反查不到任务A(${taskIdA}) 的 session_id, 不当通过处理`
+      );
     }
     const statusA = await pollTaskStatus(sessionId, taskIdA, 120_000);
     if (statusA !== 'completed') {
-      throw new Error(`[E2E] 前置任务A status=${statusA} 不是 completed, 前提不成立, 请重跑`);
+      throw new Error(
+        `[E2E] 前置任务A status=${statusA} 不是 completed, 前提不成立, 请重跑`
+      );
     }
-    console.log(`[E2E] 阶段1 A: session=${sessionId} task=${taskIdA} status=${statusA}`);
+    console.log(
+      `[E2E] 阶段1 A: session=${sessionId} task=${taskIdA} status=${statusA}`
+    );
 
     // ═══ 阶段2: "别处"直连后端在同 session 发起任务 B(浏览器 UI 不走 sendMessage) ═══
     const tasksBeforeB = await allTaskIdsOfApi(sessionId);
@@ -119,7 +174,9 @@ test.describe('[25] 后台续跑新任务 · 前端自动渲染', () => {
     }
     if (!taskIdB) {
       printDiag(diag, readLogSince(BLOG, logBase), getCaseId());
-      throw new Error('[E2E] 直连发起后 90s 内 DB 未出现新任务 B —— 后端未建任务, 不当通过处理');
+      throw new Error(
+        '[E2E] 直连发起后 90s 内 DB 未出现新任务 B —— 后端未建任务, 不当通过处理'
+      );
     }
     console.log(`[E2E] 阶段2 B: task=${taskIdB} (A=${taskIdA})`);
 
@@ -139,38 +196,45 @@ test.describe('[25] 后台续跑新任务 · 前端自动渲染', () => {
         intervals: [500],
       })
       .toBe(taskIdB);
-    console.log(`[E2E] 判据② activeTaskId 自动锚定到 B=${taskIdB}, 未点任务/未刷新 ✓`);
+    console.log(
+      `[E2E] 判据② activeTaskId 自动锚定到 B=${taskIdB}, 未点任务/未刷新 ✓`
+    );
 
-    // 判据③: B 执行中前端真的渲染步骤(SSE 帧流入, console 出现 B 的帧)
-    const statusB = await statusOfTask(sessionId, taskIdB);
-    if (statusB === 'executing') {
-      const base = diag.consoleAll.length;
-      const watchMs = 90_000;
-      const dlWatch = Date.now() + watchMs;
-      let framesIn = 0;
-      while (Date.now() < dlWatch && framesIn < 3) {
-        await page.waitForTimeout(1000);
-        framesIn = diag.consoleAll.length - base;
-      }
-      console.log(`[E2E] 判据③ B 执行中 ${watchMs / 1000}s 内 SSE 帧流入=${framesIn}`);
-      expect(framesIn, '前端未收到 B 的内容帧 —— 新任务虽锚定但流没接上').toBeGreaterThan(0);
-    }
+    // 判据③: 前端真的接上了 B 的流 —— 以浏览器实际发出的 GET /chat/stream/{B} 且 200 响应为硬证据。
+    //   原判据靠 console 帧计数, 且 statusB==='executing' 才判: 任务一旦跑完就整段静默跳过,
+    //   "没接流"反而被判通过(漏判)。网络证据与任务快慢无关 — 小欧-2026-12-04
+    //   注意 REQ 与 RES 是两条独立日志(相差毫秒级), 必须合成同一条件轮询, 否则会拿到"只有 REQ"的瞬时快照。
+    await expect
+      .poll(
+        () =>
+          diag.streamReqs.some(
+            (l) =>
+              l.includes('RES 200') && l.includes(`/chat/stream/${taskIdB}`)
+          ),
+        { timeout: 120_000, intervals: [500] }
+      )
+      .toBeTruthy();
+    const streamB = diag.streamReqs.filter((l) =>
+      l.includes(`/chat/stream/${taskIdB}`)
+    );
+    console.log(`[E2E] 判据③ 已接上 B 的流: ${streamB.join(' | ')}`);
 
-    // 判据④: B 完成后前端 UI 解锁 —— 发送钮回来(isReceiving 翻 false), 不卡"中断暂停"
+    // 判据④: B 完成后前端 UI 解锁 —— 发送钮回来、停止钮消失, 不卡"中断暂停"
     const statusBFinal = await pollTaskStatus(sessionId, taskIdB, 420_000);
     console.log(`[E2E] 判据④ B 终态 status=${statusBFinal}`);
     if (statusBFinal === 'failed' || statusBFinal === 'cancelled') {
       printDiag(diag, readLogSince(BLOG, logBase), getCaseId());
-      throw new Error(`[E2E] 任务B 终态为 ${statusBFinal}(本 case 未点停止), DIAG 见上`);
+      throw new Error(
+        `[E2E] 任务B 终态为 ${statusBFinal}(本 case 未点停止), DIAG 见上`
+      );
     }
     if (statusBFinal !== 'completed') {
       throw new Error(`[E2E] 任务B 终态为 ${statusBFinal}, 不当通过处理`);
     }
-    // 任务终态后, 前端输入框发送钮应恢复(停止钮消失): textarea 可见且可输入即证明未卡在接收态
+    // 任务终态后前端必须解锁: 发送钮回来、停止钮消失 —— 直接判"能否再发", 不靠 textarea 可见性推断
+    await expect(chat.sendBtn).toBeVisible({ timeout: 60_000 });
+    await expect(chat.stopBtn).toBeHidden({ timeout: 60_000 });
     await expect(chat.input).toBeVisible({ timeout: 30_000 });
-    await expect
-      .poll(async () => await chat.input.isEnabled(), { timeout: 60_000, intervals: [500] })
-      .toBeTruthy();
 
     // A 不受影响
     if ((await statusOfTask(sessionId, taskIdA)) !== 'completed') {

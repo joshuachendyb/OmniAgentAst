@@ -165,7 +165,7 @@ export function useChatInit(opts: {
   //   此时用户尚未发起发送（无内容可发），只读续传安全。
   //   为什么幂等、可扩展、可靠：
   //   幂等——chatStreamStore.ts:691 活流守卫(泵/发送/续传三瞬态 + reconnectTimeout≠null) 与
-  //        transport.ts:239/246 的 resumeInFlight/pumpActive 双守卫，使与上方 URL 预调用共存；
+  //        transport.ts:239/246 的 resumeDone/pumpActive 双守卫，使与上方 URL 预调用共存；
   //        URL 带参时两处二调均回读当前状态（resumeResultOf），不重复建流、不重复 loadSession。
   //   只读——transport.ts:267-274 续传只发 GET after_seq，永不 POST；
   //        chatStreamStore.ts:422-434 findLiveTask 仅 listTasks 读，不改后端状态。

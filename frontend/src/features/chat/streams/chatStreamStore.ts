@@ -62,7 +62,7 @@
 //   插话台账改为 POST 前入账(阻断帧必能看到条目)、失败回撤; SentRefInput/台账条目补 kind 透传 — 小沈-2026-11-18
 // 编辑历史: 2026-11-18 小沈 - 续跑重锚定统一: resume 锚点纠正分支补清 lastSeq/steps/response
 //   (原只改 taskId 保留旧 lastSeq → after_seq 对不上新任务 seq 0 起的事件, 续跑执行中刷新后不滚动);
-//   与 attachOrphanTask 的清理抽为 reanchorToTask 共用 — 小沈-2026-11-18
+//   与 attachActiveTask/attachTaskStream 的换锚共用 — 小沈-2026-11-18
 // 编辑历史: 2026-11-18 商量 - pendingQuestion 入会话快照+acknowledgeQuestion(供切会话恢复与提交后清窗); 清窗按 questionId 守卫, 防旧问询的异步回调误清新问题 — 商量-2026-11-18
 // 编辑历史: 2026-11-19 小欧 - scheduleList 入会话快照(EMPTY_SNAPSHOT/SNAPSHOT_KEYS/toBackupOf/restore/legacy 五处)
 //   与 setScheduleList action: notice(kind=schedule) 写清单, 刷新恢复; 清单唯一来源, 不再从步骤流派生 — 小欧-2026-11-19
@@ -70,11 +70,19 @@
 // 编辑历史: 2026-11-22 商量 - clearSteps 补清 scheduleList: scheduleList 是任务级状态, 新任务边界须随 metaFrames 一并重置,
 //   否则上个任务的执行计划残留到新任务(taskinfo 位置2计划卡片不复位); 与 metaFrames 同因同补 — 商量-2026-11-22
 // 编辑历史: 2026-11-24 商量 - 生命周期信封驱动即时重锚定: 新增 handleLifecycleEvent 处理 task_started/task_ended/hitl_pending/hitl_settled,
-//   sessionEventsStore 变更触发 attachOrphanTask 对账, 替代 ChatPage 每 3 秒查库轮询
+//   sessionEventsStore 变更触发 reconcileSession 对账, 替代 ChatPage 每 3 秒查库轮询
 // 编辑历史: 2026-11-25 小欧 - onTaskStarted 补陈旧信封守卫: 首连 last_event_id=0 会补发 ring 内历史 task_started,
 //   比当前锚点更早的信封不得抢锚点(否则清掉在跑任务 steps/lastSeq 并停在已终态任务), 用 serverTaskStartedAt 判定 — 小欧-2026-11-25
 // 编辑历史: 2026-12-04 小欧 - 根治后台完成前端卡死: 新增 reconcileSession(DB 权威对账)+settle(终态唯一出口),
 //   task_started 走直接锚定(事件自带 task_id/DB 落库无关), 其余信封走 DB 对账兜底; 并发信号合并尾部(dirty+150ms 再查) — 小欧-2026-12-04
+// 编辑历史: 2026-12-04 小欧 - 三堂会审整改(终态写权/接流权全链路收敛):
+//   ①接流唯一闸门 attachTaskStream(断旧流→重锚→等旧泵与在飞续传真退出→再复位→接新流), 换锚复位唯一真源
+//     resetTaskStreamState(补 scheduleList, 与 clearSteps 同口径), attachActiveTask/resume 锚点纠正共用;
+//   ②续传单飞由 resumeDone 句柄承载(替代 resumeInFlight 布尔, 一事实一字段), 供接流闸门确定性等待;
+//   ③settle 改 sessionId 入口, 且只在无活流时收敛终态——活流 final 帧是正文/步骤唯一送达通道,
+//     抢写终态会让 onComplete 的终态守卫丢弃该帧;
+//   ④对账双闸: isProcessing 在 await 之后复核(防 await 期间用户开始发送), 活流在飞不抢终态写权;
+//   ⑤删零调用 attachOrphanTask(YAGNI 残留), 150ms 提为 RECONCILE_DEFER_MS — 小欧-2026-12-04
 
 import type { ExecutionStep } from '@/types/execution';
 // 2026-10-21 小杨 - refs 随消息上行（类型来自 types/chat，勿在本文件另立形状）
@@ -363,29 +371,38 @@ function resumeResultOf(s: ChatStreamSession): ResumeResult {
 }
 
 /** 2026-09-30 07:58 小欧 - 该会话是否有在飞工作（活流守卫判据，单一判定口）。
- *  只认三个瞬态标志：读循环在飞(pumpActive)/发送在途(isProcessing)/续传在途(resumeInFlight)——
+ *  只认三个瞬态标志：读循环在飞(pumpActive)/发送在途(isProcessing)/续传在途(resumeDone 句柄非空)——
  *  三者各自在对应流程收尾时复位，能精确覆盖"状态正在被写"的所有窗口。
  *  刻意不认 isConnected：它非瞬态，仅在终态与错误路径才置 false，断线后残留 true，
  *  用它判活会把断线待重连的会话误判为活流，从而跳过本该做的恢复（实测 8 项重连用例转红）。 */
 function hasInflightWork(s: ChatStreamSession): boolean {
-  return s.pumpActive || s.isProcessing || s.resumeInFlight;
+  return s.pumpActive || s.isProcessing || s.resumeDone !== null;
 }
 
 /** 对账并发协调: inFlight=在飞 Promise(并发复用), dirty=在飞期间新信号(合并尾部再跑一次) — 小欧-2026-12-04 */
 const reconcileInflight = new Map<string, Promise<boolean>>();
 const reconcileDirty = new Set<string>();
+/** 并发信号尾部重查的等待时长：后端 publish(task_started) 在 insert_task 之前(同协程毫秒级)，
+ *  等一拍再查才能看到新任务落库；纯调度延时，不参与任何业务判定 — 小欧-2026-12-04 */
+const RECONCILE_DEFER_MS = 150;
 
-/** 解闩旧会话卡死态(final 帧丢失残留的闩锁): 断旧流+清闩锁, 不写 status(由 reanchorToTask 置 active) — 小欧-2026-12-04 */
-function releaseLocks(s: ChatStreamSession): void {
+/** 断旧流句柄：abort 旧控制器 + 中止旧轮询(轮询只认 pollSignal 对象)，不动 isProcessing
+ *  —— 发送路径正持 isProcessing 锁，不能在此越权复位 — 小欧-2026-12-04 */
+function cutOldStream(s: ChatStreamSession): void {
   s.intentionalAbort = true;
   s.abortController?.abort();
   s.abortController = null;
+  s.pollSignal.aborted = true;
+}
+
+/** 解闩旧会话卡死态(final 帧丢失残留的闩锁): 断旧流+清闩锁, 不写 status(由 reanchorToTask 置 active) — 小欧-2026-12-04 */
+function releaseLocks(s: ChatStreamSession): void {
+  cutOldStream(s);
   clearSessionTimers(s);
   s.isReceiving = false;
   s.isConnected = false;
   s.isProcessing = false;
   s.pendingMessage = null;
-  s.pollSignal.aborted = true;
   s.reconnectStatus = 'idle';
   s.reconnectAttempts = 0;
   s.hitlWaitingKeys.clear();
@@ -589,7 +606,10 @@ export interface ChatStreamSession extends SessionSnapshot {
   /** 2026-09-29 小欧：在飞读循环的完成 promise（空闲恢复 recoverFromIdle 断旧读后 await 它再续传，
    *  否则 pumpActive 单飞守卫会把空闲超时恢复永久弹回 'recovering'） */
   pumpDone: Promise<ResumeResult> | null;
-  resumeInFlight: boolean; // 恢复单飞标志，防重复 resume 建双 GET
+  /** 在飞续传的完成 promise（单飞 + 句柄，存在 ⟺ 续传在飞）：
+   *  换任务接流时必须等它真正退出，否则 resumeStreamRequest 的单飞守卫会把新任务弹回 'recovering'
+   *  → 新任务已锚定却无人接流，直到刷新 — 小欧-2026-12-04 */
+  resumeDone: Promise<ResumeResult> | null;
   // 订阅与快照
   snapshot: SessionSnapshot;
   listeners: Set<() => void>;
@@ -808,7 +828,9 @@ async function findLiveTask(
 }
 
 /** POST 前查重附着: executing 活动任务只读跟随(年龄窗由 maxAgeMs 给), 未附着返回 null 交调用方走正常路径。
- *  content 为空时按"该会话最新 executing 任务"附着, 非空才精确比对(防双发); 刷新后备份 content 常陈旧。 — 小欧-2026-11-03 */
+ *  content 为空时按"该会话最新 executing 任务"附着, 非空才精确比对(防双发); 刷新后备份 content 常陈旧。 — 小欧-2026-11-03
+ *  2026-12-04 小欧 - 换锚改走 reanchorToTask + kickStream：原实现只改 taskId/开跑时刻，lastSeq 仍是上一任务的值
+ *    (恢复时锚点判废、备份 lastSeq 保留)，after_seq 会过滤掉新任务 seq 0 起的全部事件。 */
 async function attachActiveTask(
   s: ChatStreamSession,
   content: string,
@@ -816,32 +838,30 @@ async function attachActiveTask(
 ): Promise<ResumeResult | null> {
   const active = await findLiveTask(s.sessionId, s.serverTaskId, maxAgeMs);
   if (!active || (content && active.user_input !== content)) return null;
+  cutOldStream(s); // 断旧流句柄(不动 isProcessing: 发送路径正持锁)
+  reanchorToTask(s, active.task_id, active.created_at);
   commit(s, (d) => {
-    d.serverTaskId = active.task_id;
-    // 2026-11-03 小欧 - 附着任务的排序键取 DB created_at(任务自身常量), 不用"此刻"
-    d.serverTaskStartedAt = Date.parse(active.created_at) || Date.now();
-    d.pendingMessage = null;
-    d.status = 'active';
+    d.pendingMessage = null; // 附着既有任务：排队气泡不得残留
   });
-  persistNowOf(s.sessionId);
-  return detachResumeStream(s);
+  kickStream(s);
+  return 'recovering';
 }
 
-/** 重锚定到新任务并清空上一任务流态 — 2026-11-18 小沈
- *  seq 按 task 独立从 0 起(task_state.publish: seq=len(event_log)), 换任务必须清 lastSeq/steps/response,
- *  否则 after_seq=lastSeq+1 把新任务 seq 0 起的事件全过滤(消息不滚动)。resume 锚点纠正与 attachOrphanTask 共用。 */
-function reanchorToTask(
-  s: ChatStreamSession,
-  taskId: string,
-  createdAt: string
-): void {
+/** 任务级流态整体复位(seq/正文/步骤/meta/HITL/计划/状态)：换任务边界的唯一复位真源 — 小欧-2026-12-04
+ *  seq 按 task 独立从 0 起(task_state.publish: seq=len(event_log))，换任务必须清 lastSeq/steps/response，
+ *  否则 after_seq=lastSeq+1 把新任务 seq 0 起的事件全过滤(消息不滚动)。
+ *  scheduleList 与 metaFrames 同为任务级状态，必须同因同补(与 clearSteps 口径一致)。 */
+function resetTaskStreamState(s: ChatStreamSession): void {
+  // 任务级瞬时缓冲先清(与 clearSteps 同口径)：pendingSteps 的下一个 rAF 落盘会把上一任务的步骤
+  // 追加进新任务；isReceiving 是上一任务的接收态。两者都不得跨任务残留 — 小欧-2026-12-04
+  s.pendingSteps = [];
+  s.isReceiving = false;
   commit(s, (d) => {
-    d.serverTaskId = taskId;
-    d.serverTaskStartedAt = Date.parse(createdAt) || Date.now();
     d.lastSeq = -1;
     d.executionSteps = [];
     d.currentResponse = '';
     d.metaFrames = emptyMetaFrames();
+    d.scheduleList = null;
     d.hitlWaitingKeys = new Set();
     d.status = 'active';
     d.reconnectStatus = 'idle';
@@ -850,26 +870,50 @@ function reanchorToTask(
   persistNowOf(s.sessionId);
 }
 
-/** 原子接管新任务流: 断旧流→重锚→等旧泵退出后接新流, 杜绝双泵争 abortController — 小欧-2026-12-04 */
-function switchTaskStream(
+/** 重锚定到新任务并清空上一任务流态 — 2026-11-18 小沈
+ *  resume 锚点纠正 / attachActiveTask / attachTaskStream 共用同一复位真源 — 小欧-2026-12-04 */
+function reanchorToTask(
   s: ChatStreamSession,
   taskId: string,
   createdAt: string
 ): void {
-  const prevDone = s.pumpDone;
-  if (s.pumpActive || prevDone !== null) {
-    s.intentionalAbort = true;
-    s.abortController?.abort();
-  }
-  reanchorToTask(s, taskId, createdAt);
-  const start = (): void => {
+  commit(s, (d) => {
+    d.serverTaskId = taskId;
+    // 2026-11-03 小欧 - 附着任务的排序键取 DB created_at(任务自身常量), 不用"此刻"
+    d.serverTaskStartedAt = Date.parse(createdAt) || Date.now();
+  });
+  resetTaskStreamState(s);
+}
+
+/** 接流唯一闸门：等旧泵与在飞续传真退出后再接新流 — 小欧-2026-12-04
+ *  必须等真实的在飞 promise，不能等定时器/重试：resumeStreamRequest 的单飞守卫会把"续传仍在飞"时的
+ *  接流请求弹回 'recovering'，新任务就此无人接流；pump 同理会被 pumpActive 单飞守卫弹回。
+ *  旧泵退出前可能已把上一任务的帧(seq/steps/正文)写进新任务缓冲，故接新流前再整体复位一次。 */
+function kickStream(s: ChatStreamSession): void {
+  const waits = [s.pumpDone, s.resumeDone].filter(
+    (p): p is Promise<ResumeResult> => p !== null
+  );
+  if (waits.length === 0) {
     detachResumeStream(s);
-  };
-  if (prevDone) {
-    void prevDone.catch(() => undefined).then(start);
-  } else {
-    start();
+    return;
   }
+  void Promise.allSettled(waits).then(() => {
+    resetTaskStreamState(s);
+    detachResumeStream(s);
+  });
+}
+
+/** 接管新任务流的唯一入口：断旧流→重锚→接新流 — 小欧-2026-12-04
+ *  断旧流由 releaseLocks 统一承担(abort 旧控制器 + 清闩锁 + 中止旧轮询 + 置 intentionalAbort)，
+ *  调用方不再各自拼装，杜绝"漏断旧流 → 双泵争 abortController / 旧轮询与新流并发"。 */
+function attachTaskStream(
+  s: ChatStreamSession,
+  taskId: string,
+  createdAt: string
+): void {
+  releaseLocks(s);
+  reanchorToTask(s, taskId, createdAt);
+  kickStream(s);
 }
 
 /** 2026-11-03 小欧 - 续传「建连即返回」: resume 负责决定恢复路径并接上流, 不等任务跑完(原 await pump 直至 SSE 关闭,
@@ -1100,7 +1144,7 @@ export const chatStreamStore = {
       flushScheduled: false,
       pumpActive: false,
       pumpDone: null,
-      resumeInFlight: false,
+      resumeDone: null,
       snapshot: EMPTY_SNAPSHOT,
       listeners: new Set(),
       eventListeners: new Set(),
@@ -1414,7 +1458,7 @@ export const chatStreamStore = {
     //   （restore 不再重复设防，避免同一不变量两处判断）。
     const cur = sessions.get(sessionId);
     // 2026-09-30 小欧（修复）：重连退避排期(reconnectTimeout≠null)也属于"状态正在被写"的窗口——
-    //   仅凭三瞬态守卫会穿透：退避期 pumpActive/resumeInFlight/isProcessing 全 false，restore() 用旧备份
+    //   仅凭三瞬态守卫会穿透：退避期 pumpActive/resumeDone/isProcessing 全空，restore() 用旧备份
     //   覆盖在飞 lastSeq/steps（序号倒退）并提前 GET。reconnectTimeout 即"退避进行中"可靠标志，
     //   非 null 一律回读当前状态，绝不 restore/续传。
     if (cur && (hasInflightWork(cur) || cur.reconnectTimeout !== null))
@@ -1591,7 +1635,7 @@ export const chatStreamStore = {
     this.scheduleTerminalEviction(sessionId);
     s.pollSignal.aborted = true; // 中止轮询观察
     s.isProcessing = false;
-    // 2026-09-30 小欧 - 删对 pumpActive/resumeInFlight 的越权写入：abort() 只发信号、由各自
+    // 2026-09-30 小欧 - 删对 pumpActive/resumeDone 的越权写入：abort() 只发信号、由各自
     //   finally 复位，提前置 false 会让双泵守卫失效而可建双流。isProcessing 保留（须能立即重发）
     s.reconnectAttempts = 0;
     commit(s, (d) => {
@@ -1601,18 +1645,24 @@ export const chatStreamStore = {
     s.hitlWaitingKeys.clear(); // 待发/HITL 态随终态清空
   },
 
-  /** 终态唯一出口: 收敛到 DB 权威终态+释放闩锁, 幂等(已终态跳过) — 小欧-2026-12-04 */
-  settle(s: ChatStreamSession, dbStatus: string): void {
-    if (isTerminalStatus(s.status)) return;
+  /** 终态唯一出口: 收敛到 DB 权威终态+释放闩锁, 幂等(已终态跳过) — 小欧-2026-12-04
+   *  调用前置: 该会话已无活流(doReconcile 的活流闸保证)。活流在飞时终态写权归 final 帧——
+   *  final 帧是正文/步骤的唯一送达通道, 抢写终态会让 onComplete 的终态守卫丢弃它(只剩状态、丢内容)。 */
+  settle(sessionId: string, dbStatus: string): void {
+    const s = sessions.get(sessionId);
+    if (!s || isTerminalStatus(s.status)) return;
     commit(s, (d) => {
       d.status = toStreamStatus(dbStatus);
     });
-    this.clearCompleted(s.sessionId); // 内部 abort 流、清 isReceiving/isConnected/isProcessing/pendingMessage
-    persistNowOf(s.sessionId);
-    console.info(`[Store] settle 终态 session=${s.sessionId} status=${s.status} task=${s.serverTaskId ?? '-'}`);
+    chatStreamStore.clearCompleted(sessionId); // 内部 abort 流、清 isReceiving/isConnected/isProcessing/pendingMessage
+    persistNowOf(sessionId);
+    console.info(
+      `[Store] settle 终态 session=${sessionId} status=${s.status} task=${s.serverTaskId ?? '-'}`
+    );
   },
 
-  /** DB 对账协调器: 并发信号合并尾部(在飞标 dirty, 完成后再跑一次), 防关键信号丢失 — 小欧-2026-12-04 */
+  /** DB 对账协调器: 并发信号合并尾部(在飞标 dirty, 完成后再跑一次), 防关键信号丢失 — 小欧-2026-12-04
+   *  对账是"信封叫醒"的兜底，任何异常都不得外抛(调用点全是 void)：内部兜底并返回本次是否变更。 */
   async reconcileSession(sessionId: string): Promise<boolean> {
     if (!sessionId) return false;
     const running = reconcileInflight.get(sessionId);
@@ -1621,11 +1671,17 @@ export const chatStreamStore = {
       return running;
     }
     const task = (async () => {
-      let changed = await this.doReconcile(sessionId);
-      if (reconcileDirty.delete(sessionId)) {
-        // 后端 publish(EVENT_TASK_STARTED) 在 insert_task 之前(同协程毫秒级), 稍候再查确保新任务已入库
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
-        changed = (await this.doReconcile(sessionId)) || changed; // 合并尾部
+      let changed = false;
+      try {
+        changed = await this.doReconcile(sessionId);
+        if (reconcileDirty.delete(sessionId)) {
+          await new Promise<void>((resolve) =>
+            window.setTimeout(resolve, RECONCILE_DEFER_MS)
+          );
+          changed = (await this.doReconcile(sessionId)) || changed; // 合并尾部
+        }
+      } catch (e) {
+        console.warn(`[Store] 对账异常(已兜底) session=${sessionId}:`, e);
       }
       return changed;
     })();
@@ -1638,7 +1694,11 @@ export const chatStreamStore = {
     }
   },
 
-  /** DB 对账主体(由 reconcileSession 协调并发): 新任务则接管, 锚点已终态则 settle, 其余不动 — 小欧-2026-12-04 */
+  /** DB 对账主体(由 reconcileSession 协调并发): 新任务则接管, 锚点已终态则 settle, 其余不动 — 小欧-2026-12-04
+   *  两道闸决定"谁拥有写权":
+   *    ①isProcessing(用户 POST 在飞) → 锚定权与终态写权都归 sendMessage，对账一律不动；
+   *    ②活流在飞(pumpActive/resumeDone) → 终态写权归活流(final 帧携带正文/步骤)，对账不抢写；
+   *      活流真卡死由空闲看门狗(60s)断流，断流后本对账即可收敛，不留"永久卡死"尾部。 */
   async doReconcile(sessionId: string): Promise<boolean> {
     const s = sessions.get(sessionId);
     if (!s) return false; // 本页未打开过该会话: 不主动造会话
@@ -1649,24 +1709,32 @@ export const chatStreamStore = {
     } catch {
       return false; // DB 查询失败静默, 下次对账自愈
     }
+    // 闸①必须置于 await 之后: listTasks 在飞期间用户可能已开始发送, await 之前判定会漏
+    if (s.isProcessing) return false; // 用户正在 POST, 交 sendMessage 自己锚定
     // 最新 executing 任务(按返回顺序取最后一个, 后端 tasks 按 created_at ASC)
     const live = tasks.filter((t) => t.status === 'executing').pop();
     const anchor = s.serverTaskId;
 
     if (live && live.task_id !== anchor) {
-      if (s.isProcessing) return false; // 用户正在 POST, 交 sendMessage 自己锚定
       const oldTask = anchor;
-      releaseLocks(s); // 解闩旧卡死态, 不伪造终态
-      switchTaskStream(s, live.task_id, live.created_at);
-      console.info(`[Store] 对账接管新任务 session=${sessionId} old=${oldTask ?? '-'} -> new=${live.task_id}`);
+      attachTaskStream(s, live.task_id, live.created_at);
+      console.info(
+        `[Store] 对账接管新任务 session=${sessionId} old=${oldTask ?? '-'} -> new=${live.task_id}`
+      );
       return true;
     }
 
     // 无在跑任务: 锚点任务 DB 已终态且前端仍非终态 → 收敛终态(解 final 帧丢失的卡死)
     if (!live) {
+      // 闸②: 活流在飞时不抢终态写权(见函数注释)
+      if (s.pumpActive || s.resumeDone !== null) return false;
       const anchored = tasks.find((t) => t.task_id === anchor);
-      if (anchored && isTerminalStatus(toStreamStatus(anchored.status)) && !isTerminalStatus(s.status)) {
-        this.settle(s, anchored.status);
+      if (
+        anchored &&
+        isTerminalStatus(toStreamStatus(anchored.status)) &&
+        !isTerminalStatus(s.status)
+      ) {
+        this.settle(sessionId, anchored.status);
         return true;
       }
     }
@@ -1903,11 +1971,6 @@ export const chatStreamStore = {
     return 'ok';
   },
 
-  /** 对账薄包装(保留方法名兼容调用点), 逻辑收敛到 reconcileSession — 小欧-2026-12-04 */
-  async attachOrphanTask(sessionId: string): Promise<boolean> {
-    return this.reconcileSession(sessionId);
-  },
-
   /** task_started 即时锚定: 事件自带 task_id/created_at, 不依赖 DB 落库; isProcessing(用户 POST)与陈旧信封不抢锚点 — 小欧-2026-12-04 */
   onTaskStarted(sessionId: string, taskId: string, createdAt: string): boolean {
     const s = sessions.get(sessionId);
@@ -1918,8 +1981,7 @@ export const chatStreamStore = {
       return false; // 陈旧信封: 比当前锚点更早, 不抢锚点
     }
     const oldTask = s.serverTaskId;
-    releaseLocks(s); // 解闩旧卡死态(final 帧丢失残留的 isReceiving/pendingMessage)
-    switchTaskStream(s, taskId, createdAt);
+    attachTaskStream(s, taskId, createdAt);
     console.info(
       `[Store] task_started 即时锚定 session=${sessionId} old=${oldTask ?? '-'} -> new=${taskId}`
     );

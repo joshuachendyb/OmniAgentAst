@@ -61,6 +61,9 @@
 //   解构到组件作用域供 useCallback 引用(避免闭包访问 chatState 触发 deps warning) — 小欧-2026-11-06
 // 编辑历史: 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询: 订阅 sessionEventsStore 全局 SSE(GET /chat/events),
 //   替代 ChatPage 每 3 秒查库轮询; 订阅 hitlPendingStore 驱动顶栏 HITL 待处理角标
+// 编辑历史: 2026-12-04 小欧 - 生命周期信封补 task_status_changed: 后端在 register/cancel/pause/resume 处
+//   发布的"状态变更"信封原先只有壳层订阅(刷顶栏), 会话页不感知 → 取消/暂停/完成只能等 final 帧或 60s 空闲看门狗,
+//   左栏徽章与锚点滞后。四类信封统一: task_started 直接锚定, 其余一律 DB 对账 + 刷新左栏 — 小欧-2026-12-04
 
 import React, {
   useState,
@@ -218,14 +221,18 @@ const ChatPage: React.FC = () => {
 
   // 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询: SSE 信封即时推 task_started(带 task_id/created_at)直接重锚,
   //   挂载/重连各对账一次, 只处理本会话(其他会话由壳层 Layout 刷新顶栏)
-  // 2026-12-04 小欧 - 三信封统一触发对账: task_started 走直接锚定, task_ended/bg_shell_done 走 DB 对账兜底,
-  //   final 帧丢失不卡死(对账按 chat_tasks 权威收敛到终态或新任务) — 小欧-2026-12-04
+  // 2026-12-04 小欧 - 四信封统一触发对账: task_started 走直接锚定, task_ended/bg_shell_done/task_status_changed
+  //   走 DB 对账兜底, final 帧丢失不卡死(对账按 chat_tasks 权威收敛到终态或新任务); 对账内部按
+  //   "用户 POST 在飞 / 活流在飞"两闸决定写权, 故状态信封高频到达也不会与活流抢终态 — 小欧-2026-12-04
   useEffect(() => {
     if (!sessionId) return undefined;
     const unsubscribe = subscribeLifecycle((ev) => {
       // 非本会话的新任务/完成由壳层 Layout 刷新顶栏, 本页只对账自己会话
       if (
-        (ev.type === 'task_started' || ev.type === 'task_ended' || ev.type === 'bg_shell_done') &&
+        (ev.type === 'task_started' ||
+          ev.type === 'task_ended' ||
+          ev.type === 'task_status_changed' ||
+          ev.type === 'bg_shell_done') &&
         ev.session_id !== sessionId
       )
         return;
@@ -236,8 +243,12 @@ const ChatPage: React.FC = () => {
         if (taskId) chatStreamStore.onTaskStarted(sessionId, taskId, createdAt);
         return;
       }
-      // task_ended / bg_shell_done: 叫醒即 DB 对账, 终态与新任务由对账裁决
-      if (ev.type === 'task_ended' || ev.type === 'bg_shell_done') {
+      // task_ended / task_status_changed / bg_shell_done: 叫醒即 DB 对账, 终态与新任务由对账裁决
+      if (
+        ev.type === 'task_ended' ||
+        ev.type === 'task_status_changed' ||
+        ev.type === 'bg_shell_done'
+      ) {
         void chatStreamStore.reconcileSession(sessionId);
         void refreshTasksRef.current(); // 左列任务状态即时刷新
       }

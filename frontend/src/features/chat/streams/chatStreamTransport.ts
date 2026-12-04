@@ -66,6 +66,9 @@
 // 编辑历史: 2026-11-19 小欧 - HITL 授权收敛到 interact(kind=confirm): interactHandlers 加 onConfirm(写 pendingAuthorization/收口清窗,
 //   授权期间 agent 串行阻塞无 chunk 需暂存, 删 buffer 事件); hitlHandlers 保留 onPaused/onResumed(按钮暂停)/onRejected — 小欧-2026-11-19
 // 编辑历史: 2026-11-27 小欧 - interact confirm 帧透传 trust_scope(后端授权目录真值) — 小欧-2026-11-27
+// 编辑历史: 2026-12-04 小欧 - 续传单飞改"句柄制": resumeStreamRequest 拆为单飞包装 + runResume 主体,
+//   在飞态由 s.resumeDone 承载(替代 resumeInFlight 布尔, 一事实一字段); 句柄供 store 接流闸门
+//   等待旧续传真正退出, 根治"新任务已锚定但被单飞守卫弹回 → 无人接流" — 小欧-2026-12-04
 
 import { processSSEData } from '@/features/chat/services/sseParser';
 import {
@@ -345,10 +348,25 @@ async function readToEnd(body: ReadableStream<Uint8Array>): Promise<void> {
 /**
  * 恢复状态机 ACTIVE + GET_* 分支（resume 委派）：按 after_seq 续传同一流态缓冲，绝不重新 POST。
  * 不可重试错误类型不进循环；可重试耗尽后转轮询观察终态（2026-07-12 约定：不自动 cancel）。
+ *
+ * 单飞 + 在飞句柄：在飞时复用同一 Promise。原用 resumeInFlight 布尔做单飞，与"在飞句柄"是同一事实的
+ * 两个字段、易漂移；收敛为 s.resumeDone（句柄存在 ⟺ 续传在飞）。句柄供换任务接流时等待旧续传真正退出——
+ * 否则本函数的单飞守卫会把新任务的接流请求弹回 'recovering'，新任务已锚定却无人接流，直到刷新。
+ * — 小欧-2026-12-04
  */
-export async function resumeStreamRequest(
+export function resumeStreamRequest(
   s: ChatStreamSession
 ): Promise<ResumeResult> {
+  if (s.resumeDone) return s.resumeDone; // 在飞复用：不建第二路 GET
+  const p = runResume(s).finally(() => {
+    if (s.resumeDone === p) s.resumeDone = null;
+  });
+  s.resumeDone = p;
+  return p;
+}
+
+/** 续传主体（只由 resumeStreamRequest 单飞包装调用）— 小欧-2026-12-04 */
+async function runResume(s: ChatStreamSession): Promise<ResumeResult> {
   // 2026-09-30 小欧 - GET 续传入口补复位 pollSignal（与 POST 首连同形态）：否则终态收尾/
   //   宽限期满置位后，本路径的 observeByPolling 首行即 return 'aborted' → 轮询降级永久失效。
   //   位置须在三道守卫**之前**：守卫弹回说明调用方还会再来（重试/换发），此时不复位则随后
@@ -357,7 +375,6 @@ export async function resumeStreamRequest(
   //   换对象不影响在跑的旧轮询（它只看自己那一个），置位则必然被它看到。
   resetPollSignal(s);
   if (!s.serverTaskId) return 'pending_draft';
-  if (s.resumeInFlight) return 'recovering'; // 防双 pump
   // 2026-09-30 07:58 小欧 - 控制器所有权：读循环在飞时不得抢占 abortController。
   //   下方循环每次 attempt 都 commit d.abortController = ctl，旧流就此失去唯一 abort 句柄——
   //   stop()/clearCompleted() 只能断新流，旧流继续吐帧并继续 emitEvent（双事件 + 连接泄漏）。
@@ -365,9 +382,6 @@ export async function resumeStreamRequest(
   //   不可并用 isConnected：它非瞬态，仅在终态/错误路径才置 false，断线后残留 true，
   //   会把合法重连一并挡掉（实测 8 项重连/轮询用例由该误判转红）。
   if (s.pumpActive) return 'recovering';
-  commit(s, (d) => {
-    d.resumeInFlight = true;
-  });
   try {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       const ctl = new AbortController();
@@ -482,9 +496,6 @@ export async function resumeStreamRequest(
     return await observeByPolling(s);
   } finally {
     clearFirstChunkTimer(s);
-    commit(s, (d) => {
-      d.resumeInFlight = false;
-    });
   }
 }
 
