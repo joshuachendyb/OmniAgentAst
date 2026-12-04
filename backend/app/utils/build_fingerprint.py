@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
 # 2026-11-15 - 小欧 - 新建: 运行代码指纹(frozen/app_root/关键模块哈希), 落盘 + /health 暴露
+# 2026-12-04 - 小欧 - 修正关键模块指纹路径: utils/spawn_gate.py/utils/proc_io.py/utils/console_mode.py 已迁移至 proc/, 消除 /health.build.modules 常驻 missing
 """build_fingerprint — 运行代码指纹 — 小欧 2026-11-15
 
 【问题】app/ 以源码树放入 _internal/app, 改 py 只需重启生效; 但只要出现
@@ -22,9 +23,9 @@ from app.logger import logger
 _KEY_MODULES = (
     "tools/fundamental/execute_shell_command.py",
     "tools/fundamental/shell_background.py",
-    "utils/spawn_gate.py",
-    "utils/proc_io.py",
-    "utils/console_mode.py",
+    "proc/spawn_gate.py",
+    "proc/proc_io.py",
+    "proc/console_mode.py",
 )
 
 _snapshot = None
