@@ -22,6 +22,8 @@
   门条件补判 SHELL_RENAME_RE 后, 与搬移解析器的识别口径完全一致; 分派优先级与管道继承逻辑零变更。
 2026-10-20 - 小欧 - 重定向追加入口同口径: `">" in 涂空文本` 改 lexer.has_file_redirect(statement),
   `2>&1` 等 fd 复制不再触发写套追加。
+2026-12-04 - 小欧 - 路径抽取收口: 前置闸门只放删除命令进入解析, 其余命令(读/写/未知/脚本等)
+  直接放行; 闸门与 lexer.is_path_command 共用单一真源。
 """
 from typing import List, Optional
 
@@ -48,7 +50,10 @@ def _parse_segment(statement: str, shell: str, cwd) -> List[PathAction]:
     2026-10-18 小欧: 若命中的解析器非写套(如删/搬移)但语句含重定向 `>`, 重定向目标是写动作,
     却不该落入删线(原 `Remove-Item a -Force > log.txt` 把 log.txt 误判删除目标)。补: 追加写套
     动作(写套已含重定向目标), 同路径冲突由 _normalize 按更严者消解(既删又写归删)。
+    2026-12-04 小欧 - 前置闸门: 非删除命令不进入任何解析器, 直接放行。
     """
+    if not lexer.is_path_command(statement):
+        return []
     for parser in _SEGMENT_PARSERS:
         actions = parser(statement, shell, cwd)
         if actions:

@@ -44,6 +44,9 @@ r"""shell_parse.lexer — shell 命令词法/预处理层(零权限判定) — �
   【病根】此前只跟踪引号不跟踪块, `foreach($p in @(1,2)){ "x"; $p.Kill() }` 被块内 `;`/换行切碎,
   foreach 头与 Kill 分属两段: 危险全杀的 foreach 信号丢失(漏拦), 显式列表则因 foreach 头留在
   上一段被误判无界(误拦)。块内属单一语句, 分隔符归块内, 外层不得切。
+2026-12-04 - 小欧 - 路径抽取收口: 只抽取删除命令的路径, 其他命令(读/写/未知/脚本等)一律不解析
+  直接放行。引号词条跨行与"含点即路径"的泛化是误杀根源, 改为严格形态判据:
+  盘符绝对或严格相对多段, 不含引号/换行/空字符; 相对候选不得含 shell 元字符。
 """
 import os
 import re
@@ -347,35 +350,78 @@ def substitute_vars(statement: str, varmap: Dict[str, str]) -> str:
         lambda m: varmap.get(m.group(1) or m.group(2), m.group(0)), statement)
 
 
+# 删除命令白名单: 路径层只抽删除命令的路径 — 小欧 2026-12-04
+# 读/写/重定向/未知命令一律不解析放行; 写文件由 write 工具自身权限检查负责。
+_PATH_VERBS = frozenset({"rm", "del", "remove-item", "ri", "rmdir", "rd", "unlink", "erase", "shred"})
+
+# 严格路径形态: 盘符绝对 / \\?\ 前缀 / 严格相对多段; 不含引号/换行/空字符 — 小欧 2026-12-04
+_STRICT_ABS_RE = re.compile(r"^(?:\\\\\?\\)?[a-zA-Z]:[\\/]")
+_STRICT_REL_RE = re.compile(r"^[\w.\-]+(?:[\\/][\w.\-]+)+$")
+_PATH_BAD_CHARS = frozenset(';|&<>')
+
+
+def _is_strict_path(tok: str) -> bool:
+    """词条是否是严格形态的路径 — 小欧 2026-12-04
+    绝对路径含 shell 元字符仍认(真路径含污染交 _malformed 兜底硬拦);
+    仅剔除脚本文本特征(引号/换行/空字符)。相对路径须多段且不含 shell 元字符。
+    """
+    if not tok or "\n" in tok or "\r" in tok:
+        return False
+    if any(ch in tok for ch in '"\'\x00'):
+        return False
+    if _STRICT_ABS_RE.match(tok):
+        return True
+    if any(ch in tok for ch in _PATH_BAD_CHARS):
+        return False
+    return bool(_STRICT_REL_RE.match(tok))
+
+
+def is_path_command(statement: str) -> bool:
+    """语句首命令是否是需抽取路径的删除命令 — 小欧 2026-12-04
+    单一真源: extract_paths 与 parse_shell_action 前置闸门共用。
+    """
+    tokens = tokenize(statement)
+    return bool(tokens) and tokens[0].strip("\"'").lower() in _PATH_VERBS
+
+
 def extract_paths(statement: str, cwd: Optional[str]) -> List[str]:
     """抽语句内路径: 绝对路径(盘符)+ 相对路径(cwd 已知时补抽) — 小欧 2026-10-18
 
     绝对路径复用 shell_extract_abs_win_paths(引号区完整取出, 防截断);
     相对路径仅在 cwd 已知时按基准绝对化, 无 cwd 的相对路径不入清单(交沙箱预检)。
+    2026-12-04 小欧 - 收口: 仅删除命令的路径参与抽取, 其余命令直接放行;
+    两类抽取结果均须过 _is_strict_path 严格形态判据 —— 脚本文本跨行/泛化词条不得成路径。
     """
-    found = list(shell_extract_abs_win_paths(statement))
+    if not is_path_command(statement):
+        return []
+    found: List[str] = []
+    for tok in shell_extract_abs_win_paths(statement):
+        if _is_strict_path(tok):
+            found.append(tok)
     if cwd:
         lowered = {x.lower() for x in found}
         for tok in _relative_tokens(statement):
             absolute = to_absolute(tok, cwd)
-            if absolute and absolute.lower() not in lowered:
+            if not absolute or not _is_strict_path(absolute):
+                continue  # 2026-12-04: 拼 cwd 后仍非严格形态 = 脚本文本污染, 剔除防误杀
+            if absolute.lower() not in lowered:
                 found.append(absolute)
                 lowered.add(absolute.lower())
     return found
 
 
 def pathish(token: str, cwd: Optional[str]) -> bool:
-    """词条是否像路径: 盘符绝对, 或 cwd 已知时的相对路径候选 — 小欧 2026-10-18
+    """词条是否严格形态的路径 — 小欧 2026-10-18
     2026-10-28 小欧 - 误杀整改: 相对候选含 shell 元字符(> < |)非路径(模式串/污染),
     排除防假路径误拦; 绝对路径(盘符开头)保留 —— 真路径含污染须交 _malformed 兜底硬拦。
+    2026-12-04 小欧 - 收紧: 去掉"含点即路径"泛化, 一律走 _is_strict_path;
+    相对严格形态仅在 cwd 已知时认。
     """
     if not token or token[0] in "-/":
         return False
-    if _DRIVE_ABS_RE.match(token):
+    if _is_strict_path(token):
         return True
-    if any(ch in token for ch in _PATH_UNLIKELY_CHARS):
-        return False
-    return bool(cwd) and ("\\" in token or "/" in token or "." in token)
+    return bool(cwd) and bool(_STRICT_REL_RE.match(token))
 
 
 _REFPATH_RE = re.compile(r'^[\w.\-]+(?:[\\/][\w.\-]+)*$')
@@ -488,7 +534,7 @@ __all__ = [
     "PS7", "PS5", "CMD", "BASH", "SHELLS",
     "detect_shell", "prepare", "blank_quotes",
     "split_statements", "split_pipeline", "tokenize",
-    "to_absolute", "extract_paths", "shell_extract_abs_win_paths",
+    "to_absolute", "extract_paths", "shell_extract_abs_win_paths", "is_path_command",
     "pathish", "refpath_like", "split_source_target", "redirect_targets",
     "has_file_redirect",
 ]
