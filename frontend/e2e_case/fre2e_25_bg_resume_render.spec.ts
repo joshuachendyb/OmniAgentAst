@@ -5,6 +5,8 @@
 //   ②判据④改断言发送钮可见/停止钮不可见(直接判 UI 解锁, 原只看 textarea 可见可输);
 //   ③直连发起的响应体改后台 drain(不读会 TCP 背压卡死后端 agent 的 SSE 写);
 //   ④超时预算 900s→1500s(最坏累计约 1230s, 原值必超时); ⑤探针产物 afterEach 清理 — 小欧-2026-12-04
+// 编辑历史: 2026-12-04 小欧 - 三堂会审整改(二轮): 探针路径单源化(PROBE_DIR/PROBE_FILE → 提示词与清理
+//   共用, 消除三处字面量各自漂移; 去掉与 backend/frontend 父子重叠的项目根重复项) — 小欧-2026-12-04
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -51,22 +53,25 @@ import {
 const FRONTEND_DIR = 'F:\\OmniAgentAs-01\\frontend';
 const BACKEND_DIR = 'F:\\OmniAgentAs-01\\backend';
 
+/** 探针文件与落点目录：单源定义，供"提示词目标路径"与"afterEach 清理"共用，
+ *  避免两处各写一份字面量而漂移 — 小欧-2026-12-04
+ *  落点为真项目根 E:\\test_dir(与 fre2e_19/21 同口径)，不用系统 temp：
+ *  文件工具受安全边界约束，写授权目录之外可能被拦截，探针须落在可写可见处。
+ *  LLM 若忽略绝对路径而按 cwd 落地，实际可能落 backend/frontend 目录，故三处一并清理。 */
+const PROBE_FILE = 'e2e_bg_resume_probe.md';
+const PROBE_DIR = 'E:\\test_dir';
+/** 提示词用的正斜杠形态（LLM 对 Windows 反斜杠在 JSON 里易二次转义） */
+const PROBE_PATH_FOR_PROMPT = `${PROBE_DIR.replace(/\\/g, '/')}/${PROBE_FILE}`;
+const PROBE_PATHS = [PROBE_DIR, BACKEND_DIR, FRONTEND_DIR].map((dir) =>
+  path.join(dir, PROBE_FILE)
+);
+
 /** 前置任务 A: 短, 必完成, 给"同会话已有历史任务"的前提 */
 const PROMPT_A = '请只回答两个字: 完成。不要调用任何工具, 不要多说。';
 /** 别处发起的任务 B: 有可见步骤(调一次真实文件工具), 给前端接管与渲染窗口 */
 const PROMPT_B =
-  '请严格按两步执行: 第一步, 用文件工具创建文件 E:/test_dir/e2e_bg_resume_probe.md, 内容写 "B"; ' +
+  `请严格按两步执行: 第一步, 用文件工具创建文件 ${PROBE_PATH_FOR_PROMPT}, 内容写 "B"; ` +
   '第二步, 回答一句话说明已创建。不要做其他事。';
-
-/** B 的探针产物: 显式绝对路径(真项目根 E:\\test_dir, 与 fre2e_19/21 同口径),
- *  用例结束(无论成败)必须清掉, 否则污染真项目根 — 小欧-2026-12-04 */
-const PROBE_FILE = 'e2e_bg_resume_probe.md';
-const PROBE_PATHS = [
-  'E:\\test_dir',
-  'F:\\OmniAgentAs-01',
-  BACKEND_DIR,
-  FRONTEND_DIR,
-].map((dir) => path.join(dir, PROBE_FILE));
 
 /** node 层直连后端在同 session 发起任务(带 token), 只借响应头确认建任务, body 后台 drain —— 模拟"别处发起" */
 async function launchTaskFromElsewhere(
