@@ -62,7 +62,7 @@
 //   插话台账改为 POST 前入账(阻断帧必能看到条目)、失败回撤; SentRefInput/台账条目补 kind 透传 — 小沈-2026-11-18
 // 编辑历史: 2026-11-18 小沈 - 续跑重锚定统一: resume 锚点纠正分支补清 lastSeq/steps/response
 //   (原只改 taskId 保留旧 lastSeq → after_seq 对不上新任务 seq 0 起的事件, 续跑执行中刷新后不滚动);
-//   与 attachActiveTask/attachTaskStream 的换锚共用 — 小沈-2026-11-18
+//   与 attachOrphanTask 的清理抽为 reanchorToTask 共用 — 小沈-2026-11-18
 // 编辑历史: 2026-11-18 商量 - pendingQuestion 入会话快照+acknowledgeQuestion(供切会话恢复与提交后清窗); 清窗按 questionId 守卫, 防旧问询的异步回调误清新问题 — 商量-2026-11-18
 // 编辑历史: 2026-11-19 小欧 - scheduleList 入会话快照(EMPTY_SNAPSHOT/SNAPSHOT_KEYS/toBackupOf/restore/legacy 五处)
 //   与 setScheduleList action: notice(kind=schedule) 写清单, 刷新恢复; 清单唯一来源, 不再从步骤流派生 — 小欧-2026-11-19
@@ -70,7 +70,7 @@
 // 编辑历史: 2026-11-22 商量 - clearSteps 补清 scheduleList: scheduleList 是任务级状态, 新任务边界须随 metaFrames 一并重置,
 //   否则上个任务的执行计划残留到新任务(taskinfo 位置2计划卡片不复位); 与 metaFrames 同因同补 — 商量-2026-11-22
 // 编辑历史: 2026-11-24 商量 - 生命周期信封驱动即时重锚定: 新增 handleLifecycleEvent 处理 task_started/task_ended/hitl_pending/hitl_settled,
-//   sessionEventsStore 变更触发 reconcileSession 对账, 替代 ChatPage 每 3 秒查库轮询
+//   sessionEventsStore 变更触发 attachOrphanTask 对账, 替代 ChatPage 每 3 秒查库轮询
 // 编辑历史: 2026-11-25 小欧 - onTaskStarted 补陈旧信封守卫: 首连 last_event_id=0 会补发 ring 内历史 task_started,
 //   比当前锚点更早的信封不得抢锚点(否则清掉在跑任务 steps/lastSeq 并停在已终态任务), 用 serverTaskStartedAt 判定 — 小欧-2026-11-25
 // 编辑历史: 2026-12-04 小欧 - 根治后台完成前端卡死: 新增 reconcileSession(DB 权威对账)+settle(终态唯一出口),
@@ -83,6 +83,17 @@
 //     抢写终态会让 onComplete 的终态守卫丢弃该帧;
 //   ④对账双闸: isProcessing 在 await 之后复核(防 await 期间用户开始发送), 活流在飞不抢终态写权;
 //   ⑤删零调用 attachOrphanTask(YAGNI 残留), 150ms 提为 RECONCILE_DEFER_MS — 小欧-2026-12-04
+
+// 编辑历史: 2026-12-04 小欧 - 历史归属订正: 上文 11-18/11-24 两条所记 attachOrphanTask 是当时事实(该薄包装
+//   直到 12-04 才删), 依据「编辑历史只追加不改写」恢复原文, 现状由本条与上条说明: 对账走 reconcileSession,
+//   换锚统一到 attachTaskStream, reanchorToTask 由 attachActiveTask/resume 锚点纠正共用 — 小欧-2026-12-04
+// 编辑历史: 2026-12-04 小欧 - 三堂会审整改(并发正确性与单一出口):
+//   ①kickStream 补换锚代次守卫 anchorSeq: 等旧泵/在飞续传期间若又换锚, 旧代次的 then 不得再复位
+//     ——原会二次 resetTaskStreamState 清掉新代次已收的 seq/steps(步骤重复渲染);
+//   ②resumeStreamRequest 早退不建句柄: 抽 precheckResume 前置判定, 早退(pending_draft/recovering)直接返回,
+//     不再留一个微任务的有效期 resumeDone, 防 hasInflightWork/对账闸②同 tick 误判"续传在飞";
+//   ③断旧流单一出口: clearCompleted/purgeSessionEntry 改调 cutOldStream, 删三处手抄 — 小欧-2026-12-04
+
 
 import type { ExecutionStep } from '@/types/execution';
 // 2026-10-21 小杨 - refs 随消息上行（类型来自 types/chat，勿在本文件另立形状）
