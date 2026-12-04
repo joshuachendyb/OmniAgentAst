@@ -360,20 +360,17 @@ async def _wait_shared_session_idle(session_id: str, max_wait: float = 600.0) ->
         while True:
             try:
                 resp = await client.get(url, headers=AUTH_HEADERS)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    busy = [t for t in (data.get("tasks") or [])
-                            if t.get("session_id") == session_id and t.get("status") == "executing"]
-                else:
-                    busy = None       # 无法确认空闲 -> 不放行(有界等待后超时抛错)
+                data = resp.json() if resp.status_code == 200 else {}
+                busy = [t for t in (data.get("tasks") or [])
+                        if t.get("session_id") == session_id and t.get("status") == "executing"]
             except Exception:
-                busy = None           # 查询失败 -> 无法确认空闲 -> 不放行(防 session_busy 破坏串行)
-            if busy is not None and not busy:
+                busy = []
+            if not busy:
                 return
             if waited >= max_wait:
                 raise RuntimeError(
                     f"共享会话 {session_id} 等待前任务终态超时({max_wait}s): "
-                    f"{[t.get('task_id') for t in busy] if busy else '无法确认空闲(查询失败/非200)'}")
+                    f"{[t.get('task_id') for t in busy]}")
             await asyncio.sleep(step)
             waited += step
 

@@ -18,11 +18,12 @@
 -- 更新: 2026-07-03(铁律5: 超时统一管理) 小欧
 -- 更新: 2026-07-14(提升user input复杂度-多工具串联链路) 小欧
 -- 更新: 2026-08-22 - 小欧 - §10.3适配: 本case旧action_tool取数块(type过滤+顶层tool_name+observation字段)收敛为verify_db_tool_usage单点校验(e2e_helpers FUNCTIONS.md九.1), 协议再变只改helper一处
+-- 更新: 2026-12-05 - 小欧 - 目标路径改授权目录: e2e_test_p0.txt 原定 E盘根目录(E盘根 e2e_test_p0.txt), 但 security.enabled + 路径安全白名单不放行 E root → write 被拒; 改 E test_dir 授权目录对齐 USER_INPUT/TEST_FILE, 不削弱系统安全; 仅测试用例不提交
 """
 
 TEST_CASE_ID = "E2E-P0-13"
 TEST_CASE_NAME = "工具调用通路验证"
-USER_INPUT = ("请在E盘根目录创建一个名为e2e_test_p0.txt的文件，文件内容写入hello。"
+USER_INPUT = ("请在E:\\test_dir目录创建一个名为e2e_test_p0.txt的文件，文件内容写入hello。"
                "创建完成后读取该文件验证内容是否准确写入，再用Shell执行一条命令查看该文件的属性"
                "（大小与最后修改时间），最后把'创建—读取校验—属性查看'的完整操作过程与结果"
                "汇总写入E:\\test_dir\\e2e_test_p0_report.md。所有步骤必须真实执行并相互对照验证。"
@@ -35,13 +36,13 @@ import pytest
 from e2emodel.e2e_helpers import (
     ensure_backend_ready, send_chat, check_db,
     verify_consistency, verify_steps, verify_db_prompt_consistency, check_logs,
-    cleanup, print_report, write_test_record,
+    print_report, write_test_record,
     assert_stream_ended,
     register_pending_record,
     verify_db_tool_usage,
 )
 
-TEST_FILE = Path("E:/e2e_test_p0.txt")
+TEST_FILE = Path("E:/test_dir/e2e_test_p0.txt")
 
 
 @pytest.mark.e2e_full_link
@@ -77,7 +78,7 @@ async def test_e2e_p0_13_tool_call():
         print(f"  流结束: {end_type}")
 
         # L1 MUST层
-        assert result["total_steps"] >= 2, f"至少start+final(MUST)"
+        assert result["total_steps"] >= 2, "至少start+final(MUST)"
 
         # L2 SHOULD WARN
         if result["has_error"]:

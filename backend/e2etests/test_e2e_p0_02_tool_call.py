@@ -3,7 +3,7 @@
 操作手册对照:
    用例: E2E-P0-02
     用户输入: "创建e2e_p0_02.txt(hello)->读取校验->追加第二行->Shell查属性->汇总report.md(多工具链路)"
-   前置数据: E盘根目录可写
+   前置数据: E:\test_dir 可写（授权目录；原"E盘根目录可写"与实际用例 E:\test_dir 不符，且 E root 不在路径安全白名单，已更正；小欧 2026-12-05）
    预期调用链: write_text_file->read_text_file
    通过标准: 文件存在；内容正确；DB有记录
    失败标准: 文件未创建；内容错误
@@ -20,6 +20,7 @@
 -- 更新: 2026-07-14(提升user input复杂度-多工具串联链路) 小欧
 -- 更新: 2026-08-22 - 小欧 - §10.3适配: 本case旧action_tool取数块(type过滤+顶层tool_name+observation字段)收敛为verify_db_tool_usage单点校验(e2e_helpers FUNCTIONS.md九.1), 协议再变只改helper一处
 -- 更新: 2026-09-24 19:36:11 - 小欧 - 归一helper: 本地read_tools字面量改import e2e_helpers.READ_TOOLS(DRY, 北京老陈拍板全部归一)
+-- 更新: 2026-12-05 - 小欧 - 更正过时前置文案: 实际用例已对齐 E:\test_dir 授权目录(TEST_FILE/USER_INPUT), "前置数据 E盘根目录可写" 不符且 E root 不在安全白名单, 改 "E:\test_dir 可写"; 不改运行逻辑/不削弱安全; 仅测试用例不提交
 """
 
 TEST_CASE_ID = "E2E-P0-02"
@@ -36,10 +37,9 @@ import pytest
 from e2emodel.e2e_helpers import (
     ensure_backend_ready, send_chat, check_db,
     verify_consistency, verify_steps, verify_db_prompt_consistency, check_logs,
-    cleanup, print_report, write_test_record,
+    print_report, write_test_record,
     assert_stream_ended, register_pending_record, filter_safety_errors,
     verify_db_tool_usage,
-    READ_TOOLS,
 )
 
 TEST_FILE = Path("E:/test_dir/e2e_p0_02.txt")  # 2026-11-27 小欧 - 与 USER_INPUT 的 E:\test_dir 授权目录对齐
@@ -71,9 +71,9 @@ async def test_e2e_p0_02_tool_call():
         sid = result["session_id"]
         elapsed = result["total_time_ms"] / 1000.0
 
-        end_type = assert_stream_ended(result)
+        assert_stream_ended(result)
 
-        assert result["total_steps"] >= 2, f"至少start+final(MUST)"
+        assert result["total_steps"] >= 2, "至少start+final(MUST)"
 
         if result["has_error"]:
             pass
@@ -87,11 +87,9 @@ async def test_e2e_p0_02_tool_call():
 
         assert TEST_FILE.exists(), f"文件必须已创建(MUST P0-02): {TEST_FILE}"
         file_content = TEST_FILE.read_text(encoding="utf-8")
-        assert "hello" in file_content.lower(), f"文件内容应含'hello'(MUST P0-02)"
+        assert "hello" in file_content.lower(), "文件内容应含'hello'(MUST P0-02)"
         
         # 2026-09-24 小欧 归一helper: READ_TOOLS唯一源(DRY)
-        read_tools = READ_TOOLS
-        has_read = any(n in read_tools for n in tool_names)
 
         db = check_db(sid)
         assert db["session_exists"], "session必须保存到DB(MUST)"
@@ -99,7 +97,7 @@ async def test_e2e_p0_02_tool_call():
         assert db["has_user_message"], "必须有user消息(MUST)"
         assert db["has_assistant_message"], "必须有assistant消息(MUST)"
         assert db["message_order_correct"], "消息顺序必须user在前(MUST)"
-        assert db["execution_steps_count"] > 0, f"必须有execution_steps(MUST)"
+        assert db["execution_steps_count"] > 0, "必须有execution_steps(MUST)"
         assert len(db["step_field_issues"]) == 0, f"step字段不完整(MUST): {db['step_field_issues']}"
 
         # 2026-08-22 小欧 §10.3适配: 旧action_tool取数块收敛为verify_db_tool_usage单点校验(FUNCTIONS.md 9.1)
@@ -115,7 +113,7 @@ async def test_e2e_p0_02_tool_call():
         lc = check_logs(test_start, sid, result.get("user_msg_id"))
         filtered = filter_safety_errors(lc["errors"])
         assert len(filtered["other_errors"]) == 0, f"日志不应有非安全ERROR(MUST): {filtered['other_errors'][:3]}"
-        assert len(lc["tracebacks"]) == 0, f"日志不应有Traceback(MUST)"
+        assert len(lc["tracebacks"]) == 0, "日志不应有Traceback(MUST)"
         assert lc["session_records_found"], (
             f"日志应有session操作记录(SHOULD) "
             f"[raw_lines={lc.get('_debug_raw_lines')} "
