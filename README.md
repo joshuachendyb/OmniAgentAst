@@ -1338,6 +1338,26 @@ pip install pyautogui pywin32 pytesseract Pillow
 pip install mss imageio numpy
 ```
 
+### 9.6 目录根外模型资源（E:\AI-Models）
+
+知识库的模型权重体积大、可重新下载，**不纳入 git**，统一放在项目根目录之外的 `E:\AI-Models\`。后续开发、运行、调试时，按用到的能力进入对应子目录：
+
+| 开发/调试场景 | 需要的子目录 | 典型触发 |
+|------|------|------|
+| 调试音频/视频转写（ASR） | `asr\` | 入库音视频、跑 ASR 用例 |
+| 调试文本嵌入与向量召回 | `embedding\` | 构建/检索知识库向量 |
+| 调试图片、视频帧视觉嵌入 | `vision\` | 图片入库、跨模态检索 |
+| 调试图片/扫描件理解（VLM） | `vlm\` | 图片描述、PDF 版面理解 |
+| 跑 RAPTOR 摘要或本地 LLM | `llm\` | 树摘要、本地推理 |
+| 首次搭建 / 换机后重装 | 按需下载到上表子目录 | 新环境准备 |
+
+说明：
+
+- **何时无需该目录**：仅启动前后端、做与知识库模型无关的普通功能时，不会加载这些模型，无需关心本目录。
+- **如何指向**：代码按绝对路径或环境变量加载模型（路径约定见 `E:\AI-Models\README.md`）；仓库只保留依赖清单 `requirements-kb-base.txt` / `requirements-kb-heavy.txt`。
+- **下载落点**：运行一次 `E:\AI-Models\set-model-env.ps1` 后，HuggingFace / ModelScope 新下载的权重自动落到本目录（`huggingface\`、`modelscope\`），不写 C 盘。
+- **可重建资产**：向量库 / 索引 / 知识库数据在数据目录（`~/.omniagent` 等同源解析点）生成，删后可由原文件重建，同样不入库。
+
 ---
 
 ## 十、开发命令

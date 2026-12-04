@@ -1,0 +1,25 @@
+# 知识库基础依赖（KB 服务常态运行所需：轻量、纯 CPU、无模型权重）
+# 创建: 2026-12-04 小欧
+# 定位: 与 backend/requirements.txt(runtime) 平级但独立成文件——知识库是独立逻辑服务(见 [10] 2.3),
+#       基础依赖单独管理, 便于按需安装、单独打包; 重型模型类依赖见 requirements-kb-heavy.txt。
+# 复用: 文档解析(python-docx/openpyxl/PyMuPDF/pdfplumber/python-pptx)、numpy、Pillow、opencv-python、
+#       jieba、tree-sitter(主包) 已由 backend/requirements.txt 提供, 本文件不重复声明。
+# 安装: pip install -r backend/requirements-kb-base.txt
+#
+# 向量库(本地嵌入式模式: 纯 Python + numpy, 无需独立服务进程)
+qdrant-client>=1.12,<2
+#
+# 代码解析 grammar(backend 仅装了 js/ts, 此处按语言补齐; 版本随 tree-sitter 主包 ABI 由 pip 解析)
+tree-sitter-python
+tree-sitter-java
+tree-sitter-go
+tree-sitter-rust
+tree-sitter-c
+tree-sitter-cpp
+tree-sitter-json
+tree-sitter-yaml
+tree-sitter-bash
+#
+# 媒体编解码(PyAV: 基于 ffmpeg, 统一读取视频/音频多流并解码; 自带 ffmpeg 库, 不依赖系统安装)
+# 上限 <19: av 19 移除了 metadata_errors 参数, 实测会破坏 faster-whisper 1.2.1 的音频解码; 18.1.1 实测正常
+av>=16,<19

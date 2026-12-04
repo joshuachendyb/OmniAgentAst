@@ -1,0 +1,30 @@
+# 知识库重型依赖（嵌入 / ASR / 视觉理解; 体积大、需模型权重、CPU 推理）
+# 创建: 2026-12-04 小欧
+# 定位: 与 requirements-kb-base.txt 分离——重型包不进基础安装, 也禁止随主程序打包;
+#       避免 PyInstaller hook 顺着已安装包把数百 MB~GB 的 torch/模型运行时收进产物。
+# 安装按分组执行; torch CPU 需专用索引源(见下)。
+#
+# ==== 嵌入(文本+图像同空间, 统一向量空间) ====
+#   torch CPU 安装: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.6
+sentence-transformers>=3.0
+transformers>=4.45
+open_clip_torch>=2.24
+#
+# ==== ASR / 音视频转录(双引擎并存) ====
+# av(PyAV 容器/音频流解码) 已由 requirements-kb-base.txt 显式声明并随本机安装, 此处不重复
+# 注意: av 必须 <19(faster-whisper 1.2.1 依赖 metadata_errors, av19 已移除, 实测 18.1.1 正常)
+# 引擎A faster-whisper: 多语种(99种) + 原生分段时间戳; 7.79s 音频 CPU int8 实测约 4.1s, 输出繁体
+faster-whisper>=1.0
+ctranslate2>=4.9
+# 引擎B SenseVoice-small(中文首选): 经 sherpa-onnx 运行, 免 torch, 复用 onnxruntime
+#   实测 7.79s 音频识别约 0.17s, 简体 + ITN; int8 模型约 239MB, 经 hf-mirror 下载
+sherpa-onnx>=2.0
+# 说话人分离(依赖 torch, 随嵌入栈同启)
+pyannote.audio>=3.1
+#
+# ==== 视觉理解(小尺寸 VLM, 依赖 transformers + torch) ====
+#   SmolVLM / Moondream / Qwen-VL 小尺寸权重另行下载, 不入本文件
+#
+# ==== 本地摘要(可选; 优先复用既有 LLM, 仅离线时启用) ====
+# llama-cpp-python>=0.3   # 需编译, 缺 MSVC 时改用预编译轮子

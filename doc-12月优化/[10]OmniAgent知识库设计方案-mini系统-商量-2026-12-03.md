@@ -1,13 +1,21 @@
 # [10] OmniAgent 知识库设计方案（独立多模态知识服务）
 
 > 文档名称：[10] OmniAgent 知识库设计方案（独立多模态知识服务）
-> 版本：v2.4
+> 版本：v2.11
 > 编写人：小沈（签名：小沈-2026-12-03）
+> 更新人：小欧（签名：小欧-2026-12-04）
 
 版本历史：
 
 | 版本 | 时间 | 更新人 | 修改简介 |
 |---|---|---|---|
+| v2.11 | 2026-12-04 | 小欧 | 补 SenseVoice-small 实测（经 sherpa-onnx，免 torch）：7.79s 中文语音识别约 0.17s、简体+ITN、内容 100% 正确，与 faster-whisper 对比；确立 ASR 双引擎并存（中文首选 SenseVoice、多语种/时间戳用 faster-whisper）；重型依赖加 sherpa-onnx，6.2/6.3/6.4 同步 |
+| v2.10 | 2026-12-04 | 小欧 | ASR 本机实测：faster-whisper small(int8 CPU) 中文识别内容 100% 正确、7.79s 音频约 4.1s；发现 av19 移除 metadata_errors 破坏 faster-whisper 1.2.1，锁定 av<19（实测 18.1.1 正常）；两份依赖文件标注上限，6.4 补实测与兼容性说明 |
+| v2.9 | 2026-12-04 | 小欧 | 基础依赖显式纳入 av（PyAV），使基础栈自带容器级音视频多流探测/解码（实测读出 mp4 视频流 mpeg4+音频流 aac 参数）；重型表注明 ASR 的 av 传递依赖已由基础提供，避免重复声明 |
+| v2.8 | 2026-12-04 | 小欧 | 6.2 依赖清单拆分为基础/重型两张表，明确重型分类依据为"需模型权重或大体积原生运行时"（非业务能力）——OCR 归基础、文本/视觉嵌入与 ASR/VLM 归重型，表与两份依赖文件严格对应 |
+| v2.7 | 2026-12-04 | 小欧 | 建立双依赖文件并按本机实装：基础依赖 `requirements-kb-base.txt`（qdrant-client 本地向量库 + 各语言 tree-sitter grammar）、重型依赖 `requirements-kb-heavy.txt`（嵌入/ASR/VLM/说话人分离，禁止并入主程序打包）；6.2 补落地文件指引；实装 qdrant-client、9 种 grammar、faster-whisper/ctranslate2 并验证导入与本地检索 |
+| v2.6 | 2026-12-04 | 小欧 | 按本机实测校正依赖状态：6.2 文本解析补 python-pptx，6.3 已装/待装按实测重列，音频条目补 imageio-ffmpeg 解码 |
+| v2.5 | 2026-12-04 | 小欧 | 深度审查整改：第六章扩写依赖/资源/可行性（依赖清单、本机资源实况、Python3.13兼容性核查、分阶段启用与受限降级语义、RAPTOR成本风险）；第七章补知识图谱实体关系表与软归属关联表；2.2 补通信协议取舍；新增 2.6 与记忆系统关系；9.2 评测按模态分阶段；新增 9.3 安全与敏感数据；定死 kb.ask 不设独立契约；修正数据目录解析点函数名为 resolve_data_dir |
 | v2.4 | 2026-12-03 | 小沈 | 一致性整改：修正物理树与知识树归属错位、状态查询口径、`kb_` 前缀歧义、`kb.ask` 契约表述、转换流程引用章节、引号风格、用词规范共 7 处；全文编写/更新/签名统一为小沈 |
 | v2.3 | 2026-12-03 | 小沈 | 明确目录规整与归属由人负责：人规整领域主目录、声明零散资料归属，系统只读接入并把零散文件逻辑归加入对应领域（不物理搬迁）；保留跨来源去重与增量等规整输入正常能力，仅不内置凌乱兜底机制 |
 | v2.2 | 2026-12-03 | 小沈 | 补充原始目录多根只读零侵入接入与复杂度控制；确立两级领域树作为知识树骨架、领域为检索第一收敛层 |
@@ -69,7 +77,7 @@ v1.0 的 L0/L1/L2 分级、20 万 token 阈值、规模自适应注入是根本�
 
 个人与小微企业资料量虽小，但**能力基线不能小**。用完整的中型知识库能力来服务小资料库——"大马拉小车"——换来的是：解析更全、检索更准、体验更稳，且未来资料增长无需重构。
 
-具体基线（用户确认）：**本地全栈重型**——本地向量库（Qdrant/Milvus）+ 多模态嵌入 + 本地 ASR/OCR/视觉模型全套，不因单机单用户而降级，不以降级换可用。资源不足时提示扩容，而非悄悄砍能力。
+具体基线（用户确认）：**本地全栈重型**——本地向量库（Qdrant/Milvus）+ 多模态嵌入 + 本地 ASR/OCR/视觉模型全套，不因单机单用户而降级能力设计，不以降级换可用。资源不足以全量常驻时，按模态进入受限模式（能力暂缺显式标注、不阻塞其他模态），而非悄悄砍能力或整体不可用，详见 6.5。
 
 ---
 
@@ -95,7 +103,7 @@ v1.0 的 L0/L1/L2 分级、20 万 token 阈值、规模自适应注入是根本�
 - `kb.resolve(query, *, scope?, modal?) -> EvidencePack`：取粉。返回已磨好的证据包（命中片段/摘要/证据节点 + `source_uri` + `locator` + `doc_version` + `freshness/status` + `confidence` + `degradation`）。Agent 默认只消费此结果，不直接加工原文件。
 - `kb.fetch(locator, *, range?) -> RawSlice`：按需回源。仅在需要原文核对、上下文扩展、查看多模态原件（图/音视频片段）或证据不足时调用，返回**精确切片**而非整文件。
 
-`EvidencePack` / `Answer`（若提供 `kb.ask` 便捷接口）都必须带 `source`、`locator`、`trust_level`、新鲜度/状态信息，保证结论可追溯且可判断是否需要回源。
+`EvidencePack` 必须携带 `source`、`locator`、`trust_level`、新鲜度/状态信息，保证结论可追溯且可判断是否需要回源。**不设独立 `kb.ask` 契约**：问答由调用方（Agent）在 `kb.resolve` 取回证据后自行生成答案，知识库只提供证据、不产成品答案，避免契约分叉。
 
 **可选动作（按需）**
 
@@ -103,7 +111,7 @@ v1.0 的 L0/L1/L2 分级、20 万 token 阈值、规模自适应注入是根本�
 - `kb.ingest(...) -> job_id`：触发生产/重磨（异步作业），属于生产管线入口，不是 Agent 每次问答的必经路径。
 - `kb.status()`：作业/规模/健康状态查询，属运维与管理面，不参与问答链路；问答所需的状态（freshness/degraded）随证据包返回。
 
-**不作为 Agent↔KB 常规通信**：REST 运维（导出/重建/健康检查等）属于"人对系统"的管理面，用 CLI/运维入口即可，不写入 Agent 调用契约；事件推送（Events/SSE）在单机单消费者场景非必需，只有多消费者或需要主动通知时再引入。
+**不作为 Agent↔KB 常规通信**：REST 运维（导出/重建/健康检查等）属于"人对系统"的管理面，用 CLI/运维入口即可，不写入 Agent 调用契约；事件推送（Events/SSE）在单机单消费者场景非必需，只有多消费者或需要主动通知时再引入。**取舍说明**：通信方式研究提出"MCP Tools + Resources + 异步 Task + Events + REST"的分层协议，本方案在单机单消费者场景把 Events/REST 裁出 Agent 契约（异步作业仅以 `kb.ingest` 返回 `job_id` 的内部形态存在），理由是单一消费者无需推送与多接入治理，保留 MCP Tools 两动作即可满足取粉/回源；协议边界预留，未来出现第二消费者再按分层协议启用，不做兼容层。
 
 接口与实现分离：Agent 只依赖契约，知识库内部换向量库、换模型不影响调用方（OCP）。
 
@@ -137,7 +145,23 @@ v1.0 的 L0/L1/L2 分级、20 万 token 阈值、规模自适应注入是根本�
 
 知识库拥有**独立数据库**，不共用 Agent 的 `chat.db`（不在 `chat.db` 内用 `kb_` 前缀混表）；知识库自己的独立库内，表名统一用 `kb_` 前缀。理由：独立对等系统必须有独立存储边界，共用库会让两者生命周期耦合。
 
-落盘路径仍遵守数据隔离铁律：数据目录唯一解析点 `resolve_db_dir()`（认 `OMNIAGENT_DATA_DIR`），知识库库文件与向量库目录都从该解析点派生，**禁止硬编码路径**；测试走 `db._db_overrides`，不碰真库。独立的是"库"，不是"路径解析规则"。
+落盘路径仍遵守数据隔离铁律：数据目录唯一解析点 `resolve_data_dir()`（认 `OMNIAGENT_DATA_DIR`），知识库库文件与向量库目录都从该解析点派生，**禁止硬编码路径**；测试走 `db._db_overrides`，不碰真库。独立的是"库"，不是"路径解析规则"。
+
+### 2.6 与记忆系统的关系：同管道、不同层、互补不合并
+
+知识库与记忆系统边界清晰、互不替代。二者共享同一套数据隔离铁律与配置解析点，但库独立（见 2.5），不共用运行时表：
+
+| 维度 | 记忆 | 知识库 |
+|---|---|---|
+| 回答 | 我自己做过什么、用户是谁 | 外部知识说了什么、文件里写了什么 |
+| 来源 | 会话输入、过程事件 | 文件目录、音视频转录、人工投喂 |
+| 存储 | chat_tasks / chat_task_steps / process_events | 独立 kb_ 库的 kb_documents / kb_chunks / 独立 FTS |
+| 版本 | 无 | 有（稳定 ID + content_hash） |
+| 写入门槛 | 有门槛、默认关 | 有写入门槛（预检/人工确认） |
+
+**铁律**：知识库不当记忆用，记忆不当知识库用。记忆→知识库的唯一跨层通道是"记忆巩固候选 → 人工确认 → `kb.ingest` 写回"，方向严格单向，知识库入口拒绝任何运行期自动写入。
+
+**基建复用边界**：词法检索复用既有 FTS 的分词口径（trigram + unicode61 策略）但各自建表；向量能力各自持有（记忆现有轻量哈希向量，知识库按第六章引入真嵌入），复用口径不复用运行时表，避免生命周期耦合。
 
 ---
 
@@ -338,9 +362,11 @@ MaterialPacket = {
 
 ---
 
-## 第六章 本地全栈重型技术栈
+## 第六章 本地全栈重型技术栈与可行性
 
-基线是**本地全栈重型**，不因单机单用户降级。
+基线是**本地全栈重型**，不因单机单用户而降级能力设计。但"能力基线不降级"与"单机资源有限"必须分开对待：架构只有一套、不分级；部署按资源分阶段启用，缺件时显式降级为受限模式（见 6.5）。本章给出技术选型、依赖清单、本机资源实况与可行性边界。
+
+### 6.1 技术栈选型
 
 | 层 | 选型 | 说明 |
 |---|---|---|
@@ -355,7 +381,95 @@ MaterialPacket = {
 | 知识图谱 | 自建实体关系图 | 跨材料关联、多跳推理 |
 | 摘要 | 本地 LLM（RAPTOR 递归摘要） | 树层摘要构建 |
 
-**降级边界**：资源不足时提示扩容，不自动砍掉解析通道或模态支持。唯一可降级的是"某模态解析失败时该材料标记 `parse_status='failed'` 并留日志"，但材料本身仍登记、仍可重新解析。
+### 6.2 依赖清单
+
+依赖按**部署重量**而非业务能力拆成两张表，对应两份落地文件：基础依赖 `backend/requirements-kb-base.txt`、重型依赖 `backend/requirements-kb-heavy.txt`。二者与 backend 既有 runtime/dev/optional 三文件互为补充、互不覆盖。
+
+**分类依据**：判据是"是否需要下载模型权重 + 是否引入大体积原生推理运行时"，不是"涉及文本还是音视频"。
+- **基础**：纯 Python 或小型原生扩展、无模型权重、内存/CPU 占用可控、可随 KB 服务常态安装并安全打包。
+- **重型**：引入大体积原生运行时（torch / ctranslate2）或需下载模型权重（嵌入 / ASR / VLM），耗内存与算力，**禁止并入主程序打包产物**，按需单独安装、与基础栈并行。
+- 由此 OCR（RapidOCR + onnxruntime，模型仅数 MB、已装、无 GPU 需求）归基础；而文本嵌入（torch + 模型权重）归重型——同属"文本"能力，却因重量不同分置两表。
+
+**基础依赖表**（`requirements-kb-base.txt` 补新；其余复用 backend/requirements.txt 与本机已装）
+
+| 依赖 | 用途 | 来源/状态 |
+|---|---|---|
+| numpy | 向量运算 | 已装 / 既有 runtime |
+| qdrant-client | 本地向量库（纯 Python + numpy，免独立服务） | base 文件新增 |
+| SQLite FTS5 | 词法检索（内置 sqlite3，需 ≥3.34 提供 trigram） | 内置 |
+| opencv-python / Pillow | 图像与视频帧基础探测 | 已装 |
+| python-docx / openpyxl / PyMuPDF / pdfplumber / python-pptx | docx/xlsx/pdf/pptx 解析 | 已装 |
+| tree-sitter + 各语言 grammar | 代码符号块 | 主包既有；grammar 由 base 文件补齐 |
+| RapidOCR（onnxruntime 后端） | 扫描件 / 版面 OCR（模型小、无 GPU） | 已装 |
+| jieba | 中文分词 | 已装 |
+| imageio-ffmpeg | 音视频解码/转码（自带 ffmpeg 二进制） | 已装 |
+| av（PyAV） | 音视频容器多流探测与解码（音频流/视频流统一读取） | base 文件新增，本机已装 |
+| SQLite 实体/关系表 | 知识图谱承载，无额外依赖 | 内置 |
+
+**重型依赖表**（`requirements-kb-heavy.txt`，按阶段启用，禁止并入主程序打包）
+
+| 依赖 | 用途 | 引入阶段 |
+|---|---|---|
+| torch(CPU) + sentence-transformers + 多语小模型 | 文本嵌入 | 第一阶段（待装） |
+| faster-whisper + ctranslate2 | ASR（多语种 + 原生分段时段时间戳） | 第二阶段（运行时已装） |
+| sherpa-onnx + SenseVoice-small | ASR 中文首选（免 torch，复用 onnxruntime，简体+ITN，实测最快） | 第二阶段（运行时已装，模型按需下载） |
+| torch + open_clip / SigLIP | 视觉嵌入（图片/视频帧） | 第二阶段（待装） |
+| pyannote.audio | 说话人分离（依赖 torch） | 第二阶段（待装） |
+| transformers + 小尺寸 VLM（SmolVLM / Moondream / Qwen-VL） | 图片/帧描述 | 第三阶段（待装） |
+| 复用既有 LLM 或本地 llama.cpp GGUF | RAPTOR 递归摘要 | 重型可选（优先复用既有 LLM） |
+
+### 6.3 本机资源实况与硬件基线
+
+| 项 | 实况 |
+|---|---|
+| CPU | Intel Core Ultra 5 225H，14 核 |
+| 内存 | 15.4 GB |
+| GPU | 仅 Intel 核显（无 NVIDIA/CUDA） |
+| 磁盘 | C/E/F/G 可用 150–230 GB |
+| Python | 3.13.11（Windows 11） |
+| 已装 | numpy、opencv-python、Pillow、PyMuPDF、pdfplumber、python-docx、openpyxl、python-pptx、RapidOCR（onnxruntime 后端）、onnxruntime、tree-sitter（+js/ts/python/java/go/rust/c/cpp/json/yaml/bash grammar）、jieba、imageio-ffmpeg、av、qdrant-client、sherpa-onnx、faster-whisper/ctranslate2 |
+| 待装 | torch、sentence-transformers、transformers、open_clip、pyannote.audio（说话人分离，随 torch 启用） |
+
+结论：文本全链路、小模型嵌入、FTS、Qdrant 本地、RapidOCR、faster-whisper small/medium（int8）、小尺寸 VLM 可跑；大尺寸 VLM、Whisper large、大模型本地 LLM 与多模态嵌入**不适合同机常驻并发**。
+
+### 6.4 Python 3.13 / Windows 兼容性核查
+
+截至当前，关键依赖对 Python 3.13 + Windows 的支持已具备：
+
+- PyTorch 2.6+ 官方支持 Python 3.13，Windows CPU 轮子可用；
+- ctranslate2 4.9（faster-whisper 后端）已提供 3.13 轮子；
+- faiss-cpu 1.16、onnxruntime 1.32 均声明支持 3.13 + Windows；
+- qdrant-client 本地模式为纯 Python，无版本障碍；
+- milvus-lite 为纯 Python 但依赖 faiss-cpu/pyarrow，其 CI 仅覆盖 Windows 3.10，Windows 3.13 属"依赖就绪但未官方验证"，单机优先选 qdrant-client 本地模式。
+- **av 必须 `<19`**：av 19 移除了 `metadata_errors` 参数，实测会破坏 faster-whisper 1.2.1 的音频解码（`av.open() got an unexpected keyword argument`）；实测 av 18.1.1 正常。已在两份依赖文件标注上限。
+
+**ASR 实测（本机 CPU，同一段 7.79s 中文语音，两引擎内容均 100% 正确）**：
+- faster-whisper `small`（int8，CPU）：识别约 4.1s，输出繁体（可用 opencc 转简）；模型首下约 21s、二次加载约 2.5s；优势是多语种（99 种）与原生分段时间戳。
+- SenseVoice-small（经 sherpa-onnx，int8，免 torch、复用 onnxruntime）：识别约 **0.17s**，输出简体且 ITN 数字规范化（"三点"→"3点"）；模型 int8 约 239MB（经 hf-mirror 下载）、加载约 1.3s；中文场景综合更优，但该 API 无时间戳（如需按句对齐需另配 VAD/标点模型）。
+- 选型：中文为主的知识库音频转写首选 SenseVoice-small，多语种混识或需时间戳时用 faster-whisper，二者并存。
+
+因此"Python 3.13 生态缺失"不是拦路石，**真实约束是硬件（无独显、15.4 GB 内存）与模型体积/吞吐**。
+
+### 6.5 可行性边界与分阶段启用
+
+"架构不分级"指运行时不存在两套模式、不按规模切换；"部署分阶段"指按资源逐步启用能力，二者不矛盾：
+
+- **第一阶段（当前机器可承载）**：文本全模态解析 + FTS + 文本向量 + Qdrant 本地 + 目录树/知识树；嵌入与摘要用小模型或复用既有 LLM。
+- **第二阶段**：接入 RapidOCR、视觉嵌入、faster-whisper（int8）；音视频双通道；摘要仍复用既有 LLM。
+- **第三阶段**：小尺寸 VLM 本地化；若追求高质量 VLM/大 ASR/大 LLM，需扩容（GPU/更大内存）或改用外部服务。
+
+**降级语义**（替代"资源不足即提示扩容"的硬边界）：
+
+- 某能力未部署或缺件时，系统进入**受限模式**：该模态材料仍登记、可浏览，标注 `capability=unavailable` 或 `parse_status='failed'`，检索时显式返回 `degraded`，**不阻塞其他模态**；
+- 降级是"某模态暂不可用"，不是"砍掉已具备的能力"，也不是"整个系统不可用"；
+- 是否本地跑重型模型属部署决策，架构与契约不变。
+
+### 6.6 成本与风险控制
+
+- **摘要成本**：RAPTOR 递归摘要是 LLM 调用大户，须批量后台、限并发、按 `content_hash` 缓存命中跳过、超时熔断、失败降级为"摘要暂缺、叶子可用"，不阻塞入库（对齐生产/使用分离）。
+- **多模态成本**：音视频转录与 VLM 描述昂贵，一律异步、可缓存、可分批；大文件分片。
+- **磁盘**：模型与索引占空间，模型与索引目录从数据目录解析点派生，容量预警。
+- **复用优先**：OmniAgent 已有可用 LLM 与 FTS 基建，摘要优先复用既有 LLM、词法优先复用既有 FTS 口径，不重复造轮子。
 
 ---
 
@@ -379,13 +493,19 @@ kb_documents  (id, source_uri, content_hash, material_class, trust_level,
 kb_materials  (id, document_id, modal_type, text_repr, modal_ref, anchors,
                parse_status, heading_path)
 kb_tree_nodes (id, tree_kind, parent_id, title, summary, source_refs, level)
+kb_node_materials (node_id, document_id, declared_by, at)   # 软归属多对多
 kb_chunks     (id, document_id, node_id, content, token_estimate, meta)
 kb_jobs       (id, kind, status, progress, error, created_at)
 kb_rejections (source_uri, reason, seen_at, retry_count)
 kb_audit      (actor, action, target, at)
+kb_entities   (id, name, entity_type, props)                 # 知识图谱实体（可选）
+kb_edges      (id, src_id, dst_id, relation, weight, evidence_ref)  # 知识图谱关系边（可选）
 ```
 
 - `kb_tree_nodes.tree_kind` 区分物理树 / 知识树 / RAPTOR 抽象树。
+- `kb_tree_nodes.source_refs` 存节点自身引用（如 RAPTOR 摘要节点指向的叶子块）；知识树"资料归属"统一由 `kb_node_materials` 承载，两者分工不重叠。
+- `kb_node_materials` 承载软归属：一份资料可归属多个知识节点、一个节点聚合多份资料，`declared_by` 记录该归属由人声明（见 3.3/3.4）。
+- `kb_entities` / `kb_edges` 承载知识图谱：支持跨材料关系与多跳；图谱为可选能力，未启用时不建表、不影响主链路（见 6.5 分阶段启用）。
 - 向量库与 FTS 按 `kb_chunks.id` 建立外部索引，不另存正文副本。
 
 ---
@@ -428,10 +548,17 @@ RRF 融合、去重、限流、可信级过滤后产出证据包。
 
 ### 9.2 评测内建
 
-- **最小评估集**：每模态至少 10 个真实问题 + 标准答案 + 出处（文本/表格/图片/音频/视频/代码）。
+- **最小评估集**：按已启用模态分阶段建立，先文本（≥10 题）达标，每新增一种模态再补该模态 ≥10 题（真实问题 + 标准答案 + 出处）；未启用模态不纳入门禁。
 - **指标**：Recall@K、MRR、nDCG@K、忠实度、上下文精度，以及多模态特有的"跳回原始片段准确率"。
 - **门禁**：RAGAS 类工具入 CI，改动后指标不得退化。
 - **坑**：标注只有文档级时块级召回偏高；nDCG 不去重会算出 >1；多模态问答需单独评估模态解析质量。
+
+### 9.3 安全与敏感数据
+
+- **只读零侵入**：原始资料只读（见 3.3），派生数据只写知识库独立库，不改原文件属性。
+- **可信分级**：材料带 `trust_level`，检索按可信级过滤/加权，低可信证据在证据包中显式标注。
+- **敏感内容**：面向合同、财务等资料，入库前可对明显敏感字段（证件号、账号等）做脱敏登记，脱敏口径与记忆系统写入门控同源，不各写一套。
+- **审计**：`kb_audit` 记录入库、重建、删除、导出等动作（actor/action/target/at），支撑事后追溯。
 
 ---
 
@@ -459,7 +586,7 @@ RRF 融合、去重、限流、可信级过滤后产出证据包。
 2. **多模态一等公民**：全模态统一解析/索引/检索，音视频双通道（文本描述 + 原始模态向量），统一向量空间。
 3. **目录树组织范式**：物理目录树 → 知识目录树 → RAPTOR 抽象树，物理层只读映射人规整的领域主目录与零散归属、零侵入，知识层以两级领域为骨架（领域节点 = 主目录内容 + 零散归属文件），用树理解资料并转成合理知识模式。
 4. **动态规模无分级**：一套完整能力，资料增长只做增量，不切模式、不设门槛。
-5. **本地全栈重型**：本地向量库 + 多模态嵌入 + ASR/OCR/VLM 全套，不因单机降级，资源不足提示扩容。
+5. **本地全栈重型**：本地向量库 + 多模态嵌入 + ASR/OCR/VLM 全套，不因单机降级能力设计；资源不足按模态进入受限模式（见 6.5），不以降级换可用、也不整体不可用。
 6. **取粉与按需回源**：Agent 默认消费已生产证据，仅在上下文扩展、多模态原件、精确核验、粉过期时按锚点取原始切片；通信契约收敛为两个动作，不堆协议。
 
 ### 11.2 合规性对照
@@ -496,7 +623,7 @@ RRF 融合、去重、限流、可信级过滤后产出证据包。
 
 ## 内容签名
 
-+编写/ 更新人：小沈 + 签名：小沈-2026-12-03
++编写人：小沈 + 签名：小沈-2026-12-03；+更新人：小欧 + 签名：小欧-2026-12-04
 
 ---
 
@@ -508,3 +635,14 @@ RRF 融合、去重、限流、可信级过滤后产出证据包。
 - 2026-12-03 小沈 - 补充 v2.2：原始目录接入定为多根只读零侵入（统一键、分根独立扫描、增量异步、逐文件隔离、跨根去重），确立知识目录树以两级领域为骨架、领域作为检索第一收敛层，物理层与领域层解耦
 - 2026-12-03 小沈 - 补充 v2.3：明确目录规整与归属由人负责——人为每个领域规整主目录、识别并声明零散资料归属，系统只读接入并把零散文件逻辑归加入对应领域知识节点（不物理搬迁、不复制）；恢复跨来源去重与增量等规整输入正常能力，仅剔除乱序抢救/符号链接环兜底/海量小文件特判等为凌乱兜底的机制，兼顾职责边界与代码性能可控
 - 2026-12-03 小沈 - 补充 v2.4：一致性整改 7 处——物理树与知识树归属错位归位、状态查询口径统一、`kb_` 前缀歧义澄清、`kb.ask` 退出确定契约、转换流程引用章节校正、引号风格统一、用词规范；全文编写、更新与签名（含历史版本条目与编辑历史）统一署为小沈
+
+- 2026-12-04 小欧 - 补充 v2.5：深度审查整改 10 处——第六章扩写依赖/资源/可行性（依赖清单、本机资源实况、Python3.13 兼容性实证、分阶段启用与受限降级语义、RAPTOR 成本风险）；7.2 补知识图谱实体/关系表与软归属关联表；2.2 补通信协议取舍（回应分层协议研究）；新增 2.6 与记忆系统关系；9.2 评测按模态分阶段；新增 9.3 安全与敏感数据；kb.ask 定死为不设独立契约；修正数据目录解析点函数名为 resolve_data_dir；统一 1.4/11.1 降级表述
+
+- 2026-12-04 小欧 - 补充 v2.6：按本机实测校正依赖状态——文档解析（docx/xlsx/pdf/pptx/OCR/代码）已实际具备并补 python-pptx；6.3"已装/待装"按实测重列（已装含 PyMuPDF/pdfplumber/python-pptx/RapidOCR/tree-sitter/jieba/imageio-ffmpeg 等，待装为 torch/sentence-transformers/transformers/qdrant-client/faster-whisper/open_clip）；音频条目补 imageio-ffmpeg 解码
+- 2026-12-04 小欧 - 补充 v2.7：建立双依赖文件并按本机实装——基础依赖 `backend/requirements-kb-base.txt`（qdrant-client 本地向量库 + 9 种语言 tree-sitter grammar）、重型依赖 `backend/requirements-kb-heavy.txt`（torch/嵌入/ASR/VLM/说话人分离，禁止并入主程序打包产物）；6.2 补落地文件指引；本机实装 qdrant-client 1.20.0、9 种 grammar、faster-whisper 1.2.1/ctranslate2 4.9.1，验证导入、Qdrant 本地建库检索与 tree-sitter 解析通过，pip 增量为纯新增无回归
+- 2026-12-04 小欧 - 补充 v2.8：6.2 依赖清单拆分为基础/重型两张表，明确重型分类依据为"需模型权重或大体积原生运行时"而非业务能力（OCR 归基础，文本/视觉嵌入、ASR、VLM 归重型），两表与 `requirements-kb-base.txt` / `requirements-kb-heavy.txt` 严格对应
+- 2026-12-04 小欧 - 补充 v2.9：基础依赖显式纳入 av（PyAV），使基础栈自带容器级音视频多流探测/解码（实测生成 mp4/wav 后读出视频流 mpeg4 320x240@25fps、音频流 aac 44100Hz 单声道，opencv/imageio-ffmpeg/Pillow 亦分别验证元数据、抽帧与图片信息）；重型表注明 ASR 的 av 传递依赖已由基础提供，避免重复声明；base 文件 pip dry-run 全满足
+
+- 2026-12-04 小欧 - 补充 v2.10：ASR 本机实测——faster-whisper small(int8 CPU) 对中文测试语音识别内容 100% 正确、7.79s 音频约 4.1s；发现 av19 移除 metadata_errors 破坏 faster-whisper 1.2.1，锁定 av<19（实测 18.1.1 正常）；两份依赖文件标注上限，6.4 补实测与兼容性说明
+
+- 2026-12-04 小欧 - 补充 v2.11：补 SenseVoice-small 实测并立双引擎并存——经 sherpa-onnx 2.0.3（免 torch，复用 onnxruntime）跑 int8 SenseVoice，同一段 7.79s 中文语音识别约 0.17s、输出简体且 ITN（"三点"→"3点"）、内容 100% 正确；与 faster-whisper（约 4.1s、繁体、多语种+时间戳）对比后确立中文首选 SenseVoice、多语种/时间戳用 faster-whisper；重型依赖加 sherpa-onnx>=2.0，6.2 重型表、6.3 已装清单、6.4 ASR 实测同步；模型经 hf-mirror 下载（int8 约 239MB）
