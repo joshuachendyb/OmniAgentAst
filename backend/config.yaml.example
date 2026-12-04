@@ -677,6 +677,7 @@ logging:
   level: WARNING             # 日志级别(单键两用法): 控制台只显示「== 该级别」的行, 日志文件按常规阈值记「>= 该级别」; 调debug=true时文件强制DEBUG(控制台不受影响) — 2026-11-03 小欧
   max_file_size: 10485760    # 单日志文件大小上限（字节）
   backup_count: 5            # 轮转保留文件数
+  retention_days: 10         # 日志/提示词日志/诊断转储/供应商报告按此天数清理(启动时执行);0=不清理(需重启生效) — 小欧-2026-12-05
 
 # 安全配置
 # 2026-10-03 小欧: auto_confirm_delay(bypass自动确认S1窗口,默认10) 与 hitl_timeout(真HITL确认超时,默认120)
