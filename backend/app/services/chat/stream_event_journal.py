@@ -70,7 +70,15 @@ async def get_persisted_task_status(task_id: str):
 
 
 async def is_task_stale(task_id: str) -> bool:
-    """僵尸判定唯一口径: DB 终态 ∪ Journal 有 final/final_stats(两者共用) — 小欧-2026-12-04"""
+    """僵尸判定唯一口径: DB 终态 ∪ Journal 有 final/final_stats(两者共用) — 小欧-2026-12-04
+
+    语义边界(刻意取舍, 非缺陷):
+      Journal 已落 final/final_stats ⇒ 该任务的 SSE 已收尾、inbox 不再被消费, 此时即使 chat_tasks.status
+      尚未落库(写库滞后/进程重启残留)也必须判 stale, 否则通知注入进无人消费的 inbox = 通知永久丢失;
+      反之 DB 已终态也一律 stale。故本判定是"宁可判死、不可注入僵尸"的单向保守口径:
+      误判 stale 的代价是多走一次续跑(可恢复), 误判存活的代价是后台完成通知丢失(不可恢复)。
+    调用方按"stale ⇒ 不注入、改走续跑/落盘"路由(见 bg_shell_notifier 路由入口), 勿在此放宽为"终态但无 final 才算死"。
+    """
     _persisted = await get_persisted_task_status(task_id)
     if _persisted in TERMINAL:
         return True
