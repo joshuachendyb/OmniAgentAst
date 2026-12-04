@@ -108,6 +108,8 @@
 #   payload, 以覆盖"会话 link 开关值随消息携带"这条新链路(默认 None=不携带, 后端沿用会话现值,
 #   故其余 76 个 case 行为不变) — 小欧-2026-10-03
 # 2026-11-14 商量 - _fetch_injected_messages 随 list_session_tasks.merged_inputs 契约升级 {content,msg_kind}[] 同步取 content(禁 backward 双读) — 商量-2026-11-14
+# 2026-12-04 小欧 - 共享会话串行在一会话硬保证(P0/P1 等非PAR case): 复用前核对 session 仍存在(失效清空重建, 不硬失败);
+#   _wait_shared_session_idle 由"查询异常视空闲放行"改 fail-closed(无法确认空闲则有界等待, 防 session_busy 串行破坏); 仅测试辅助不提交
 """
 E2E测试核心测试脚本和代码
 **公共函数**: 所有E2E测试脚本共用的辅助函数和验证逻辑
@@ -316,6 +318,36 @@ def _save_shared_session_id(sid: str) -> None:
         pass
 
 
+def _clear_shared_session_id() -> None:
+    """清空共享会话持久化文件(会话失效后重建新会话) — 小欧 2026-12-04"""
+    try:
+        _SHARED_SESSION_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _shared_session_valid(sid: str) -> bool:
+    """复用共享会话前核对后端仍存在该 session — 小欧 2026-12-04
+
+    仅在能证伪时返回 False(HTTP 404 或明确无 session_id); 其它网络/HTTP/解析异常无法证伪,
+    保守返回 True, 不误拆共享会话破坏"所有 case 同一会话"保证。后端未启用鉴权时本机回环豁免。
+    """
+    import urllib.request
+    import urllib.error
+    url = f"{BASE_URL}{API_PREFIX}/sessions/{sid}/messages"
+    try:
+        req = urllib.request.Request(url, headers=AUTH_HEADERS)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return bool(data.get("session_id"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        return True
+    except Exception:
+        return True
+
+
 async def _wait_shared_session_idle(session_id: str, max_wait: float = 600.0) -> None:
     """共享会话串行: 等本会话没有 executing 任务再发下一条 — 小欧 2026-11-27
     北京老陈要求所有 case 同会话串行执行; 前一任务未终态时发消息会被后端 session_busy 拒绝。
@@ -328,17 +360,20 @@ async def _wait_shared_session_idle(session_id: str, max_wait: float = 600.0) ->
         while True:
             try:
                 resp = await client.get(url, headers=AUTH_HEADERS)
-                data = resp.json() if resp.status_code == 200 else {}
-                busy = [t for t in (data.get("tasks") or [])
-                        if t.get("session_id") == session_id and t.get("status") == "executing"]
+                if resp.status_code == 200:
+                    data = resp.json()
+                    busy = [t for t in (data.get("tasks") or [])
+                            if t.get("session_id") == session_id and t.get("status") == "executing"]
+                else:
+                    busy = None       # 无法确认空闲 -> 不放行(有界等待后超时抛错)
             except Exception:
-                busy = []
-            if not busy:
+                busy = None           # 查询失败 -> 无法确认空闲 -> 不放行(防 session_busy 破坏串行)
+            if busy is not None and not busy:
                 return
             if waited >= max_wait:
                 raise RuntimeError(
                     f"共享会话 {session_id} 等待前任务终态超时({max_wait}s): "
-                    f"{[t.get('task_id') for t in busy]}")
+                    f"{[t.get('task_id') for t in busy] if busy else '无法确认空闲(查询失败/非200)'}")
             await asyncio.sleep(step)
             waited += step
 
@@ -352,19 +387,21 @@ async def _wait_shared_session_idle(session_id: str, max_wait: float = 600.0) ->
 
 
 def _resolve_e2e_token() -> str:
-    """取 E2E 用的访问口令：环境变量优先，回落后端配置文件 security.access_token。"""
+    """取 E2E 用的访问口令：环境变量优先，回落后端同一份配置文件 security.access_token。
+
+    2026-12-04 小欧 - 修正口令来源: 原读 ~/.omniagent/config.yaml 的 security.api_token, 但本项目
+    配置经 app.config.get_config_path()(OMNI_CONFIG_PATH 可覆盖, 默认 <repo>/config/config.yaml),
+    键是 security.access_token, 致永远取不到 -> 误告警/鉴权开启后集体 401。改用后端单一来源 app.config。
+    """
     env_tok = (_os.environ.get("OMNI_ACCESS_TOKEN") or "").strip()
     if env_tok:
         return env_tok
     try:
-        cfg_path = Path.home() / ".omniagent" / "config.yaml"
-        if cfg_path.exists():
-            import yaml as _yaml
-            data = _yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-            return str((data.get("security") or {}).get("api_token") or "").strip()
+        from app.config import get_config
+        cfg = get_config() or {}
+        return str(cfg.get("security.access_token") or "").strip()
     except Exception:
-        pass
-    return ""
+        return ""
 
 
 # 统一鉴权头（供各用例的 httpx 调用使用：headers={**AUTH_HEADERS}）
@@ -707,6 +744,10 @@ async def send_chat(
         _is_par = "test_e2e_par_" in _cur_test
         if not _is_par:
             session_id = _get_shared_session_id()
+            # 共享会话复用前核对后端仍存在该 session; 失效(后端重启/换数据目录/已清理)则清空重建, 不让首条用例硬失败
+            if session_id and not _shared_session_valid(session_id):
+                _clear_shared_session_id()
+                session_id = None
             _is_shared = bool(session_id)
         if not session_id:
             session_id = await create_session()
