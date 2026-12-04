@@ -2,7 +2,7 @@
  * sessionEventsStore — 全局生命周期事件流（SSE，全局仅 1 条连接）— 商量 2026-11-24
  *
  * 职责：订阅后端 GET /chat/events，接收"变更信封"（任务起停 / 状态变更 / HITL 待处理），
- *   驱动前端即时接流，替代 ChatPage 每 3 秒查 SQLite 轮询发现"续跑新任务"。
+ *   驱动前端即时接流，替代 ChatPage 查库轮询发现"续跑新任务"。
  *
  * 与 chatStreamTransport 的分工（不可合并）：
  *   本文件        = 变更通知：无 seq、不落库、**允许丢**、不承载 AI 正文；
@@ -13,6 +13,7 @@
  *   故断线最多导致"晚一点知道"，不会导致数据缺失。
  *
  * 编辑历史: 2026-11-24 商量 - 新建: 全局生命周期事件流 store, 订阅 SSE 信封 + 即时对账兜底
+ * 编辑历史: 2026-12-04 小欧 - 新增 bg_shell_done: 后台完成无条件播报, 收到即触发对账
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
@@ -25,7 +26,8 @@ export type LifecycleEventType =
   | 'task_ended'
   | 'task_status_changed'
   | 'hitl_pending'
-  | 'hitl_settled';
+  | 'hitl_settled'
+  | 'bg_shell_done';
 
 export interface LifecycleEvent {
   event_id: number;

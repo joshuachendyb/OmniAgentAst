@@ -216,30 +216,36 @@ const ChatPage: React.FC = () => {
     }
   }, [chatStreaming.serverTaskId, sessionId, refreshTasks]);
 
-  // 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询(原实现见 2026-11-18 小沈 的注释, 已移除):
-  //   [病根] 后台 shell 命令完成 → 后端 resume_session_with_notice 以【新 task_id】建续跑任务,
-  //     本页锚点仍是旧终态任务 → 新任务事件一条也收不到(AI 消息不流动)。旧解是每 3 秒查
-  //     GET /sessions/{id}/tasks(SQLite) 才发现, 代价: 最坏 3 秒盲区 / 后台标签页被浏览器节流
-  //     (Chrome 对不可见页面 setInterval ≥1 分钟) / 每 3 秒一次库查询。
-  //   [改法] 后端 SSE 即时推 task_started, 信封已带 task_id+created_at → 直接重新锚定, 无需查库。
-  //   [可靠性] 信封允许丢, 故: ①挂载即对账一次(覆盖"订阅建立前已完成启动"); ②连接/重连成功后
-  //     再对账(attachOrphanTask 内部查 DB 比对锚点, 幂等), 覆盖断线期间丢失的信封。
-  //   [边界] 只处理本会话(task_started 的 session_id 匹配); 其他会话的新任务由壳层 Layout 刷新顶栏。
+  // 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询: SSE 信封即时推 task_started(带 task_id/created_at)直接重锚,
+  //   挂载/重连各对账一次, 只处理本会话(其他会话由壳层 Layout 刷新顶栏)
+  // 2026-12-04 小欧 - 三信封统一触发对账: task_started 走直接锚定, task_ended/bg_shell_done 走 DB 对账兜底,
+  //   final 帧丢失不卡死(对账按 chat_tasks 权威收敛到终态或新任务) — 小欧-2026-12-04
   useEffect(() => {
     if (!sessionId) return undefined;
     const unsubscribe = subscribeLifecycle((ev) => {
-      if (ev.type !== 'task_started') return;
-      if (ev.session_id !== sessionId) return; // 非本会话, 交给壳层处理
-      const d = ev.data as { task_id?: unknown; created_at?: unknown };
-      const taskId = typeof d.task_id === 'string' ? d.task_id : '';
-      const createdAt = typeof d.created_at === 'string' ? d.created_at : '';
-      if (!taskId) return;
-      chatStreamStore.onTaskStarted(sessionId, taskId, createdAt);
+      // 非本会话的新任务/完成由壳层 Layout 刷新顶栏, 本页只对账自己会话
+      if (
+        (ev.type === 'task_started' || ev.type === 'task_ended' || ev.type === 'bg_shell_done') &&
+        ev.session_id !== sessionId
+      )
+        return;
+      if (ev.type === 'task_started') {
+        const d = ev.data as { task_id?: unknown; created_at?: unknown };
+        const taskId = typeof d.task_id === 'string' ? d.task_id : '';
+        const createdAt = typeof d.created_at === 'string' ? d.created_at : '';
+        if (taskId) chatStreamStore.onTaskStarted(sessionId, taskId, createdAt);
+        return;
+      }
+      // task_ended / bg_shell_done: 叫醒即 DB 对账, 终态与新任务由对账裁决
+      if (ev.type === 'task_ended' || ev.type === 'bg_shell_done') {
+        void chatStreamStore.reconcileSession(sessionId);
+        void refreshTasksRef.current(); // 左列任务状态即时刷新
+      }
     });
     const removeReconcile = addReconcileHandler(() => {
-      void chatStreamStore.attachOrphanTask(sessionId);
+      void chatStreamStore.reconcileSession(sessionId);
     });
-    void chatStreamStore.attachOrphanTask(sessionId); // 挂载/切会话即对账一次
+    void chatStreamStore.reconcileSession(sessionId); // 挂载/切会话即对账一次
     return () => {
       removeReconcile();
       unsubscribe();

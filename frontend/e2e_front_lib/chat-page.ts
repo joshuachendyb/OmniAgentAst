@@ -8,7 +8,9 @@ import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 export class ChatPage {
-  readonly input = this.page.getByPlaceholder('输入消息，Shift+Enter 换行');
+  // 编辑历史: 2026-12-04 小欧 - 输入框 placeholder 文案已改为"输入文本消息，Shift+Enter 换行，Enter 提交 · @ 引用 ...",
+  //   旧精确文案"输入消息，Shift+Enter 换行"恒不匹配 → 所有用 chat.input 的用例超时。改正则兼容新旧两版 — 小欧-2026-12-04
+  readonly input = this.page.getByPlaceholder(/输入.*换行/);
   // 编辑历史: 2026-10-20 小欧 - sendBtn 改 role 定位: 发送按钮图标化(去文字)后 :has-text("发送") 恒不匹配,
   //   改 getByRole + aria-label(与 stopBtn 同款写法); 停止/暂停亦为纯图标按钮, name 均取自 aria-label — 小欧-2026-10-20
   readonly sendBtn = this.page.getByRole('button', { name: '发送' });
