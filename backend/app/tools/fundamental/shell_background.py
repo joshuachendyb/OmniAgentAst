@@ -48,6 +48,8 @@
 # 2026-12-05 小欧 - 治理整改: 等待协程句柄作 Hub 台账 handle(可判活, 看护按真实退出收敛);
 #   kind 专属事件字段由本层填入台账(Hub 不再按种类分支); 宿主查询失败按未终态任务数记丢失埋点;
 #   关键日志带统一任务键。
+# 2026-12-05 小欧 - 深度场景整改: terminate 失败时兜底置 killed 并归还物理槽 _BG_SEM,
+#   防取消落地失败导致后续后台命令全被拒(Hub 侧僵尸机制持逻辑槽兜底在跑进程)。
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -662,6 +664,7 @@ def _terminate_and_mark(sid: str) -> None:
     info = _BG_REGISTRY.get(sid)
     if not info or info.get("outcome") != "running":
         return
+    _killed = False
     try:
         client.terminate(info.get("bg_task_id"))
         with _BG_LOCK:
@@ -673,12 +676,21 @@ def _terminate_and_mark(sid: str) -> None:
                 info["finished_at"] = time.time()
                 info["t_end_mono"] = time.monotonic()
                 info["duration_s"] = _elapsed_s(info)
-        if _killed:
-            _mark_terminated(info, "任务取消")
-            _release_slot(sid)
-            logger.info(f"[bg_shell] task_key=shell:{sid} 任务取消连带杀后台进程")
     except Exception as e:
+        # 2026-12-05 小欧: terminate 失败也必须归还物理槽 + 置 killed, 否则 _BG_SEM
+        #   永久泄漏(后续后台命令全被拒)。进程可能仍在跑 → Hub 僵尸机制持 Hub 槽兜底。
         logger.warning(f"[bg_shell] 连带杀失败({sid}): {e}")
+        with _BG_LOCK:
+            if info.get("outcome") == "running":
+                info["outcome"] = "killed"
+                info["finished_at"] = time.time()
+                info["t_end_mono"] = time.monotonic()
+                info["duration_s"] = _elapsed_s(info)
+                _killed = True
+    if _killed:
+        _mark_terminated(info, "任务取消")
+        _release_slot(sid)
+        logger.info(f"[bg_shell] task_key=shell:{sid} 任务取消连带杀后台进程")
 
 
 async def _cancel_shell(sid: str) -> None:
