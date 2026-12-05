@@ -1,4 +1,4 @@
-# 编辑历史: 2026-11-02 小欧 - 新增前端常驻启动器: 隐藏窗口独立控制台 + 端口就绪轮询 + 健康校验 + pid 落盘,
+﻿# 编辑历史: 2026-11-02 小欧 - 新增前端常驻启动器: 隐藏窗口独立控制台 + 端口就绪轮询 + 健康校验 + pid 落盘,
 #   根治"关掉控制台窗口/终端会话结束 → 控制台进程组整树被杀 → 前端无声消失"。用法: 双击 start_frontend.bat
 # 链路: 前端 :5173 --proxy /api--> 后端 :8100 (env BACKEND_PORT 可覆盖, 见 vite.config.ts server.proxy)
 # Edit history: 2026-12-03 09:10 XiaoOu - step1 self-heal: old "port listening then exit 0" skipped health check.
