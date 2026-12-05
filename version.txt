@@ -1,3 +1,57 @@
+1.18.2
+发布时间: 2026-12-05 08:00:46 - OmniAgent-2026-12-05
+
+## 1.18.2汇总 从上一个 tag v1.18.1(2026-12-03)以来全部 43 个 commit(feat 3 / fix 8 / refactor 1 / test 2 / config 1 / docs 28); 本批以[13]后台任务治理统一架构设计 v1.0→v1.14 多轮代码核实与整改、后台 shell 完成前端自动感知与续跑渲染、知识库设计方案 v2.11→v2.16 深写与[11]后台任务统一显示方案 v1.2→v1.10 定稿三条主线: 架构侧完成治理层台账/状态机/取消/快照契约定稿并按真实代码逐条整改事件唯一性、取消生命周期、配额单一真源与个性清单; 前端侧完成后台续跑新任务自动锚定与 DB 对账、终态写权与接流权收敛; 文档侧完成知识库/显示方案多轮一致性审查与配置模板设置项缺漏补齐 - 2026-12-05
+### 1.18.2.1 新增功能
+[feat] feat:chatStreamStore/sessionEventsStore/ChatPage/index.tsx 后台续跑新任务前端自动渲染(task_started直接锚定+reconcileSession DB权威对账兜底+settle终态唯一出口)+fre2e_25 E2E+chat-page定位器修复 - 小欧-2026-12-04
+[feat] feat:bg_shell_notifier/event_bus/stream_event_journal/stream_orchestrator 后台shell完成前端自动感知根治(路由入口无条件播报EVENT_BG_SHELL_DONE+is_task_stale僵尸判定归位编排层+续跑清理归位) - 小欧-2026-12-04
+[feat] feat:opencli_gateway 网关升级 v1.5.2 并启用流续传与文件日志两项免费字段 - 小欧-2026-12-04
+### 1.18.2.2 缺陷修复
+[fix] fix:build_fingerprint build_fingerprint.py 修正关键模块指纹路径utils->proc消除/health.build.modules常驻missing - 小欧-2026-12-04
+[fix] fix:db_initializer.py 帧类型迁移补一次性守卫防启动持锁撞锁 - opencode-2026-12-04
+[fix] fix:fre2e_25_bg_resume_render.spec.ts 探针路径单源化(PROBE_DIR/PROBE_FILE共用)+去父子重叠根重复清理 - 小欧-2026-12-04
+[fix] fix:lexer.py/parse_shell_action.py 路径抽取收口(只抽删除命令+严格形态判据, 修here-string误拦) - 小欧-2026-12-04
+[fix] fix:chatStreamStore/chatStreamTransport/useChatInit 续传守卫抽precheckResume单点(建句柄前早退)+anchorSeq换锚代次守卫 - 小欧-2026-12-04
+[fix] fix:stream_event_journal.py is_task_stale 补僵尸判定语义边界说明(逻辑零变更) - 小欧-2026-12-04
+[fix] fix:chatStreamStore/chatStreamTransport/ChatPage/index.tsx/useChatInit/fre2e_25 终态写权与接流权全链路收敛(单一写权+单一接流闸门+换任务复位唯一真源) - 小欧-2026-12-04
+[fix] fix:bash shell_type注入后移至清洗映射后并收敛shellType变体 - 小欧-2026-12-04
+### 1.18.2.3 重构优化
+[refactor] refactor:chatStreamStore/chatStreamTransport/useChatInit/ChatPage/stream_event_journal/fre2e_25 三堂会审整改(接流唯一闸门attachTaskStream+续传句柄resumeDone+终态写权双闸+task_status_changed接入+E2E网络硬证据) - 小欧-2026-12-04
+### 1.18.2.4 测试
+[test] test:e2etests case前置/路径/归档范围+共享会话串行核对+口令来源+F类整改 - 小欧-2026-12-05
+[test] test:e2etests E2E测试辅助 共享会话串行改fail-closed+复用前校验session存活失效重建+口令来源改app.config/get_config，新增conftest统一timeout2900与就绪探活fail-closed - 小欧-2026-12-05
+### 1.18.2.5 配置
+[config] config:config.yaml.example 补 logging.retention_days 设置项(注册项模板缺漏) - 小欧-2026-12-05
+### 1.18.2.6 文档
+[docs] docs:[13]后台任务治理统一架构设计 v1.14 4.5拆为五任务动作与生命周期内部API两块消除标题五代码块八的矛盾 - 小欧-2026-12-05
+[docs] docs:[13]后台任务治理统一架构设计 v1.12 补个性清单四表(归一/保留/可归一暂缓/待决策)+deadline取值+修正过度归一表述+删会话窗口补会话存活校验 - 小欧-2026-12-05
+[docs] docs:[13]后台任务治理统一架构设计 v1.7 实测核实并整改12处设计漏洞:迁移双发污染/信号量泄漏/register返回值/回调类型/zombies重试/kill死函数/tools越层查session/HITL虚构接口/cancel_task误报/交叉引用/created_at字段/resp变量 - 小欧-2026-12-05
+[docs] docs:[13]后台任务治理统一架构设计 10轮一致性审查:修正头尾版本号为v1.6 - 小欧-2026-12-05
+[docs] docs:[13]后台任务治理统一架构设计 第八章收口重排为四节,埋点移入10.4,8.6/8.7重编号8.3/8.4 - 小欧-2026-12-05
+[docs] docs:[13]后台任务治理统一架构设计 新增8.6后端/8.7前端逐文件diff详细设计,核实修订8.2影响面 - 小欧-2026-12-05
+[docs] docs:[13]后台任务治理统一架构设计 v1.4 按老杨10轮审查整改37项：失实现状论据修正/终态对账口snapshot include_terminal/attach_loop主循环绑定/cancel-finish终态裁决/嵌套delegate owner规则/HITL不进Hub与取消补settled - 小欧-2026-12-05
+[docs] docs:[15]后台执行与宿主模型分舱分析 新建 v1.0 工具执行三层与后台关系/单宿主崩溃域核实/双宿主分舱边界与改造点 - 小欧-2026-12-04
+[docs] docs:[13]后台任务治理统一架构设计 撤回硬插的第十二章并按归属重构至 v1.3 - 小欧-2026-12-04
+[docs] docs:[13]后台任务治理统一架构设计 v1.1 五态状态机+可达矩阵+词表映射/事件沿用三名只删bg_shell_done/Hub五动作且finish不路由/cancel非阻塞/新增线程模型与失败隔离章/④归类修正为非任务全不进Hub/实施顺序shell→delegate→chat - 小欧-2026-12-04
+[docs] docs:doc-12月优化目录序号理顺：[12]后台任务治理撞号让号为[13]、知识库开发环境搭建方法补号[14]、文档头部自称同步 - 小欧-2026-12-04
+[docs] docs:[10]知识库设计方案 v2.16 深写八/九/十章消灭提纲式潦草：检索章按执行顺序重写含RRF选型理由与五模态定位表/质量保障章补生命周期状态机与增量三步流程和指标防什么对照表/实施路线五步各带交付物与可操作验收标准 - 小欧-2026-12-04
+[docs] docs:[10]知识库设计方案 v2.15 消灭薄章：安全归回9.3章名改质量保障：版本化评测与安全/实施路线与创新合规合并为第十章实施路线与设计总结/12章收敛为10章 - 小欧-2026-12-04
+[docs] docs:[11]后台任务统一显示设计方案 v1.10 核心链路整改：killed播报移到kill路径并投主循环/done先播报后路由/session缺失也播/乐观项按服务器时钟清理 - 小欧-2026-12-04
+[docs] docs:[10]知识库设计方案 v2.14 按人类架构文档标准结构整改：第二章改名系统边界与稳定契约/第五章收敛为纯总览并迁移独有内容至7.1和8.2/安全独立成第十章/新增术语表/补RawSlice与前端范围声明/收敛重复表述 - 小欧-2026-12-04
+[docs] docs:[10]知识库设计方案 v2.13 一致性审查整改7处：重型栈已装.venv-kb同步/EvidencePack权威字段表/ASR双引擎口径/RapidOCR启用厘清/av上限/引用修正 - 小欧-2026-12-04
+[docs] docs:[11]后台任务统一显示设计方案 全文一致性复核，修正UI分层/事件时序/术语矛盾 - 小欧-2026-12-04
+[docs] docs:README 9.7知识库环境归属与运行形态+新建[12]知识库运行形态指导原则+[10]隔离安装行归位+[11]v1.9 UI定稿+gitignore收录.venv-kb - 小欧-2026-12-04
+[docs] docs:[11]后台任务统一显示设计方案 章节结构重排为八章+附录，合并重复段，技术结论不变 - 小欧-2026-12-04
+[docs] docs:[11]后台任务统一显示设计方案 v1.6 一致性整改 - 小欧-2026-12-04
+[docs] docs:[11]后台任务统一显示设计方案 v1.5 L2位置定案(全局顶栏改会话顶部新建会话左侧+计数改会话级+taskinfo不作主显示位) - 小欧-2026-12-04
+[docs] docs:[11]后台任务统一显示设计方案 文档序号纠正[71]→[11]+章节号统一第X章 - 小欧-2026-12-04
+[docs] docs:[71]后台任务统一显示设计方案 v1.2完成版(完整契约/前后端数据层/时序/测试矩阵/实施清单) - 小欧-2026-12-04
+[docs] docs:[71]后台任务统一显示设计方案 审计整改v1.1(按真实代码纠正事件/字段/路径+补事件契约/真相边界/刷新策略/状态映射/子Agent前置条件/E2E+落定5项决策) - 小欧-2026-12-04
+[docs] docs:知识库设计方案[10] v2.4→v2.11(依赖基础/重型拆分+ASR SenseVoice/faster-whisper实测)+requirements-kb-base/heavy依赖清单+README目录根外模型资源说明 - 小欧-2026-12-04
+[docs] docs:OmniAgent与知识库文档 角色定义章节重排、新增[7]构建方案并将[9]署名纠正为小沈 - 小沈-2026-12-03
+[docs] docs:[10]知识库设计方案 一致性整改7处并统一署名为小沈 - 小沈-2026-12-03
+[docs] docs:知识库设计文档 重排序号[8][9][10]并同步内部交叉引用 - 商量-2026-12-03
+
 1.18.1
 发布时间: 2026-12-03 17:20:38 - OmniAgent-2026-12-01
 
