@@ -214,6 +214,8 @@
 
 # 2026-12-01 opencode - 复核整改: 移除记忆抽取调用点的 status_override 死参数(ingest 不再读取
 #   status, 其仅写回字典无人消费), 调用收口为 extract_from_task(task_id, llm_agent=agent)。
+# 2026-12-05 - 小欧 - 会话任务接入治理台账: 运行首段登记(句柄/取消回调), 排队期已取消则登记后立即
+#   补取消; 终态由本层落账并出唯一终态事件; 并发闸门上限改读统一配额并在全空闲点热更。
 
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
@@ -255,12 +257,22 @@ from app.services.chat.storage import (
 from app.services.chat.stream_event_journal import (
     append as journal_append,  # [63] 3.6.5 直连兜底注入 Journal sink
 )
-from app.services.task.task_registry import set_agent_task, task_cleanup
+from app.services.task.task_hub import (  # 2026-12-05 小欧: 治理台账/终态/取消看护
+    KIND_CHAT,
+    TaskRecord,
+    hub,
+)
+from app.services.task.task_registry import (
+    claim_agent_task_for_cancel,  # 2026-12-05 小欧: 取消回调内幂等领取 agent 句柄
+    set_agent_task,
+    task_cleanup,
+)
 
 # 2026-11-06 小欧 - 去池化: 删除 from app.tools import cleanup_shell_pool_by_task(无任务级常驻 shell 资源需清理)
 from app.services.task.task_state import (
     agent_streams,
     create_task_stream_buffer,
+    is_cancel_requested,  # 2026-12-05 小欧: 登记后自检排队期取消
     reclaim_memory_buffer,
     running_tasks,
     running_tasks_lock,
@@ -293,17 +305,27 @@ _STEP_FLUSH_TIMEOUT_SEC = 120.0
 #   病根: 此前无任何并发上限(running_tasks 多键并存 + asyncio 同进程并发), 多会话同跑重任务
 #     会撞 LLM API 限流/文件锁冲突/CPU 打满, 且无背压、无提示。阀值读 agent.max_concurrent_tasks(默认3)。
 #   惰性创建: 不在导入期绑定事件循环(模块导入可能早于 loop), 首次调用时建。
+#   2026-12-05 小欧(全系统整改): 配置热更兑现 — 上限变化时仅在闸门全空闲时重建, 不丢等待队列。
 _TASK_GATE: Optional[asyncio.Semaphore] = None
+_TASK_GATE_LIMIT: Optional[int] = None
 
 
 def _task_gate() -> asyncio.Semaphore:
-    """取并发闸门单例(惰性) — 2026-11-24 商量"""
-    global _TASK_GATE
+    """取并发闸门单例(惰性), 配置热更在全空闲点生效 — 2026-11-24 商量 / 2026-12-05 小欧
+
+    chat 配额唯一执行点是本闸门(排队), Hub 只记账不二次判定; 上限读 `hub.capacity(chat)`。
+    """
+    global _TASK_GATE, _TASK_GATE_LIMIT
+    want = hub.capacity(KIND_CHAT)
     if _TASK_GATE is None:
-        from app.config import get_config
-        _limit = get_config().get_max_concurrent_tasks()
-        _TASK_GATE = asyncio.Semaphore(_limit)
-        logger.info(f"[Runner] agent 并发闸门初始化: 上限 {_limit}")
+        _TASK_GATE = asyncio.Semaphore(want)
+        _TASK_GATE_LIMIT = want
+        logger.info(f"[Runner] agent 并发闸门初始化: 上限 {want}")
+    elif want != _TASK_GATE_LIMIT and _TASK_GATE._value == _TASK_GATE_LIMIT:
+        # 全空闲(持有数=0)才重建: 有等待者时重建会丢队列, 延后到下一个空闲点
+        _TASK_GATE = asyncio.Semaphore(want)
+        _TASK_GATE_LIMIT = want
+        logger.info(f"[Runner] agent 并发闸门按配置热更: 上限 {want}")
     return _TASK_GATE
 
 
@@ -426,6 +448,25 @@ async def run_agent_in_background(
     # 2026-11-14 商量 - 协程句柄自登记(首行, 早于任何业务 await): 取消可直达本协程;
     #   编排层 create_task 后不再 await 注册, 消除"已交接快照被当未交接关闭"的断连窗口。
     await set_agent_task(task_id, _self_task)
+
+    # 2026-12-05 小欧 - 治理登记(can_pause=True): chat 配额唯一执行点是 _TASK_GATE, Hub 只记账;
+    #   取消回调把原 cancel_task 的"领取句柄+打断协程+关LLM连接"下沉(幂等语义原样保留)。
+    async def _cancel_chat() -> None:
+        _agent_task = await claim_agent_task_for_cancel(task_id)
+        if _agent_task is not None:
+            _agent_task.cancel()
+        _llm = getattr(agent, "llm_client", None)
+        if _llm is not None:
+            await _llm.cancel()
+
+    _hub_rec = TaskRecord(
+        task_key=f"chat:{task_id}", kind=KIND_CHAT,
+        owner_task_id=task_id, session_id=session_id,
+        label=(last_message or "")[:200], can_pause=True, deadline=None)
+    _hub_rec.cancel = _cancel_chat
+    hub.register(_hub_rec, handle=_self_task)
+    if is_cancel_requested(task_id):      # 排队期已取消: 登记后立即补取消, 保证看护存在
+        hub.cancel(task_key=f"chat:{task_id}")
 
     buffer = agent_streams.get(task_id)
     if buffer is None:
@@ -1039,6 +1080,11 @@ async def run_agent_in_background(
                         f"权威累计={_auth_acc.get('total_tokens')}")
             except Exception as _rec_e:
                 logger.warning(f"[Runner] token对账查询失败(task={task_id}): {_rec_e!r}")
+
+        # 2026-12-05 小欧 - 治理终态: 此时 chat_tasks 终态已写(先库后事件, 前端对账读得到权威值);
+        #   cancelled 由看护收敛(4.4 唯一入口), paused 不是终态, 只有 completed/failed 在此落账。
+        if _terminal_status in ("completed", "failed"):
+            hub.finish(f"chat:{task_id}", _terminal_status)
 
         # 生命周期清理：原 openai.py finally 的 task_cleanup 迁入此处 — 小欧 2026-07-12
         # 修复旧 bug：断线时不再误删在跑的 agent（cleanup 由生产者自身在结束时调用）

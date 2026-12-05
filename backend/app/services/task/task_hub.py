@@ -1,0 +1,742 @@
+# -*- coding: utf-8 -*-
+# 修改历史:
+# 2026-12-05 小欧 新建: 后台任务治理 Hub(唯一台账 + 控制口 + 快照口) — [13] 4.3~4.5/5.2~5.6/8.3.1。
+#   线程模型: RLock 只保护台账; 锁内不 await、不回调、不播报; 播报与 Task.cancel 经主循环投递。
+# 2026-12-05 小欧 全系统整改: ①取消意图集合根治窗口竞态; ②handle 判活; ③指标环可查;
+#   ④event_fields 下沉 kind 专属字段(Hub 零 if kind, 新 kind 零改动); ⑤无 loop 回调全留主循环防跨线程;
+#   ⑥僵尸满显式释放槽位防配额泄漏; ⑦旧配置键一次性告警; ⑧hub_cancel_latency_ms 埋点。
+"""后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。线程模型见文档[13]第五章。
+
+职责边界:
+- 本模块只做治理(登记/状态/终态/取消/快照/配额记账), 绝不执行业务续跑;
+- 不 import app.tools / app.proc; 物理闸门(chat gate / shell _BG_SEM)仍留在 adapter 侧;
+- 治理故障绝不阻断执行: 公开方法整体 try/except, 异常时返回安全默认值。
+"""
+import asyncio
+import inspect
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field, fields
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Optional
+
+from app.config import get_config
+from app.logger import logger
+from app.utils.background_tasks import spawn_bg
+
+KIND_CHAT = "chat"
+KIND_SHELL = "shell"
+KIND_DELEGATE = "delegate"
+KINDS = (KIND_CHAT, KIND_SHELL, KIND_DELEGATE)
+
+STATES = ("running", "paused", "completed", "failed", "cancelled")
+TERMINAL = ("completed", "failed", "cancelled")
+REASONS = ("", "timeout", "oversize", "killed", "error")
+
+_KIND_DEFAULTS = {KIND_CHAT: 3, KIND_SHELL: 5, KIND_DELEGATE: 8}
+_GLOBAL_DEFAULT = 32
+_ZOMBIE_MAX = 32
+_ACTIVE_FALLBACK_SECONDS = 24 * 3600.0
+# 取消意图 TTL: 覆盖"提交/排队 → 登记"窗口; 过期回收防无界泄漏(不依赖终态保留窗)
+_CANCEL_INTENT_TTL = 300.0
+# Hub 内部指标环形缓冲: 不改 app/monitoring(8.2), 但指标必须可查询, 否则可观测性等于没有
+_METRIC_RING_MAX = 256
+
+
+@dataclass
+class TaskRecord:
+    """一个后台任务的最小事实集 — [13] 4.3。只放三处(台账/事件/快照)都需要的事实。"""
+
+    task_key: str                     # kind:id; chat:task-... / shell:bgsh_... / delegate:d-...
+    kind: str                         # chat | shell | delegate
+    owner_task_id: Optional[str]       # 归属会话任务(恒填根 chat task_id)
+    session_id: Optional[str]         # 登记时尽量从 owner 继承; root 任务允许 None
+    label: str                        # 命令 或 委托描述(adapter 已截断至 ≤200 字符)
+    state: str = "running"
+    reason: str = ""                  # "" | timeout | oversize | killed | error
+    started_at: float = field(default_factory=time.monotonic)
+    started_at_iso: str = field(default_factory=lambda: datetime.now().isoformat())
+    finished_at: Optional[float] = None
+    finished_at_iso: Optional[str] = None
+    result_ref: str = ""
+    can_pause: bool = False
+    cancel_requested: bool = False
+    deadline: Optional[float] = None   # monotonic 声明超时; Hub 只记录不执行
+    cancel: Optional[Callable[[], Any]] = None
+    handle: Optional[Any] = None
+    # adapter 填的 kind 专属事件字段, 按事件类型分桶; Hub 只做通用字段, 新增 kind 时 Hub 零改动(OCP)。
+    event_fields: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    def to_public_dict(self) -> Dict[str, Any]:
+        """公开投影: 排除 cancel 回调与 handle(不可序列化), 也排除 adapter 内部事件字段。"""
+        return {f.name: getattr(self, f.name)
+                for f in fields(self) if f.name not in ("cancel", "handle", "event_fields")}
+
+
+class TaskHub:
+    """任务治理 Hub(模块级单例 hub) — [13] 4.5"""
+
+    def __init__(self) -> None:
+        self._records: Dict[str, TaskRecord] = {}
+        self._lock = threading.RLock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._cancelling: Dict[str, Optional[Callable[[], Any]]] = {}
+        self._zombies: Dict[str, tuple] = {}
+        self._slots: Dict[str, int] = {}
+        self._reconcile_started = False
+        # 取消意图(按调用者粒度): register 时命中立即自取消, 根治"提交→登记"窗口丢取消意图
+        self._cancel_intents: Dict[str, float] = {}
+        # 内部指标环(供端点查询; 仍写结构化日志, 两者不互斥)
+        self._metrics: "deque[Dict[str, Any]]" = deque(maxlen=_METRIC_RING_MAX)
+        self._legacy_key_warned = False   # 旧配置键迁移告警只发一次, 防刷屏
+
+    # ── 生命周期 ────────────────────────────────────────────────
+
+    def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """绑定主循环(幂等)并补执行未完成的取消看护 + 启动 reconcile。"""
+        try:
+            with self._lock:
+                self._loop = loop
+                pending = list(self._cancelling.keys())
+                start_reconcile = not self._reconcile_started
+                self._reconcile_started = True
+                if pending:
+                    logger.error(f"[TaskHub] attach_loop 补执行 {len(pending)} 个待看护取消: {pending}")
+
+            def _start() -> None:
+                if pending:
+                    spawn_bg(self._watch_finalize(pending))
+                if start_reconcile:
+                    spawn_bg(self._reconcile_loop())
+
+            try:
+                loop.call_soon_threadsafe(_start)
+            except RuntimeError:
+                logger.error("[TaskHub] attach_loop 时主循环未运行, 看护与 reconcile 未启动")
+        except Exception as exc:
+            logger.error(f"[TaskHub] attach_loop 治理故障: {exc!r}")
+
+    # ── 配额 ────────────────────────────────────────────────────
+
+    def capacity(self, kind: str) -> int:
+        """分类配额上限(读配置, 热更生效)。chat 旧键迁移期作缺省。"""
+        default = _KIND_DEFAULTS.get(kind, 0)
+        if kind == KIND_CHAT:
+            default = get_config().get_max_concurrent_tasks(default)
+            key = "tuning.concurrency.task_hub_kind_max.chat"
+        else:
+            key = f"tuning.concurrency.task_hub_kind_max.{kind}"
+        value = get_config().get(key, None)
+        if value is None and kind == KIND_SHELL:
+            # 一次性迁移: 旧键作新键缺省, 删除旧键后不留双写(8.1 步骤6)
+            value = get_config().get("tuning.concurrency.shell_max_background", None)
+            if value is not None and not self._legacy_key_warned:
+                self._legacy_key_warned = True
+                logger.warning(
+                    "[TaskHub] 配置键迁移提示: tuning.concurrency.shell_max_background "
+                    "已由 tuning.concurrency.task_hub_kind_max.shell 取代, 请更新配置后删除旧键")
+        if value is None:
+            return default
+        try:
+            return max(0, int(value))     # 0 是合法的"停用"配置, 不能当缺省
+        except (TypeError, ValueError):
+            return default
+
+    def global_capacity(self) -> int:
+        value = get_config().get("tuning.concurrency.task_hub_global_max", None)
+        if value is None:
+            return _GLOBAL_DEFAULT
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return _GLOBAL_DEFAULT
+
+    def acquire_slot(self, kind: str) -> bool:
+        """创建执行体前预占逻辑槽位; 超限返回 False(拒绝, 不是排队)。"""
+        try:
+            with self._lock:
+                used_total = sum(self._slots.values())
+                if used_total >= self.global_capacity():
+                    self._metric("hub_backpressure_reject", kind=kind, scope="global")
+                    return False
+                if self._slots.get(kind, 0) >= self.capacity(kind):
+                    self._metric("hub_backpressure_reject", kind=kind, scope="kind")
+                    return False
+                self._slots[kind] = self._slots.get(kind, 0) + 1
+                return True
+        except Exception as exc:              # 治理故障绝不阻断执行: 放行且不记账
+            logger.error(f"[TaskHub] acquire_slot 治理故障, 直通: {kind} {exc!r}")
+            return True
+
+    def release_slot(self, kind: str) -> None:
+        """归还预占槽位(回滚或终态); 下溢保护。"""
+        try:
+            with self._lock:
+                if self._slots.get(kind, 0) > 0:
+                    self._slots[kind] -= 1
+        except Exception as exc:
+            logger.error(f"[TaskHub] release_slot 治理故障: {kind} {exc!r}")
+
+    # ── 五个任务动作 ────────────────────────────────────────────
+
+    def register(self, record: TaskRecord, handle: Any = None) -> bool:
+        """登记(幂等)。True=已登记或治理故障直通; False=非法记录。"""
+        try:
+            if record.kind not in KINDS or record.state != "running":
+                logger.warning(f"[TaskHub] 非法登记 kind={record.kind} state={record.state}")
+                return False
+            if not record.task_key.startswith(record.kind + ":"):
+                logger.warning(f"[TaskHub] task_key 与 kind 不符: {record.task_key}")
+
+            inherited = False
+            with self._lock:
+                existing = self._records.get(record.task_key)
+                if existing is not None:
+                    if existing.state in TERMINAL:
+                        logger.warning(f"[TaskHub] 重复登记终态任务, 忽略: {record.task_key}")
+                        return True
+                    logger.warning(f"[TaskHub] 重复登记活跃任务, 仅刷新: {record.task_key}")
+                    existing.handle = handle if handle is not None else existing.handle
+                    existing.label = record.label
+                    existing.owner_task_id = record.owner_task_id or existing.owner_task_id
+                    return True
+
+                if record.session_id is None and record.owner_task_id is not None:
+                    owner = self._find_owner_record(record.owner_task_id)
+                    if owner is not None and owner.session_id:
+                        record.session_id = owner.session_id
+                        inherited = True
+                if record.session_id is None and record.owner_task_id is not None:
+                    logger.warning(
+                        f"[TaskHub] 非 root 任务缺少 session_id, 会话级联对它不生效: "
+                        f"{record.task_key} owner={record.owner_task_id}")
+                if (not inherited and record.kind in (KIND_SHELL, KIND_DELEGATE)
+                        and self._slots.get(record.kind, 0) <= 0):
+                    logger.warning(
+                        f"[TaskHub] {record.kind} 登记前未预占槽位(adapter 应先 acquire_slot): "
+                        f"{record.task_key}")
+
+                record.handle = handle if handle is not None else record.handle
+                self._records[record.task_key] = record
+                data = self._started_data(record)
+
+            if record.kind != KIND_CHAT:      # chat 的 task_started 由 register_task 在 gate 前发
+                self._emit("task_started", data, record.session_id)
+            # 根治"取消先于登记": 只要该 key/owner/session 已有未过期的取消意图,
+            #   登记后立刻取消(看护必存在), 杜绝执行体已启动但台账永久 running。
+            if self._has_cancel_intent(record):
+                logger.warning(f"[TaskHub] 登记命中未过期取消意图, 立即补取消: {record.task_key}")
+                self.cancel(task_key=record.task_key)
+            return True
+        except Exception as exc:              # 治理故障直通, 绝不阻断执行
+            logger.error(f"[TaskHub] register 治理故障, 直通: {record.task_key} {exc!r}")
+            return True
+
+    def set_state(self, task_key: str, state: str) -> bool:
+        """仅 running↔paused, 且要求 can_pause。"""
+        try:
+            if state not in ("running", "paused"):
+                logger.warning(f"[TaskHub] set_state 只接受 running/paused: {state}")
+                return False
+            with self._lock:
+                rec = self._records.get(task_key)
+                if rec is None or rec.state in TERMINAL:
+                    return False
+                if state == "paused" and not rec.can_pause:
+                    logger.warning(f"[TaskHub] {rec.kind} 不支持暂停: {task_key}")
+                    return False
+                if rec.state == state:
+                    return False
+                if (rec.state, state) not in (("running", "paused"), ("paused", "running")):
+                    return False
+                rec.state = state
+                data = self._status_data(rec, state)
+                session_id = rec.session_id
+            self._emit("task_status_changed", data, session_id)
+            return True
+        except Exception as exc:
+            logger.error(f"[TaskHub] set_state 治理故障: {task_key} {exc!r}")
+            return False
+
+    def finish(self, task_key: str, state: str, reason: str = "",
+               result_ref: str = "", **event_extra: Any) -> bool:
+        """终态(仅 completed/failed, 首次生效)。只做治理, 不做业务续跑。
+
+        event_extra: adapter 附加的事件字段(如 shell 的 rc), 只进 task_ended, 不写台账公开字段。
+        """
+        kind = None
+        try:
+            if state not in ("completed", "failed"):
+                logger.warning(f"[TaskHub] finish 拒收 {state}(cancelled 唯一入口是 cancel)")
+                return False
+            if reason not in REASONS:
+                logger.warning(f"[TaskHub] finish 非法 reason={reason!r}, 归一为空")
+                reason = ""
+            with self._lock:
+                rec = self._records.get(task_key)
+                if rec is None:
+                    logger.warning(f"[TaskHub] finish 未知任务: {task_key}")
+                    return False
+                if rec.state in TERMINAL:
+                    return False
+                rec.state = state
+                rec.reason = reason
+                rec.result_ref = result_ref
+                rec.finished_at = time.monotonic()
+                rec.finished_at_iso = datetime.now().isoformat()
+                rec.handle = None
+                rec.cancel = None
+                kind = rec.kind
+                data = self._ended_data(rec, state, reason)
+                data.update(event_extra)      # 事件附加字段(rc 等), 不进 TaskRecord
+                session_id = rec.session_id
+            self._emit("task_ended", data, session_id)
+            return True
+        except Exception as exc:
+            logger.error(f"[TaskHub] finish 治理故障: {task_key} {exc!r}")
+            return False
+        finally:
+            # 配额不得因治理故障泄漏: 异常路径也保证归还 (5.5)
+            if kind in (KIND_SHELL, KIND_DELEGATE):
+                self.release_slot(kind)
+
+    def cancel(self, *, task_key: Optional[str] = None, owner_task_id: Optional[str] = None,
+               session_id: Optional[str] = None) -> Dict[str, int]:
+        """非阻塞取消: 置标记 + 预告事件 + 后台看护。返回命中分类计数。"""
+        result = {"matched": 0, "already_terminal": 0, "already_requested": 0, "requested": 0}
+        try:
+            if task_key is None and owner_task_id is None and session_id is None:
+                logger.warning("[TaskHub] cancel 未提供任何选择器")
+                return result
+            requested: List[str] = []
+            callbacks: Dict[str, Optional[Callable[[], Any]]] = {}
+            notices: List[tuple] = []
+            with self._lock:
+                for rec in self._records.values():
+                    if not self._matches(rec, task_key, owner_task_id, session_id):
+                        continue
+                    result["matched"] += 1
+                    if rec.state in TERMINAL:
+                        result["already_terminal"] += 1
+                        continue
+                    if rec.cancel_requested:
+                        result["already_requested"] += 1
+                        continue
+                    rec.cancel_requested = True
+                    callbacks[rec.task_key] = rec.cancel
+                    rec.cancel = None
+                    self._cancelling[rec.task_key] = callbacks[rec.task_key]
+                    requested.append(rec.task_key)
+                    notices.append((rec.task_key, self._status_data(rec, "cancelled"),
+                                    rec.session_id))
+            result["requested"] = len(requested)
+
+            # 记录取消意图(按调用粒度, 不扩大): 即使此刻无命中也必须记——
+            #   这正是"提交/排队 → 登记"窗口: cancel 先到、register 后到时, requested=0。
+            #   task_key 只影响自身重复登记; owner 覆盖该任务名下全部子任务;
+            #   session 仅由删会话触发(已删会话不会再新建任务)。
+            now = time.monotonic()
+            with self._lock:
+                if task_key is not None:
+                    self._cancel_intents[f"task:{task_key}"] = now
+                if owner_task_id is not None:
+                    self._cancel_intents[f"owner:{owner_task_id}"] = now
+                if session_id is not None:
+                    self._cancel_intents[f"session:{session_id}"] = now
+
+            if not requested:
+                return result
+
+            for _key, data, sid in notices:      # 预告: 即时可见, 终局由 task_ended 收敛
+                self._emit("task_status_changed", data, sid)
+
+            if self._loop is None:
+                # 2026-12-05 小欧(全系统整改): Hub 无法判断回调是否线程安全 ——
+                #   Task.cancel() 必须在主循环, 而 worker 线程就地执行会竞态。
+                #   一律留待 attach_loop 在主循环统一执行; 宁可延迟到 startup 完成,
+                #   也不静默丢弃、不跨线程竞态。回调已在 _cancelling, attach_loop 会补起看护。
+                for key in callbacks:
+                    logger.error(f"[TaskHub] 主循环未绑定, 取消回调留待 attach_loop: {key}")
+                return result
+
+            def _start_watch() -> None:
+                spawn_bg(self._watch_finalize(requested))
+
+            self._post(_start_watch)
+            return result
+        except Exception as exc:
+            logger.error(f"[TaskHub] cancel 治理故障: {exc!r}")
+            return result
+
+    def snapshot(self, session_id: Optional[str] = None,
+                 include_terminal: bool = False) -> List[Dict[str, Any]]:
+        """快照: 活跃项恒含; include_terminal 时附保留窗内的终态项。"""
+        try:
+            with self._lock:
+                out = []
+                now = time.monotonic()
+                retain_s = self._retain_seconds()
+                for rec in self._records.values():
+                    if session_id is not None and rec.session_id != session_id:
+                        continue
+                    if rec.state in TERMINAL:
+                        if not include_terminal:
+                            continue
+                        if (rec.finished_at is not None
+                                and now - rec.finished_at > retain_s):
+                            continue      # 保留窗外的终态不对外可见(保留必须可读, 但过期不可见)
+                    out.append(rec.to_public_dict())
+                out.sort(key=lambda r: r["started_at"])
+                return out
+        except Exception as exc:
+            logger.error(f"[TaskHub] snapshot 治理故障: {exc!r}")
+            return []
+
+    # ── 内部: 台账辅助 ─────────────────────────────────────────
+
+    def _has_cancel_intent(self, rec: TaskRecord) -> bool:
+        """按 key→owner→session 粒度检查未过期取消意图(锁内调用)。"""
+        now = time.monotonic()
+        keys = [f"task:{rec.task_key}"]
+        if rec.owner_task_id is not None:
+            keys.append(f"owner:{rec.owner_task_id}")
+        if rec.session_id is not None:
+            keys.append(f"session:{rec.session_id}")
+        return any(t > 0 and now - t <= _CANCEL_INTENT_TTL
+                   for t in (self._cancel_intents.get(k, 0.0) for k in keys))
+
+    def _find_owner_record(self, owner_task_id: str) -> Optional[TaskRecord]:
+        rec = self._records.get(f"{KIND_CHAT}:{owner_task_id}")
+        if rec is not None:
+            return rec
+        for r in self._records.values():
+            if r.owner_task_id == owner_task_id and r.session_id:
+                return r
+        return None
+
+    @staticmethod
+    def _matches(rec: TaskRecord, task_key: Optional[str],
+                 owner_task_id: Optional[str], session_id: Optional[str]) -> bool:
+        if task_key is not None:
+            return rec.task_key == task_key
+        if owner_task_id is not None:
+            return rec.owner_task_id == owner_task_id
+        return rec.session_id == session_id
+
+    # ── 内部: 事件载荷(通用字段 + adapter 填的 kind 专属字段, Hub 零 if kind) ──
+
+    @staticmethod
+    def _event_data(rec: TaskRecord, event_type: str,
+                    common: Dict[str, Any]) -> Dict[str, Any]:
+        """通用字段 + 该事件类型的 adapter 专属字段(浅拷贝, 不污染台账)。"""
+        data = dict(common)
+        data.update(rec.event_fields.get(event_type, {}))
+        return data
+
+    def _started_data(self, rec: TaskRecord) -> Dict[str, Any]:
+        return self._event_data(rec, "task_started", {
+            "kind": rec.kind, "task_key": rec.task_key,
+            "task_id": rec.owner_task_id, "owner_task_id": rec.owner_task_id,
+            "started_at_iso": rec.started_at_iso,
+        })
+
+    def _status_data(self, rec: TaskRecord, status: str) -> Dict[str, Any]:
+        return self._event_data(rec, "task_status_changed", {
+            "kind": rec.kind, "task_key": rec.task_key,
+            "task_id": rec.owner_task_id, "status": status,
+        })
+
+    def _ended_data(self, rec: TaskRecord, status: str, reason: str) -> Dict[str, Any]:
+        return self._event_data(rec, "task_ended", {
+            "kind": rec.kind, "task_key": rec.task_key, "task_id": rec.owner_task_id,
+            "status": status, "reason": reason, "finished_at": rec.finished_at_iso or "",
+            "result_ref": rec.result_ref,
+        })
+
+    # ── 内部: 播报 ─────────────────────────────────────────────
+
+    def _post(self, fn: Callable[[], None]) -> None:
+        """把播报/取消句柄动作投递到主循环; 未绑定时降级(播报可丢, 取消不丢见 cancel)。"""
+        loop = self._loop
+        if loop is None:
+            logger.warning("[TaskHub] 主循环未绑定, 播报降级丢弃")
+            self._metric("hub_publish_failed", reason="no_loop")
+            return
+
+        def _safe() -> None:
+            try:
+                fn()
+            except Exception as exc:
+                logger.warning(f"[TaskHub] 主循环动作失败: {exc!r}")
+                self._metric("hub_publish_failed", reason="exception")
+
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            _safe()
+            return
+        try:
+            loop.call_soon_threadsafe(_safe)
+        except RuntimeError:
+            logger.warning("[TaskHub] 主循环已关闭, 播报丢弃")
+            self._metric("hub_publish_failed", reason="loop_closed")
+
+    def _emit(self, event_type: str, data: Dict[str, Any],
+              session_id: Optional[str]) -> None:
+        def _publish() -> None:
+            from app.services.task.event_bus import publish_event
+            publish_event(event_type, data, session_id)
+
+        self._post(_publish)
+
+    # ── 内部: 取消看护 ─────────────────────────────────────────
+
+    def _finalize_timeout(self) -> float:
+        try:
+            return float(get_config().get("tuning.task_hub.finalize_timeout_seconds", 5) or 5)
+        except (TypeError, ValueError):
+            return 5.0
+
+    async def _watch_finalize(self, keys: List[str]) -> None:
+        """执行取消回调 → 等执行体退出 → 收敛终态(超时 killed, 槽位不释放)。"""
+        t0 = time.monotonic()          # hub_cancel_latency_ms: 发信号 → 终态落定
+        callbacks: Dict[str, Optional[Callable[[], Any]]] = {}
+        for key in keys:
+            with self._lock:
+                callbacks[key] = self._cancelling.pop(key, None)
+            cb = callbacks[key]
+            if cb is None:
+                continue
+            try:
+                res = cb()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as exc:
+                logger.error(f"[TaskHub] 取消回调异常 {key}: {exc!r}")
+
+        deadline = time.monotonic() + self._finalize_timeout()
+        pending = list(keys)
+        while pending:
+            still: List[str] = []
+            for key in pending:
+                with self._lock:
+                    rec = self._records.get(key)
+                    if rec is None or rec.state in TERMINAL:
+                        continue
+                    handle = rec.handle
+                if handle is not None and callable(getattr(handle, "done", None)) and handle.done():
+                    with self._lock:
+                        _rec = self._records.get(key)
+                        _owner = _rec.owner_task_id if _rec is not None else None
+                    if self._converge(key, reason="", cb=callbacks.get(key)):
+                        self._metric("hub_cancel_latency_ms",
+                                     int((time.monotonic() - t0) * 1000),
+                                     kind=key.split(":", 1)[0], task_key=key)
+                        await self._resend_hitl_settled(_owner)
+                else:
+                    still.append(key)
+            pending = still
+            if not pending or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.02)
+
+        for key in pending:
+            with self._lock:
+                rec = self._records.get(key)
+                still_active = rec is not None and rec.state not in TERMINAL
+                owner = rec.owner_task_id if rec is not None else None
+            if still_active:
+                if self._converge(key, reason="killed", cb=callbacks.get(key), keep_slot=True):
+                    self._metric("hub_cancel_latency_ms",
+                                 int((time.monotonic() - t0) * 1000),
+                                 kind=key.split(":", 1)[0], task_key=key)
+                    await self._resend_hitl_settled(owner)
+
+    def _converge(self, key: str, reason: str,
+                  cb: Optional[Callable[[], Any]] = None,
+                  keep_slot: bool = False) -> bool:
+        """看护收敛: 写 cancelled 终态并播 task_ended(唯一终局)。返回是否真正收敛。"""
+        kind = None
+        release_slot_now = not keep_slot
+        with self._lock:
+            rec = self._records.get(key)
+            if rec is None or rec.state in TERMINAL:
+                return False
+            rec.state = "cancelled"
+            rec.reason = reason
+            rec.finished_at = time.monotonic()
+            rec.finished_at_iso = datetime.now().isoformat()
+            rec.cancel_requested = True
+            rec.cancel = None
+            kind = rec.kind
+            if keep_slot:
+                # 僵尸持槽: 执行体可能还在跑, 配额绝不能被新任务重用
+                if len(self._zombies) >= _ZOMBIE_MAX:
+                    # 显式失败降级: 不再持有执行体引用, 必须归还槽位, 否则后续任务全部被拒
+                    logger.error(f"[TaskHub] 僵尸集已达上限 {_ZOMBIE_MAX}, 拒绝新条目并归还槽位: {key}")
+                    self._metric("hub_zombie_rejected", kind=kind, task_key=key)
+                    release_slot_now = True
+                else:
+                    self._zombies[key] = (rec, cb, 0)
+                self._metric("hub_finalize_timeout", kind=kind, task_key=key)
+            else:
+                rec.handle = None
+            data = self._ended_data(rec, "cancelled", reason)
+            session_id = rec.session_id
+        if release_slot_now and kind in (KIND_SHELL, KIND_DELEGATE):
+            self.release_slot(kind)
+        self._emit("task_ended", data, session_id)
+        return True
+
+    async def _resend_hitl_settled(self, task_id: Optional[str]) -> None:
+        """取消收敛后补发名下 pending HITL 的 hitl_settled(8.3.13); 正常完成不调用。
+
+        settled 事件由既有 resolve_* 函数发出, Hub 不自造; 失败只记 error 不影响主流程。
+        question 用 cancelled=True(取消语义); confirmation 无取消入口, 用 confirmed=False
+        (下游读作"用户拒绝", 与文档 8.3.13 的取舍一致)。
+        """
+        if not task_id:
+            return
+        try:
+            from app.services.task.hitl_confirmation import (
+                list_pending_confirmations,
+                resolve_confirmation,
+            )
+            from app.services.task.hitl_question import (
+                list_pending_questions,
+                resolve_question,
+            )
+            for item in list_pending_confirmations():
+                if item.get("task_id") == task_id:
+                    await resolve_confirmation(item["hitl_id"], confirmed=False, trust_session=False)
+            for item in list_pending_questions():
+                if item.get("task_id") == task_id:
+                    await resolve_question(item["hitl_id"], cancelled=True)
+        except Exception as exc:
+            logger.error(f"[TaskHub] 补发 HITL settled 失败 task={task_id}: {exc!r}")
+
+    # ── 内部: 周期对账 ─────────────────────────────────────────
+
+    def _retain_count(self) -> int:
+        try:
+            return int(get_config().get("tuning.task_hub.terminal_retain_count", 64) or 64)
+        except (TypeError, ValueError):
+            return 64
+
+    def _retain_seconds(self) -> float:
+        try:
+            return float(get_config().get("tuning.task_hub.terminal_retain_seconds", 300) or 300)
+        except (TypeError, ValueError):
+            return 300.0
+
+    async def _reconcile_once(self) -> None:
+        """一轮对账: 终态淘汰 / 僵尸重试与释放 / 超长活跃告警。"""
+        now = time.monotonic()
+        evicted: List[str] = []
+        retries: List[tuple] = []
+        releases: List[str] = []
+        with self._lock:
+            terminal = [(k, r) for k, r in self._records.items()
+                        if r.state in TERMINAL and r.finished_at is not None]
+            retain_s = self._retain_seconds()
+            for k, r in terminal:
+                if now - r.finished_at > retain_s:
+                    evicted.append(k)
+            for k in evicted:
+                self._records.pop(k, None)
+
+            terminal = sorted(((k, r) for k, r in self._records.items()
+                               if r.state in TERMINAL and r.finished_at is not None),
+                              key=lambda kv: kv[1].finished_at)
+            excess = len(terminal) - self._retain_count()
+            for k, _r in terminal[:max(0, excess)]:
+                evicted.append(k)
+                self._records.pop(k, None)
+
+            for k, (rec, cb, tries) in list(self._zombies.items()):
+                handle = rec.handle
+                if handle is not None and callable(getattr(handle, "done", None)) and handle.done():
+                    releases.append(rec.kind)
+                    del self._zombies[k]
+                elif tries < 3:
+                    self._zombies[k] = (rec, cb, tries + 1)
+                    retries.append((k, cb))
+                elif tries == 3:
+                    logger.error(f"[TaskHub] 僵尸任务取消重试 3 次仍未退出, 保留告警: {k}")
+                    self._zombies[k] = (rec, cb, tries + 1)
+
+            for k, r in self._records.items():
+                if r.state in TERMINAL:
+                    continue
+                limit = (r.deadline if r.deadline is not None
+                         else r.started_at + _ACTIVE_FALLBACK_SECONDS)
+                if now > limit:
+                    logger.warning(f"[TaskHub] 任务超过声明 deadline 仍活跃: {k}")
+            # 取消意图过期回收(TTL): 不依赖终态保留窗, 防长期运行无界增长
+            for k, t in list(self._cancel_intents.items()):
+                if now - t > _CANCEL_INTENT_TTL:
+                    del self._cancel_intents[k]
+            active = sum(1 for r in self._records.values() if r.state not in TERMINAL)
+
+        for kind in releases:
+            self.release_slot(kind)
+        for k, cb in retries:
+            if cb is None:
+                continue
+            try:
+                res = cb()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as exc:
+                logger.error(f"[TaskHub] 僵尸重试取消异常 {k}: {exc!r}")
+        for k in evicted:
+            self._metric("hub_terminal_evicted", task_key=k)
+        self._metric("hub_snapshot_size", active)
+
+    async def _reconcile_loop(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await self._reconcile_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.error(f"[TaskHub] reconcile 异常: {exc!r}")
+
+    # ── 内部: 埋点(日志 + 内部环形缓冲, 失败不影响主流程) ───────
+
+    def _metric(self, name: str, value: int = 1, **dims: Any) -> None:
+        try:
+            suffix = " ".join(f"{k}={v}" for k, v in dims.items())
+            logger.info(f"[hub_metric] {name}={value} {suffix}".rstrip())
+            self._metrics.append({
+                "ts": time.time(), "name": name, "value": value,
+                "dims": {k: str(v) for k, v in dims.items()},
+            })
+        except Exception:
+            pass
+
+    def snapshot_metrics(self) -> List[Dict[str, Any]]:
+        """最近 N 条治理指标(只读投影)。不动 app/monitoring(8.2), 但让指标可查。"""
+        try:
+            with self._lock:
+                return [dict(m) for m in self._metrics]
+        except Exception as exc:
+            logger.error(f"[TaskHub] snapshot_metrics 治理故障: {exc!r}")
+            return []
+
+    def record_metric(self, name: str, value: int = 1, **dims: Any) -> None:
+        """公开埋点口: adapter 记录治理指标(如宿主死亡时的 hub_task_lost)。"""
+        self._metric(name, value, **dims)
+
+
+hub = TaskHub()   # 模块级单例
+
+__all__ = [
+    "TaskHub", "TaskRecord", "hub",
+    "KIND_CHAT", "KIND_SHELL", "KIND_DELEGATE", "KINDS",
+    "STATES", "TERMINAL",
+]

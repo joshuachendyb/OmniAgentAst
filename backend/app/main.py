@@ -105,6 +105,8 @@
 
 # 2026-12-01 opencode - 复核整改: 周期清理的记忆候选超时作废按 memory.enabled 门控,
 #   记忆关闭时零触点(不读库/不改库), 与"关闭即释放"承诺对齐。
+# 2026-12-05 - 小欧 - startup 绑定治理 Hub 主循环并注入 shell adapter 治理口; 播报与取消看护
+#   限定主循环, tools 层不反向依赖 services, 统一经启动代码注入(与既有通知路由同范式)。
 
 import asyncio
 import sys
@@ -658,9 +660,16 @@ async def startup_event():
     install_spawn_gate()
     # 2026-11-13 商量 - 缓存主事件循环 + 注册后台完成通知路由(services 层回调, 防 tools→services 越层)
     from app.services.chat.bg_shell_notifier import notify_bg_shell_done
-    from app.tools.fundamental.shell_background import set_main_loop, set_notify_router
+    from app.services.task.task_hub import KIND_SHELL, TaskRecord, hub
+    from app.tools.fundamental.shell_background import (
+        set_main_loop,
+        set_notify_router,
+        set_task_hub,
+    )
     set_main_loop(asyncio.get_running_loop())
+    hub.attach_loop(asyncio.get_running_loop())  # 2026-12-05 小欧: 治理 Hub 绑定主循环(播报/看护)
     set_notify_router(notify_bg_shell_done)
+    set_task_hub(hub, TaskRecord, KIND_SHELL)  # 2026-12-05 小欧: 注入治理口(tools 不 import services)
     # 2026-11-13 商量 - 启动期清理上一世后台结果产物: 结果惰性清理只走注册表, 重启后注册表为空,
     #   上一世的 .log/.bat 永不会被清 → 磁盘残留泄漏; 此处一次性收口(只动 bgsh_* 命名空间)
     from app.tools.fundamental import shell_background as _shell_bg

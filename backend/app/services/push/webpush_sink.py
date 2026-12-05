@@ -3,6 +3,8 @@
 #   只消费 task_ended / hitl_pending 两类信封, 翻译为通知载荷逐设备推送;
 #   不参与 ring 补发(常驻消费只收新事件), 不碰业务正文, 不反向依赖 app/tools。
 #   失效订阅(410/404)删行, 不建重试队列——信封可丢, tag 去重 + 内容流回放自愈。
+# 2026-12-05 - 小欧 - task_ended 终态推送按 kind 过滤, 仅会话任务触发; 后台命令/子 Agent 终态不推,
+#   避免与会话任务撞 tag 造成误推
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -41,6 +43,10 @@ def _parse_types(raw: Any) -> set:
 def _type_enabled(ev_type: str, data: Dict[str, Any], types: set) -> bool:
     """三级开关判定: 终态按事件类型, HITL 按信封 kind 细分到 confirm/question — 小欧-2026-11-29"""
     if ev_type == EVENT_TASK_ENDED:
+        # 2026-12-05 小欧 - 统一事件模型后 shell/delegate 终态也发 task_ended:
+        #   只推 chat(缺省 chat 兼容升级当次无 kind 旧信封), 后台任务不误推、不与 chat 撞 tag。
+        if data.get("kind", "chat") != "chat":
+            return False
         return "task_ended" in types
     if ev_type == EVENT_HITL_PENDING:
         return ("hitl_question" if _normalize_kind(data.get("kind")) == "question" else "hitl_confirm") in types

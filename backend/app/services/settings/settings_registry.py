@@ -157,6 +157,8 @@ key 全局唯一，加载自检重复直接拒启。
       读同键、常量兜底、清空回退默认; 三处同步 config.yaml.example/本文件/config.yaml — 小欧-2026-12-03
    2026-12-03 16:26:16 小欧 - 三堂会审整改: 两项 notice 补"填写即完全替换默认(非追加)";
      forbidden_non_system_path_block notice 补程序安装目录; 两项加入前端危险键二次确认 — 小欧-2026-12-03
+    2026-12-05 小欧 - tuning 组登记后台任务治理 7 项(全局/分类并发上限与取消看护窗口/终态保留),
+      移除旧后台命令并发键; 保证设置页可见并可调, 与配置文件模板同步 — 小欧-2026-12-05
 
 """
 from typing import Any, Dict, List, Optional
@@ -583,13 +585,27 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="请求结束后先留着不断开的连接条数，下次请求直接复用、省去重新连的时间；0=用完就断（更省资源，但下次会慢一点）"),
         _item("tuning.llm_net.stream_total_timeout", "int", "单次总时长上限(秒)", 500, range_=[60, 3600],
               notice="一次回答从开始到结束的总时间上限，到点强制掐断（防模型卡住永远不出结果）。与上面「等待回复间隔」分工：本项管总时长，上面管字与字的间隔"),
-        # --- concurrency: 并发配额（3 键）---
+        # --- concurrency: 并发配额 ---
         _item("tuning.concurrency.soft_pool_wait_timeout", "float", "排队最多等(秒)", 30.0, range_=[5, 120],
               notice="同时请求达到上限时新请求先排队，最多等这么多秒；等超了就熔断本次调用、直接失败（不放行也不挤占连接池，防雪崩）。与上面「等空闲连接超时」分工：本项管应用层排队，那边管网络连接层"),
         _item("tuning.concurrency.shell_max_processes", "int", "shell并发进程上限", 10, range_=[2, 64],
               notice="同时执行的 shell 子进程总数上限（每个约40MB内存）：到顶后新命令排队等空位，等不到就提示稍后重试。每条命令跑完即销毁，不常驻"),
-        _item("tuning.concurrency.shell_max_background", "int", "后台命令并发上限", 5, range_=[1, 32],
+        # 2026-12-05 小欧 - 后台任务治理统一: 旧键 shell_max_background 由 task_hub_kind_max.shell 取代(禁 backward 不双列)
+        _item("tuning.concurrency.task_hub_global_max", "int", "后台任务总上限", 32, range_=[2, 128],
+              notice="全部后台任务(会话任务+后台命令+后台子Agent)同时运行的总上限，兜底保护；一般保持默认即可，分类上限之和已先约束"),
+        _item("tuning.concurrency.task_hub_kind_max.chat", "int", "会话任务并发上限", 3, range_=[1, 32],
+              notice="同时运行的会话任务数上限；到顶后新任务排队等待空位（不是拒绝）。调大=多会话并行更顺但更吃模型配额与内存"),
+        _item("tuning.concurrency.task_hub_kind_max.shell", "int", "后台命令并发上限", 5, range_=[1, 32],
               notice="后台运行的命令最多同时几条；到顶后新后台命令直接拒绝并提示稍后。后台命令无超时，完成后自动通知并续跑。（改本项需重启服务生效）"),
+        _item("tuning.concurrency.task_hub_kind_max.delegate", "int", "后台子Agent并发上限", 8, range_=[1, 16],
+              notice="后台运行的子 Agent 最多同时几个；到顶后新委托直接拒绝并提示稍后重试（可改前台执行）"),
+        # --- task_hub: 后台任务治理 ---
+        _item("tuning.task_hub.finalize_timeout_seconds", "float", "取消看护窗口(秒)", 5.0, range_=[1, 60],
+              notice="发出取消后最多等执行体退出这么久；超时仍未退出则强制标记已取消并保留配额，防止界面已清空但进程还在跑"),
+        _item("tuning.task_hub.terminal_retain_count", "int", "终态台账保留条数", 64, range_=[8, 512],
+              notice="已结束任务在内存台账里最多保留多少条，供断线重连后的状态对账；只影响内存台账，不动数据库与输出文件"),
+        _item("tuning.task_hub.terminal_retain_seconds", "int", "终态台账保留(秒)", 300, range_=[30, 3600],
+              notice="已结束任务在内存台账里最多保留多少秒，与上面条数先到者生效；只影响对账窗口，不动数据库与输出文件"),
         _item("tuning.shell_bg_max_output_mb", "int", "后台输出上限(MB)", 512, range_=[0, 8192],
               notice="单条后台命令输出文件最多写多少 MB；超过即强制终止该命令，防日志狂写把磁盘写满拖垮系统。默认512MB（并发5条时峰值约2.5GB）。0=不限制（不建议）"),
         _item("tuning.shell_bg_result_retain_hours", "int", "后台结果保留(小时)", 24, range_=[1, 720],

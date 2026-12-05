@@ -10,6 +10,8 @@
 #   通知正文实际丢失; 改为追加进输出文件尾部(shell_background.persist_notice_text) — 小欧-2026-11-21
 # 2026-12-04 小欧 - 路由入口无条件播报 bg_shell_done(前端即时对账); 僵尸判定用 is_task_stale(DB终态∪Journal有final)
 #   决定注入或续跑, 清僵尸归位编排层; 关键分叉留日志 — 小欧-2026-12-04
+# 2026-12-05 小欧 - 播报收口: 删 bg_shell_done(终态由 Hub task_ended(kind=shell) 发); 补会话存活校验
+#   (已删会话只落盘, 不注入/不续跑, 堵删除窗口竞态) — 小欧-2026-12-05
 """
 S: bg_shell_notifier — 后台命令完成后的业务路由
 
@@ -23,7 +25,6 @@ from app.logger import logger
 from app.services.chat.storage import get_task_session_id
 from app.services.chat.stream_event_journal import is_task_stale
 from app.services.chat.stream_orchestrator import resume_session_with_notice
-from app.services.task.event_bus import EVENT_BG_SHELL_DONE, publish_event
 from app.services.task.task_registry import (
     has_active_task_in_session,
     inject_system_notice,
@@ -48,12 +49,14 @@ async def notify_bg_shell_done(*, shell_id: str, task_id: str, notice_id: str,
         logger.warning(f"[bg_shell] {shell_id} 任务已清理/无会话归属, 通知降级落盘: {output_file}")
         persist_notice_text(output_file, text)
         return
-    # 无条件播报后台完成: 前端收到即对账, 与后续注入/续跑/落盘路由解耦 — 小欧-2026-12-04
-    publish_event(EVENT_BG_SHELL_DONE, {
-        "source_task_id": task_id,
-        "shell_id": shell_id,
-        "notice_id": notice_id,
-    }, session_id)
+    # 会话已删: 只落盘, 不播报/不注入/不续跑(hub.cancel 异步, 进程可能先正常结束) — 小欧-2026-12-05
+    _alive = await db.atxn("chat", lambda c: c.execute(
+        "SELECT 1 FROM chat_sessions WHERE id=? AND is_deleted=FALSE", (session_id,)).fetchone())
+    if _alive is None:
+        logger.warning(f"[bg_shell] {shell_id} 会话已删除, 通知降级落盘: {output_file}")
+        persist_notice_text(output_file, text)
+        return
+    # 2026-12-05 小欧 - 播报已交 Hub(task_ended(kind=shell)), 本函数只留业务路由(8.3.8)。
 
     active_tid = await has_active_task_in_session(session_id)
     logger.info(
