@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-11-20
 **制定人**: 小欧
-**更新时间**: 2026-11-29 08:18:50
+**更新时间**: 2026-12-06 00:20:35
 **更新人**: 小欧
 **适用范围**: OmniAgentAs 后端所有 tool（`backend/app/tools/**`）
 **总结来源**: `write_text_file` / `read_text_file` / `read_media_file` / `query_sql` / `search_web` / `question` / `schedule` 七个代表工具的实际代码
@@ -13,6 +13,7 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V2.1 | 2026-12-06 00:20:35 | 小欧 | 新增 3.2.3 `status` 五字段填写铁律（**适用所有 tool**）：code 与 detail 严格同源一一对应；code 不进 LLM 文本（LLM 看不懂英文码）、detail 必须进（错误/警告行）；message 是 LLM 与前端共用细分通道；附字段→消费者核对表（防"字段存在≠给到"）；同步订正 3.2.2：summary 改短状态行、data 按完成/失败/running 四态区分 |
 | V2.0 | 2026-11-30 13:10:00 | 小欧 | 3.2/3.2.1 `status.hint` 语义扩至成功态：失败/警告给纠错方向、成功给后续可做动作，无建议留空串；formatter `_format_llm_data` 三态均渲染非空 hint（空串不渲染）。memory 五工具按此落地：summary 只留结论、建议入 hint、write/update 补 metrics（content_chars/change_type）；`_TARGET_KEYS_BY_TOOL` 补 memory_* 处理对象取键 |
 | V1.9 | 2026-11-29 08:18:50 | 小欧 | 3.2.2 订正入参策略：长度阈值已删，`prompt`/`description`/`context` 不设上限不告警，仅 context 键数超限记 warning；单一真源改为 SUBAGENT_SUMMARY_MAX_CHARS + SUBAGENT_CONTEXT_MAX_KEYS；Schema 四字段为裸字段 |
 | V1.8 | 2026-11-29 00:15:14 | 小欧 | 3.2.2 补充入参超长策略：`prompt`/`description`/`context` 超长**不截断**，按原始长度执行，仅 `warning` 告知 LLM（与 question 裁剪策略不同）；阈值 tool 层与 runner 层共用 `tool_constants` 常量 |
@@ -287,10 +288,12 @@ tool 返回 {data, llm_data, other_data}
 
 **为什么例外**：子 Agent 的 `prompt`、`context` 与 final.response 是长文本，与普通 tool 的路径/SQL/几行结果不在一个量级；`llm_data` 是回传父 LLM 的字段，若把完整结论原样塞入，父 Agent 上下文会被子 Agent 输出撑爆，违背 subagent「上下文隔离」的设计初衷。
 
+委托出口分四态，各态 `data` 内容不同：完成/警告态放结论全文、失败态 `data={}`、后台启动（running）态放 `{delegate_id, message}`。
+
 | 层 | 规则 | 依据 |
 |---|---|---|
-| `llm_data.summary` | 按上限截断 + 省略号 `…` 留痕；上限取 `tool_constants.SUBAGENT_SUMMARY_MAX_CHARS`（当前 120） | 对 3.2.1「长内容折行不截断」的显式例外，仅适用于委托类工具 |
-| `data` | 只放完整 final.response（子 Agent 结论全文），**绝不截断** | 执行结果本体，供详情视图与落库消费；3.1 规则照常适用 |
+| `llm_data.summary` | 放**结论摘要**（子 Agent final.response 正文），builder 按 `tool_constants.SUBAGENT_SUMMARY_MAX_CHARS`（当前 120）截断 + 省略号 `…` 留痕，防长文案撑爆父上下文；不放统计数字（steps/tokens 归 `metrics`） | 对 3.2.1「长内容折行不截断」的显式例外，仅适用于委托类工具 |
+| `data` | 完成/警告态放完整 final.response（`data.content`，结论全文，**绝不截断**）；失败态 `{}`；running 态 `{delegate_id, message}`（启动提示） | 执行结果本体，供详情视图与落库消费；3.1 规则照常适用 |
 | `llm_data.metrics` | `usage` 三字段原生存 `metrics.usage.value`（前端按 `{text,value}` 渲染 text，记账读 value），`steps` 为 `{value,text}`；`data` 不放 usage/steps | 元信息归 llm_data（3.2），避免 data 装入参/元信息 |
 
 **入参不设长度限制**：`prompt` / `description` / `context` 的长度**不设上限、不截断、不告警**，按原始值执行（对齐 OpenCode 裸 String）；只有 `context` 的**键数**超过 `SUBAGENT_CONTEXT_MAX_KEYS`（当前 20）时记一条 `warning`，提示 LLM 条目较多。这与 `question` 的裁剪策略不同——一般超长不会太多，截断反而丢失用户原始意图。
@@ -298,6 +301,42 @@ tool 返回 {data, llm_data, other_data}
 **单一真源**：回传摘要截断上限定义在 `tool_constants.SUBAGENT_SUMMARY_MAX_CHARS`，context 键数阈值定义在 `tool_constants.SUBAGENT_CONTEXT_MAX_KEYS`；Schema 的 `agent`/`description`/`prompt`/`background` 为裸字段（无长度/非空约束），tool 内只做类型与非空校验。
 
 证据：`subagent_delegate.py` 的 `_build_subagent_llm_data` / `_normalize_params`，`tool_executor.py` 的委托用量合并读 `llm_data.metrics.usage.value`。
+
+#### 3.2.3 `status` 五字段填写铁律
+
+3.2.1 列了字段名，本节定**填写原则**，适用所有 tool。结论来自对 `format_llm_observation` / `sseParser` / `tool_executor` 三路消费者的逐字段核查。
+
+**三态出口对照：**
+
+| 态 | `exec_code` | `status.message` | `status.code` | `status.detail` |
+|---|---|---|---|---|
+| 成功 | `success` | `成功` | `""` | `""` |
+| 失败 | `error` | 按失败原因给细分短词（如「参数错误」「限流失败」「超时失败」） | 对应域内 `ERR_*` 常量 | 真实原因 |
+| 警告 | `warning` | `完成但有警告` | `""`（或对应 `ERR_*`） | 具体警告原因 |
+
+**填写铁律：**
+
+- **`code` 与 `detail` 必须严格一一对应，且同源**：两者必须描述同一个失败原因——错误码是哪类，detail 就写哪类的具体原因（如 `ERR_TIMEOUT` 对应超时原因、`ERR_RATE_LIMIT` 对应限流原因），禁止出现 `code` 说超时而 `detail` 写限流、或 `code` 被外层状态覆盖成泛化码导致与 `detail` 不符。工具若做了错误类型归一（如从 `reason` 补 `error_type`），归一后 code/detail/message 三者必须同步取自同一来源。
+- **`code` 不进 LLM 文本**：`format_llm_observation` / `_format_llm_data` 只渲染 `summary`、`status.detail`、`status.hint`、`metrics.text`、`data` 详情；`status.code` 仅由程序消费（`is_error`/前端调试/`ERR_*` 分类），**LLM 读不懂英文错误码，format 时不渲染它**——不要因为细分了 `code` 就把它拼进给 LLM 的文本。
+- **`detail` 必须进 LLM 文本**：失败/警告的具体原因只能放 `status.detail`，formatter 渲染成「✖ 错误:」/「⚠ 警告:」行（`observation_formatter.py:747-751`）。禁止把原因只写进 `code` 或只留在 `data`——`data` 在失败态为 `{}`，`code` 不渲染，那样 LLM 什么都看不到。
+- **`message` 是 LLM 与前端共用的失败细分通道**：LLM 在「观察:」行前缀读它（`_format_llm_data:740`），前端 `sseParser.ts:980` 把它写成 `step.error_message`、水滴图标据 `exec_code` 着色。故 `message` 用短词（`限流失败`/`配额不足`/`超时失败`/`委托失败`），不得写长句、也不得退回一律「失败」。
+- **成功态 `code`/`detail` 留空串**：与全项目 3.2.1 一致；警告态 `code` 也留空、原因进 `detail`。
+
+**字段→消费者核对表（防止"字段存在 ≠ 信息给到"）：**
+
+| 字段 | LLM observation | 前端 step | 记账 | 说明 |
+|---|---|---|---|---|
+| `llm_data.summary` | ✅ 观察行 | ✅ 结论区/空态 | — | 结论文字，不进 data |
+| `status.exec_code` | ✅ 结果行 | ✅ 水滴颜色 | — | 驱动三态判断 |
+| `status.message` | ✅ 观察行前缀 | ✅ `step.error_message` | — | 失败细分通道 |
+| `status.code` | ❌ 不渲染 | ❌ 不显示 | — | 程序分类用，勿 format 给 LLM |
+| `status.detail` | ✅ 错误/警告行 | ✅ 详情行 | — | **必须 format** |
+| `status.hint` | ✅ 建议行 | ✅ 提示行 | — | 可执行建议 |
+| `metrics.*.text` | ✅ 统计行 | ✅ 标签 | — | 给 LLM/前端的可读量 |
+| `metrics.usage.value` | ❌ | ❌ | ✅ 合并父账 | 结构化数值，只给 token 记账 |
+| `data.<产出键>` | ✅ 详情行 | ✅ raw_data「结果」视图 | — | 工具执行结果输出，键名按 3.1 各工具自定 |
+
+证据：`observation_formatter.py:705-798`（format 渲染字段集，不含 `status.code`）、`sseParser.ts:980`（message→error_message）、`tool_executor.py:263-271`（usage.value 合并父账）。
 
 ### 3.3 tool 执行结果的输出（data）与任务产出物（artifacts）是两个概念
 

@@ -25,8 +25,9 @@ subagent — 子Agent委托工具实现（入口函数名 delegateagent 与工�
 2026-11-29 小欧 - total_tokens 缺失按分项回算；summary 截断计入省略号守住长度上限
 2026-12-02 小欧 - 对齐 opencode 2.2.5: model 空值(None/空dict/空串)视为未传回落父模型; summary 嵌入 state 结构化标识(保留中文口径与前端展示, 不退化)
 2026-12-02 14:17:53 小欧 - 空摘要补 NO_TEXT 兜底；后台返回文案补禁止 sleep/poll/询问状态/重复工作
-2026-12-05 23:26 小欧 - 回传通道整改: result 按语义拆 content/error_message/message(一名一义), 观察行只放短状态、全文唯一出口 data.content; 失败正文取带 error_type 前缀的 content 并按错误类型给 hint; running 中间态不泄露到工具返回层, data 只留 delegate_id/message
+2026-12-05 23:26 小欧 - 回传通道整改: result 按语义拆 content/error_message/message(一名一义), data 正文键名统一 content; 失败正文取带 error_type 前缀的 content 并按错误类型给 hint; running 中间态不泄露到工具返回层, data 只留 delegate_id/message
 2026-12-05 23:53 小欧 - 文案精装修: 状态词只在 formatter 观察行前缀出现一次(summary 去掉重复状态词); 失败观察行剥尾部建议句、hint 只给新动作; running 提示两句化; warnings 提示一句化; 参数校验空 agent 显示占位符
+2026-12-06 00:36 小欧 - summary 职责回归: 成功态 llm_data.summary 放结论摘要(原误改为统计数字串), 统计归 metrics; 失败态 code/message/detail 三者同源 error_type(超时经 reason 归一, 不再被外层状态覆盖成泛化码); 注释与编辑历史同步修正
 """
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -146,7 +147,8 @@ def _build_subagent_llm_data(
     metrics: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """subagent 的 llm_data 单一构造出口 — 小欧 2026-11-28
-    summary 统一"委派subagent(<agent>, state=<exec_code>)，<结果>"口径: 状态词由 formatter 观察行前缀渲染, 此处不重复 — 小欧 2026-12-05;
+    summary 统一"委派subagent(<agent>, state=<exec_code>)，<结论摘要>"口径: 人读状态词在 message, 由 formatter 观察行渲染 — 小欧 2026-12-05;
+    summary 只承载结论摘要(此处按上限截断+省略号), 全文归 data.content, 统计归 metrics — 小欧 2026-12-06;
     status 五字段齐全，message 由调用处写死状态词；duration_ms/metrics 归 llm_data
     """
     status = {
@@ -162,7 +164,7 @@ def _build_subagent_llm_data(
     if len(_summary_text) > SUBAGENT_SUMMARY_MAX_CHARS:
         _summary_text = _summary_text[:SUBAGENT_SUMMARY_MAX_CHARS - 1] + "…"
     return {
-        # 状态词由 formatter 观察行前缀渲染, summary 不重复 — 小欧 2026-12-05
+        # summary 只放结论摘要(上层已截断); 人读状态词在 message, 由 formatter 观察行渲染 — 小欧 2026-12-06
         "summary": f"委派subagent({agent}, state={exec_code})，{_summary_text}",
         "action": {"tool": "subagent", "tool_zh": "委派", "params": params},
         "status": status,
@@ -219,7 +221,7 @@ async def delegateagent(
         return build_error(data={}, llm_data=_build_subagent_llm_data(
             "error", _elapsed_ms(start), agent or "?",
             _build_action_params(agent, prompt, description, context, background, model),
-            "失败", result_text="参数错误", code=ERR_INVALID_PARAMS, detail=err,
+            "参数错误", result_text="参数错误", code=ERR_INVALID_PARAMS, detail=err,
             hint="补齐必填项：agent/prompt/description 非空，context 为字典，model 仅 provider/model",
         ))
 
@@ -278,15 +280,13 @@ async def delegateagent(
         _content = result.get("content") or ""
         _usage = result.get("usage", {})
         _steps = result.get("steps", 0)
-        # 观察行只放短状态, 结论全文只在 data.content 出现一次 — 小欧 2026-12-05
-        _tokens = _usage.get("total_tokens", "") if isinstance(_usage, dict) else ""
-        _stat = f"{_steps} 步" + (f"，{_tokens} tokens" if _tokens else "") if _steps else "完成"
+        # summary 放结论摘要(builder 内按上限截断+省略号), data.content 放全文, 统计归 metrics — 小欧 2026-12-06
         llm_data = _build_subagent_llm_data(
             code, duration_ms, agent, params, message,
-            result_text=f"{_stat}，结论见详情",
+            result_text=_content,
             detail=trunc_detail, hint=trunc_hint, metrics=_build_metrics(_steps, _usage),
         )
-        data = {"content": _content}   # 正文唯一出口: observation 详情行全文渲染, 观察行只放短状态
+        data = {"content": _content}   # 正文全文唯一出口: observation 详情行渲染
         if warnings:
             return build_warning(data=data, llm_data=llm_data)
         return build_success(data=data, llm_data=llm_data)
@@ -294,6 +294,8 @@ async def delegateagent(
         _usage = result.get("usage", {})
         _steps = result.get("steps", 0)
         _err_type = str(result.get("error_type") or "")
+        if not _err_type and result.get("reason") == "timeout":
+            _err_type = "timeout"   # 墙钟超时走 status=error 分支, 靠 reason 归一 — 小欧 2026-12-06
         # 失败正文取带 error_type 前缀的 content; 观察行去尾部建议句, 详情保留全文 — 小欧 2026-12-05
         _detail = str(result.get("content") or result.get("error_message") or "未知原因")
         if _err_type and not _detail.startswith("["):
@@ -304,6 +306,17 @@ async def delegateagent(
                 _brief = _brief[: -len(_suffix)]
                 break
         _result_status = str(result.get("status") or "")
+        # code/message/detail 三者同源 _err_type, 严格一一对应 (code 不进 LLM 文本, 供程序消费) — 小欧 2026-12-06
+        _code = {
+            "rate_limit": "ERR_RATE_LIMIT",
+            "quota_exceeded": "ERR_QUOTA_EXCEEDED",
+            "timeout": "ERR_TIMEOUT",
+        }.get(_err_type, ERR_DELEGATE)
+        _fail_message = {
+            "rate_limit": "限流失败",
+            "quota_exceeded": "配额不足",
+            "timeout": "超时失败",
+        }.get(_err_type, "委托失败")
         if _err_type in {"rate_limit", "quota_exceeded"}:
             _hint = "也可换模型或 provider，勿原样立即重试"
         elif _result_status == "error":
@@ -313,8 +326,8 @@ async def delegateagent(
         return build_error(
             data={},
             llm_data=_build_subagent_llm_data(
-                "error", duration_ms, agent, params, "失败",
-                result_text=_brief, code=ERR_DELEGATE, detail=_detail, hint=_hint,
+                "error", duration_ms, agent, params, _fail_message,
+                result_text=_brief, code=_code, detail=_detail, hint=_hint,
                 metrics=_build_metrics(_steps, _usage),
             ),
         )

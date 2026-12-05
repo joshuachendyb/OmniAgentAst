@@ -46,6 +46,7 @@
 #   _TARGET_KEYS_BY_TOOL 补 memory_* 处理对象取键(mem_handle/title/query), 修正观察首行"处理对象"为空。
 # 2026-12-02 小沈 - 复核整改: _tool_target docstring 去除流程/文号等非技术术语, 仅留技术说明。
 # 2026-12-05 - 小欧 - subagent 详情正文键名由误名 summary 改为 content(与 read/fetchpage 对齐); 专属分支前置到通用 content 分支之前, 保证全文不截
+# 2026-12-06 - 小欧 - 修正上述分支注释: summary 已回归结论摘要(非短状态), 正文全文出口仍为 data.content; 仅注释不改逻辑
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -290,7 +291,7 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
 
         # ── subagent 详情正文：data={"content": final.response 全文}，全文不截 — 小欧 2026-12-05 ──
         #   必须前置到通用 content 分支之前, 否则被 OBS_MAX_STRING_LENGTH 截断(父LLM只见片段会臆测补全)。
-        #   llm_data.summary 只放短状态; 正文唯一出口在 data.content。
+        #   llm_data.summary 放结论摘要; 正文全文唯一出口在 data.content。
         if isinstance(data.get("content"), str) and safe_sub_dict(llm_data, "action").get("tool", "") == "subagent":
             return data["content"]
 
