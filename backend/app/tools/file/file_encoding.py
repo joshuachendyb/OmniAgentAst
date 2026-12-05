@@ -14,6 +14,7 @@ DRY: 从write_text_file/read_text_file/edit_text_file提取 — 小欧 2026-06-3
   供 grep 大文件流式扫描, G级文件不再整份进内存 — 小欧-2026-11-15
 2026-12-06 00:33 小欧 - 编码判定收敛到 app/utils/text_encoding 单源: 采样边界回退完整 UTF-8 字符,
   单字节编码不得充当判定成功, 判定可疑经四元组上抛, 禁止静默返回乱码
+2026-12-06 00:52 小欧 - 判定改走 detect_file_encoding 文件入口; mojibake 检测删 has_cjk 前置; 替换符阈值放宽至20%
 """
 
 import asyncio
@@ -22,8 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
 
 from app.logger import logger
-from app.tools.tool_constants import READ_INER_CJK_SAMPLE  # 小欧 2026-08-09: mojibake检测迁入公共
-from app.utils.text_encoding import DEFAULT_SAMPLE_BYTES, TextEncodingVerdict, resolve_text_encoding
+from app.utils.text_encoding import TextEncodingVerdict, detect_file_encoding
 
 
 def safe_read_lines(file_path: Path) -> Optional[Tuple[Iterator[str], TextEncodingVerdict]]:
@@ -33,8 +33,7 @@ def safe_read_lines(file_path: Path) -> Optional[Tuple[Iterator[str], TextEncodi
     不再静默返回乱码。整文件 errors='replace' 只兜底中途个别非法字节。
     """
     try:
-        with file_path.open("rb") as fb:
-            verdict = resolve_text_encoding(fb.read(DEFAULT_SAMPLE_BYTES))
+        verdict = detect_file_encoding(file_path)
     except OSError:
         return None
 
@@ -51,8 +50,7 @@ def get_file_encoding(file_path: str) -> Dict[str, Any]:
         file_path = os.path.abspath(file_path)
         if not os.path.exists(file_path):
             return {"data": {"encoding": "utf-8", "confidence": 0.5, "suspect": True}}
-        with open(file_path, "rb") as f:
-            verdict = resolve_text_encoding(f.read(DEFAULT_SAMPLE_BYTES))
+        verdict = detect_file_encoding(Path(file_path))
         return {"data": {
             "encoding": verdict.encoding,
             "confidence": verdict.confidence,
@@ -72,18 +70,13 @@ def get_file_encoding(file_path: str) -> Dict[str, Any]:
 # ============================================================
 
 _REPLACEMENT_CHAR_MIN_COUNT = 3
-_REPLACEMENT_CHAR_RATIO = 0.03
+_REPLACEMENT_CHAR_RATIO = 0.20  # 小欧 2026-12-06: 少量片段损坏不应整文件判失败, 阈值放宽至20%
 
 
 def _looks_like_mojibake(content: str, file_path: str = "") -> bool:
     """检测内容是否可能是编码错误造成的乱码 — 小欧 2026-06-30 (2026-08-09 迁入公共 file_encoding)
-    GBK字节被误读为UTF-8时，内容中CJK字符极少、Latin-1补充字符极多
-    北京老陈 2026-06-30: 文件路径或内容中无中文时不检测，避免误判法文/德文"""
+    小欧 2026-12-06: 删 has_cjk 前置 — 中文被误读成 latin-1 后 CJK 归零, 前置条件会让检测整体失效"""
     if not content or len(content) < 10:
-        return False
-    has_cjk = any('\u4e00' <= c <= '\u9fff' for c in file_path)
-    has_cjk = has_cjk or any('\u4e00' <= c <= '\u9fff' for c in content[:READ_INER_CJK_SAMPLE])
-    if not has_cjk:
         return False
     total = len(content)
     cjk = sum(1 for c in content if '\u4e00' <= c <= '\u9fff')

@@ -44,6 +44,7 @@
 # 2026-11-15 小欧 - 匹配引擎换 regex 库(支持单次 finditer 超时), 每次匹配传
 #   GREP_INPUT_MATCH_TIMEOUT_SECONDS=5s, 逐行检查 deadline; 超时走既有 truncated/warning 收口 — 小欧-2026-11-15
 # 2026-12-05 小欧 - 读取改走编码判定单源: 采样边界回退完整 UTF-8 字符, 可疑文件聚合为 warning 显性上抛
+# 2026-12-06 00:52 小欧 - 正文替换符超阈值纳入 suspect_files, 覆盖采样外内容损坏的静默盲区
 """
 F7: grep_file_content — 搜索文件内容
 
@@ -217,7 +218,11 @@ def _grep_files_sync(
         #   否则流式逐行消费, 内存 O(行), G级 log 可查
         lines = list(lines_iter) if context > 0 else lines_iter
         file_matched = False
+        file_suspect = False
         for line_no, line in enumerate(lines, 1):
+            if not file_suspect and line.count("\ufffd") >= 2:
+                file_suspect = True
+                suspect_files.append(str(fpath))
             if _time_mod.monotonic() > deadline:
                 _deadline_exceeded = True
                 break
