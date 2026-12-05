@@ -12,6 +12,8 @@
 #   决定注入或续跑, 清僵尸归位编排层; 关键分叉留日志 — 小欧-2026-12-04
 # 2026-12-05 小欧 - 播报收口: 删 bg_shell_done(终态由 Hub task_ended(kind=shell) 发); 补会话存活校验
 #   (已删会话只落盘, 不注入/不续跑, 堵删除窗口竞态) — 小欧-2026-12-05
+# 2026-12-05 小欧 - 三堂会审 P2-12: 会话存活查询包 try, DB 抖动按"未知→存活"处理, 不再让异常
+#   冒泡到 _finish_and_notify 兜底落盘 — 小欧-2026-12-05
 """
 S: bg_shell_notifier — 后台命令完成后的业务路由
 
@@ -50,9 +52,15 @@ async def notify_bg_shell_done(*, shell_id: str, task_id: str, notice_id: str,
         persist_notice_text(output_file, text)
         return
     # 会话已删: 只落盘, 不播报/不注入/不续跑(hub.cancel 异步, 进程可能先正常结束) — 小欧-2026-12-05
-    _alive = await db.atxn("chat", lambda c: c.execute(
-        "SELECT 1 FROM chat_sessions WHERE id=? AND is_deleted=FALSE", (session_id,)).fetchone())
-    if _alive is None:
+    # 查询异常按"未知→存活"处理: 不能因一次 DB 抖动把正常完成通知降级落盘 — 小欧-2026-12-05
+    _deleted = False
+    try:
+        _alive = await db.atxn("chat", lambda c: c.execute(
+            "SELECT 1 FROM chat_sessions WHERE id=? AND is_deleted=FALSE", (session_id,)).fetchone())
+        _deleted = _alive is None
+    except Exception as e:
+        logger.warning(f"[bg_shell] {shell_id} 会话存活查询异常(按存活处理): {e}")
+    if _deleted:
         logger.warning(f"[bg_shell] {shell_id} 会话已删除, 通知降级落盘: {output_file}")
         persist_notice_text(output_file, text)
         return

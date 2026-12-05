@@ -5,6 +5,8 @@
 #   失效订阅(410/404)删行, 不建重试队列——信封可丢, tag 去重 + 内容流回放自愈。
 # 2026-12-05 - 小欧 - task_ended 终态推送按 kind 过滤, 仅会话任务触发; 后台命令/子 Agent 终态不推,
 #   避免与会话任务撞 tag 造成误推
+# 2026-12-05 - 小欧 - 三堂会审关联整改: 终态做不出定位(反查不到会话)时不推 —— 台账缺失兜底播报的
+#   task_ended 没有 task_id/session_id, 直推会弹出"会话 的任务已结束"的空通知
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -123,6 +125,9 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
         }
     if t == EVENT_TASK_ENDED:
         status = data.get("status") or "completed"
+        if not sid:
+            # 无会话定位 = 台账缺失的兜底播报(或已删会话), 没有可跳转的会话页, 不推
+            return None
         return {
             "type": t,
             "tag": f"task_{data.get('task_id')}",

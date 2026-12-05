@@ -58,6 +58,8 @@
 # 2026-12-05 - 小欧 - 取消预告统一由 Hub 发, set_cancelled 只写业务真相; 暂停/恢复经 Hub 台账
 #   播报(无记录时保留旧路径), task_started 信封增 kind; 任务清理改按 owner 交 Hub 级联取消,
 #   删除对工具层的反向依赖
+# 2026-12-05 - 小欧 - 三堂会审 P2-10: 暂停/恢复先查 hub.state_of 区分"无台账"与"状态未变",
+#   仅无台账才回退旧播报, 重复暂停不再双发 task_status_changed。
 """
 task_registry — running_tasks 数据层唯一入口
 
@@ -404,12 +406,16 @@ async def set_paused(task_id: str) -> dict:
         pause_event = task.get("_pause_event")
         if pause_event:
             pause_event.clear()
-        # 2026-12-05 小欧 - 有台账时由 Hub 播报(kind=chat); 无台账(排队期/治理降级)保留旧路径, 不双发
-        if not hub.set_state(f"chat:{task_id}", "paused"):
+        # 2026-12-05 小欧(P2-10) - 先查台账: 无记录(排队期/治理降级)才回退旧播报;
+        #   有记录时 set_state 返回 False(重复暂停/状态未变)不再重复播报, 避免同一状态双发。
+        _hub_key = f"chat:{task_id}"
+        if hub.state_of(_hub_key) is None:
             publish_event(EVENT_TASK_STATUS_CHANGED, {
                 "task_id": task_id,
                 "status": "paused",
             }, task.get("session_id"))
+        else:
+            hub.set_state(_hub_key, "paused")
         return api_success(message=f"任务 {task_id} 已暂停")
 
 
@@ -431,12 +437,15 @@ async def set_resumed(task_id: str) -> dict:
         pause_event = task.get("_pause_event")
         if pause_event:
             pause_event.set()
-        # 2026-12-05 小欧 - 同 set_paused: Hub 有台账则统一播报, 无台账保留旧路径
-        if not hub.set_state(f"chat:{task_id}", "running"):
+        # 2026-12-05 小欧(P2-10) - 同 set_paused: 仅无台账才回退旧播报, 有台账由 Hub 统一播报
+        _hub_key = f"chat:{task_id}"
+        if hub.state_of(_hub_key) is None:
             publish_event(EVENT_TASK_STATUS_CHANGED, {
                 "task_id": task_id,
                 "status": "running",
             }, task.get("session_id"))
+        else:
+            hub.set_state(_hub_key, "running")
         return api_success(message=f"任务 {task_id} 已继续")
 
 

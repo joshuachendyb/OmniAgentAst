@@ -50,6 +50,9 @@
 #   关键日志带统一任务键。
 # 2026-12-05 小欧 - 深度场景整改: terminate 失败时兜底置 killed 并归还物理槽 _BG_SEM,
 #   防取消落地失败导致后续后台命令全被拒(Hub 侧僵尸机制持逻辑槽兜底在跑进程)。
+# 2026-12-05 小欧 - 三堂会审整改(P1-1): 台账登记提前到等待协程提交之前(零窗口),
+#   提交成功后经 hub.set_handle 挂执行体句柄; 提交失败走 hub.finish(failed) 归还逻辑槽,
+#   杜绝"执行体先完成 → finish 未知任务 → 登记后永久 running + 槽位泄漏"。
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -294,33 +297,19 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
             }
         # 跨线程提交: shell() 在 _SHELL_EXECUTOR 工作线程执行, 线程内无事件循环,
         # asyncio.create_task 直接调用必炸 → run_coroutine_threadsafe 提交主循环。
-        # 2026-12-05 小欧(架构整改): 必须在 Hub 登记**之前**拿到 fut 并作为 handle 传入 ——
-        #   宿主 id 是字符串、无 .done(), 会让取消看护永远等满 finalize_timeout 并误标 killed/僵尸持槽。
-        #   提交失败仍必须杀进程+清注册+还槽, 不留孤儿。
-        try:
-            fut = asyncio.run_coroutine_threadsafe(_wait_and_notify(shell_id), _MAIN_LOOP)
-        except Exception as _sub_e:
-            with _BG_LOCK:
-                _BG_REGISTRY.pop(shell_id, None)
-            _terminate_quiet(bg_task_id)
-            if _TASK_HUB is not None and hub_slot:
-                _TASK_HUB.release_slot(_KIND_SHELL)
-                hub_slot = False
-            _BG_SEM.release()
-            logger.error(f"[bg_shell] {shell_id} 等待协程提交失败(主循环不可用), 后台任务已终结: {_sub_e}")
-            return _bg_error(command, cmd_short,
-                             f"等待协程提交失败: {_sub_e}", "服务正在关闭, 请稍后重试",
-                             _dur(), shell_type, cwd)
-
-        # 台账登记(registry 先写: 取消回调读 registry, 防登记后立刻取消时读到空) — 小欧-2026-12-05
-        # handle=fut(asyncio.Future, 有 .done()): 看护能判活, 执行体一退出即收敛 cancelled/reason=""
+        # 2026-12-05 小欧(架构整改): 执行体句柄必须是 asyncio Future(有 .done()); 宿主 id 是字符串、
+        #   无可判活句柄, 会让取消看护永远等满 finalize_timeout 并误标 killed/僵尸持槽。
+        # 2026-12-05 小欧(三堂会审 P1-1): 登记必须先于等待协程提交 —— 否则极快命令可能在登记前
+        #   就 finish(未知任务), 随后登记出一条永久 running + 逻辑槽永不归还。先登记(handle=None),
+        #   提交成功再 set_handle 挂句柄; 提交失败走 finish(failed) 归还逻辑槽。
         if _TASK_HUB is not None and _TASK_RECORD is not None:
+            _task_key = f"{_KIND_SHELL}:{shell_id}"
             _rec = _TASK_RECORD(
-                task_key=f"{_KIND_SHELL}:{shell_id}", kind=_KIND_SHELL,
+                task_key=_task_key, kind=_KIND_SHELL,
                 owner_task_id=task_id, session_id=session_id,
                 label=cmd_short[:200],
                 deadline=(time.monotonic() + timeout) if timeout else None,
-                handle=fut)
+                handle=None)
             _rec.cancel = functools.partial(_cancel_shell, shell_id)
             # kind 专属事件字段由 adapter 填(Hub 零 if kind, 新 kind 零改动)
             _rec.event_fields = {
@@ -328,11 +317,11 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                 "task_status_changed": {"shell_id": shell_id},
                 "task_ended": {"shell_id": shell_id},   # rc 在 finish 时经 event_extra 补
             }
-            if not _TASK_HUB.register(_rec, handle=fut):
+            if not _TASK_HUB.register(_rec, handle=None):
                 with _BG_LOCK:
                     _info = _BG_REGISTRY.get(shell_id)
                     if _info is not None:
-                        _info["outcome"] = "killed"   # 防已排队的 _wait_and_notify 误发完成通知
+                        _info["outcome"] = "killed"   # 防后续兜底路径把已放弃的条目当 running
                     _BG_REGISTRY.pop(shell_id, None)
                 _terminate_quiet(bg_task_id)
                 _TASK_HUB.release_slot(_KIND_SHELL)
@@ -343,6 +332,26 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                                  "属容量管理, 非命令本身错误", _dur(), shell_type, cwd)
             hub_registered = True
             hub_slot = False
+
+        try:
+            fut = asyncio.run_coroutine_threadsafe(_wait_and_notify(shell_id), _MAIN_LOOP)
+        except Exception as _sub_e:
+            with _BG_LOCK:
+                _BG_REGISTRY.pop(shell_id, None)
+            _terminate_quiet(bg_task_id)
+            if _TASK_HUB is not None and hub_registered:
+                # 台账已在管: 走终态归还逻辑槽(若期间已被取消收敛则 finish 返回 False, 槽位已还)
+                _TASK_HUB.finish(_task_key, "failed", reason="error")
+                hub_registered = False
+            _BG_SEM.release()
+            logger.error(f"[bg_shell] {shell_id} 等待协程提交失败(主循环不可用), 后台任务已终结: {_sub_e}")
+            return _bg_error(command, cmd_short,
+                             f"等待协程提交失败: {_sub_e}", "服务正在关闭, 请稍后重试",
+                             _dur(), shell_type, cwd)
+
+        # 提交成功才挂执行体句柄: 看护可判活; 若登记后已被取消/收敛, set_handle 不复活终态
+        if _TASK_HUB is not None and hub_registered:
+            _TASK_HUB.set_handle(_task_key, fut)
         _BG_TASKS.add(fut)
         fut.add_done_callback(lambda f: _on_wait_future_done(shell_id, f))
         logger.info(f"[bg_shell] task_key=shell:{shell_id} 后台已启动 (task={task_id}, type={shell_type}, "

@@ -10,6 +10,13 @@
 #   与看护; ④handle 不可判活时不误标 killed, 按回调结果快速收敛; ⑤修正 requested(list) 与 int
 #   比较的 TypeError(曾致所有取消意图静默失效); ⑥配置 0 不再被 or 吞成缺省(终态保留/超时窗口);
 #   ⑦已终态任务跳过取消回调; ⑧⑨async 取消回调与僵尸重试回调加 wait_for 限时防 hang 阻塞。
+# 2026-12-05 小欧 三堂会审整改(2 P1 + 12 P2): ①reconcile 孤儿收敛(句柄已退出仍活跃→按 kind
+#   落终态并还槽); ②新增 set_handle 三段式句柄挂载(先登记后提交, 根治 shell 完成早于登记窗口);
+#   ③finish 未知任务兜底播 task_ended(胶囊/WebPush 不永久悬挂); ④acquire_slot/register 治理故障
+#   补记账/补插记录, 防逻辑槽永久泄漏; ⑤配额读配置移出锁(锁内无外部 I/O); ⑥快照对 session_id
+#   为空的项按 owner 归属兜底; ⑦补发 HITL settled 仅限 owner chat 已收敛(per-shell 取消不误伤);
+#   ⑧新增 state_of 供调用方区分"无台账"与"状态未变", 消除重复播报; ⑨僵尸重试与看护同口径限时;
+#   ⑩finalize 默认 8s(原 5s 与宿主 RECV_SLACK=5s 正撞)。
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。线程模型见文档[13]第五章。
 
 职责边界:
@@ -159,19 +166,32 @@ class TaskHub:
 
     def acquire_slot(self, kind: str) -> bool:
         """创建执行体前预占逻辑槽位; 超限返回 False(拒绝, 不是排队)。"""
+        counted = False
         try:
+            # 配额读配置(可能 stat 文件)必须在锁外, 锁只保护台账内存 — 小欧-2026-12-05
+            global_cap = self.global_capacity()
+            kind_cap = self.capacity(kind)
             with self._lock:
                 used_total = sum(self._slots.values())
-                if used_total >= self.global_capacity():
+                # 0=禁用全局上限(与设置项/配置模板"0=不限制"同源); 写成 used_total >= 0
+                #   会让配成 0 时拒绝全部任务 — 小欧-2026-12-05
+                if global_cap > 0 and used_total >= global_cap:
                     self._metric("hub_backpressure_reject", kind=kind, scope="global")
                     return False
-                if self._slots.get(kind, 0) >= self.capacity(kind):
+                if self._slots.get(kind, 0) >= kind_cap:
                     self._metric("hub_backpressure_reject", kind=kind, scope="kind")
                     return False
                 self._slots[kind] = self._slots.get(kind, 0) + 1
+                counted = True
                 return True
-        except Exception as exc:              # 治理故障绝不阻断执行: 放行且不记账
-            logger.error(f"[TaskHub] acquire_slot 治理故障, 直通: {kind} {exc!r}")
+        except Exception as exc:              # 治理故障绝不阻断执行: 放行且补记账(否则 release 会误扣他人槽位)
+            logger.error(f"[TaskHub] acquire_slot 治理故障, 直通并补记账: {kind} {exc!r}")
+            if not counted:
+                try:
+                    with self._lock:
+                        self._slots[kind] = self._slots.get(kind, 0) + 1
+                except Exception:
+                    pass
             return True
 
     def release_slot(self, kind: str) -> None:
@@ -250,7 +270,39 @@ class TaskHub:
             return True
         except Exception as exc:              # 治理故障直通, 绝不阻断执行
             logger.error(f"[TaskHub] register 治理故障, 直通: {record.task_key} {exc!r}")
+            # 记账兜底: 未插入记录时补插, 否则 adapter 的 finish 找不到台账 → 逻辑槽永久泄漏 — 小欧-2026-12-05
+            try:
+                with self._lock:
+                    self._records.setdefault(record.task_key, record)
+            except Exception:
+                pass
             return True
+
+    def set_handle(self, task_key: str, handle: Any) -> bool:
+        """挂载/刷新执行体句柄(三段式登记: 先登记 → 提交执行体 → 补挂 handle)。
+
+        仅活跃项生效; 已终态/未知任务不复活(提交期间可能已被取消收敛)。 — 小欧-2026-12-05
+        """
+        try:
+            with self._lock:
+                rec = self._records.get(task_key)
+                if rec is None or rec.state in TERMINAL:
+                    return False
+                rec.handle = handle
+                return True
+        except Exception as exc:
+            logger.error(f"[TaskHub] set_handle 治理故障: {task_key} {exc!r}")
+            return False
+
+    def state_of(self, task_key: str) -> Optional[str]:
+        """台账内状态; None=无记录(排队期/治理降级), 供调用方决定是否回退旧播报。 — 小欧-2026-12-05"""
+        try:
+            with self._lock:
+                rec = self._records.get(task_key)
+                return rec.state if rec is not None else None
+        except Exception as exc:
+            logger.error(f"[TaskHub] state_of 治理故障: {task_key} {exc!r}")
+            return None
 
     def set_state(self, task_key: str, state: str) -> bool:
         """仅 running↔paused, 且要求 can_pause。"""
@@ -285,6 +337,7 @@ class TaskHub:
         event_extra: adapter 附加的事件字段(如 shell 的 rc), 只进 task_ended, 不写台账公开字段。
         """
         kind = None
+        orphan_ended: Optional[Dict[str, Any]] = None
         try:
             if state not in ("completed", "failed"):
                 logger.warning(f"[TaskHub] finish 拒收 {state}(cancelled 唯一入口是 cancel)")
@@ -295,9 +348,19 @@ class TaskHub:
             with self._lock:
                 rec = self._records.get(task_key)
                 if rec is None:
-                    logger.warning(f"[TaskHub] finish 未知任务: {task_key}")
-                    return False
-                if rec.state in TERMINAL:
+                    # 台账缺失(治理降级/未登记)也必须给出终态事实, 否则胶囊与 WebPush 永久悬挂 — 小欧-2026-12-05
+                    logger.warning(f"[TaskHub] finish 未知任务, 兜底播报终态: {task_key}")
+                    orphan_ended = {
+                        "kind": task_key.split(":", 1)[0],
+                        "task_key": task_key,
+                        "task_id": None,
+                        "status": state,
+                        "reason": reason,
+                        "finished_at": datetime.now().isoformat(),
+                        "result_ref": result_ref,
+                    }
+                    orphan_ended.update(event_extra)
+                elif rec.state in TERMINAL:
                     # 僵尸项执行体回报: 看护已强制 cancelled, 但槽位仍被僵尸持有。
                     # 执行体真正回报即证明它已退出, 归还槽位并从僵尸集移除(防永久泄漏) — 小欧-2026-12-05
                     if task_key in self._zombies:
@@ -306,17 +369,21 @@ class TaskHub:
                             kind = rec.kind
                             logger.info(f"[TaskHub] 僵尸项执行体回报, 归还槽位: {task_key}")
                     return False
-                rec.state = state
-                rec.reason = reason
-                rec.result_ref = result_ref
-                rec.finished_at = time.monotonic()
-                rec.finished_at_iso = datetime.now().isoformat()
-                rec.handle = None
-                rec.cancel = None
-                kind = rec.kind
-                data = self._ended_data(rec, state, reason)
-                data.update(event_extra)      # 事件附加字段(rc 等), 不进 TaskRecord
-                session_id = rec.session_id
+                else:
+                    rec.state = state
+                    rec.reason = reason
+                    rec.result_ref = result_ref
+                    rec.finished_at = time.monotonic()
+                    rec.finished_at_iso = datetime.now().isoformat()
+                    rec.handle = None
+                    rec.cancel = None
+                    kind = rec.kind
+                    data = self._ended_data(rec, state, reason)
+                    data.update(event_extra)      # 事件附加字段(rc 等), 不进 TaskRecord
+                    session_id = rec.session_id
+            if orphan_ended is not None:
+                self._emit("task_ended", orphan_ended, None)
+                return False
             self._emit("task_ended", data, session_id)
             return True
         except Exception as exc:
@@ -407,7 +474,13 @@ class TaskHub:
                 retain_s = self._retain_seconds()
                 for rec in self._records.values():
                     if session_id is not None and rec.session_id != session_id:
-                        continue
+                        # session_id 缺失(root/直调): 按 owner 归属兜底, 否则会话级对账永远看不到 — 小欧-2026-12-05
+                        if rec.session_id is not None:
+                            continue
+                        owner = (self._find_owner_record(rec.owner_task_id)
+                                 if rec.owner_task_id is not None else None)
+                        if owner is None or owner.session_id != session_id:
+                            continue
                     if rec.state in TERMINAL:
                         if not include_terminal:
                             continue
@@ -526,10 +599,10 @@ class TaskHub:
         try:
             value = get_config().get("tuning.task_hub.finalize_timeout_seconds", None)
             if value is None:
-                return 5.0
+                return 8.0
             return max(0.0, float(value))   # 0=不等待超时, 不得被 or 当缺省(实测 bug)
         except (TypeError, ValueError):
-            return 5.0
+            return 8.0
 
     async def _watch_finalize(self, keys: List[str]) -> None:
         """执行取消回调 → 等执行体退出 → 收敛终态(超时 killed, 槽位不释放)。"""
@@ -576,7 +649,8 @@ class TaskHub:
                         self._metric("hub_cancel_latency_ms",
                                      int((time.monotonic() - t0) * 1000),
                                      kind=key.split(":", 1)[0], task_key=key)
-                        await self._resend_hitl_settled(_owner)
+                        if self._should_settle_owner_hitl(key, _owner):
+                            await self._resend_hitl_settled(_owner)
                 elif handle is None or not callable(getattr(handle, "done", None)):
                     # 2026-12-05 小欧: 句柄不可判活时不能等满超时标 killed(误杀)。
                     #   仅当取消回调成功执行(无异常)才快速收敛 cancelled/reason="";
@@ -589,7 +663,8 @@ class TaskHub:
                     else:
                         logger.warning(f"[TaskHub] 任务句柄不可判活, 按回调已执行快速收敛: {key}")
                         if self._converge(key, reason="", cb=callbacks.get(key)):
-                            await self._resend_hitl_settled(_owner)
+                            if self._should_settle_owner_hitl(key, _owner):
+                                await self._resend_hitl_settled(_owner)
                 else:
                     still.append(key)
             pending = still
@@ -607,23 +682,29 @@ class TaskHub:
                     self._metric("hub_cancel_latency_ms",
                                  int((time.monotonic() - t0) * 1000),
                                  kind=key.split(":", 1)[0], task_key=key)
-                    await self._resend_hitl_settled(owner)
+                    if self._should_settle_owner_hitl(key, owner):
+                        await self._resend_hitl_settled(owner)
 
     def _converge(self, key: str, reason: str,
                   cb: Optional[Callable[[], Any]] = None,
-                  keep_slot: bool = False) -> bool:
-        """看护收敛: 写 cancelled 终态并播 task_ended(唯一终局)。返回是否真正收敛。"""
+                  keep_slot: bool = False,
+                  state: str = "cancelled") -> bool:
+        """收敛: 写终态并播 task_ended(唯一终局)。返回是否真正收敛。
+
+        state 默认 cancelled(取消看护); 对账孤儿传 failed(chat) 或 cancelled(shell/delegate)。 — 小欧-2026-12-05
+        """
         kind = None
         release_slot_now = not keep_slot
         with self._lock:
             rec = self._records.get(key)
             if rec is None or rec.state in TERMINAL:
                 return False
-            rec.state = "cancelled"
+            rec.state = state
             rec.reason = reason
             rec.finished_at = time.monotonic()
             rec.finished_at_iso = datetime.now().isoformat()
-            rec.cancel_requested = True
+            if state == "cancelled":
+                rec.cancel_requested = True
             rec.cancel = None
             kind = rec.kind
             if keep_slot:
@@ -638,12 +719,27 @@ class TaskHub:
                 self._metric("hub_finalize_timeout", kind=kind, task_key=key)
             else:
                 rec.handle = None
-            data = self._ended_data(rec, "cancelled", reason)
+            # 终态事件必须与台账同值: 孤儿收敛可能是 failed(chat), 写死 cancelled 会让
+            #   快照(state=failed)与事件(status=cancelled)互相矛盾 — 小欧-2026-12-05
+            data = self._ended_data(rec, state, reason)
             session_id = rec.session_id
         if release_slot_now and kind in (KIND_SHELL, KIND_DELEGATE):
             self.release_slot(kind)
         self._emit("task_ended", data, session_id)
         return True
+
+    def _should_settle_owner_hitl(self, key: str, owner_task_id: Optional[str]) -> bool:
+        """仅当被收敛的就是 owner chat, 或 owner chat 已终态时才补发 HITL settled。
+
+        单杀某条后台命令不能顺带收敛整个会话的待确认项(8.3.13 语义)。 — 小欧-2026-12-05
+        """
+        if not owner_task_id:
+            return False
+        if key == f"{KIND_CHAT}:{owner_task_id}":
+            return True
+        with self._lock:
+            rec = self._records.get(f"{KIND_CHAT}:{owner_task_id}")
+            return rec is not None and rec.state in TERMINAL
 
     async def _resend_hitl_settled(self, task_id: Optional[str]) -> None:
         """取消收敛后补发名下 pending HITL 的 hitl_settled(8.3.13); 正常完成不调用。
@@ -693,11 +789,12 @@ class TaskHub:
             return 300.0
 
     async def _reconcile_once(self) -> None:
-        """一轮对账: 终态淘汰 / 僵尸重试与释放 / 超长活跃告警。"""
+        """一轮对账: 终态淘汰 / 僵尸重试与释放 / 孤儿收敛 / 超长活跃告警。"""
         now = time.monotonic()
         evicted: List[str] = []
         retries: List[tuple] = []
         releases: List[str] = []
+        orphans: List[tuple] = []
         with self._lock:
             terminal = [(k, r) for k, r in self._records.items()
                         if r.state in TERMINAL and r.finished_at is not None]
@@ -735,6 +832,19 @@ class TaskHub:
                          else r.started_at + _ACTIVE_FALLBACK_SECONDS)
                 if now > limit:
                     logger.warning(f"[TaskHub] 任务超过声明 deadline 仍活跃: {k}")
+                # 孤儿收敛(P1-2): 句柄已退出仍活跃 = 执行体绕过 finish/cancel 的残留。
+                #   asyncio Task/Future 的 done 意味着协程已结束, 不可能再补 finish, 可安全收敛并还槽。
+                #   chat 语义为异常中断(failed/error); shell/delegate 多为取消路径丢失(cancelled/error)
+                #   — 小欧-2026-12-05
+                handle = r.handle
+                if handle is None or not callable(getattr(handle, "done", None)) or not handle.done():
+                    continue
+                if r.cancel_requested:
+                    orphans.append((k, "cancelled", "", r.owner_task_id))
+                elif r.kind == KIND_CHAT:
+                    orphans.append((k, "failed", "error", r.owner_task_id))
+                else:
+                    orphans.append((k, "cancelled", "error", r.owner_task_id))
             # 取消意图过期回收(TTL): 不依赖终态保留窗, 防长期运行无界增长
             for k, t in list(self._cancel_intents.items()):
                 if now - t > _CANCEL_INTENT_TTL:
@@ -750,13 +860,18 @@ class TaskHub:
                 res = cb()
                 if inspect.isawaitable(res):
                     # 2026-12-05 小欧: 僵尸重试的 async 回调必须限时, 否则 hang 会阻塞
-                    #   整个对账循环(终态淘汰/意图回收/僵尸释放全停摆)。用短固定上限并吞掉 CancelledError。
+                    #   整个对账循环(终态淘汰/意图回收/僵尸释放全停摆)。与看护同口径并吞掉 CancelledError。
                     try:
-                        await asyncio.wait_for(res, timeout=1.0)
+                        await asyncio.wait_for(res, timeout=self._finalize_timeout())
                     except (asyncio.TimeoutError, asyncio.CancelledError):
                         logger.error(f"[TaskHub] 僵尸重试取消回调超时(hang), 跳过: {k}")
             except Exception as exc:
                 logger.error(f"[TaskHub] 僵尸重试取消异常 {k}: {exc!r}")
+        for k, state, reason, owner in orphans:
+            if self._converge(k, reason=reason, state=state):
+                self._metric("hub_orphan_converged", kind=k.split(":", 1)[0], task_key=k)
+                if self._should_settle_owner_hitl(k, owner):
+                    await self._resend_hitl_settled(owner)
         for k in evicted:
             self._metric("hub_terminal_evicted", task_key=k)
         self._metric("hub_snapshot_size", active)

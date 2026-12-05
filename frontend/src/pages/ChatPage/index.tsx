@@ -66,6 +66,7 @@
 //   左栏徽章与锚点滞后。四类信封统一: task_started 直接锚定, 其余一律 DB 对账 + 刷新左栏 — 小欧-2026-12-04
 // 编辑历史: 2026-12-05 小欧 - 事件先按 kind 分流: 后台任务交给后台台账 store(会话 ID 为空也不丢), 会话任务
 //   沿用原锚定与对账路径; 去掉已删除的后台完成信封类型 — 小欧-2026-12-05
+// 编辑历史: 2026-12-05 小欧 - 三堂会审 P2-9: 挂载/切会话补一次后台任务快照对账, 断线缺口有权威兜底
 
 import React, {
   useState,
@@ -262,6 +263,7 @@ const ChatPage: React.FC = () => {
       void chatStreamStore.reconcileSession(sessionId);
     });
     void chatStreamStore.reconcileSession(sessionId); // 挂载/切会话即对账一次
+    void bgTasksStore.reconcile(sessionId); // 后台任务快照首轮对账(补事件缺口) — 小欧-2026-12-05
     return () => {
       removeReconcile();
       unsubscribe();

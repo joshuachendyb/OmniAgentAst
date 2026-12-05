@@ -9,6 +9,8 @@
  *   applyEvent 按 (taskKey, event_id) 去重，reconcile 用快照替换（不是累加），否则胶囊会重复 -1。
  *
  * 编辑历史: 2026-12-05 小欧 - 新建: [13] 8.4.5 统一事件/快照数据入口, 幂等增量 + 会话范围快照对账
+ * 编辑历史: 2026-12-05 小欧 - 三堂会审 P2-9: reconcile 按会话分槽单飞(原全局单飞吞掉跨会话请求);
+ *   对账后清理非本会话终态项(防 byKey 长期缓慢增长) — 小欧-2026-12-05
  */
 import { useSyncExternalStore } from 'react';
 
@@ -31,7 +33,8 @@ const EMPTY: BgTaskView[] = [];
 const byKey = new Map<string, BgTaskView>();
 let current: BgTaskView[] = EMPTY;
 const listeners = new Set<() => void>();
-let inflight: Promise<void> | null = null;
+/** 按会话分槽单飞: 不同会话的对账互不吞并（'' = 全量口） */
+const inflight = new Map<string, Promise<void>>();
 
 /** 已处理事件去重（双订阅/重连重放都只算一次）；有界，防长期运行的无界增长 */
 const seen = new Set<string>();
@@ -133,10 +136,13 @@ export function applyEvent(ev: LifecycleEvent): void {
 /**
  * 快照对账（整体替换，不是累加）。
  * 传 sessionId 时只替换该会话范围（其他会话的增量项保留），不传则全量替换。
+ * 单飞按会话分槽：不同会话并发对账互不吞并。 — 小欧-2026-12-05
  */
 export function reconcile(sessionId?: string): Promise<void> {
-  if (inflight) return inflight;
-  inflight = bgTaskApi
+  const scope = sessionId ?? '';
+  const running = inflight.get(scope);
+  if (running) return running;
+  const task = bgTaskApi
     .getBgTasks(sessionId, true)
     .then((r) => {
       if (!sessionId) {
@@ -157,6 +163,11 @@ export function reconcile(sessionId?: string): Promise<void> {
           sessionId: it.session_id ?? null,
         });
       }
+      // 终态项只保留本次对账范围（本会话）的；其他会话/全量口一律清掉，防 byKey 缓慢增长
+      for (const [k, v] of byKey) {
+        if (!isTerminal(v.state)) continue;
+        if (sessionId === undefined || v.sessionId !== sessionId) byKey.delete(k);
+      }
       recompute();
     })
     .catch((e) => {
@@ -164,9 +175,10 @@ export function reconcile(sessionId?: string): Promise<void> {
       console.warn('[bgTasks] 快照对账失败(保留增量):', e);
     })
     .finally(() => {
-      inflight = null;
+      inflight.delete(scope);
     });
-  return inflight;
+  inflight.set(scope, task);
+  return task;
 }
 
 const subscribe = (fn: () => void): (() => void) => {

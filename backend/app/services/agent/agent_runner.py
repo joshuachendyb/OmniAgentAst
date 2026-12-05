@@ -216,6 +216,8 @@
 #   status, 其仅写回字典无人消费), 调用收口为 extract_from_task(task_id, llm_agent=agent)。
 # 2026-12-05 - 小欧 - 会话任务接入治理台账: 运行首段登记(句柄/取消回调), 排队期已取消则登记后立即
 #   补取消; 终态由本层落账并出唯一终态事件; 并发闸门上限改读统一配额并在全空闲点热更。
+# 2026-12-05 - 小欧 - 三堂会审 P2-1: 取消回调的"领取句柄/打断协程/关 LLM 连接"各自兜异常,
+#   回调失败只告警, 不再让看护等满窗口误标 killed/进僵尸集。
 
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
@@ -452,12 +454,19 @@ async def run_agent_in_background(
     # 2026-12-05 小欧 - 治理登记(can_pause=True): chat 配额唯一执行点是 _TASK_GATE, Hub 只记账;
     #   取消回调把原 cancel_task 的"领取句柄+打断协程+关LLM连接"下沉(幂等语义原样保留)。
     async def _cancel_chat() -> None:
-        _agent_task = await claim_agent_task_for_cancel(task_id)
-        if _agent_task is not None:
-            _agent_task.cancel()
+        # 2026-12-05 小欧(P2-1): 两段各自兜异常 —— 任一失败都不能让看护等满窗口误标 killed/进僵尸集
+        try:
+            _agent_task = await claim_agent_task_for_cancel(task_id)
+            if _agent_task is not None:
+                _agent_task.cancel()
+        except Exception as _e:
+            logger.warning(f"[Runner] chat 取消打断协程失败(task={task_id}): {_e!r}")
         _llm = getattr(agent, "llm_client", None)
         if _llm is not None:
-            await _llm.cancel()
+            try:
+                await _llm.cancel()
+            except Exception as _e:
+                logger.warning(f"[Runner] chat 取消关闭 LLM 连接失败(task={task_id}): {_e!r}")
 
     _hub_rec = TaskRecord(
         task_key=f"chat:{task_id}", kind=KIND_CHAT,
