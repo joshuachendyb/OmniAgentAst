@@ -20,6 +20,8 @@
 # 2026-11-16 小欧 bug猎修: ①裸链接正则不再吞尾随 ASCII 标点(句号/逗号是句读不是 URL 组成,
 #   此前 "https://a.com/x." 判成 binary 抓取错址); ②扫描上限单源化为 MAX_TEXT_URLS(=8,
 #   与 contract.max_urls 同一常量, 消 4/8 双真源致预检静默丢条目)
+# 2026-12-06 00:00 小欧 - 文本附件解码走 app/utils/text_encoding 单源: 可疑判定显性标记, 消除 latin-1 静默乱码
+# 2026-12-06 00:33 小欧 - 统一字节入口与路径入口的可疑标记格式, 保持两路解码一致
 
 """attachments.extract — 按类型把附件变成注入文本。
 
@@ -44,6 +46,7 @@ from urllib.parse import urlsplit
 
 from app.file_browse import browse_service as browse
 from app.proc import proc_io
+from app.utils.text_encoding import resolve_text_encoding
 from app.wire_prefix import (
     INLINE_ATT_BODY,
     INLINE_ATT_BODY_KIND,
@@ -215,13 +218,12 @@ def text_body_from_bytes(att: dict[str, Any], raw: Optional[bytes]) -> str:
 
 
 def _decode_text_bytes(raw: bytes) -> str:
-    """字节解码: utf-8 → gbk → latin-1 逐个试, 失败用 replace 兜底。"""
-    for enc in ("utf-8", "gbk", "latin-1"):
-        try:
-            return raw.decode(enc)
-        except (UnicodeDecodeError, LookupError):
-            continue
-    return raw.decode("utf-8", errors="replace")
+    """字节解码: 编码判定走全局单源, 可疑时显性标记, 不静默返回乱码 — 小欧 2026-12-06"""
+    verdict = resolve_text_encoding(raw)
+    text = raw.decode(verdict.encoding, errors="replace")
+    if verdict.suspect:
+        return f"[编码判定可疑, 内容可能乱码] {text}"
+    return text
 
 
 def _head_and_count_bytes(raw: bytes, n: int) -> tuple[list[str], int]:
@@ -248,16 +250,11 @@ def _read_head_and_count(path: Path, n: int) -> tuple[list[str], int]:
         for raw_line in f:
             total += 1
             if total <= n:
-                try:
-                    head.append(raw_line.decode("utf-8").rstrip("\r\n"))
-                except UnicodeDecodeError:
-                    try:
-                        head.append(raw_line.decode("gbk").rstrip("\r\n"))
-                    except UnicodeDecodeError:
-                        # 2026-11-07 小欧 - 补 latin-1 兜底: 与 _read_text_full 编码能力对齐,
-                        #   否则 >256KB 档案头分支缺 latin-1, 同文件的 ≤/≥256KB 两侧解码不一致,
-                        #   超大 latin-1 文本档案头乱码(全文分支却正常)。
-                        head.append(raw_line.decode("latin-1").rstrip("\r\n"))
+                verdict = resolve_text_encoding(raw_line)
+                text = raw_line.decode(verdict.encoding, errors="replace").rstrip("\r\n")
+                if verdict.suspect:
+                    text = f"[编码判定可疑, 内容可能乱码] {text}"
+                head.append(text)
     return head, total
 
 

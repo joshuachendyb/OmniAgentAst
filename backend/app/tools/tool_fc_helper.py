@@ -18,6 +18,8 @@ Tool函数公共辅助代码 — 纯逻辑函数集合
 # 2026-07-24 - 小欧 - 修复: 去掉 validate_csv/xml 的 str(e)[:100]截断(helper层不截断, 调用方自行决定) — 北京老陈驱动
 # 2026-08-13 - 小沈 - P5b: backup_file 迁移至 app/utils/file_utils.py(消除 services/model/persistence→tools 实现依赖), 本文件 re-export 保持下游兼容
 # 2026-08-29 - 小沈 - 修复: _get_connection 按连接串驱动前缀(driver-aware, make_url().get_backend_name())选 connect_args 键名(psycopg2→connect_timeout / pymysql/mysqldb/mysqlconnector→timeout / psycopg→connect_timeout, 默认 connect_timeout), 覆盖 PG/mysql 等; 原仅 mysql 字面判断转发, 致 PG 超时键名非法直连500, 与实现层 timeout 语义统一。
+# 2026-12-05 小欧 - 编码判定收敛至 app/utils/text_encoding 单源: 删两份本地采样试探, CSV 自动编码改调单源
+# 2026-12-06 00:33 小欧 - CSV 自动编码改流式采样读取, 避免整文件读入内存造成大文件 OOM
 
 # 【铁规】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
@@ -42,10 +44,11 @@ import pandas as pd
 
 from app.constants import UTC_OFFSET_PATTERN
 from app.logger import logger
-from app.tools.tool_constants import DEFAULT_TIMEOUT_SEC, QINGMING_DATES, SUBPROCESS_TIMEOUT_SHORT
 from app.proc.proc_io import (
     run as proc_run,  # 零线程读管道(取代 subprocess.run 的 _readerthread) — 2026-11-04 小欧
 )
+from app.tools.tool_constants import DEFAULT_TIMEOUT_SEC, QINGMING_DATES, SUBPROCESS_TIMEOUT_SHORT
+from app.utils.text_encoding import DEFAULT_SAMPLE_BYTES, resolve_text_encoding
 
 # ═══════════════════════════════════════════════════════════════
 # 来自 common_helper.py
@@ -472,58 +475,12 @@ def validate_html_content(content: str) -> Optional[str]:
 # 来自 data_format_helper.py (纯逻辑部分)
 # ═══════════════════════════════════════════════════════════════
 
-def _detect_encoding(file_path) -> str:
-    """检测文件编码 — 小健 2026-05-25
-    Args:
-        file_path: Path对象或str路径
-    Returns:
-        检测到的编码名称字符串
-    """
-    try:
-        import chardet
-        with open(str(file_path), 'rb') as f:
-            raw = f.read(8192)
-        if not raw:
-            return 'utf-8'
-        result = chardet.detect(raw)
-        encoding = result.get('encoding', 'utf-8')
-        if encoding:
-            encoding = encoding.upper()
-            if encoding in ('UTF-8-SIG', 'UTF-8 BOM'):
-                return 'utf-8-sig'
-            if encoding in ('GB2312', 'GB18030'):
-                return 'gbk'
-        return (encoding or 'utf-8').lower()
-    except ImportError:
-        return 'utf-8'
-    except Exception:
-        return 'utf-8'
-
+# 编码判定统一走 app/utils/text_encoding.resolve_text_encoding, 本文件不再保留本地采样试探实现
 
 # ═══════════════════════════════════════════════════════════════
 # 来自 data_format_helper.py — 格式读写函数(纯逻辑版，不含build3)
 # 【铁律】以下函数返回纯数据或抛异常，严禁调用build_success/build_error
 # ═══════════════════════════════════════════════════════════════
-
-def _detect_encoding_simple(path, default: str = "utf-8") -> str:
-    """检测文件编码(简单版，基于BOM和UTF-8试探) — 小沈 2026-05-25"""
-    try:
-        with open(path, "rb") as f:
-            raw = f.read(4)
-            if raw.startswith(b'\xef\xbb\xbf'):
-                return "utf-8-sig"
-            elif raw.startswith(b'\xff\xfe'):
-                return "utf-16-le"
-            elif raw.startswith(b'\xfe\xff'):
-                return "utf-16-be"
-            else:
-                try:
-                    raw.decode("utf-8")
-                    return "utf-8"
-                except UnicodeDecodeError:
-                    return "latin-1"
-    except Exception:
-        return default
 
 
 def _write_json(file_path: str, data: Any, encoding: str = "utf-8", indent: int = 2, ensure_ascii: bool = False, create_parents: bool = True) -> Dict[str, Any]:
@@ -537,11 +494,15 @@ def _write_json(file_path: str, data: Any, encoding: str = "utf-8", indent: int 
 
 
 def _read_csv_basic(file_path: str, encoding: str = "auto_detect", delimiter: str = "auto_detect", has_header: bool = True, max_rows: int = 500, skip_blank_lines: bool = True) -> Dict[str, Any]:
-    """读取CSV文件，返回纯dict — 小沈 2026-05-25"""
+    """读取CSV文件，返回纯dict — 小沈 2026-05-25 — 小欧 2026-12-06 自动编码改调单源"""
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"文件不存在: {file_path}")
-    actual_encoding = _detect_encoding_simple(path) if encoding == "auto_detect" else encoding
+    if encoding == "auto_detect":
+        with path.open("rb") as fh:
+            actual_encoding = resolve_text_encoding(fh.read(DEFAULT_SAMPLE_BYTES)).encoding
+    else:
+        actual_encoding = encoding
     actual_delimiter = ","
     if delimiter == "auto_detect":
         try:
@@ -836,8 +797,6 @@ __all__ = [
     "validate_csv_content",
     "validate_xml_content",
     "validate_html_content",
-    "_detect_encoding",
-    "_detect_encoding_simple",
     "_write_json",
     "_read_csv_basic",
     "_parse_yaml",

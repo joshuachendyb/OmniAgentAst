@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
-**最后更新时间**: 2026-12-02
+**最后更新时间**: 2026-12-06 00:00:16
 **严禁^^ 写又臭又长的更新说明
 ---
 
@@ -704,8 +704,10 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `validate_csv_content` | 校验CSV内容 | content, max_check_lines | Optional[str] |
 | `validate_xml_content` | 校验XML内容 | content | Optional[str] |
 | `validate_html_content` | 校验HTML内容(HTMLParser) | content | Optional[str] |
-| `_detect_encoding` | 检测文件编码 | file_path | str |
-| `_detect_encoding_simple` | 简易编码检测 | path, default | str |
+| `resolve_text_encoding` | 全局唯一文本编码判定(采样边界回退/单字节编码可疑标记) | data | TextEncodingVerdict |
+| `get_file_encoding` | 文件编码判定(单源包装) | file_path | Dict |
+| `safe_read_lines` | 流式逐行读取+编码判定 | file_path | Optional[Tuple] |
+| `read_file_with_encodings` | 多编码回退读取+可疑标记 | path, preferred, max_bytes | Tuple |
 | `_write_json` | 写JSON文件 | file_path, data, encoding, indent, ensure_ascii, create_parents | Dict |
 | `_read_csv_basic` | 基础读CSV | file_path, encoding, delimiter, has_header, max_rows, skip_blank_lines | Dict |
 | `_parse_yaml` | 解析YAML文件 | file_path, encoding | Any |

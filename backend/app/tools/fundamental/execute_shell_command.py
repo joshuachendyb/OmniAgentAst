@@ -211,6 +211,7 @@
 # 2026-12-05 小欧 - 失败提示增 _nested_powershell_hint: ps7/ps5 命令里嵌套 powershell -command "..."
 #   时, 外层 PowerShell 展开双引号内 $_ 致 .Length 错误, LLM 误判"bash tool 剥离 $_"反复重试;
 #   工具不改命令, 只在失败 hint 里提示直写原生命令或写 .ps1 — 小欧-2026-12-05
+# 2026-12-06 00:00 小欧 - 重定向文件编码判定可疑时跳过自动转 UTF-8, 防止乱码被固化
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -618,13 +619,16 @@ def _close_if_blocks(s: str) -> str:
 # ═══════════════════════════════════════════════════════
 
 def _convert_redirect_to_utf8(command: str, cwd: Optional[str] = None) -> None:
-    """Shell >重定向输出文件自动转为UTF-8"""
+    """Shell >重定向输出文件自动转为UTF-8 — 小欧 2026-12-06 编码可疑时跳过转换"""
     target = _parse_redirect_path(command, cwd)
     if not target or not target.exists() or not target.is_file():
         return
     if target.stat().st_size > 1048576:
         return
     result = get_file_encoding(str(target))
+    if result and result.get("data", {}).get("suspect"):
+        logger.warning(f"[Shell] 重定向文件编码判定可疑, 跳过自动转UTF-8: {target}")
+        return
     encoding = result.get("data", {}).get("encoding", "") if result else ""
     if encoding in ("", "utf-8", "utf-8-sig", "ascii"):
         return

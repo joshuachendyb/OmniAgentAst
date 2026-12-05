@@ -46,6 +46,7 @@
 #   删 _arb_released 死标志(定值 False 后从未置 True, finally 恒真条件)
 # 2026-11-21 小欧 - 产物声明迁出 tool_response: 改 declare_artifact_file 挂 other_data["artifacts"];
 #   编码告警的 warning 分支也声明(文件确已落盘, 与 success 同口径), 条目补 form 形态 — 小欧-2026-11-21
+# 2026-12-06 00:00 小欧 - 追加编码判定可疑时放弃原编码改用 utf-8, 防止 latin-1 乱码被继续写入
 """
 F2: write — 写文本文件
 
@@ -104,7 +105,7 @@ from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性�
 
 
 def _detect_file_encoding_for_write(file_path: str, append: bool) -> str:
-    """统一编码检测 — 小沈 2026-05-25 — 小欧 2026-06-22 — 小欧 2026-06-30 抽公用"""
+    """统一编码检测 — 小沈 2026-05-25 — 小欧 2026-06-22 — 小欧 2026-06-30 抽公用 — 小欧 2026-12-06 可疑时改用utf-8"""
     if not append:
         return "utf-8"
     path = Path(file_path)
@@ -113,6 +114,9 @@ def _detect_file_encoding_for_write(file_path: str, append: bool) -> str:
     try:
         result = get_file_encoding(str(path))
         if result and result.get("data", {}).get("encoding"):
+            if result["data"].get("suspect"):
+                logger.warning(f"[write] 编码判定可疑, 追加改用 utf-8: {file_path}")
+                return "utf-8"
             return result["data"]["encoding"]
     except Exception:
         logger.warning(f"[write] 编码检测失败: {file_path}")

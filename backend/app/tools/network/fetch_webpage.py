@@ -54,6 +54,7 @@
 #   消除绕链第二实现, 反爬 SPA 站 Firecrawl/Tavily 云端代抓得以出场 — 商量-2026-11-24
 # 2026-12-03 17:12:50 小欧 - file:// 被拒时 detail/hint 点名 readmedia 与已注入附件: 2026-12-02
 #   实测模型连试 file/回环/内网四次失败、绕8分钟, 只因错误文案未指明本地工具 — 小欧-2026-12-03
+# 2026-12-06 00:00 小欧 - 网页正文解码走 app/utils/text_encoding 单源, 按字节截断后的非 UTF-8 页面不再乱码
 """
 N3: fetchpage — 获取和处理网页内容
 
@@ -117,6 +118,7 @@ from app.tools.toolhelper.tool_utils import save_text_to_file
 from app.tools.validate.timeout_validator import validate_timeout
 from app.tools.validate.url_validator import transcode_url, validate_proxy, validate_url
 from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
+from app.utils.text_encoding import resolve_text_encoding
 from app.utils.text_utils import smart_truncate_text
 
 _VOID_ELEMENTS = frozenset({
@@ -989,7 +991,7 @@ async def fetchpage(
                                 llm_data = _build_fetch_webpage_llm_data("success", duration_ms, url, extract_format, cf_resp.status_code, mime_type=mime, prompt=prompt, js_render=js_render, timeout=timeout, proxy=proxy)
                                 return build_success(data=media_result["data"], llm_data=llm_data, other_data=media_result["other_data"])
                             raw = cf_resp.content[:FETCHPAGE_OUTLIMIT_BODY_BYTES]
-                            html_content = raw.decode("utf-8", errors="replace")
+                            html_content = raw.decode(resolve_text_encoding(raw).encoding, errors="replace")
                             status_code = cf_resp.status_code
                         else:
                             resp.raise_for_status()
@@ -1015,7 +1017,8 @@ async def fetchpage(
                                 break
                             chunks.append(chunk[:remaining] if len(chunk) > remaining else chunk)
                             total += len(chunk)
-                        html_content = b''.join(chunks).decode('utf-8', errors='replace')
+                        _raw_body = b''.join(chunks)
+                        html_content = _raw_body.decode(resolve_text_encoding(_raw_body).encoding, errors='replace')
                         status_code = resp.status_code
 
             # 自动Playwright回退 — 小沈 2026-07-08 (从rolling-reader needs_browser() V4借鉴)

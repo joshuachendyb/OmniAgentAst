@@ -53,6 +53,7 @@
 #   唯一调用方恒传 False, 分支不可达(YAGNI); 参数/if dry_run 分支/恒 False 局部变量一并移除
 # 2026-11-21 小欧 - 产物声明迁出 tool_response: 改 declare_artifact_file 挂 other_data["artifacts"],
 #   success 与 warning(语法告警但已落盘)两态都声明, 条目补 form 形态 — 小欧-2026-11-21
+# 2026-12-06 00:33 小欧 - 编码判定单源化: 读取四元组接可疑标记, 可疑内容经 encoding_fallback 显性告知用户
 """
 F4: edit — 编辑文本文件
 
@@ -372,7 +373,7 @@ async def _precise_replace_in_file(
     mode: str = "once", ignore_case: bool = False,
     encoding: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """精确替换文件中的字符串(返回原始dict,不含build3/llm_data) — 小欧 2026-06-22 — 小欧 2026-07-11 replace_all→mode"""
+    """精确替换文件中的字符串(返回原始dict,不含build3/llm_data) — 小欧 2026-06-22 — 小欧 2026-07-11 replace_all→mode — 小欧 2026-12-06 接四元组可疑标记"""
     # 2026-10-20 小欧 - FIX: 删 dry_run 死参数 — 唯一调用方恒传 False(工具入口 2026-06-20 已删该参数),
     #   分支永远不可达, 属 YAGNI 死代码, 参数与分支一并移除 — 小欧-2026-10-20
     if not old_string:
@@ -402,7 +403,7 @@ async def _precise_replace_in_file(
         except Exception:
             pass
 
-        content, used_enc, err_msg = await _try_read_file_with_encodings(Path(_long), encoding)
+        content, used_enc, err_msg, _encoding_suspect = await _try_read_file_with_encodings(Path(_long), encoding)
         if err_msg:
             raise ValueError(err_msg)
         # 编码回退反馈: 用户指定编码但实际以其它编码读取成功 → 生成提示(LLM可见, 增强不退化) — 小欧 2026-08-09
@@ -410,6 +411,9 @@ async def _precise_replace_in_file(
         _encoding_fallback = ""
         if encoding and used_enc and used_enc != encoding:
             _encoding_fallback = f"指定编码 '{encoding}' 无效或无法解码，已回退使用 '{used_enc}' 读取"
+        if _encoding_suspect:
+            _suspect_hint = "编码判定可疑, 内容可能乱码；请用 encoding 参数指定正确编码后复核"
+            _encoding_fallback = "; ".join(p for p in (_encoding_fallback, _suspect_hint) if p)
         record_read(file_path, content)
 
         # 编码预检移入 _replace_sync：验完整落盘内容(write_content)，

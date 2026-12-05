@@ -36,6 +36,7 @@ F1: read — 读取文本文件
 # 2026-08-09 - 小欧 - DRY合并: 本地 _try_read_file_with_encodings 与 _looks_like_mojibake 迁入公共 file_encoding.read_file_with_encodings(import别名保持调用点零改动)
 #   病根: read/edit 各持一份同名编码回退读取实现且行为不一致(edit对preferred也做替换符检查, read对preferred直接返回)
 #   方案: 合并为公共版(取增强语义: 所有编码统一替换符阈值+mojibake检查); 本文件删除本地两份, 以 read_file_with_encodings as _try_read_file_with_encodings 复用; 清理死import(asyncio/List/Tuple/READ_INER_CJK_SAMPLE/get_file_encoding)
+# 2026-12-05 小欧 - 编码判定单源化: 读取四元组接可疑标记, 可疑时转 warning 显性告知用户
 # 【铁规1】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
@@ -171,7 +172,7 @@ async def read(
     tail: Optional[int] = None,
     encoding: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """读取文本文件 — 小沈 2026-05-25 重构拆分 — 小欧 2026-06-22 独立文件 — 小健 2026-06-24 增加文件类型前置检查 — 小欧 2026-06-28 新增tail参数替代offset负数 — 小欧 2026-07-11 路径参数统一为path
+    """读取文本文件 — 小沈 2026-05-25 重构拆分 — 小欧 2026-06-22 独立文件 — 小健 2026-06-24 增加文件类型前置检查 — 小欧 2026-06-28 新增tail参数替代offset负数 — 小欧 2026-07-11 路径参数统一为path — 小欧 2026-12-06 编码可疑转warning
     offset: 起始行号(正数); 不传limit时读到文件尾(超过输出上限则截断并标记)
     limit: 读取行数(1-1000)
     tail: 读取尾部N行（不能与offset/limit同时使用；误同时传入时按 tail 执行并忽略其余，返回警告）"""
@@ -245,7 +246,7 @@ async def read(
         # 2026-10-21 小欧 - 读前闸门（防 OOM）：原来整文件读进内存（几百 MB 文件会炸），
         #   现在按 READ_INPUT_MAX_BYTES 截断读取；超限时如实告知 Agent"只读到前 N"。
         _read_capped = file_size > READ_INPUT_MAX_BYTES
-        content, used_encoding, error = await _try_read_file_with_encodings(
+        content, used_encoding, error, _encoding_suspect = await _try_read_file_with_encodings(
             _p, encoding, max_bytes=READ_INPUT_MAX_BYTES
         )
         # 修复: 保存原始content用于record_read — 小欧 2026-08-05 4bug修复
@@ -296,6 +297,10 @@ async def read(
         if _real_total_lines:
             _total_lines = _real_total_lines
         _warning = _data.pop("warning", None)
+        if _encoding_suspect:
+            _warning = "; ".join(p for p in (
+                _warning, "编码判定可疑, 内容可能乱码；请用 encoding 参数指定正确编码后复核"
+            ) if p)
 
         duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
 
@@ -321,6 +326,10 @@ async def read(
             if _param_notice:
                 warning_hint = "；".join(
                     p for p in (warning_hint, "越界参数已按边界值执行；下次请直接传允许范围内的值") if p
+                )
+            if _encoding_suspect:
+                warning_hint = "；".join(
+                    p for p in (warning_hint, "请用 encoding 参数指定正确编码(如 utf-8/gbk)后重试") if p
                 )
             llm_data = _build_read_text_file_llm_data(
                 "warning", duration_ms, file_path=file_path,

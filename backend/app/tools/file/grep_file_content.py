@@ -43,6 +43,7 @@
 #   静态检测死代码(2条规则既漏报又误报, regex+timeout 已是真兜底, 超时收口唯一化)。
 # 2026-11-15 小欧 - 匹配引擎换 regex 库(支持单次 finditer 超时), 每次匹配传
 #   GREP_INPUT_MATCH_TIMEOUT_SECONDS=5s, 逐行检查 deadline; 超时走既有 truncated/warning 收口 — 小欧-2026-11-15
+# 2026-12-05 小欧 - 读取改走编码判定单源: 采样边界回退完整 UTF-8 字符, 可疑文件聚合为 warning 显性上抛
 """
 F7: grep_file_content — 搜索文件内容
 
@@ -86,13 +87,14 @@ from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性�
 )
 
 class GrepSyncResult(NamedTuple):
-    """_grep_files_sync 返回值 — 小沈 2026-07-05 — 小欧 2026-07-07 加truncated_by_deadline"""
+    """_grep_files_sync 返回值 — 小沈 2026-07-05 — 小欧 2026-07-07 加truncated_by_deadline — 小欧 2026-12-06 加suspect_files"""
     results: List[Dict]
     total_files: int
     total_matches: int
     truncated: bool
     truncated_by_deadline: bool
     skipped_binaries: List[str]
+    suspect_files: List[str]
 
 
 def _build_grep_file_content_llm_data(
@@ -103,8 +105,9 @@ def _build_grep_file_content_llm_data(
     user_glob: Optional[str] = None, user_ignore_case: Optional[bool] = None,
     truncated_by_deadline: bool = False,
     user_context: Optional[int] = None,
+    suspect_files: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """grep_file_content的llm_data构建函数 — 小健 2026-06-21 — 小欧 2026-06-22 — 小健 2026-06-23 添加结果数量限制提示 — 小欧 2026-07-07 超时秒数"""
+    """grep_file_content的llm_data构建函数 — 小健 2026-06-21 — 小欧 2026-06-22 — 小健 2026-06-23 添加结果数量限制提示 — 小欧 2026-07-07 超时秒数 — 小欧 2026-12-06 加可疑文件告警"""
     _timeout_sec = TOOL_TIMEOUTS.get("grep", TOOL_TIMEOUTS["default"])
     _act_params = {"pattern": pattern, "path": path}
     if user_glob:
@@ -123,18 +126,24 @@ def _build_grep_file_content_llm_data(
             "metrics": {},
         }
     if exec_code == "warning":
+        _detail_parts = []
+        _hint_parts = []
+        summary_suffix = ""
+        warning_message = "结果可能不完整"
         if truncated:
             _timeout_suffix = f"，超时({_timeout_sec}秒)" if truncated_by_deadline else ""
-            summary_suffix = f"（结果被截断，可能不完整）{_timeout_suffix}"
+            summary_suffix += f"（结果被截断，可能不完整）{_timeout_suffix}"
             warning_message = "结果被截断，可能不完整"
-            _detail_parts = []
             if truncated_by_deadline:
                 _detail_parts.append(f"搜索超时（{_timeout_sec}秒）")
-            warning_detail = ("，".join(_detail_parts) + "，仅返回部分结果") if _detail_parts else "仅返回部分结果"
-            if truncated_by_deadline:
-                warning_hint = f"搜索超时（{_timeout_sec}秒），可缩小搜索范围或增加超时时间"
-            else:
-                warning_hint = ""
+                _hint_parts.append(f"搜索超时（{_timeout_sec}秒），可缩小搜索范围或增加超时时间")
+            _detail_parts.append("仅返回部分结果")
+        if suspect_files:
+            summary_suffix += f"（{len(suspect_files)}个文件编码判定可疑，内容可能乱码）"
+            _detail_parts.append(f"编码判定可疑文件: {', '.join(suspect_files[:3])}")
+            _hint_parts.append("可疑文件内容可能乱码, 请用 read 工具指定 encoding 参数复核")
+        warning_detail = "，".join(_detail_parts)
+        warning_hint = "；".join(_hint_parts)
         return {
             "summary": f"搜内容{{{pattern}}}，成功：{total_files}个文件{total_matches}行匹配{summary_suffix}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜内容), 去",提示说明" — 小欧-2026-10-14
             "action": {"tool": "grep", "tool_zh": "搜内容", "params": _act_params},
@@ -169,6 +178,7 @@ def _grep_files_sync(
     total_matches = 0
     total_files = 0
     skipped_binary_files = []  # 记录跳过的二进制文件
+    suspect_files = []  # 编码判定可疑的文件, 收口时显性告知用户
     _deadline_exceeded = False
     # 2026-11-13 商量 - glob 花括号展开(单源 expand_braces): fnmatch 不认 {a,b}, LLM 常写
     #   "*.{py,ts,tsx}" 表达多扩展名过滤, 直接匹配必然 0 命中(表现为"明明有文件却搜不到")。
@@ -197,9 +207,12 @@ def _grep_files_sync(
                 skipped_binary_files.append(str(fpath))
                 return
 
-        lines_iter = safe_read_lines(fpath)
-        if lines_iter is None:
+        _read = safe_read_lines(fpath)
+        if _read is None:
             return
+        lines_iter, _verdict = _read
+        if _verdict.suspect:
+            suspect_files.append(str(fpath))
         # 2026-11-14 小欧 - safe_read_lines 流式化: context 需随机访问(lines[i])仅此时物化为列表,
         #   否则流式逐行消费, 内存 O(行), G级 log 可查
         lines = list(lines_iter) if context > 0 else lines_iter
@@ -264,7 +277,7 @@ def _grep_files_sync(
                 _search_one_file(fpath)
 
     truncated = _deadline_exceeded
-    return GrepSyncResult(results, total_files, total_matches, truncated, _deadline_exceeded, skipped_binary_files)
+    return GrepSyncResult(results, total_files, total_matches, truncated, _deadline_exceeded, skipped_binary_files, suspect_files)
 
 
 def _sort_grep_results_by_mtime(results: List[Dict]) -> None:
@@ -399,7 +412,7 @@ async def grep(
     _truncated_results, _real_total_matches, _real_files = _apply_grep_outlim(gr.results)
     gr = GrepSyncResult(
         _truncated_results, _real_files, _real_total_matches,
-        gr.truncated, gr.truncated_by_deadline, gr.skipped_binaries,
+        gr.truncated, gr.truncated_by_deadline, gr.skipped_binaries, gr.suspect_files,
     )
 
     # P06优化: 过滤已被删除/重命名的文件(截断后最终结果上做,避免双重GrepSyncResult重建), 重算files/matches — 小欧 2026-08-07
@@ -410,7 +423,7 @@ async def grep(
                 _alive,
                 len({m["file"] for m in _alive}),
                 sum(len(m.get("matched", [])) for m in _alive),
-                gr.truncated, gr.truncated_by_deadline, gr.skipped_binaries)
+                gr.truncated, gr.truncated_by_deadline, gr.skipped_binaries, gr.suspect_files)
 
     # =============================================================================
     # 数据设计：total_matches/total_files 既留在 data 中（供前端/断言读取），
@@ -428,13 +441,14 @@ async def grep(
 
     duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
 
-    exec_code = "warning" if gr.truncated else "success"
+    exec_code = "warning" if (gr.truncated or gr.suspect_files) else "success"
     llm_data = _build_grep_file_content_llm_data(
         exec_code, duration_ms, pattern=pattern, path=path,
         total_files=gr.total_files, total_matches=gr.total_matches, truncated=gr.truncated,
         user_glob=glob, user_ignore_case=ignore_case,
         truncated_by_deadline=gr.truncated_by_deadline,
         user_context=context,
+        suspect_files=gr.suspect_files,
     )
 
     if exec_code == "warning":
