@@ -208,6 +208,9 @@
 #   _looks_like_bash 的 ls/grep/head/tail 判据锚到语句起始, 排除 git 子命令与路径子串误判。 — 小欧-2026-12-04
 # 2026-12-05 - 小欧 - 后台命令启动时从工具上下文取会话 ID 一并交给后台支撑层, 供治理台账继承归属,
 #   会话级联取消据此覆盖后台命令
+# 2026-12-05 小欧 - 失败提示增 _nested_powershell_hint: ps7/ps5 命令里嵌套 powershell -command "..."
+#   时, 外层 PowerShell 展开双引号内 $_ 致 .Length 错误, LLM 误判"bash tool 剥离 $_"反复重试;
+#   工具不改命令, 只在失败 hint 里提示直写原生命令或写 .ps1 — 小欧-2026-12-05
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -839,6 +842,23 @@ def _shell_mismatch_hint(shell_type: str, stderr: str) -> str:
     elif shell_type == "bash":
         return "命令可能包含Windows本地语法，建议设置shell_type='ps7'或shell_type='cmd'"
     return ""
+
+
+def _nested_powershell_hint(command: str, shell_type: str) -> str:
+    """ps7/ps5 命令里又嵌套 powershell -command \"...\" 时给提示。
+
+    病根(2026-12-05 实测): 外层 pwsh -Command 已在 PowerShell 中, 命令里再写
+      powershell -command "Get-ChildItem ... { $_.Length ... }"
+    双引号内的 $_ 被外层 PowerShell 当变量展开为空 → 传给内层变成 .Length →
+    "无法将 .Length 识别为 cmdlet" → LLM 误判成"bash tool 把 $_ 剥掉了"反复重试。
+    这是 PowerShell 双引号语义, 工具层不改命令, 只提示正确写法。 — 小欧-2026-12-05
+    """
+    if shell_type not in ("ps7", "ps5"):
+        return ""
+    if not re.search(r'(?i)\b(?:powershell|pwsh)\s+-command\s*"', command):
+        return ""
+    return ("命令里嵌套了 powershell -command \"...\"：外层 PowerShell 会把双引号内的 $_ 展开为空，"
+            "导致 .Length 之类错误。请直接写原生 PowerShell 命令或写入 .ps1 文件执行。")
 
 
 def _strip_quoted_content(command: str) -> str:
@@ -1475,7 +1495,9 @@ def shell(
                 _err_code = ERR_SHELL_EXEC
                 _detail = (stderr_str if stderr_str.strip()
                            else f"退出码{returncode}({EXIT_CODE_MEANING.get(returncode, '未知错误')})")
-            _hint = _shell_mismatch_hint(shell_type, _stderr_for_diag) or "请检查命令语法和参数"
+            _hint = (_nested_powershell_hint(processed_command, shell_type)
+                     or _shell_mismatch_hint(shell_type, _stderr_for_diag)
+                     or "请检查命令语法和参数")
 
         # 只调 1 次 _build_..._llm_data
         llm = _build_execute_shell_command_llm_data(
