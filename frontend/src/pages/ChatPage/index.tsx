@@ -66,7 +66,7 @@
 //   左栏徽章与锚点滞后。四类信封统一: task_started 直接锚定, 其余一律 DB 对账 + 刷新左栏 — 小欧-2026-12-04
 // 编辑历史: 2026-12-05 小欧 - 事件先按 kind 分流: 后台任务交给后台台账 store(会话 ID 为空也不丢), 会话任务
 //   沿用原锚定与对账路径; 去掉已删除的后台完成信封类型 — 小欧-2026-12-05
-// 编辑历史: 2026-12-05 小欧 - 三堂会审 P2-9: 挂载/切会话补一次后台任务快照对账, 断线缺口有权威兜底
+// 编辑历史: 2026-12-05 小欧 - 挂载/切会话补一次后台任务快照对账, 断线缺口有权威兜底 — 小欧-2026-12-05
 
 import React, {
   useState,
@@ -225,12 +225,12 @@ const ChatPage: React.FC = () => {
 
   // 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询: SSE 信封即时推 task_started(带 task_id/created_at)直接重锚,
   //   挂载/重连各对账一次, 只处理本会话(其他会话由壳层 Layout 刷新顶栏)
-  // 2026-12-05 小欧 - [13] 事件统一: 任务事件按 kind 分流(chat 走本页对账, shell/delegate 进 bgTasksStore);
+  // 2026-12-05 小欧 - 事件统一: 任务事件按 kind 分流(chat 走本页对账, shell/delegate 进 bgTasksStore);
   //   task_ended/task_status_changed 仍触发 DB 对账兜底, final 帧丢失不卡死(对账按 chat_tasks 权威收敛)。
   useEffect(() => {
     if (!sessionId) return undefined;
     const unsubscribe = subscribeLifecycle((ev) => {
-      // 2026-12-05 小欧 - [13] 先按 kind 分流再按会话过滤: 后台事件 session_id 可能为 null(root/直调),
+      // 2026-12-05 小欧 - 先按 kind 分流再按会话过滤: 后台事件 session_id 可能为 null(root/直调),
       //   不能被会话过滤丢掉; 仅任务事件有 kind, HITL 的 kind(question/confirm)不参与本判定。
       const isTaskEv =
         ev.type === 'task_started' ||
@@ -240,7 +240,7 @@ const ChatPage: React.FC = () => {
         ? ((ev.data as { kind?: string }).kind ?? 'chat')
         : null;
       if (isTaskEv && kind !== 'chat') {
-        bgTasksStore.applyEvent(ev); // store 幂等(双订阅不重复计数)
+        bgTasksStore.applyEvent(ev); // store 幂等(双订阅不重复计数) — 小欧-2026-12-05
         if (ev.type === 'task_ended') void bgTasksStore.reconcile(sessionId);
         return;
       }

@@ -12,8 +12,8 @@
 #   决定注入或续跑, 清僵尸归位编排层; 关键分叉留日志 — 小欧-2026-12-04
 # 2026-12-05 小欧 - 播报收口: 删 bg_shell_done(终态由 Hub task_ended(kind=shell) 发); 补会话存活校验
 #   (已删会话只落盘, 不注入/不续跑, 堵删除窗口竞态) — 小欧-2026-12-05
-# 2026-12-05 小欧 - 三堂会审 P2-12: 会话存活查询包 try, DB 抖动按"未知→存活"处理, 不再让异常
-#   冒泡到 _finish_and_notify 兜底落盘 — 小欧-2026-12-05
+# 2026-12-05 小欧 - 会话存活查询包 try, DB 抖动按"未知→存活"处理, 不再让异常冒泡到
+#   _finish_and_notify 的兜底落盘 — 小欧-2026-12-05
 """
 S: bg_shell_notifier — 后台命令完成后的业务路由
 
@@ -64,7 +64,7 @@ async def notify_bg_shell_done(*, shell_id: str, task_id: str, notice_id: str,
         logger.warning(f"[bg_shell] {shell_id} 会话已删除, 通知降级落盘: {output_file}")
         persist_notice_text(output_file, text)
         return
-    # 2026-12-05 小欧 - 播报已交 Hub(task_ended(kind=shell)), 本函数只留业务路由(8.3.8)。
+    # 2026-12-05 小欧 - 播报已交 Hub(task_ended(kind=shell)), 本函数只留业务路由。
 
     active_tid = await has_active_task_in_session(session_id)
     logger.info(

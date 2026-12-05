@@ -50,7 +50,7 @@
 #   关键日志带统一任务键。
 # 2026-12-05 小欧 - 深度场景整改: terminate 失败时兜底置 killed 并归还物理槽 _BG_SEM,
 #   防取消落地失败导致后续后台命令全被拒(Hub 侧僵尸机制持逻辑槽兜底在跑进程)。
-# 2026-12-05 小欧 - 三堂会审整改(P1-1): 台账登记提前到等待协程提交之前(零窗口),
+# 2026-12-05 小欧 - 登记顺序整改: 台账登记提前到等待协程提交之前(零窗口),
 #   提交成功后经 hub.set_handle 挂执行体句柄; 提交失败走 hub.finish(failed) 归还逻辑槽,
 #   杜绝"执行体先完成 → finish 未知任务 → 登记后永久 running + 槽位泄漏"。
 """
@@ -88,7 +88,7 @@ _TASK_HUB = None
 _TASK_RECORD = None
 _KIND_SHELL = "shell"
 
-# 2026-12-05 小欧 - 配置键迁移(8.1 步骤6): 新键优先, 旧键作缺省(与 Hub.capacity 同口径);
+# 2026-12-05 小欧 - 配置键迁移: 新键优先, 旧键作缺省(与 Hub.capacity 同口径);
 #   物理闸门上限仍在导入期冻结, Hub 逻辑配额可热更, 实际上限 = min(二者)。
 _BG_MAX = max(1, int(get_config().get(
     "tuning.concurrency.task_hub_kind_max.shell",
@@ -104,7 +104,7 @@ _NOTICE_TAIL_CHARS = 600       # 完成通知附带的输出尾部字符数(超�
 _NOTICE_CMD_CHARS = 200        # 完成通知里的命令展示上限(超则加省略号) — 小欧-2026-11-21
 _NOTICE_FOOTER = "[结合上下文,核查执行结果]"   # 通知末行: 提醒 LLM 结合上下文核对结果 — 小欧-2026-11-21
 HD_Notice = "[后台通知]"                       # 后台完成通知正文前缀(唯一生产者在本模块) — 小欧-2026-11-21
-# outcome → (Hub state, reason) 换算表(4.4); killed 走看护路径收敛, adapter 不 finish — 小欧-2026-12-05
+# outcome → (Hub state, reason) 换算表; killed 走看护路径收敛, adapter 侧不 finish — 小欧-2026-12-05
 _HUB_STATE = {"completed": ("completed", ""), "failed": ("failed", ""),
               "timeout": ("failed", "timeout"), "oversize": ("failed", "oversize"),
               "killed": ("cancelled", "killed")}
@@ -297,9 +297,9 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
             }
         # 跨线程提交: shell() 在 _SHELL_EXECUTOR 工作线程执行, 线程内无事件循环,
         # asyncio.create_task 直接调用必炸 → run_coroutine_threadsafe 提交主循环。
-        # 2026-12-05 小欧(架构整改): 执行体句柄必须是 asyncio Future(有 .done()); 宿主 id 是字符串、
+        # 2026-12-05 小欧: 执行体句柄必须是 asyncio Future(有 .done()); 宿主 id 是字符串、
         #   无可判活句柄, 会让取消看护永远等满 finalize_timeout 并误标 killed/僵尸持槽。
-        # 2026-12-05 小欧(三堂会审 P1-1): 登记必须先于等待协程提交 —— 否则极快命令可能在登记前
+        # 2026-12-05 小欧: 登记必须先于等待协程提交 —— 否则极快命令可能在登记前
         #   就 finish(未知任务), 随后登记出一条永久 running + 逻辑槽永不归还。先登记(handle=None),
         #   提交成功再 set_handle 挂句柄; 提交失败走 finish(failed) 归还逻辑槽。
         if _TASK_HUB is not None and _TASK_RECORD is not None:
@@ -349,7 +349,7 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                              f"等待协程提交失败: {_sub_e}", "服务正在关闭, 请稍后重试",
                              _dur(), shell_type, cwd)
 
-        # 提交成功才挂执行体句柄: 看护可判活; 若登记后已被取消/收敛, set_handle 不复活终态
+        # 提交成功才挂执行体句柄: 看护可判活; 若登记后已被取消/收敛, set_handle 不复活终态 — 小欧-2026-12-05
         if _TASK_HUB is not None and hub_registered:
             _TASK_HUB.set_handle(_task_key, fut)
         _BG_TASKS.add(fut)
@@ -605,7 +605,7 @@ async def _finish_and_notify(shell_id: str, info: dict, rc: int, outcome: str,
         logger.info(f"[bg_shell] task_key=shell:{shell_id} 已被任务取消连带杀, 跳过完成通知")
         return
 
-    # 治理终态: killed 由 Hub 看护收敛, 其余在此换算落账(4.4) — 小欧-2026-12-05
+    # 治理终态: killed 由 Hub 看护收敛, 其余在此换算落账 — 小欧-2026-12-05
     if _TASK_HUB is not None:
         _st, _rs = _HUB_STATE.get(outcome, ("failed", ""))
         if _st != "cancelled":

@@ -55,7 +55,7 @@
 //   分开表达; 挂载/窗口聚焦/路由变化各拉一次 refreshRunningTasks, 壳层仍只透传 — 小欧-2026-11-03
 // 编辑历史: 2026-11-24 商量 - 接入生命周期事件流与 HITL 待处理项: 订阅 sessionEventsStore + hitlPendingStore, 顶栏角标即时感知任务起停与待确认项
 // 编辑历史: 2026-12-05 小欧 - 生命周期事件按 kind 分流: 后台任务交给后台台账 store, 会话任务才刷新在跑任务列表 - 小欧-2026-12-05
-// 编辑历史: 2026-12-05 小欧 - 三堂会审 P2-9: 壳层挂载/重连补后台任务全量快照对账, 非会话页也能收敛 - 小欧-2026-12-05
+// 编辑历史: 2026-12-05 小欧 - 壳层挂载/重连补后台任务全量快照对账, 非会话页也能收敛 - 小欧-2026-12-05
 /**
  * Layout组件 - 应用主布局（响应式版）
  *
@@ -197,7 +197,7 @@ const AppLayout: React.FC<LayoutProps> = ({
         ev.type === 'task_ended' ||
         ev.type === 'task_status_changed'
       ) {
-        // 2026-12-05 小欧 - [13] 按 kind 分流: 后台任务进 bgTasksStore(胶囊), chat 才刷新在跑任务
+        // 2026-12-05 小欧 - 按 kind 分流: 后台任务进 bgTasksStore(胶囊), chat 才刷新在跑任务
         const kind = (ev.data as { kind?: string }).kind ?? 'chat';
         if (kind !== 'chat') {
           bgTasksStore.applyEvent(ev);

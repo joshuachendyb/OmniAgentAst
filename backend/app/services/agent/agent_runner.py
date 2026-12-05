@@ -216,8 +216,8 @@
 #   status, 其仅写回字典无人消费), 调用收口为 extract_from_task(task_id, llm_agent=agent)。
 # 2026-12-05 - 小欧 - 会话任务接入治理台账: 运行首段登记(句柄/取消回调), 排队期已取消则登记后立即
 #   补取消; 终态由本层落账并出唯一终态事件; 并发闸门上限改读统一配额并在全空闲点热更。
-# 2026-12-05 - 小欧 - 三堂会审 P2-1: 取消回调的"领取句柄/打断协程/关 LLM 连接"各自兜异常,
-#   回调失败只告警, 不再让看护等满窗口误标 killed/进僵尸集。
+# 2026-12-05 - 小欧 - 取消回调两段各自兜异常(领取句柄并打断协程、关闭 LLM 连接), 失败只告警,
+#   不再让看护等满窗口误标 killed/进僵尸集。
 
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
@@ -454,7 +454,7 @@ async def run_agent_in_background(
     # 2026-12-05 小欧 - 治理登记(can_pause=True): chat 配额唯一执行点是 _TASK_GATE, Hub 只记账;
     #   取消回调把原 cancel_task 的"领取句柄+打断协程+关LLM连接"下沉(幂等语义原样保留)。
     async def _cancel_chat() -> None:
-        # 2026-12-05 小欧(P2-1): 两段各自兜异常 —— 任一失败都不能让看护等满窗口误标 killed/进僵尸集
+        # 2026-12-05 小欧: 两段各自兜异常 —— 任一失败都不能让看护等满窗口误标 killed/进僵尸集
         try:
             _agent_task = await claim_agent_task_for_cancel(task_id)
             if _agent_task is not None:
@@ -1091,7 +1091,7 @@ async def run_agent_in_background(
                 logger.warning(f"[Runner] token对账查询失败(task={task_id}): {_rec_e!r}")
 
         # 2026-12-05 小欧 - 治理终态: 此时 chat_tasks 终态已写(先库后事件, 前端对账读得到权威值);
-        #   cancelled 由看护收敛(4.4 唯一入口), paused 不是终态, 只有 completed/failed 在此落账。
+        #   cancelled 由看护收敛(唯一收敛入口), paused 不是终态, 只有 completed/failed 在此落账。
         if _terminal_status in ("completed", "failed"):
             hub.finish(f"chat:{task_id}", _terminal_status)
 

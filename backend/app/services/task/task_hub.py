@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 修改历史:
-# 2026-12-05 小欧 新建: 后台任务治理 Hub(唯一台账 + 控制口 + 快照口) — [13] 4.3~4.5/5.2~5.6/8.3.1。
+# 2026-12-05 小欧 新建: 后台任务治理 Hub(唯一台账 + 控制口 + 快照口)。
 #   线程模型: RLock 只保护台账; 锁内不 await、不回调、不播报; 播报与 Task.cancel 经主循环投递。
 # 2026-12-05 小欧 全系统整改: ①取消意图集合根治窗口竞态; ②handle 判活; ③指标环可查;
 #   ④event_fields 下沉 kind 专属字段(Hub 零 if kind, 新 kind 零改动); ⑤无 loop 回调全留主循环防跨线程;
@@ -10,14 +10,17 @@
 #   与看护; ④handle 不可判活时不误标 killed, 按回调结果快速收敛; ⑤修正 requested(list) 与 int
 #   比较的 TypeError(曾致所有取消意图静默失效); ⑥配置 0 不再被 or 吞成缺省(终态保留/超时窗口);
 #   ⑦已终态任务跳过取消回调; ⑧⑨async 取消回调与僵尸重试回调加 wait_for 限时防 hang 阻塞。
-# 2026-12-05 小欧 三堂会审整改(2 P1 + 12 P2): ①reconcile 孤儿收敛(句柄已退出仍活跃→按 kind
-#   落终态并还槽); ②新增 set_handle 三段式句柄挂载(先登记后提交, 根治 shell 完成早于登记窗口);
-#   ③finish 未知任务兜底播 task_ended(胶囊/WebPush 不永久悬挂); ④acquire_slot/register 治理故障
-#   补记账/补插记录, 防逻辑槽永久泄漏; ⑤配额读配置移出锁(锁内无外部 I/O); ⑥快照对 session_id
-#   为空的项按 owner 归属兜底; ⑦补发 HITL settled 仅限 owner chat 已收敛(per-shell 取消不误伤);
-#   ⑧新增 state_of 供调用方区分"无台账"与"状态未变", 消除重复播报; ⑨僵尸重试与看护同口径限时;
-#   ⑩finalize 默认 8s(原 5s 与宿主 RECV_SLACK=5s 正撞)。
-"""后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。线程模型见文档[13]第五章。
+# 2026-12-05 小欧 治理对账整改: ①周期对账收敛"句柄已退出仍活跃"的残留(按种类落终态并归还槽位);
+#   ②新增 set_handle 三段式句柄挂载(先登记后提交, 消除 shell 完成早于登记的窗口);
+#   ③终态未知任务也播 task_ended(消费方不永久悬挂); ④预占/登记遇治理故障补记账、补插记录,
+#   防逻辑槽永久泄漏; ⑤配额读配置移出锁(锁内无外部 I/O); ⑥会话快照对无 session_id 的项按
+#   owner 归属兜底; ⑦补发待确认项收敛仅限 owner 会话任务自身已收敛; ⑧新增 state_of 供调用方
+#   区分"无台账"与"状态未变", 消除重复播报; ⑨僵尸重试与取消看护同口径限时; ⑩取消看护窗口
+#   默认 8s(原 5s 与宿主收尾 5s 相撞)。
+# 2026-12-05 小欧 复核整改: ①收敛终态事件状态与台账同值(原先写死 cancelled, 与 failed 台账矛盾);
+#   ②全局并发上限 0 按"不限制"处理(原先 0 会拒绝全部任务); ③补发待确认项判定改锁内读取;
+#   ④WebPush 对无会话定位的终态不推送(避免空通知)。
+"""后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
 - 本模块只做治理(登记/状态/终态/取消/快照/配额记账), 绝不执行业务续跑;
@@ -52,13 +55,13 @@ _ZOMBIE_MAX = 32
 _ACTIVE_FALLBACK_SECONDS = 24 * 3600.0
 # 取消意图 TTL: 覆盖"提交/排队 → 登记"窗口; 过期回收防无界泄漏(不依赖终态保留窗)
 _CANCEL_INTENT_TTL = 300.0
-# Hub 内部指标环形缓冲: 不改 app/monitoring(8.2), 但指标必须可查询, 否则可观测性等于没有
+# Hub 内部指标环形缓冲: 不改 app/monitoring, 但指标必须可查询, 否则可观测性等于没有
 _METRIC_RING_MAX = 256
 
 
 @dataclass
 class TaskRecord:
-    """一个后台任务的最小事实集 — [13] 4.3。只放三处(台账/事件/快照)都需要的事实。"""
+    """一个后台任务的最小事实集。只放三处(台账/事件/快照)都需要的事实。"""
 
     task_key: str                     # kind:id; chat:task-... / shell:bgsh_... / delegate:d-...
     kind: str                         # chat | shell | delegate
@@ -87,7 +90,7 @@ class TaskRecord:
 
 
 class TaskHub:
-    """任务治理 Hub(模块级单例 hub) — [13] 4.5"""
+    """任务治理 Hub(模块级单例 hub)"""
 
     def __init__(self) -> None:
         self._records: Dict[str, TaskRecord] = {}
@@ -141,7 +144,7 @@ class TaskHub:
             key = f"tuning.concurrency.task_hub_kind_max.{kind}"
         value = get_config().get(key, None)
         if value is None and kind == KIND_SHELL:
-            # 一次性迁移: 旧键作新键缺省, 删除旧键后不留双写(8.1 步骤6)
+            # 一次性迁移: 旧键作新键缺省, 删除旧键后不留双写
             value = get_config().get("tuning.concurrency.shell_max_background", None)
             if value is not None and not self._legacy_key_warned:
                 self._legacy_key_warned = True
@@ -390,7 +393,7 @@ class TaskHub:
             logger.error(f"[TaskHub] finish 治理故障: {task_key} {exc!r}")
             return False
         finally:
-            # 配额不得因治理故障泄漏: 异常路径也保证归还 (5.5)
+            # 配额不得因治理故障泄漏: 异常路径也保证归还
             if kind in (KIND_SHELL, KIND_DELEGATE):
                 self.release_slot(kind)
 
@@ -654,7 +657,7 @@ class TaskHub:
                 elif handle is None or not callable(getattr(handle, "done", None)):
                     # 2026-12-05 小欧: 句柄不可判活时不能等满超时标 killed(误杀)。
                     #   仅当取消回调成功执行(无异常)才快速收敛 cancelled/reason="";
-                    #   回调抛异常仍走下方超时兜底 killed(9.4.1-22: 回调异常仍起看护) — 小欧-2026-12-05
+                    #   回调抛异常仍走下方超时兜底 killed(回调异常仍起看护) — 小欧-2026-12-05
                     with self._lock:
                         _rec = self._records.get(key)
                         _owner = _rec.owner_task_id if _rec is not None else None
@@ -731,7 +734,7 @@ class TaskHub:
     def _should_settle_owner_hitl(self, key: str, owner_task_id: Optional[str]) -> bool:
         """仅当被收敛的就是 owner chat, 或 owner chat 已终态时才补发 HITL settled。
 
-        单杀某条后台命令不能顺带收敛整个会话的待确认项(8.3.13 语义)。 — 小欧-2026-12-05
+        单杀某条后台命令不能顺带收敛整个会话的待确认项。 — 小欧-2026-12-05
         """
         if not owner_task_id:
             return False
@@ -742,11 +745,11 @@ class TaskHub:
             return rec is not None and rec.state in TERMINAL
 
     async def _resend_hitl_settled(self, task_id: Optional[str]) -> None:
-        """取消收敛后补发名下 pending HITL 的 hitl_settled(8.3.13); 正常完成不调用。
+        """取消收敛后补发名下 pending HITL 的 hitl_settled; 正常完成不调用。
 
         settled 事件由既有 resolve_* 函数发出, Hub 不自造; 失败只记 error 不影响主流程。
         question 用 cancelled=True(取消语义); confirmation 无取消入口, 用 confirmed=False
-        (下游读作"用户拒绝", 与文档 8.3.13 的取舍一致)。
+        (下游读作"用户拒绝", 与取消语义的取舍一致)。
         """
         if not task_id:
             return
@@ -832,7 +835,7 @@ class TaskHub:
                          else r.started_at + _ACTIVE_FALLBACK_SECONDS)
                 if now > limit:
                     logger.warning(f"[TaskHub] 任务超过声明 deadline 仍活跃: {k}")
-                # 孤儿收敛(P1-2): 句柄已退出仍活跃 = 执行体绕过 finish/cancel 的残留。
+                # 孤儿收敛: 句柄已退出仍活跃 = 执行体绕过 finish/cancel 的残留。
                 #   asyncio Task/Future 的 done 意味着协程已结束, 不可能再补 finish, 可安全收敛并还槽。
                 #   chat 语义为异常中断(failed/error); shell/delegate 多为取消路径丢失(cancelled/error)
                 #   — 小欧-2026-12-05
@@ -900,7 +903,7 @@ class TaskHub:
             pass
 
     def snapshot_metrics(self) -> List[Dict[str, Any]]:
-        """最近 N 条治理指标(只读投影)。不动 app/monitoring(8.2), 但让指标可查。"""
+        """最近 N 条治理指标(只读投影)。不动 app/monitoring, 但让指标可查。"""
         try:
             with self._lock:
                 return [dict(m) for m in self._metrics]

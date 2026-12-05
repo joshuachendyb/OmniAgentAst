@@ -1,15 +1,15 @@
 /**
  * bgTasksStore — 后台任务(shell / delegate)胶囊视图的增量入口与快照对账口
  *
- * 数据入口（[13] 8.4.5）：
+ * 数据入口：
  *   - 增量：统一生命周期事件（task_started / task_status_changed / task_ended，均带 kind）
  *   - 全量：GET /chat/bg-tasks 快照（include_terminal=true），用于断线重连/终态缺口对账
  *
  * 幂等是硬要求：ChatPage 与 Layout 同时订阅同一条事件流，同一事件会被调用两次；
  *   applyEvent 按 (taskKey, event_id) 去重，reconcile 用快照替换（不是累加），否则胶囊会重复 -1。
  *
- * 编辑历史: 2026-12-05 小欧 - 新建: [13] 8.4.5 统一事件/快照数据入口, 幂等增量 + 会话范围快照对账
- * 编辑历史: 2026-12-05 小欧 - 三堂会审 P2-9: reconcile 按会话分槽单飞(原全局单飞吞掉跨会话请求);
+ * 编辑历史: 2026-12-05 小欧 - 新建: 统一事件/快照数据入口, 幂等增量 + 会话范围快照对账
+ * 编辑历史: 2026-12-05 小欧 - reconcile 按会话分槽单飞(原全局单飞吞掉跨会话请求);
  *   对账后清理非本会话终态项(防 byKey 长期缓慢增长) — 小欧-2026-12-05
  */
 import { useSyncExternalStore } from 'react';
@@ -163,7 +163,7 @@ export function reconcile(sessionId?: string): Promise<void> {
           sessionId: it.session_id ?? null,
         });
       }
-      // 终态项只保留本次对账范围（本会话）的；其他会话/全量口一律清掉，防 byKey 缓慢增长
+      // 终态项只保留本次对账范围（本会话）的；其他会话/全量口一律清掉，防 byKey 缓慢增长 — 小欧-2026-12-05
       for (const [k, v] of byKey) {
         if (!isTerminal(v.state)) continue;
         if (sessionId === undefined || v.sessionId !== sessionId) byKey.delete(k);
@@ -195,5 +195,5 @@ export function useBgTasks(): BgTaskView[] {
   return useSyncExternalStore(subscribe, read, read);
 }
 
-/** 命名空间出口：调用点按 store 语义使用（与 [13] 8.4 的 bgTasksStore.applyEvent 对齐） */
+/** 命名空间出口：调用点按 store 语义使用（与 bgTasksStore.applyEvent 对齐） — 小欧-2026-12-05 */
 export const bgTasksStore = { applyEvent, reconcile, useBgTasks };
