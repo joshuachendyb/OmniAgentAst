@@ -161,8 +161,12 @@ key 全局唯一，加载自检重复直接拒启。
       移除旧后台命令并发键; 保证设置页可见并可调, 与配置文件模板同步 — 小欧-2026-12-05
     2026-12-05 小欧 - 取消看护窗口默认 8 秒、下限 6 秒(避开宿主收尾 5 秒);
       总上限/终态保留条数/保留秒数下限放开到 0, 与代码"0=不限制/不保留"语义单源 — 小欧-2026-12-05
-    2026-12-05 小欧 - 分组审计微调: 后台命令域(输出上限/结果保留/前台上限/台账治理)集中相邻,
-      shell 进程上限标签补"含前后台"消歧义, 键与值零变化 — 小欧-2026-12-05
+    2026-12-05 小欧 - 分组审计整改: 并发配额→并发与排队; 后台命令域拆分(命令输出/产物+前台输出+Hub台账);
+      LLM语义参数→行为与容错; Agent循环参数→行为; live_front注明显示名缓存归属;
+      max_cache_size标签/notice改为显示名缓存; 移除无消费方死配置 keep_tail — 小欧-2026-12-05
+    2026-12-05 小欧 - 名称按真实工具/语义精确化: 后台命令→后台 bash tool、子Agent→后台 subagent tool;
+      会话任务并发上限→并发会话数上限(同会话串行, 并发会话数=并发会话任务数);
+      显示小节名加括注说明覆盖范围, 与前端 SettingsGroup.tsx 同口径 — 小欧-2026-12-05
 
 """
 from typing import Any, Dict, List, Optional
@@ -562,7 +566,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
     # 2026-09-24 小欧 - 模型库：items 空（schema 仅提供 label 供 Tab 渲染），内容走专用组件分支
     "model_library": {"label": "模型库", "items": []},
     "tuning": {"label": "调优", "items": [
-        # --- llm: LLM 语义参数（temperature/max_tokens 在 llm.sampling.* 通用组）---
+        # --- 模型行为与容错（工具模式/重试/用量；采样参数在 llm.sampling.* 通用组）---
         _item("tuning.llm.tool_choice", "select", "工具调用模式", "auto",
               options=["auto", "none"], notice="控制模型能不能用工具：auto=正常模式，模型自己决定要不要调用工具；none=禁止用工具，只回纯文字（怀疑工具出问题时用它对照）"),
         _item("tuning.llm.stream_max_retries", "int", "传输失败重试", 3, range_=[0, 10],
@@ -589,21 +593,21 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="请求结束后先留着不断开的连接条数，下次请求直接复用、省去重新连的时间；0=用完就断（更省资源，但下次会慢一点）"),
         _item("tuning.llm_net.stream_total_timeout", "int", "单次总时长上限(秒)", 500, range_=[60, 3600],
               notice="一次回答从开始到结束的总时间上限，到点强制掐断（防模型卡住永远不出结果）。与上面「等待回复间隔」分工：本项管总时长，上面管字与字的间隔"),
-        # --- concurrency: 并发配额 ---
+        # --- 并发上限与排队（进程闸门 + LLM软池排队 + 后台任务分类配额）---
         _item("tuning.concurrency.soft_pool_wait_timeout", "float", "排队最多等(秒)", 30.0, range_=[5, 120],
               notice="同时请求达到上限时新请求先排队，最多等这么多秒；等超了就熔断本次调用、直接失败（不放行也不挤占连接池，防雪崩）。与上面「等空闲连接超时」分工：本项管应用层排队，那边管网络连接层"),
         _item("tuning.concurrency.shell_max_processes", "int", "shell并发进程上限(含前后台)", 10, range_=[2, 64],
               notice="同时执行的 shell 子进程总数上限（每个约40MB内存，前台+后台合计）：到顶后新命令排队等空位，等不到就提示稍后重试。每条命令跑完即销毁，不常驻"),
         # 2026-12-05 小欧 - 后台任务治理统一: 旧键 shell_max_background 由 task_hub_kind_max.shell 取代(禁 backward 不双列)
         _item("tuning.concurrency.task_hub_global_max", "int", "后台任务总上限", 32, range_=[0, 128],
-              notice="全部后台任务(会话任务+后台命令+后台子Agent)同时运行的总上限，兜底保护；一般保持默认即可，分类上限之和已先约束。0=不限制总上限"),
-        _item("tuning.concurrency.task_hub_kind_max.chat", "int", "会话任务并发上限", 3, range_=[1, 32],
-              notice="同时运行的会话任务数上限；到顶后新任务排队等待空位（不是拒绝）。调大=多会话并行更顺但更吃模型配额与内存"),
-        _item("tuning.concurrency.task_hub_kind_max.shell", "int", "后台命令并发上限", 5, range_=[1, 32],
-              notice="后台运行的命令最多同时几条；到顶后新后台命令直接拒绝并提示稍后。后台命令无超时，完成后自动通知并续跑。（改本项需重启服务生效）"),
-        _item("tuning.concurrency.task_hub_kind_max.delegate", "int", "后台子Agent并发上限", 8, range_=[1, 16],
-              notice="后台运行的子 Agent 最多同时几个；到顶后新委托直接拒绝并提示稍后重试（可改前台执行）"),
-        # --- 后台任务: 执行/产物/台账(以下同为后台命令域, 集中相邻) ---
+              notice="全部后台任务(会话任务+后台 bash tool+后台 subagent tool)同时运行的总上限，兜底保护；一般保持默认即可，分类上限之和已先约束。0=不限制总上限"),
+        _item("tuning.concurrency.task_hub_kind_max.chat", "int", "并发会话数上限", 3, range_=[1, 32],
+              notice="同时进行的会话数上限（每个会话同一时刻只允许一个任务在跑，故并发会话数=并发会话任务数）；超限时新任务排队等待空位，不是拒绝。调大=多会话并行更顺但更吃模型配额与内存"),
+        _item("tuning.concurrency.task_hub_kind_max.shell", "int", "后台 bash tool 并发上限", 5, range_=[1, 32],
+              notice="后台 bash 工具(bash)同时运行的命令最多几条；到顶后新后台命令直接拒绝并提示稍后。后台命令无超时，完成后自动通知并续跑。（改本项需重启服务生效）"),
+        _item("tuning.concurrency.task_hub_kind_max.delegate", "int", "后台 subagent tool 并发上限", 8, range_=[1, 16],
+              notice="后台 subagent 工具(subagent)同时运行的委托最多几个；到顶后新委托直接拒绝并提示稍后重试（可改前台执行）"),
+        # --- 命令输出与结果文件: 后台命令(2 键) + 前台命令(1 键) ---
         _item("tuning.shell_bg_max_output_mb", "int", "后台输出上限(MB)", 512, range_=[0, 8192],
               notice="单条后台命令输出文件最多写多少 MB；超过即强制终止该命令，防日志狂写把磁盘写满拖垮系统。默认512MB（并发5条时峰值约2.5GB）。0=不限制（不建议）"),
         _item("tuning.shell_bg_result_retain_hours", "int", "后台结果保留(小时)", 24, range_=[1, 720],
@@ -611,13 +615,14 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         # 2026-11-26 小欧 - 迁移: 前台单命令输出上限(原 OMNI_PROC_HOST_MAX_OUTPUT env)并入配置文件
         _item("tuning.shell_fg_max_output_mb", "int", "前台输出上限(MB)", 64, range_=[1, 4096],
               notice="单条前台命令输出最多保留多少 MB；超过即截断并标记 truncated（继续把管道读空到结束，不给宿主反压）。0 与负数按 1 处理（配置页范围 1~4096）"),
+        # --- 后台任务台账(Hub): 取消看护 + 终态对账保留（3 键）---
         _item("tuning.task_hub.finalize_timeout_seconds", "float", "取消看护窗口(秒)", 8.0, range_=[6, 60],
               notice="发出取消后最多等执行体退出这么久；超时仍未退出则强制标记已取消并保留配额，防止界面已清空但进程还在跑。必须大于宿主收尾等待 5 秒，建议保持默认"),
         _item("tuning.task_hub.terminal_retain_count", "int", "终态台账保留条数", 64, range_=[0, 512],
               notice="已结束任务在内存台账里最多保留多少条，供断线重连后的状态对账；只影响内存台账，不动数据库与输出文件。0=不保留"),
         _item("tuning.task_hub.terminal_retain_seconds", "int", "终态台账保留(秒)", 300, range_=[0, 3600],
               notice="已结束任务在内存台账里最多保留多少秒，与上面条数先到者生效；只影响对账窗口，不动数据库与输出文件。0=立即过期"),
-        # --- agent: Agent 循环参数（2 键）---
+        # --- 智能体行为（卡死保护 + 工具禁用名单，2 键）---
         _item("tuning.agent.max_chunks_without_promote", "int", "卡死保护上限", 50, range_=[10, 200],
               notice="模型一直往外吐零碎字却始终不给完整回答，累计吐够这么多次就判定卡死、强制结束任务（防止白白烧配额）"),
         # 2026-11-10 小欧 - 官方13件套禁用名单配置化(原 tools_alias_mapper 硬编码五元组):
@@ -626,7 +631,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("tuning.agent.disabled_tools", "textarea", "禁用工具名单",
               ", ".join(_UNAVAILABLE_OFFICIAL),
               notice="模型调用这些工具时提示「已禁用」并点明整个名单，防反复试错；不影响已注册正常工具。清空=不禁用任何工具"),
-        # --- trim: 裁剪 5 键（loop 每轮评估）— 小欧-2026-10-25
+        # --- 上下文裁剪 Trim（每轮评估，5 键）— 小欧-2026-10-25
         _item("tuning.trim.max_rounds", "int", "裁剪历史触发轮", 100, range_=[1, 10000],
               notice="用于计算消息数上限(msg_ceiling=max_rounds×2+5)，超出即触发裁剪；调大保留更多原始信息，调小更早裁旧"),
         _item("tuning.trim.trigger_ratio", "float", "裁剪阈值调节系数", 0.8, range_=[0.5, 0.95],
@@ -637,27 +642,25 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="裁剪时最近 N 个 FC 工具步(assistant.tool_calls+tool)不参与裁剪，第 N+1 步起按预算整轮裁"),
         _item("tuning.trim.tools_token_reserve", "int", "tools 定义预留", 30000, range_=[5000, 80000],
               notice="tools schema 占用的输入 token 预留；不足则 messages 裁至预算仍会超 context_length 致LLM报400错误"),
-        # --- compaction: 压缩 4 键（开局超容时把旧对话压成摘要）---
+        # --- 开局压缩 Compaction（超容压摘要，3 键；keep_tail 无消费方已移除）---
         _item("tuning.compaction.start_enabled", "bool", "开局压缩开关", True,
               notice="任务刚开始如果发现以前的对话太长装不下，先自动压成一段摘要再开始干活；关掉则不压、直接硬删"),
         _item("tuning.compaction.start_limit_ratio", "float", "压缩摘要限制系数", 0.5, range_=[0.1, 0.95],
               notice="压缩摘要的限制系数（0.5=占到一半就压）：开局时旧对话占到记忆容量这个比例才值得压；只管任务开头这一次，任务跑起来后归上面的「裁剪」管"),
         _item("tuning.compaction.summary_feed_max_chars", "int", "单条截断(字符)", 2000, range_=[100, 10000],
               notice="压成摘要前，单条工具结果超过这么多字先砍掉再给模型看（防超长输出把摘要过程撑爆）；调大=摘要更全但更费"),
-        _item("tuning.compaction.keep_tail", "int", "免压缩原始对话数", 1, range_=[0, 5],
-              notice="[暂时无用]压成摘要后，再原样保留最近几条消息不压（保住最新对话细节不被摘要抹平）；0=全压成摘要、不留原话"),
-        # --- live_front: 连接保活/任务清理/缓存/事件流水保留（5 键；原名 stream_task，改名防与 tuning.llm.stream_* 混淆）---
+        # --- 流连接与缓存（保活/任务保留/结果缓存/会话显示名缓存/事件流水保留，5 键；原名 stream_task）---
         _item("tuning.live_front.heartbeat_interval", "float", "保活间隔(秒)", 25.0, range_=[5, 25],
               notice="任务执行中如果一会儿没新内容，每隔这么多秒主动给页面发一个「我还活着」的信号，防止页面误以为断了自动重连；必须明显小于页面的 60 秒断线判定，也要小于顶栏状态灯的 30 秒静默判据，否则白保活（上限 25 秒 = 60 秒窗口内至少 2 次心跳，且留 5 秒余量给状态判据）"),
         _item("tuning.live_front.task_timeout_hours", "int", "任务保留(小时)", 1, range_=[1, 24],
               notice="已经做完的任务在列表里保留几小时后自动清掉（正在跑的不受影响）；调小=列表干净但翻不了旧任务，调大=能回看更久"),
         _item("tuning.live_front.tool_cache_ttl", "int", "结果复用时间(秒)", 300, range_=[60, 3600],
               notice="同一工具用同样的参数再查一次时，这么多秒内直接给上次的结果、不再真跑一遍；调小=结果更新鲜但重复查询更慢，调大=更快但可能给到过期结果"),
-        _item("tuning.live_front.max_cache_size", "int", "缓存条数上限", 1000, range_=[100, 10000],
-              notice="内部小缓存最多存多少条，超了自动丢最久没用的；一般不用动，调错也没什么感觉"),
+        _item("tuning.live_front.max_cache_size", "int", "显示名缓存条数", 1000, range_=[100, 10000],
+              notice="会话显示名缓存最多存多少条（message_service.display_name_cache），超了自动丢最久没用的；只影响列表里显示名重复计算的开销，一般不用动"),
         _item("tuning.live_front.journal_retention_days", "int", "事件流水保留(天)", 7, range_=[1, 30],
               notice="事件流水（chat_stream_events）保留几天：只清已完成/已失败/已取消任务的事件，正在跑的任务永不删；调小省磁盘但更早查不到历史回放，调大能回看更久"),
-        # --- hitl: 人工确认（5 键）---
+        # --- 人工确认 HITL（倒计时与等待，5 键）---
         _item("tuning.hitl.hitl_confirm_lead", "int", "确认倒计时提前(秒)", 10, range_=[0, 60],
               notice="危险操作确认弹窗：页面上的倒计时比后端实际超时（默认120秒）提前这么多秒归零，让你先看到「已超时」提示，而不是弹窗凭空消失；提前量要小于总超时"),
         _item("tuning.hitl.bypass_auto_lead", "int", "自动放行提前(秒)", 2, range_=[0, 10],
@@ -668,7 +671,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="同时排队等你确认的操作最多多少条，超了新的直接拒绝（防一次弹出太多窗把页面卡死）"),
         _item("tuning.hitl.pause_auto_resume_timeout", "int", "暂停自动恢复(秒)", 300, range_=[30, 3600],
               notice="任务暂停后的等待时长，超过就自动继续（防止你点了暂停后忘了点继续、任务一直挂着不动）；调小=更快自动恢复，调大=给你更长考虑时间"),
-        # --- content: 内容截断（3 键）---
+        # --- 内容字数截断（规则/工具结果/临时副本，3 键）---
         _item("tuning.content.project_context_max_chars", "int", "项目规则字数上限", 10000, range_=[1000, 50000],
               notice="项目规则文件(OmniAgent.md)每次带给模型的最大字数，超长部分不带；调大=规则记得全但更占记忆容量，调小=省容量但长规则会被截断"),
         _item("tuning.content.action_log_result_max_chars", "int", "工具结果字数上限", 5000, range_=[1000, 20000],

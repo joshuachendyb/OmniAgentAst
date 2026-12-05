@@ -62,6 +62,10 @@
 //   不改后端/默认值/读写链 — 商量-2026-12-03
 // 2026-12-03 商量 - 会审修复: 「高级」折叠改受控(activeKey+onChange), highlightKey 命中高级项时
 //   自动展开 — 否则 Collapse 收起时子项 DOM 不可见, 搜索跳转/记忆页深链的 scrollIntoView 定位落空 — 商量-2026-12-03
+// 2026-12-05 小欧 - tuning 显示小节名按真实消费域重命名, 与后端注册表分组注释同口径:
+//   LLM语义参数→LLM行为与容错 / 并发配额→并发与排队 / 命令执行→命令输出与产物 /
+//   Agent循环参数→Agent行为 / 前后端之间的流/任务/缓存→连接保活与缓存;
+//   新增 tuning.task_hub.* → 后台任务台账独立小节; 纯显示名, 不改键/默认值/读写链 — 小欧-2026-12-05
 
 import React, { useEffect, useState } from 'react';
 import { Card, Collapse } from 'antd';
@@ -161,17 +165,19 @@ function sectionOf(group: string, key: string): string | null {
     return '本机图片';
   }
   if (group === 'tuning') {
-    if (key.startsWith('tuning.llm.')) return 'LLM 语义参数';
-    if (key.startsWith('tuning.llm_net.')) return 'LLM 网络/超时/连接池';
-    if (key.startsWith('tuning.concurrency.')) return '并发配额';
-    // 2026-11-26 小欧 - 前台/后台 shell 输出上限独立「命令执行」小节
-    if (key.startsWith('tuning.shell_')) return '命令执行';
-    if (key.startsWith('tuning.agent.')) return 'Agent 循环参数';
-    if (key.startsWith('tuning.trim.')) return '裁剪(Trim)';
-    if (key.startsWith('tuning.compaction.')) return '压缩(Compaction)';
-    if (key.startsWith('tuning.live_front.')) return '前后端之间的流/任务/缓存'; // 2026-09-24 小欧 组名 stream_task→live_front — 小欧-2026-09-24
-    if (key.startsWith('tuning.hitl.')) return '人工确认';
-    if (key.startsWith('tuning.content.')) return '内容截断';
+    // 2026-12-05 小欧 - 显示小节名按真实消费域重命名并加括注, 让普通用户一眼看懂:
+    //   名称带括注说明覆盖范围(纯显示名, 不改键/默认值/读写链); 与后端注册表分组注释同口径
+    if (key.startsWith('tuning.llm.')) return '模型行为与容错（工具模式/重试/用量）';
+    if (key.startsWith('tuning.llm_net.')) return '模型网络与超时（连接/读写/连接池）';
+    if (key.startsWith('tuning.concurrency.')) return '并发上限与排队（并发会话数/进程/后台 bash tool/后台 subagent tool）';
+    if (key.startsWith('tuning.task_hub.')) return '后台任务台账（取消看护/对账保留）';
+    if (key.startsWith('tuning.shell_')) return '命令输出与结果文件（前台/后台）';
+    if (key.startsWith('tuning.agent.')) return '智能体行为（卡死保护/工具禁用）';
+    if (key.startsWith('tuning.trim.')) return '上下文裁剪 Trim（每轮评估）';
+    if (key.startsWith('tuning.compaction.')) return '开局压缩 Compaction（超容压摘要）';
+    if (key.startsWith('tuning.live_front.')) return '流连接与缓存（保活/任务保留/显示名缓存）';
+    if (key.startsWith('tuning.hitl.')) return '人工确认 HITL（倒计时与等待）';
+    if (key.startsWith('tuning.content.')) return '内容字数截断（规则/工具结果/临时副本）';
   }
   // 2026-12-02 23:02:31 小欧 - memory 组按功能链路分 8 节，判据全为键名前缀/精确键（与既有分支同款）。
   if (group === 'memory') {
