@@ -22,3 +22,5 @@ export * from './step-counter';
 export * from './task-status';
 // 页面锚点(左侧任务列表 active/task 读取 + 地址栏 session_id) - 小欧 2026-10-01
 export * from './page-anchors';
+// 代码根路径解析(用例禁止写死绝对路径) - 小欧-2026-12-05
+export * from './paths';

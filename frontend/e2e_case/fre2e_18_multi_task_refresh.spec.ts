@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   activeTaskId,
   allTaskIdsOfApi,
@@ -52,8 +54,7 @@ import type { DiagBundle } from '../e2e_front_lib/stream-diag';
  *   ③ session_id **按 task 反查**(sessionIdOfTask), 不按标题反查: 反复跑会在库里堆出
  *      20+ 个同名会话, 按标题 find 必然串到旧的(fre2e_15 实测翻车)。
  */
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
+
 const AWAY_MENU_TEXT = '历史会话';
 const AWAY_URL_PATH = '/history';
 /** 从历史页回跳会话页的菜单项(左侧「对话任务」) */

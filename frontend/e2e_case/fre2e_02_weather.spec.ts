@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   attachStreamDiag,
   findAdjacentDup,
@@ -26,8 +28,6 @@ import {
  * 架构分层: 本 case 独立、场景内聚; 通用设施(环境/会话流)在 ../e2e_front_lib。
  */
 test.describe('查天气 UI 全链路', () => {
-  const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
-  const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
   const BLOG = getTodayLogPath(BACKEND_DIR);
   // ============================================================
   // 特例区 ① prompt —— 新普通 case 只需替换本行(场景输入); 以下均库通用调用

@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   activeTaskId,
   allTaskIdsOfApi,
@@ -65,8 +67,6 @@ import type { DiagBundle } from '../e2e_front_lib/stream-diag';
  *      故用「SSE 帧流入(sseParser.ts:163 每帧 console.log) **或** 计数器增长」任一成立。
  *   ③ session_id **按 task 反查**, 见上。
  */
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
 
 /** 帧日志里已出现过的轮次(去重, 保序) */
 const seenRounds = (all: string[], base: number): number[] => {

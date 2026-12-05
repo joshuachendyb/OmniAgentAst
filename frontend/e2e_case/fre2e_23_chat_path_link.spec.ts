@@ -10,9 +10,8 @@
  *   绝不 Mock：不 Mock LLM、不 Mock 工具、不 Mock 文件接口。
  */
 import { test, expect } from '@playwright/test';
-import { ChatPage, startNormalUiEnv } from '../e2e_front_lib';
+import { ChatPage, FRONTEND_DIR, startNormalUiEnv } from '../e2e_front_lib';
 
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
 const TARGET = 'extracted_numbers+2026-09-28_18-31-01.txt';
 
 /**

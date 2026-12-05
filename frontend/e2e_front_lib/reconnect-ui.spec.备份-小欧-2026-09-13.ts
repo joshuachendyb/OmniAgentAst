@@ -1,5 +1,7 @@
-import { test, expect } from '@playwright/test';
+﻿import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   attachStreamDiag,
   getTodayLogPath,
@@ -33,8 +35,6 @@ import {
  */
 
 test.describe('断线重连 UI 全链路', () => {
-  const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
-  const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
   const BLOG = getTodayLogPath(BACKEND_DIR);
 
   test('断连(代理9000)→前端重连→after_seq续传→UI无重复/终态完整', async ({

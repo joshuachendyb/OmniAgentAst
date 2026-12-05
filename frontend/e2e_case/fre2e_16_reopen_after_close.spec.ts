@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import type { DiagBundle } from '../e2e_front_lib/stream-diag';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   API_BASE,
   STATUS_NOT_FOUND,
@@ -22,9 +24,6 @@ import {
   taskAgeMsOf,
   waitCounterIncreases,
 } from '../e2e_front_lib';
-
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
 
 /** 该会话的 task 数(走 REST; 无 task 即"无 taskId"态) */
 const taskCountOf = async (sessionId: string): Promise<number> => {

@@ -35,7 +35,7 @@ import {
   ISO_PAGE,
 } from '../e2e_front_lib/isolated-env';
 
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
+import { FRONTEND_DIR } from '../e2e_front_lib/paths';
 /** 隔离配置副本路径（beforeAll 里由 startIsolatedEnv 赋值；取代原硬编码真路径） */
 let CONFIG_YAML = '';
 const BASE = ISO_API;

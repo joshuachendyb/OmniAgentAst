@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import {
+  FRONTEND_DIR,
   ChatPage,
   attachStreamDiag,
   findAdjacentDup,
@@ -27,8 +28,6 @@ import type { DiagBundle } from '../e2e_front_lib/stream-diag';
  *
  * 铁规提醒: AGENTS.md 严令禁止 commit 任何测试相关代码文件 —— 本 spec 严禁提交。
  */
-
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
 
 // ---- sseParser 帧日志解析(替代已删 DBG-1) ----
 /** 从 consoleAll 扫描 sseParser 帧日志: [HH:MM:SS.mmm] 轮次=X type */

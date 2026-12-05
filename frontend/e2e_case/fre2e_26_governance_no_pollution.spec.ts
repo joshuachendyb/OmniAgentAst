@@ -4,6 +4,7 @@
 import { test, expect } from '@playwright/test';
 import {
   API_BASE,
+  FRONTEND_DIR,
   ChatPage,
   activeTaskId,
   allTaskIdsOfApi,
@@ -31,12 +32,13 @@ import {
  *
  * 【隔离】M-A 普通模式: vite :5173 + 后端 :8100, 真 config 只读。
  */
-const FRONTEND_DIR = 'F:\\OmniAgentAs-worktrees\\task-hub-impl\\frontend';
 
 const PROMPT_A = '请只回答两个字: 完成。不要调用任何工具, 不要多说。';
 
 test.describe('[26] 治理事件不污染 chat 任务流', () => {
-  test('shell/delegate kind 事件不影响 chat 锚点与任务列表', async ({ page }) => {
+  test('shell/delegate kind 事件不影响 chat 锚点与任务列表', async ({
+    page,
+  }) => {
     test.setTimeout(600_000);
     const chat = new ChatPage(page);
     const diag = attachStreamDiag(page);
@@ -53,7 +55,9 @@ test.describe('[26] 治理事件不污染 chat 任务流', () => {
     const sessionId = await sessionIdOfTask(taskA);
     if (!sessionId) throw new Error('[E2E-26] 反查不到 session_id');
     const idsBefore = await allTaskIdsOfApi(sessionId);
-    console.log(`[E2E-26] A=${taskA} session=${sessionId} 列表数=${idsBefore.length}`);
+    console.log(
+      `[E2E-26] A=${taskA} session=${sessionId} 列表数=${idsBefore.length}`
+    );
 
     // 阶段2: 观察真实生命周期事件流, 确认后端有带 kind 的治理信封在跑
     //   (本 case 不主动造 shell 任务——那依赖 LLM 不确定性; 只验证"有 kind 事件时前端不误判")。
@@ -69,10 +73,15 @@ test.describe('[26] 治理事件不污染 chat 任务流', () => {
 
     // 判据③④: A 完成前后, chat 锚点仍是 A, 列表未出现伪项
     await expect
-      .poll(async () => await activeTaskId(page), { timeout: 30_000, intervals: [500] })
+      .poll(async () => await activeTaskId(page), {
+        timeout: 30_000,
+        intervals: [500],
+      })
       .toBe(taskA);
     const idsAfter = await allTaskIdsOfApi(sessionId);
-    const unexpected = idsAfter.filter((id) => id && id !== taskA && !idsBefore.includes(id));
+    const unexpected = idsAfter.filter(
+      (id) => id && id !== taskA && !idsBefore.includes(id)
+    );
     expect(unexpected).toEqual([]);
 
     printDiag(diag, '', getCaseId());

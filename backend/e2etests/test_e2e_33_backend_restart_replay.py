@@ -42,7 +42,7 @@ USER_INPUT = (
 )
 
 BACKEND_PORT = 8000
-BACKEND_DIR = r"F:\OmniAgentAs-repair\backend"
+BACKEND_DIR = str(Path(__file__).resolve().parents[1])
 # 2026-09-30 小欧 - 删掉原 REPLAY_AFTER_SEQ=1 常量, 改为按真实断点续传(见 replay_after_seq)。
 #   原值 1 = 从 seq 1 全量重放, 无论断在哪都"看起来对", 完全没验到"从断点接着传"这个核心能力。
 # 断连后留给任务继续跑的时间: 让它再产生一些帧, 否则重启后回放段可能为空, 断言空转
@@ -54,6 +54,7 @@ import sqlite3
 import subprocess
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 import httpx

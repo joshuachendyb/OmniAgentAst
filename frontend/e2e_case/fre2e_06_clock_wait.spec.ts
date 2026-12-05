@@ -2,6 +2,8 @@
 //   钟面等待 12s 固定改 30×2s 轮询 + svg text 取值加 10s timeout 与 catch 容错 + prettier 重排 - 小健-2026-09-25
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   attachStreamDiag,
   getTodayLogPath,
@@ -30,8 +32,6 @@ import {
  *   5. 终态后钟面消失
  */
 test.describe('心跳等待感知钟面', () => {
-  const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
-  const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
   const BLOG = getTodayLogPath(BACKEND_DIR);
 
   test('多步任务: 钟面出现→心跳微闪→秒数递增→终态消失', async ({ page }) => {

@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   activeTaskId,
   attachStreamDiag,
@@ -36,8 +38,7 @@ import type { DiagBundle } from '../e2e_front_lib/stream-diag';
  * 铁规: AGENTS.md 禁止 commit 测试文件。
  */
 
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend'; // 可用切走页只有 /history 与 /settings2: App.tsx 只注册 `/` `/history` `/settings2` `/login`,
+// 可用切走页只有 /history 与 /settings2: App.tsx 只注册 `/` `/history` `/settings2` `/login`,
 //   /shortcuts、/files、/knowledge 都落到 `path="*"` 兜底渲染 ChatPage = 切了等于没切。
 const AWAY_MENU_TEXT = '历史会话';
 const AWAY_URL_PATH = '/history';

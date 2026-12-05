@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   attachStreamDiag,
   getCaseId,
@@ -34,9 +36,6 @@ import type { DiagBundle } from '../e2e_front_lib/stream-diag';
  *   重复且丢了本 case 该守的带参路径, 已撤销(2026-10-01 小欧)。
  * 铁规: AGENTS.md 禁止 commit 测试文件。
  */
-
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
 
 /**
  * 2026-10-01 小欧 [1] D组: 从页面内直读恢复链真实状态(诊断用)。

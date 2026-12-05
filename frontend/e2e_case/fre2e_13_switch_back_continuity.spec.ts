@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   attachStreamDiag,
   getCaseId,
@@ -38,9 +40,6 @@ import type { DiagBundle } from '../e2e_front_lib/stream-diag';
  *
  * 铁规提醒: AGENTS.md 严令禁止 commit 任何测试相关代码文件 —— 本 spec 严禁提交。
  */
-
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
 
 // 2026-10-01 小欧 - 本 case 的切走目标页(北京老陈裁定: 4 个前端 case 分派不同切走页面,
 //   本 case 用「设置2版」; 详见 gotoAway 注释里那个假通过的成因)

@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   attachStreamDiag,
   getTodayLogPath,
@@ -18,8 +20,6 @@ import { startNormalUiEnv } from '../e2e_front_lib/normal-chat';
  * 复杂 prompt 触发 6+ 轮工具调用(thinking→多工具并行→观察→再思考→最终报告)
  */
 test.describe('量化交易研究-复杂多步', () => {
-  const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
-  const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
   const BLOG = getTodayLogPath(BACKEND_DIR);
 
   test('量化研究 6+轮工具调用: 钟面持续→秒数递增→终态消失', async ({

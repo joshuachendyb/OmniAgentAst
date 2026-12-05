@@ -12,6 +12,8 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   API_BASE,
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   activeTaskId,
   allTaskIdsOfApi,
@@ -50,8 +52,6 @@ import {
  *
  * 【隔离】M-A 普通模式: vite :5173 + 后端 :8100(BACKEND_PORT), 真 config 只读。
  */
-const FRONTEND_DIR = 'F:\\OmniAgentAs-worktrees\\task-hub-impl\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-worktrees\\task-hub-impl\\backend';
 
 /** 探针文件与落点目录：单源定义，供"提示词目标路径"与"afterEach 清理"共用，
  *  避免两处各写一份字面量而漂移 — 小欧-2026-12-04

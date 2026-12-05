@@ -14,9 +14,7 @@
  *   截图落 e2e_case/output/（已 gitignore），断言不依赖截图。
  */
 import { test, expect, type Page } from '@playwright/test';
-import { startNormalUiEnv } from '../e2e_front_lib';
-
-const FRONTEND_DIR = 'D:\\NDOOmniAgent\\frontend';
+import { FRONTEND_DIR, startNormalUiEnv } from '../e2e_front_lib';
 
 /** 公网图片链接（预检不下载，只需 URL 形态合法） */
 const PUBLIC_IMG = 'https://example.com/media/cat.png';
@@ -45,7 +43,8 @@ const stopBtn = (page: Page) => page.getByRole('button', { name: '停止' });
 /** 引用区（chip 行）—— 文案含「本轮文件 · N 个」 */
 const refRow = (page: Page) => page.getByText(/本轮文件\s*·\s*\d+\s*个/);
 /** 质量徽标四档文案之一（QualityBadge 单表真源） */
-const badge = (page: Page) => page.getByText(/原生投递|全文注入|元信息注入|仅链接/);
+const badge = (page: Page) =>
+  page.getByText(/原生投递|全文注入|元信息注入|仅链接/);
 
 /** 进页并显式新建会话（裸 URL 会命中"加载最近会话"，残留会污染断言） */
 const enterNewSession = async (page: Page): Promise<void> => {
@@ -115,13 +114,17 @@ test.describe('多媒体输入能力域（真后端 + 真 LLM）', () => {
     await enterNewSession(page);
   });
 
-  test('C1 粘贴纯公网图片链接：正文撤出 + URL chip + 质量徽标', async ({ page }) => {
+  test('C1 粘贴纯公网图片链接：正文撤出 + URL chip + 质量徽标', async ({
+    page,
+  }) => {
     await pasteText(page, PUBLIC_IMG);
 
     // 后端 text_url_only=true → 前端把正文撤出改挂 chip
     await expect(refRow(page)).toBeVisible({ timeout: 30_000 });
     await expect(inputOf(page)).toHaveValue('', { timeout: 30_000 });
-    await expect(page.getByText(PUBLIC_IMG, { exact: false }).first()).toBeVisible();
+    await expect(
+      page.getByText(PUBLIC_IMG, { exact: false }).first()
+    ).toBeVisible();
     // 质量徽标（后端 quality 落 chip，不是前端猜的）
     await expect(badge(page).first()).toBeVisible({ timeout: 30_000 });
     await page.screenshot({
@@ -130,7 +133,9 @@ test.describe('多媒体输入能力域（真后端 + 真 LLM）', () => {
     });
   });
 
-  test('C2 粘贴本机回环链接：拒绝加入并点名原因，正文不得被吞', async ({ page }) => {
+  test('C2 粘贴本机回环链接：拒绝加入并点名原因，正文不得被吞', async ({
+    page,
+  }) => {
     await pasteText(page, LOCAL_IMG);
 
     // 拒绝提示：toast 点名 URL 与原因
@@ -143,7 +148,9 @@ test.describe('多媒体输入能力域（真后端 + 真 LLM）', () => {
 
   test('C3 路由模式切 strict 后刷新仍持久化', async ({ page }) => {
     // 三档文案: 提示(suggest 缺省) / 自动 / 严格
-    const current = page.locator('.ant-select-selection-item', { hasText: '提示' });
+    const current = page.locator('.ant-select-selection-item', {
+      hasText: '提示',
+    });
     await expect(current).toBeVisible({ timeout: 30_000 });
     await current.click();
     await page.locator('.ant-select-item-option', { hasText: '严格' }).click();
@@ -157,7 +164,9 @@ test.describe('多媒体输入能力域（真后端 + 真 LLM）', () => {
     ).toBeVisible({ timeout: 30_000 });
   });
 
-  test('C4 拖入真实 PNG：附件 chip + 徽标，发送后真实回复', async ({ page }) => {
+  test('C4 拖入真实 PNG：附件 chip + 徽标，发送后真实回复', async ({
+    page,
+  }) => {
     const prompt = '这张图里是什么颜色？一句话回答。';
     await dropFile(page, 'dot-2x2.png', PNG_B64, 'image/png');
 
@@ -186,19 +195,27 @@ test.describe('多媒体输入能力域（真后端 + 真 LLM）', () => {
     await expect(stopBtn(page)).toHaveCount(0, { timeout: 300_000 });
 
     // 真实往返落屏: 用户消息 + 助手回答
-    await expect(page.getByText(prompt).first()).toBeVisible({ timeout: 60_000 });
-    const answer = page.locator('[class*="message"]').filter({ hasNotText: prompt });
+    await expect(page.getByText(prompt).first()).toBeVisible({
+      timeout: 60_000,
+    });
+    const answer = page
+      .locator('[class*="message"]')
+      .filter({ hasNotText: prompt });
     await expect(answer.first()).toBeVisible({ timeout: 60_000 });
   });
 
-  test('C5 拖入真实 PDF：未声明文档输入的模型走全文注入，正文内容仍进模型', async ({ page }) => {
+  test('C5 拖入真实 PDF：未声明文档输入的模型走全文注入，正文内容仍进模型', async ({
+    page,
+  }) => {
     const prompt = '这份 PDF 里的验证码是什么？只回答验证码本身。';
     await dropFile(page, 'doc_probe.pdf', PDF_B64, 'application/pdf');
 
     await expect(refRow(page)).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText(/doc_probe\.pdf/).first()).toBeVisible();
     // 当前配置模型未声明文档输入 → 徽标必须是「全文注入」；虚报「原生投递」即为契约造假
-    await expect(page.getByText('全文注入').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('全文注入').first()).toBeVisible({
+      timeout: 30_000,
+    });
 
     await inputOf(page).fill(prompt);
     await sendBtn(page).click();
@@ -206,7 +223,9 @@ test.describe('多媒体输入能力域（真后端 + 真 LLM）', () => {
     await expect(stopBtn(page)).toHaveCount(0, { timeout: 300_000 });
 
     // 关键断言：回答里出现 PDF 内的验证码 → 文档正文确实经文本抽取进入了模型上下文
-    await expect(page.getByText('OMNI-7731').first()).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByText('OMNI-7731').first()).toBeVisible({
+      timeout: 120_000,
+    });
     await page.screenshot({
       path: 'e2e_case/output/media_c5_pdf_text_injection.png',
       fullPage: false,

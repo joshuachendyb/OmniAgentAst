@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
   ChatPage,
   activeTaskId,
   attachStreamDiag,
@@ -39,8 +41,7 @@ import {
  * 另断言：任务2答出魔数（历史注入生效）；每次发消息后读回后端真源
  * GET /sessions/{id}/messages → link_enabled 与开关一致。
  */
-const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
-const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
+
 const MAGIC = 'MAGIC-8808';
 const SUFFIX = String(Date.now()).slice(-6);
 const PROBE = `E:/test_dir/p9_08_probe_19_${SUFFIX}.txt`;

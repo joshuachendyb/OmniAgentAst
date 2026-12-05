@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_DIR,
+  FRONTEND_DIR,
+  REPO_ROOT,
   ChatPage,
   attachStreamDiag,
   findAdjacentDup,
@@ -17,7 +20,7 @@ import {
  * 查文件目录分析 UI 全链路 E2E — 小欧-2026-09-13
  *
  * 真实浏览器(chromium) + 真实后端(uvicorn:8000) + 真实LLM + 真实SQLite。
- * 场景: 分析 F:\OmniAgentAs-repair 项目目录结构（listdir/find 等 FILE 工具默认已注入 UniversalAgent）。
+ * 场景: 分析当前仓库根目录(REPO_ROOT)的项目结构（listdir/find 等 FILE 工具默认已注入 UniversalAgent）。
  *
  * 环境(普通会话流): 默认 vite dev(:5173) 服务页面, 前端 API 默认基址直连后端 :8000(跨域CORS放行),
  *   不起 9000 代理/不注入 VITE_API_BASE_URL(与断连 case 的进程分离环境差异, 见 normal-chat.ts)。
@@ -25,15 +28,12 @@ import {
  * 架构分层: 本 case 独立、场景内聚; 通用设施(环境/会话流)在 ../e2e_front_lib。
  */
 test.describe('查文件目录分析 UI 全链路', () => {
-  const BACKEND_DIR = 'F:\\OmniAgentAs-repair\\backend';
-  const FRONTEND_DIR = 'F:\\OmniAgentAs-repair\\frontend';
   const BLOG = getTodayLogPath(BACKEND_DIR);
   // ============================================================
   // 特例区 ① prompt —— 新普通 case 只需替换本行(场景输入); 以下均库通用调用
   // 编辑历史: 2026-09-13 小欧 - 特例区标注, 便于照模板生成新case - 小欧-2026-09-13
   // ============================================================
-  const PROMPT =
-    '请分析 F:\\OmniAgentAs-repair 项目的目录结构：用工具列出根目录内容，并统计 backend 目录下 .py 文件与 frontend 目录下 .ts 文件的数量，最后总结项目的主要模块组成。';
+  const PROMPT = `请分析 ${REPO_ROOT} 项目的目录结构：用工具列出根目录内容，并统计 backend 目录下 .py 文件与 frontend 目录下 .ts 文件的数量，最后总结项目的主要模块组成。`;
 
   test('发消息→真实目录分析→终态正文含结构统计', async ({ page }) => {
     test.setTimeout(600_000);
