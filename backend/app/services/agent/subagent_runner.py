@@ -53,6 +53,8 @@
  2026-12-02 小欧 - _run_child_guarded docstring 补取消场景与作用域说明(超时/用户取消两条路径, 中断只作用于子Agent), 仅注释不改逻辑
 2026-12-02 小欧 - 模型不可用容错: 工具model/config.model 提供方未配置或参数非法时按未传回落父会话/全局模型, 只告警不返回错误体; 跨provider配置解析失败不再拒绝委托; 移除后台通知去重集合(delegate_id 唯一无需去重)
 2026-12-05 小欧 - 后台委托接入治理台账: 先占配额再建协程, 句柄交台账; 删父取消轮询改由台账级联; 独立状态变量区分完成/失败/取消, 取消收敛走看护; 清账删过渡强引用表(update见下条)
+ 2026-12-05 23:26 小欧 - 失败回传保真: 终态提取返回 (带 error_type 前缀的正文, error_type, 无前缀原文), 返回体按语义拆 content/error_message/message; 失败 response 固定文案不再吞掉真实原因
+ 2026-12-05 23:53 小欧 - running 启动提示文案精简为两句(已启动+通知机制/禁令与出路), 去掉重复标识与元话语
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子Agent会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子Agent会话持久化(现用完即回收, 无持久会话)
@@ -61,7 +63,7 @@ import contextvars
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from app.logger import logger
 from app.services.agent.universal_agent import UniversalAgent
@@ -398,12 +400,12 @@ async def run_delegate(
         available = registry.list_available()
         return {
             "status": "error",
-            "summary": f"未知 agent '{agent}'，可用: {available}",
+            "error_message": f"未知 agent '{agent}'，可用: {available}",
         }
 
     # 委托前权限断言: 独立 deny_agents 清单(SubagentTools.md defaults), 与工具权限 ruleset 解耦 — 小欧 2026-12-02
     if agent in load_deny_agents():
-        return {"status": "error", "summary": f"agent={agent} 已被配置为禁止委托"}
+        return {"status": "error", "error_message": f"agent={agent} 已被配置为禁止委托"}
 
     # 深度硬顶：基础深度可配置(agent.subagent_max_delegate_depth)，默认 1 层；
     # 精确 allow_delegate 的 Agent 放宽到 2 层，仍不超过 2 层 — 小欧 2026-12-02
@@ -415,7 +417,7 @@ async def run_delegate(
     max_depth = 2 if (config.allow_delegate or source_allows_delegate) else _base_depth
     if depth >= max_depth:
         return {"status": "error",
-                "summary": f"委托深度超限(当前 {depth}，上限 {max_depth})，子Agent不可再委托"}
+                "error_message": f"委托深度超限(当前 {depth}，上限 {max_depth})，子Agent不可再委托"}
 
     # 根任务ID：首层委托记录主任务行ID，嵌套层沿克隆上下文继承；
     # 取消轮询/入口取消判定必须查根任务（running_tasks 只登记主任务行，"sub-" 子任务ID查不到）
@@ -428,7 +430,7 @@ async def run_delegate(
         root_task_id = get_delegate_root_task() or parent_agent.task_id
         # 父任务已取消 → 不启动子 Agent（运行中的子 Agent 由 _run_child_guarded 轮询联动）
         if is_cancel_requested(root_task_id):
-            return {"status": "error", "summary": "父任务已取消，跳过委托"}
+            return {"status": "error", "error_message": "父任务已取消，跳过委托"}
 
         if not background:
             return await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
@@ -440,7 +442,7 @@ async def run_delegate(
         session_id = await get_task_field(parent_task_id, "session_id")
         if not hub.acquire_slot(KIND_DELEGATE):
             return {"status": "error",
-                    "summary": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
+                    "error_message": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
 
         _hub_ok = False
         _result_ref = ""
@@ -455,7 +457,10 @@ async def run_delegate(
                                                  description=description, model=model, root_task_id=parent_task_id)
                 # 按 runner 实际状态区分「完成/失败」，此前 failed 也报「完成」误导 LLM — 小欧 2026-11-29
                 _state = "完成" if result.get("status") == "success" else "失败"
-                _text = str(result.get("summary", "") or "")
+                if result.get("status") == "success":
+                    _text = str(result.get("content", "") or "")
+                else:
+                    _text = str(result.get("content", "") or result.get("error_message", "") or result.get("message", "") or "")
                 _brief = _text[:300] + ("…" if len(_text) > 300 else "")   # 摘要硬截留痕 — 小欧 2026-11-29
                 outcome = f"委派subagent[{description}] {delegate_id} {_state}: {_brief}"
                 _result_ref = _brief[:200]
@@ -510,16 +515,15 @@ async def run_delegate(
             hub.release_slot(KIND_DELEGATE)
             _task.cancel()
             return {"status": "error",
-                    "summary": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
+                    "error_message": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
         _hub_ok = True
         if is_cancel_requested(parent_task_id):      # 取消先于登记: 登记后立即补取消, 保证看护存在
             hub.cancel(task_key=f"delegate:{delegate_id}")
         return {
             "status": "running", "delegate_id": delegate_id,
-            "summary": (
-                f"子任务已在后台启动（标识 {delegate_id}），完成后会自动通知，无需等待。"
-                "禁止轮询进度、查询状态或重复执行同一任务；避免操作它正在用的文件/主题。"
-                "请继续做不重叠的工作，或直接告诉用户已启动并结束本轮回复。"
+            "message": (
+                f"后台任务 {delegate_id} 已启动，完成后自动通知。"
+                "不要轮询或重复执行；继续不重叠工作，或告知用户后结束本轮。"
             ),
         }
     finally:
@@ -613,14 +617,14 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         # 独立 client 否则永远不关（共享 client 时 close 是 no-op，但独立池会漏）。
         await _close_quietly(_sub_client)
         logger.warning(f"[subagent_runner] 子Agent {agent_id} 构造失败: {e}")
-        return {"status": "error", "summary": f"子Agent构造失败: {e}"}
+        return {"status": "error", "error_message": f"子Agent构造失败: {e}"}
 
     # 配置层已扣分类，这里按工具元数据兜底：剩余工具若有需确认/交互者，直接拒绝委托
     _blocked = _find_unattended_blocker(sub_agent, allow_delegate=_allow_nested)
     if _blocked:
         await _close_quietly(_sub_client)
         return {"status": "error",
-                "summary": f"agent={agent_id} 的工具集含需人工确认/交互工具 {_blocked}，"
+                "error_message": f"agent={agent_id} 的工具集含需人工确认/交互工具 {_blocked}，"
                            f"子Agent无交互出口，已拒绝委托"}
 
     # 同步执行体：同步入口直接等结果；异步入口在后台任务里跑同一段，零逻辑分叉。
@@ -635,20 +639,20 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
             )
     except asyncio.TimeoutError as e:
         logger.warning(f"[subagent_runner] 子Agent {agent_id} 超时: {e}")
-        return {"status": "error", "summary": str(e), "usage": _usage_of(sub_agent),
+        return {"status": "error", "error_message": str(e), "usage": _usage_of(sub_agent),
                 "steps": sub_agent.llm_call_count, "reason": "timeout"}
     except asyncio.CancelledError:
         raise                                   # 父任务取消：继续向上取消，终态由父侧收口
     except Exception as e:
         logger.warning(f"[subagent_runner] 子Agent {agent_id} 异常: {e}")
-        return {"status": "error", "summary": f"子Agent执行异常: {e}",
+        return {"status": "error", "error_message": f"子Agent执行异常: {e}",
                 "usage": _usage_of(sub_agent), "steps": sub_agent.llm_call_count,
                 "reason": "error"}
     finally:
         await _close_quietly(_sub_client)       # 独立 client 归还（异常/取消路径同样清理）
 
     success = getattr(sub_agent, "status", None) == AgentStatus.COMPLETED
-    summary = _extract_summary(sub_agent)
+    content, error_type, error_message = _extract_terminal(sub_agent)
     usage = dict(sub_agent.accumulated_usage)  # 由 tool_executor 合并进父 Agent
 
     logger.info(
@@ -659,17 +663,27 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
 
     return {
         "status": "success" if success else "failed",
-        "summary": summary,
+        "content": content,
+        "error_type": error_type,
+        "error_message": error_message,
         "usage": usage,
         "steps": sub_agent.llm_call_count,
     }
 
 
-def _extract_summary(sub_agent) -> str:
-    """从子 Agent 终态提取结果：FinalStep.response 是正文，reasoning 只是推理轨迹"""
+def _extract_terminal(sub_agent) -> Tuple[str, str, str]:
+    """从终态提取 (回传正文, error_type, error_message) — 小欧 2026-12-05
+    失败终态 response 是固定文案("任务执行失败"), 真实原因在 error_message;
+    正文带 error_type 前缀, 父 Agent 据此区分限流/参数等失败类型, 不再盲目重试。
+    """
     steps = getattr(sub_agent, "steps", []) or []
     for step in reversed(steps):
         if getattr(step, "TYPE", "") == "final":
-            return (getattr(step, "response", "") or getattr(step, "error_message", "")
-                    or getattr(step, "reasoning", "") or "")
-    return steps[-1].get_content() if steps else ""      # 无终态时降级取末步正文
+            _type = str(getattr(step, "error_type", "") or "")
+            _msg = str(getattr(step, "error_message", "") or "")
+            if getattr(step, "outcome", "") == "failed":
+                _text = _msg or str(getattr(step, "response", "") or "")
+                return (f"[{_type}] {_text}" if _type else _text), _type, _msg
+            return (str(getattr(step, "response", "") or "") or _msg
+                    or str(getattr(step, "reasoning", "") or "") or ""), "", ""
+    return (steps[-1].get_content() if steps else ""), "", ""

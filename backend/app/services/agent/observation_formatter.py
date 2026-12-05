@@ -45,6 +45,7 @@
 # 2026-11-30 - 小欧 - _format_llm_data 建议行扩到 success: hint 语义=下一步可做动作, 成功态也渲染(空串不渲染, 零噪音);
 #   _TARGET_KEYS_BY_TOOL 补 memory_* 处理对象取键(mem_handle/title/query), 修正观察首行"处理对象"为空。
 # 2026-12-02 小沈 - 复核整改: _tool_target docstring 去除流程/文号等非技术术语, 仅留技术说明。
+# 2026-12-05 - 小欧 - subagent 详情正文键名由误名 summary 改为 content(与 read/fetchpage 对齐); 专属分支前置到通用 content 分支之前, 保证全文不截
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -287,6 +288,12 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
         if not isinstance(data, dict):
             return str(data)
 
+        # ── subagent 详情正文：data={"content": final.response 全文}，全文不截 — 小欧 2026-12-05 ──
+        #   必须前置到通用 content 分支之前, 否则被 OBS_MAX_STRING_LENGTH 截断(父LLM只见片段会臆测补全)。
+        #   llm_data.summary 只放短状态; 正文唯一出口在 data.content。
+        if isinstance(data.get("content"), str) and safe_sub_dict(llm_data, "action").get("tool", "") == "subagent":
+            return data["content"]
+
         # ── #2 raw str — read / #2-fetchpage — fetchpage ──
         if "content" in data and isinstance(data["content"], str):
             _tool = safe_sub_dict(llm_data, "action").get("tool", "")
@@ -322,12 +329,6 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
         _act_tool = safe_sub_dict(llm_data, "action").get("tool", "") if llm_data else ""
         if _act_tool == "read_xlsx" and "headers" in data and "rows" in data:
             return _format_xlsx_result(data, llm_data)
-
-        # ── subagent 委派结果：data={"summary": final.response 全文}，全文不截 — 小欧 2026-11-29 ──
-        #   llm_data.summary 已按上下文隔离截断(120字)供前端展示；data 全文必须完整进 LLM observation，
-        #   否则父LLM只见截断片段会臆测补全。按 action.tool 精确判定，不误伤 question 等含 summary 键的工具。
-        if _act_tool == "subagent" and isinstance(data.get("summary"), str):
-            return data["summary"]
 
         # ── #2b flat table — 其他工具的 headers+rows 形状（read_xlsx 已由 #25 专属处理） ──
         if "headers" in data and "rows" in data:
