@@ -206,6 +206,8 @@
 # 2026-12-04 小欧 - shell_type 判定收口到调用层 normalize_params: 参数字典里没显式写 shell_type
 #   则注入 None 走本函数自动校正, 写了则严格不改; schema 默认值保持 ps7 不动。删三路静默路由,
 #   _looks_like_bash 的 ls/grep/head/tail 判据锚到语句起始, 排除 git 子命令与路径子串误判。 — 小欧-2026-12-04
+# 2026-12-05 - 小欧 - 后台命令启动时从工具上下文取会话 ID 一并交给后台支撑层, 供治理台账继承归属,
+#   会话级联取消据此覆盖后台命令
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -325,6 +327,7 @@ from app.safety.shell_command_risk import check_shell_risk_command  # 2026-10-16
 from app.safety.shell_danger_command import check_shell_danger_command  # 2026-10-16: 危险层独立
 from app.tools.context import (  # 2026-11-22 小欧: 预检纯静态结果消费
     get_current_precheck_info,
+    get_current_session_id,  # 2026-12-05 小欧: 后台 shell 登记进 Hub 时携带发起会话
     get_current_task_id,
 )
 from app.tools.file.file_encoding import get_file_encoding
@@ -1288,7 +1291,8 @@ def shell(
         result = shell_background.run_shell_background(
             processed_command, shell_type, cwd, _task_id, cmd_short, _argv_factory,
             timeout=(timeout if _timeout_explicit else None),  # None=后台默认无超时, 显式传才生效 — 商量-2026-11-13
-            success_codes=success_codes)
+            success_codes=success_codes,
+            session_id=get_current_session_id())  # 2026-12-05 小欧: 登记归属, 删会话按 session 级联
         if result is not None and result.get("llm_data"):
             # 只留痕"显式传入"的 timeout: 未显式传时局部 timeout 已被填成前台默认 60,
             # 后台实际无超时, 照抄会让历史核对与 LLM 误以为限时 60 秒 — 小欧-2026-11-21

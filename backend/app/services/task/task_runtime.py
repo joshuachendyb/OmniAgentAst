@@ -63,6 +63,8 @@
 # 2026-11-19 小欧 - 暂停超时改可配置: 兜底常量迁 app.constants.PAUSE_AUTO_RESUME_TIMEOUT,
 #   实际值经 config tuning.hitl.pause_auto_resume_timeout 覆盖(_get_pause_timeout 读, 两路径同口径) — 小欧-2026-11-19
 # 2026-11-19 小欧 - paused SSE 帧带 backend_timeout(_emit_step_sse 新增可选参), 供前端人工暂停浮层倒计时 — 小欧-2026-11-19
+# 2026-12-05 - 小欧 - 取消统一交 Hub 治理(置标记+回调+看护), 本层只保留业务写入与结果判定;
+#   台账无记录时保留取消预告事件, 避免排队期取消丢失可见性
 """
 task_runtime — 运行态任务管理（内存）
 
@@ -84,9 +86,13 @@ from app.logger import (  # 2026-09-08 小欧: log_and_print 双写(console可�
     logger,
 )
 from app.services.agent.status_table import AgentStatus, set_status
+from app.services.task.event_bus import (  # 2026-12-05 小欧: 台账无记录时保留取消预告可见性
+    EVENT_TASK_STATUS_CHANGED,
+    publish_event,
+)
+from app.services.task.task_hub import hub  # 2026-12-05 小欧: 取消统一走治理 Hub
 from app.services.task.task_registry import (
     build_step_dict,
-    claim_agent_task_for_cancel,  # 2026-10-30 小欧: 取消幂等(首次才打断 agent 协程)
     set_cancelled,  # 2026-10-30 小欧 P1: 超时自动恢复复用 set_resumed(DRY)
     set_resumed,
     set_was_paused,
@@ -176,31 +182,12 @@ async def cancel_task(task_id: str, session_id=None, source: str = "user_request
         _agent._cancel_source = source
     # 修复(小欧 2026-09-20): 取消对象优先 agent 实际使用的 llm_client(会话快照),
     #   而非注册时的全局 ai_service —— 编排 L345-347 已把快照赋给 agent.llm_client, 取消全局单例作用在错误对象。
-    #   无 agent / 无 llm_client 时跳过 cancel() — 修复(小欧 2026-09-20): 全局单例可能服务其他会话,
-    #   对其调cancel()会误杀, 仅标记cancelled(已由上方set_cancelled完成) — 小欧-2026-09-20
-    _cancel_target = None
-    if _agent is not None:
-        _cancel_target = getattr(_agent, "llm_client", None)
-    # 2026-10-30 小欧 - 取消=任务级取消: flag 与关连接都打不断"请求已发出、响应头未到"(TTFB)的等待,
-    #   agent 只能等 provider read_timeout(120~200s)才收敛 → 前端等帧看门狗 5s 先到期, 取消终态帧无通道。
-    #   task.cancel() 在任意 await 点立即生效; 终态由 agent_runner 的 CancelledError 分支+finally 守卫产出
-    #   (唯一生产者, 落库与 SSE 同源), 不另造终态链路。
-    #   注意取 agent_task 而非 _task: register_task 在 SSE 请求协程内执行, _task 是 SSE 请求任务(取消它只断
-    #   连接、agent 照跑); agent_task 才是编排层 create_task 出来的 agent 协程(stream_orchestrator 注册)。
-    #   2026-10-30 小欧 - 幂等: 用 claim_agent_task_for_cancel 只在"首次实际打断"时 cancel, 重复取消仅落标记
-    #   (第二次 cancel 会打断 agent_runner finally 的收尾: final_stats 丢失 + done 不置位, SSE 等约 60s)。
-    _agent_task = await claim_agent_task_for_cancel(task_id)
-    if _agent_task is not None:
-        _agent_task.cancel()
-        logger.info(f"[Task Cancelled] 任务 {task_id} agent 协程已取消(立即打断在飞 await)")
-    else:
-        logger.info(f"[Task Cancelled] 任务 {task_id} 无待打断的 agent 协程(已打断过/未登记/已结束), 仅落标记")
-    if _cancel_target is not None:
-        try:
-            await _cancel_target.cancel()
-            logger.info(f"[Task Cancelled] 任务 {task_id} HTTP连接已强制关闭")
-        except Exception as e:
-            logger.error(f"[Task Cancelled] 关闭HTTP连接失败: {e}")
+    # 2026-12-05 小欧 - 治理侧取消(置标记+回调+看护): 领取句柄/打断协程/关 LLM 连接已下沉到 chat 取消回调,
+    #   本函数非阻塞(HTTP 不再等 finalize); 台账无此 key(排队未登记/已淘汰)时保留旧预告, 不丢可见性。
+    _res = hub.cancel(task_key=f"chat:{task_id}")
+    if not any(_res.values()):
+        publish_event(EVENT_TASK_STATUS_CHANGED,
+                      {"task_id": task_id, "status": "cancelled", "kind": "chat"}, session_id)
     if success:
         logger.info(f"[Task Cancelled] 任务 {task_id} 已标记为cancelled,保留记录")
         return api_success(message=f"任务 {task_id} 已取消", task_status="cancelled", cancel_time=cancel_time.isoformat())

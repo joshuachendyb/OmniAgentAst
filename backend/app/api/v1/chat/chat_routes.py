@@ -36,6 +36,8 @@
 #   task_status_changed/hitl_pending/hitl_settled 信封, 前端一条常驻连接即时接流; 替代 ChatPage 每 3 秒
 #   查库轮询发现"后台 shell 完成续跑新建 task_id"。可靠性靠"信封可丢 + 重连对账", 不挂 seq/Journal
 #   (与 /chat/stream/{task_id} 的内容流职责正交)
+# 2026-12-05 - 小欧 - 新增 GET /chat/bg-tasks 快照端点, 返回 Hub 台账投影(活态/终态可切换);
+#   带 include_metrics 时附最近治理指标, 供断线对账与可观测性查询。
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -294,3 +296,20 @@ async def hitl_pending_endpoint(session_id: Optional[str] = None):
     except Exception as e:  # 后端必有返回(北京老陈铁律), 异常不得让前端 await 死等
         logger.warning(f"[HITL] 待处理项查询失败: {e!r}")
         return {"success": False, "items": [], "count": 0, "error": str(e)}
+
+
+@router.get("/chat/bg-tasks")
+def list_bg_tasks(session_id: Optional[str] = None, include_terminal: int = 0,
+                  include_metrics: int = 0):
+    """后台任务台账快照(Hub 唯一查询口) — 小欧-2026-12-05
+
+    前端对账链路: 事件增量 → 缺口靠本快照(include_terminal=1)兜底; 单机单用户不做权限过滤。
+    同步 def: snapshot 是纯内存锁内拷贝, 无 await。
+    """
+    from app.services.task.task_hub import hub
+    from app.utils.response_utils import api_success
+    res = api_success(items=hub.snapshot(session_id=session_id,
+                                         include_terminal=bool(include_terminal)))
+    if include_metrics:  # 治理指标可查询(内部环形缓冲, 不改 app/monitoring)
+        res["metrics"] = hub.snapshot_metrics()
+    return res

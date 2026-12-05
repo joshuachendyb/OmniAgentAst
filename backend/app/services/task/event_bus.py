@@ -9,6 +9,7 @@
 # 2026-11-24 商量 - 初版: 全局单总线 + 事件带 session_id —— 本机单用户形态下连接数最省(1 条),
 #   顶栏跨会话感知天然支持; 多用户时按 user 拆 dict[user_id, EventBus] 即可, 事件契约不变。
 # 2026-12-04 小欧 - 新增 EVENT_BG_SHELL_DONE: 后台完成在路由入口无条件播报, 前端收到即对账 — 小欧-2026-12-04
+# 2026-12-05 - 小欧 - 删除 EVENT_BG_SHELL_DONE: 后台终态并入 task_ended(带 kind), 事件模型归一
 """
 event_bus — 生命周期事件总线（纯内存 · 无 seq · 可丢）
 
@@ -138,7 +139,6 @@ EVENT_TASK_ENDED = "task_ended"
 EVENT_TASK_STATUS_CHANGED = "task_status_changed"
 EVENT_HITL_PENDING = "hitl_pending"
 EVENT_HITL_SETTLED = "hitl_settled"
-EVENT_BG_SHELL_DONE = "bg_shell_done"  # 后台完成无条件播报 — 小欧-2026-12-04
 
 __all__ = [
     "EventBus",
@@ -151,5 +151,4 @@ __all__ = [
     "EVENT_TASK_STATUS_CHANGED",
     "EVENT_HITL_PENDING",
     "EVENT_HITL_SETTLED",
-    "EVENT_BG_SHELL_DONE",
 ]

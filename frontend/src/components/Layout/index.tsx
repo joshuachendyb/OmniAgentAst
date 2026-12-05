@@ -54,6 +54,8 @@
 // 编辑历史: 2026-11-03 16:40 小欧 - 主语改读 foregroundSessionStore(页面发布, URL 不再当权威): mounted 与 sessionId
 //   分开表达; 挂载/窗口聚焦/路由变化各拉一次 refreshRunningTasks, 壳层仍只透传 — 小欧-2026-11-03
 // 编辑历史: 2026-11-24 商量 - 接入生命周期事件流与 HITL 待处理项: 订阅 sessionEventsStore + hitlPendingStore, 顶栏角标即时感知任务起停与待确认项
+// 编辑历史: 2026-12-05 小欧 - 生命周期事件按 kind 分流: 后台任务交给后台台账 store, 会话任务才刷新在跑任务列表 - 小欧-2026-12-05
+// 编辑历史: 2026-12-05 小欧 - 壳层挂载/重连补后台任务全量快照对账, 非会话页也能收敛 - 小欧-2026-12-05
 /**
  * Layout组件 - 应用主布局（响应式版）
  *
@@ -87,6 +89,7 @@ import {
 } from '@/features/chat/streams/chatStreamStore';
 import { useForegroundSession } from '@/features/chat/services/foregroundSessionStore';
 import { refreshRunningTasks } from '@/features/chat/streams/runningTasksStore';
+import { bgTasksStore } from '@/features/chat/streams/bgTasksStore';
 import {
   addReconcileHandler,
   pokeLifecycle,
@@ -194,6 +197,12 @@ const AppLayout: React.FC<LayoutProps> = ({
         ev.type === 'task_ended' ||
         ev.type === 'task_status_changed'
       ) {
+        // 2026-12-05 小欧 - 按 kind 分流: 后台任务进 bgTasksStore(胶囊), chat 才刷新在跑任务
+        const kind = (ev.data as { kind?: string }).kind ?? 'chat';
+        if (kind !== 'chat') {
+          bgTasksStore.applyEvent(ev);
+          return;
+        }
         void refreshRunningTasks(); // 单飞去重, 多事件叠加也只会发一次请求
         return;
       }
@@ -224,7 +233,9 @@ const AppLayout: React.FC<LayoutProps> = ({
     // 重连成功后对账: 断线期间丢的信封无法补, 只能靠权威快照重建
     const removeReconcile = addReconcileHandler(() => {
       void refreshHitlPending();
+      void bgTasksStore.reconcile(); // 后台任务全量快照(非会话页也能收敛) — 小欧-2026-12-05
     });
+    void bgTasksStore.reconcile(); // 壳层挂载首轮对账 — 小欧-2026-12-05
     return () => {
       removeReconcile();
       unsubscribe();

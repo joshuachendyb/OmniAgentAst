@@ -55,6 +55,8 @@
 #   running_tasks ∪ chat_tasks 在跑行(重启遗留任务不再漏判), 执行前二次取集宁少删不误删;
 #   ③deleted 改累加 UPDATE rowcount(并发/软删出头不再虚报), 预览不下发 session_ids —
 #   前端拿 ids 即清 Store, 预览阶段后端一行未删 — 小欧-2026-11-18
+# 2026-12-05 - 小欧 - 删会话级联末尾追加治理台账的会话级取消, 收掉已完成会话名下仍在跑的后台任务,
+#   堵孤儿进程无人收的漏洞
 
 """
 session_service — 会话业务服务(services/chat)
@@ -455,6 +457,9 @@ def _cancel_cascade(session_id: str) -> None:
                 _future.result(timeout=5.0)
             except Exception as _e:  # TimeoutError/CancelledError/任务内异常均告警放行
                 logger.warning(f"[H1] 级联取消任务 {_tid} 等待超时/失败: {_e}")
+        # 2026-12-05 小欧: 收尾补 Hub 会话级联(非阻塞) — 堵"chat 已终态、名下 shell/delegate 无人收"的孤儿漏洞
+        from app.services.task.task_hub import hub
+        hub.cancel(session_id=session_id)
     except Exception as _e:
         logger.warning(f"[H1] 级联取消遍历失败(session={session_id}): {_e}")
 

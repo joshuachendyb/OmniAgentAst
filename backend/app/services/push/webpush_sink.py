@@ -3,6 +3,10 @@
 #   只消费 task_ended / hitl_pending 两类信封, 翻译为通知载荷逐设备推送;
 #   不参与 ring 补发(常驻消费只收新事件), 不碰业务正文, 不反向依赖 app/tools。
 #   失效订阅(410/404)删行, 不建重试队列——信封可丢, tag 去重 + 内容流回放自愈。
+# 2026-12-05 - 小欧 - task_ended 终态推送按 kind 过滤, 仅会话任务触发; 后台命令/子 Agent 终态不推,
+#   避免与会话任务撞 tag 造成误推
+# 2026-12-05 - 小欧 - 终态做不出会话定位(反查不到)时不推 —— 台账缺失兜底播报的 task_ended
+#   没有 task_id/session_id, 直推会弹出"会话 的任务已结束"的空通知 — 小欧-2026-12-05
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -41,6 +45,10 @@ def _parse_types(raw: Any) -> set:
 def _type_enabled(ev_type: str, data: Dict[str, Any], types: set) -> bool:
     """三级开关判定: 终态按事件类型, HITL 按信封 kind 细分到 confirm/question — 小欧-2026-11-29"""
     if ev_type == EVENT_TASK_ENDED:
+        # 2026-12-05 小欧 - 统一事件模型后 shell/delegate 终态也发 task_ended:
+        #   只推 chat(缺省 chat 兼容升级当次无 kind 旧信封), 后台任务不误推、不与 chat 撞 tag。
+        if data.get("kind", "chat") != "chat":
+            return False
         return "task_ended" in types
     if ev_type == EVENT_HITL_PENDING:
         return ("hitl_question" if _normalize_kind(data.get("kind")) == "question" else "hitl_confirm") in types
@@ -117,6 +125,9 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
         }
     if t == EVENT_TASK_ENDED:
         status = data.get("status") or "completed"
+        if not sid:
+            # 无会话定位 = 台账缺失的兜底播报(或已删会话), 没有可跳转的会话页, 不推 — 小欧-2026-12-05
+            return None
         return {
             "type": t,
             "tag": f"task_{data.get('task_id')}",

@@ -64,6 +64,9 @@
 // 编辑历史: 2026-12-04 小欧 - 生命周期信封补 task_status_changed: 后端在 register/cancel/pause/resume 处
 //   发布的"状态变更"信封原先只有壳层订阅(刷顶栏), 会话页不感知 → 取消/暂停/完成只能等 final 帧或 60s 空闲看门狗,
 //   左栏徽章与锚点滞后。四类信封统一: task_started 直接锚定, 其余一律 DB 对账 + 刷新左栏 — 小欧-2026-12-04
+// 编辑历史: 2026-12-05 小欧 - 事件先按 kind 分流: 后台任务交给后台台账 store(会话 ID 为空也不丢), 会话任务
+//   沿用原锚定与对账路径; 去掉已删除的后台完成信封类型 — 小欧-2026-12-05
+// 编辑历史: 2026-12-05 小欧 - 挂载/切会话补一次后台任务快照对账, 断线缺口有权威兜底 — 小欧-2026-12-05
 
 import React, {
   useState,
@@ -90,6 +93,7 @@ import { useChatLifecycle } from '../../features/chat/hooks/useChatLifecycle';
 import { useChatTitle } from '../../features/chat/hooks/useChatTitle';
 import { useChatPanels } from '../../features/chat/hooks/useChatPanels';
 import { chatStreamStore } from '../../features/chat/streams/chatStreamStore';
+import { bgTasksStore } from '../../features/chat/streams/bgTasksStore';
 import {
   addReconcileHandler,
   subscribeLifecycle,
@@ -221,21 +225,27 @@ const ChatPage: React.FC = () => {
 
   // 2026-11-24 商量 - 生命周期事件流替代 3 秒轮询: SSE 信封即时推 task_started(带 task_id/created_at)直接重锚,
   //   挂载/重连各对账一次, 只处理本会话(其他会话由壳层 Layout 刷新顶栏)
-  // 2026-12-04 小欧 - 四信封统一触发对账: task_started 走直接锚定, task_ended/bg_shell_done/task_status_changed
-  //   走 DB 对账兜底, final 帧丢失不卡死(对账按 chat_tasks 权威收敛到终态或新任务); 对账内部按
-  //   "用户 POST 在飞 / 活流在飞"两闸决定写权, 故状态信封高频到达也不会与活流抢终态 — 小欧-2026-12-04
+  // 2026-12-05 小欧 - 事件统一: 任务事件按 kind 分流(chat 走本页对账, shell/delegate 进 bgTasksStore);
+  //   task_ended/task_status_changed 仍触发 DB 对账兜底, final 帧丢失不卡死(对账按 chat_tasks 权威收敛)。
   useEffect(() => {
     if (!sessionId) return undefined;
     const unsubscribe = subscribeLifecycle((ev) => {
-      // 非本会话的新任务/完成由壳层 Layout 刷新顶栏, 本页只对账自己会话
-      if (
-        (ev.type === 'task_started' ||
-          ev.type === 'task_ended' ||
-          ev.type === 'task_status_changed' ||
-          ev.type === 'bg_shell_done') &&
-        ev.session_id !== sessionId
-      )
+      // 2026-12-05 小欧 - 先按 kind 分流再按会话过滤: 后台事件 session_id 可能为 null(root/直调),
+      //   不能被会话过滤丢掉; 仅任务事件有 kind, HITL 的 kind(question/confirm)不参与本判定。
+      const isTaskEv =
+        ev.type === 'task_started' ||
+        ev.type === 'task_ended' ||
+        ev.type === 'task_status_changed';
+      const kind = isTaskEv
+        ? ((ev.data as { kind?: string }).kind ?? 'chat')
+        : null;
+      if (isTaskEv && kind !== 'chat') {
+        bgTasksStore.applyEvent(ev); // store 幂等(双订阅不重复计数) — 小欧-2026-12-05
+        if (ev.type === 'task_ended') void bgTasksStore.reconcile(sessionId);
         return;
+      }
+      // 非本会话的新任务/完成由壳层 Layout 刷新顶栏, 本页只对账自己会话
+      if (isTaskEv && ev.session_id !== sessionId) return;
       if (ev.type === 'task_started') {
         const d = ev.data as { task_id?: unknown; created_at?: unknown };
         const taskId = typeof d.task_id === 'string' ? d.task_id : '';
@@ -243,12 +253,8 @@ const ChatPage: React.FC = () => {
         if (taskId) chatStreamStore.onTaskStarted(sessionId, taskId, createdAt);
         return;
       }
-      // task_ended / task_status_changed / bg_shell_done: 叫醒即 DB 对账, 终态与新任务由对账裁决
-      if (
-        ev.type === 'task_ended' ||
-        ev.type === 'task_status_changed' ||
-        ev.type === 'bg_shell_done'
-      ) {
+      // task_ended / task_status_changed: 叫醒即 DB 对账, 终态与新任务由对账裁决
+      if (ev.type === 'task_ended' || ev.type === 'task_status_changed') {
         void chatStreamStore.reconcileSession(sessionId);
         void refreshTasksRef.current(); // 左列任务状态即时刷新
       }
@@ -257,6 +263,7 @@ const ChatPage: React.FC = () => {
       void chatStreamStore.reconcileSession(sessionId);
     });
     void chatStreamStore.reconcileSession(sessionId); // 挂载/切会话即对账一次
+    void bgTasksStore.reconcile(sessionId); // 后台任务快照首轮对账(补事件缺口) — 小欧-2026-12-05
     return () => {
       removeReconcile();
       unsubscribe();

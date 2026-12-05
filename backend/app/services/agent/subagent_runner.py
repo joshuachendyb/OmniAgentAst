@@ -52,6 +52,7 @@
  2026-12-02 小欧 - 墙钟超时生效值改读设置项 agent.subagent_timeout_s(最高优先级统一覆盖, 缺省/非法回落类型配置); 三处配置同步; 深度键统一 agent.subagent_max_delegate_depth 与超时同段相邻
  2026-12-02 小欧 - _run_child_guarded docstring 补取消场景与作用域说明(超时/用户取消两条路径, 中断只作用于子Agent), 仅注释不改逻辑
 2026-12-02 小欧 - 模型不可用容错: 工具model/config.model 提供方未配置或参数非法时按未传回落父会话/全局模型, 只告警不返回错误体; 跨provider配置解析失败不再拒绝委托; 移除后台通知去重集合(delegate_id 唯一无需去重)
+2026-12-05 小欧 - 后台委托接入治理台账: 先占配额再建协程, 句柄交台账; 删父取消轮询改由台账级联; 独立状态变量区分完成/失败/取消, 取消收敛走看护; 清账删过渡强引用表(update见下条)
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子Agent会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子Agent会话持久化(现用完即回收, 无持久会话)
@@ -64,6 +65,11 @@ from typing import Any, Dict, Optional
 
 from app.logger import logger
 from app.services.agent.universal_agent import UniversalAgent
+from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理
+    KIND_DELEGATE,
+    TaskRecord,
+    hub,
+)
 from app.services.task.task_registry import inject_system_notice
 from app.services.task.task_state import (
     create_task_stream_buffer,
@@ -110,9 +116,8 @@ MAX_DELEGATE_DEPTH = 1        # 默认 1 层委托；精确 allow_delegate=True 
 _POLL_S = 1.0                 # 取消/超时轮询步长（异步等待，不阻塞事件循环）
 _CANCEL_GRACE_S = 5.0         # 取消后等待子任务真正退出的上限；超时即放弃等待并留错误日志
 
-# 异步委托后台句柄表（delegate_id -> asyncio.Task） — 小欧 2026-11-28
-# 只持强引用防任务被回收；生命周期由任务自身收口，父取消联动复用 _run_child_guarded 的既有轮询。
-_background_delegates: Dict[str, asyncio.Task] = {}
+# 2026-12-05 小欧 - 清账(8.1 步骤6): 删 _background_delegates 过渡强引用表。
+#   在跑句柄由 Hub 台账持强引用(record.handle), 终态由 hub.finish 释放, 不再需要第二份登记。
 
 @asynccontextmanager
 async def _delegate_scope(sub_task_id: str):
@@ -173,8 +178,8 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
             if task in done:
                 task.result()                    # 子 Agent 的异常原样抛出（含 CancelledError）
                 return
-            if is_cancel_requested(parent_task_id):
-                raise asyncio.CancelledError(f"父任务 {parent_task_id} 已取消，终止子Agent")
+            # 2026-12-05 小欧: 父取消轮询已删 —— 父任务取消会打断本 await, 由 finally cancel 子任务;
+            #   取消唯一路径 cancel_task 必然 cancel agent 句柄(前提见 [13] 8.3.4)。
             if time.monotonic() >= deadline:
                 raise asyncio.TimeoutError(f"子Agent超时({timeout_s}s)已强制终止")
     finally:
@@ -429,12 +434,21 @@ async def run_delegate(
             return await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
                                            description=description, model=model, root_task_id=root_task_id)
 
-        # 异步：后台句柄表持引用；父任务取消由 _run_child_guarded 的既有轮询联动终止子 Agent
+        # 异步：句柄交 Hub，父任务取消由 Hub 级联 cancel 子任务句柄；配额先占后建任务 — 小欧-2026-12-05
         delegate_id = "d-" + uuid.uuid4().hex[:12]
         parent_task_id = root_task_id
         session_id = await get_task_field(parent_task_id, "session_id")
+        if not hub.acquire_slot(KIND_DELEGATE):
+            return {"status": "error",
+                    "summary": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
+
+        _hub_ok = False
+        _result_ref = ""
 
         async def _background():
+            nonlocal _result_ref
+            _outcome_kind = "success"
+            _reason = ""
             outcome = ""
             try:
                 result = await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
@@ -444,6 +458,12 @@ async def run_delegate(
                 _text = str(result.get("summary", "") or "")
                 _brief = _text[:300] + ("…" if len(_text) > 300 else "")   # 摘要硬截留痕 — 小欧 2026-11-29
                 outcome = f"委派subagent[{description}] {delegate_id} {_state}: {_brief}"
+                _result_ref = _brief[:200]
+                if result.get("status") == "success":
+                    _outcome_kind = "success"
+                else:
+                    _outcome_kind = "failed"
+                    _reason = str(result.get("reason") or "error")
                 # 异步委托完成后同样记父账；记账失败不阻断 inbox 通知
                 try:
                     from app.services.agent.tool_executor import merge_delegate_usage
@@ -452,22 +472,48 @@ async def run_delegate(
                 except Exception as merge_error:
                     logger.warning(f"[subagent_runner] 异步委托 {delegate_id} usage 合并失败: {merge_error}")
             except asyncio.CancelledError:
+                _outcome_kind = "cancelled"
                 outcome = f"委派subagent {delegate_id} 因任务取消而终止"
                 raise
             except Exception as e:
+                _outcome_kind = "failed"
+                _reason = "error"
                 outcome = f"委派subagent {delegate_id} 失败（{type(e).__name__}）: {e}"
             finally:
-                _background_delegates.pop(delegate_id, None)
-                if session_id:
+                # 2026-12-05 小欧 - 清账: 句柄强引用归 Hub 台账, 此处不再维护第二份登记
+                # 取消由看护收敛(cancelled 唯一入口, 4.4); 其余在此落终态, 业务通知仍由 adapter 自己发
+                if _hub_ok and _outcome_kind != "cancelled":
+                    hub.finish(f"delegate:{delegate_id}",
+                               "completed" if _outcome_kind == "success" else "failed",
+                               reason=_reason, result_ref=_result_ref)
+                if _hub_ok and session_id:
                     await inject_system_notice(parent_task_id, outcome, session_id)
-                else:
+                elif _hub_ok:
                     logger.warning(
                         f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
                     )
 
-        _background_delegates[delegate_id] = asyncio.create_task(
-            _background(), name=f"delegate-bg:{delegate_id}"
-        )
+        _task = asyncio.create_task(_background(), name=f"delegate-bg:{delegate_id}")
+        _rec = TaskRecord(
+            task_key=f"delegate:{delegate_id}", kind=KIND_DELEGATE,
+            owner_task_id=parent_task_id, session_id=session_id,
+            label=description[:200],
+            deadline=time.monotonic() + _effective_timeout(config),
+            handle=_task)
+        _rec.cancel = lambda: _task.cancel()          # 同步闭包: 句柄在手, 看护协程在主循环执行
+        _rec.event_fields = {
+            "task_started": {"delegate_id": delegate_id, "prompt": description[:200]},
+            "task_status_changed": {"delegate_id": delegate_id},
+            "task_ended": {"delegate_id": delegate_id},
+        }
+        if not hub.register(_rec, handle=_task):
+            hub.release_slot(KIND_DELEGATE)
+            _task.cancel()
+            return {"status": "error",
+                    "summary": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
+        _hub_ok = True
+        if is_cancel_requested(parent_task_id):      # 取消先于登记: 登记后立即补取消, 保证看护存在
+            hub.cancel(task_key=f"delegate:{delegate_id}")
         return {
             "status": "running", "delegate_id": delegate_id,
             "summary": (
@@ -590,13 +636,14 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     except asyncio.TimeoutError as e:
         logger.warning(f"[subagent_runner] 子Agent {agent_id} 超时: {e}")
         return {"status": "error", "summary": str(e), "usage": _usage_of(sub_agent),
-                "steps": sub_agent.llm_call_count}
+                "steps": sub_agent.llm_call_count, "reason": "timeout"}
     except asyncio.CancelledError:
         raise                                   # 父任务取消：继续向上取消，终态由父侧收口
     except Exception as e:
         logger.warning(f"[subagent_runner] 子Agent {agent_id} 异常: {e}")
         return {"status": "error", "summary": f"子Agent执行异常: {e}",
-                "usage": _usage_of(sub_agent), "steps": sub_agent.llm_call_count}
+                "usage": _usage_of(sub_agent), "steps": sub_agent.llm_call_count,
+                "reason": "error"}
     finally:
         await _close_quietly(_sub_client)       # 独立 client 归还（异常/取消路径同样清理）
 
@@ -605,7 +652,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     usage = dict(sub_agent.accumulated_usage)  # 由 tool_executor 合并进父 Agent
 
     logger.info(
-        f"[subagent_runner] 子Agent {agent_id} 完成: "
+        f"[subagent_runner] delegate_id={sub_task_id} 子Agent {agent_id} 完成: "
         f"status={'success' if success else 'failed'}, steps={sub_agent.llm_call_count}, "
         f"usage={usage}"
     )

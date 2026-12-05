@@ -42,6 +42,17 @@
 #   _BG_WAIT_POOL 降级为"取消兜底终止专用池"。
 # 2026-11-27 - 小欧 - 补取消兜底健壮性: _on_wait_future_done 投递专用池失败(池已关, shutdown 尾段)时
 #   退化为同步 terminate, 宁可短暂阻塞也不留孤儿。
+# 2026-12-05 小欧 - 后台任务治理统一: 注册/终态/取消接入 TaskHub(_BG_REGISTRY 降为 adapter 内部);
+#   删 kill_background_by_task(唯一调用方改 hub.cancel 按 owner 级联); 新增 session_id 入参;
+#   因 tools 层禁 import app.services, Hub 经 set_task_hub 注入(与 set_main_loop/set_notify_router 同范式)。
+# 2026-12-05 小欧 - 治理整改: 等待协程句柄作 Hub 台账 handle(可判活, 看护按真实退出收敛);
+#   kind 专属事件字段由本层填入台账(Hub 不再按种类分支); 宿主查询失败按未终态任务数记丢失埋点;
+#   关键日志带统一任务键。
+# 2026-12-05 小欧 - 深度场景整改: terminate 失败时兜底置 killed 并归还物理槽 _BG_SEM,
+#   防取消落地失败导致后续后台命令全被拒(Hub 侧僵尸机制持逻辑槽兜底在跑进程)。
+# 2026-12-05 小欧 - 登记顺序整改: 台账登记提前到等待协程提交之前(零窗口),
+#   提交成功后经 hub.set_handle 挂执行体句柄; 提交失败走 hub.finish(failed) 归还逻辑槽,
+#   杜绝"执行体先完成 → finish 未知任务 → 登记后永久 running + 槽位泄漏"。
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -72,8 +83,16 @@ _BG_TASKS: set = set()               # Future 强引用集合, done 回调 disca
 
 _MAIN_LOOP: Optional[asyncio.AbstractEventLoop] = None  # 启动时缓存(main.py 启动钩子调 set_main_loop)
 _BG_NOTIFY_ROUTER = None  # 完成通知路由回调(services 层启动时注册, 避免 tools→services 越层)
+# 任务治理口(services 层启动时注入, 避免 tools→services 越层) — 小欧-2026-12-05
+_TASK_HUB = None
+_TASK_RECORD = None
+_KIND_SHELL = "shell"
 
-_BG_MAX = max(1, int(get_config().get("tuning.concurrency.shell_max_background", 5)))
+# 2026-12-05 小欧 - 配置键迁移: 新键优先, 旧键作缺省(与 Hub.capacity 同口径);
+#   物理闸门上限仍在导入期冻结, Hub 逻辑配额可热更, 实际上限 = min(二者)。
+_BG_MAX = max(1, int(get_config().get(
+    "tuning.concurrency.task_hub_kind_max.shell",
+    get_config().get("tuning.concurrency.shell_max_background", 5))))
 _BG_SEM = threading.BoundedSemaphore(_BG_MAX)
 _BG_SIDECAR_SUFFIX = ".bat"   # cmd 后台启动脚本后缀(与输出文件同目录同名)
 # 取消兜底终止专用池: 容量=后台并发上限(需要终止的任务数天然不超过后台并发数)。
@@ -85,6 +104,10 @@ _NOTICE_TAIL_CHARS = 600       # 完成通知附带的输出尾部字符数(超�
 _NOTICE_CMD_CHARS = 200        # 完成通知里的命令展示上限(超则加省略号) — 小欧-2026-11-21
 _NOTICE_FOOTER = "[结合上下文,核查执行结果]"   # 通知末行: 提醒 LLM 结合上下文核对结果 — 小欧-2026-11-21
 HD_Notice = "[后台通知]"                       # 后台完成通知正文前缀(唯一生产者在本模块) — 小欧-2026-11-21
+# outcome → (Hub state, reason) 换算表; killed 走看护路径收敛, adapter 侧不 finish — 小欧-2026-12-05
+_HUB_STATE = {"completed": ("completed", ""), "failed": ("failed", ""),
+              "timeout": ("failed", "timeout"), "oversize": ("failed", "oversize"),
+              "killed": ("cancelled", "killed")}
 
 
 def _max_output_bytes() -> int:
@@ -118,6 +141,16 @@ def set_notify_router(router) -> None:
     """
     global _BG_NOTIFY_ROUTER
     _BG_NOTIFY_ROUTER = router
+
+
+def set_task_hub(hub_ref, record_cls, kind_shell: str = "shell") -> None:
+    """注入任务治理口(services 层实现, main 启动时注入) — 小欧-2026-12-05
+
+    分层: tools 层不得 import app.services(架构守护), 故与 set_notify_router 同范式注入;
+    shell 只做"登记/终态/取消回调"的物理动作, 台账与看护归 Hub。
+    """
+    global _TASK_HUB, _TASK_RECORD, _KIND_SHELL
+    _TASK_HUB, _TASK_RECORD, _KIND_SHELL = hub_ref, record_cls, kind_shell
 
 
 def _new_shell_id() -> str:
@@ -174,7 +207,8 @@ def _bg_error(command: str, cmd_short: str, detail: str, hint: str,
 def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                           task_id: str, cmd_short: str,
                           argv_factory, timeout: Optional[int] = None,
-                          success_codes: Optional[list[int]] = None) -> Dict[str, Any]:
+                          success_codes: Optional[list[int]] = None,
+                          session_id: Optional[str] = None) -> Dict[str, Any]:
     """启动后台命令并立即返回。argv_factory: 调用方注入的"纯装配"(返回 (argv, env)),
     Popen 与 Job 收编在宿主侧完成, 主进程不再 CreateProcessW — 小欧-2026-11-27
     返回 build_success 标准格式, data={}(启动无结果本体; shell_id/output_file 在 llm_data.metrics)。
@@ -197,6 +231,16 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
         return _bg_error(command, cmd_short,
                          f"后台并发已达上限({_BG_MAX}), 请等待现有后台命令结束",
                          "属容量管理, 非命令本身错误", _dur(), shell_type, cwd)
+    # 逻辑配额(可热更)先于物理闸门之后的进程创建: 先占槽再起进程, 避免先起后杀 — 小欧-2026-12-05
+    hub_slot = False
+    hub_registered = False
+    if _TASK_HUB is not None:
+        if not _TASK_HUB.acquire_slot(_KIND_SHELL):
+            _BG_SEM.release()
+            return _bg_error(command, cmd_short,
+                             "后台命令数已达上限, 请稍后重试",
+                             "属容量管理, 非命令本身错误", _dur(), shell_type, cwd)
+        hub_slot = True
     shell_id = ""
     bg_task_id = ""
     try:
@@ -208,6 +252,9 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
         built = argv_factory(command, cwd, output_file)
         if built is None:
             _BG_SEM.release()
+            if hub_slot and _TASK_HUB is not None:
+                _TASK_HUB.release_slot(_KIND_SHELL)
+                hub_slot = False
             try:   # 启动失败不留空产物(无注册表记录 → 惰性清理覆盖不到)
                 os.remove(output_file)
             except OSError:
@@ -223,6 +270,9 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                                 max_output_bytes=max_bytes)
         except client.HostError as e:
             _BG_SEM.release()
+            if hub_slot and _TASK_HUB is not None:
+                _TASK_HUB.release_slot(_KIND_SHELL)
+                hub_slot = False
             try:
                 os.remove(output_file)
             except OSError:
@@ -246,22 +296,65 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                 "sem_released": False,
             }
         # 跨线程提交: shell() 在 _SHELL_EXECUTOR 工作线程执行, 线程内无事件循环,
-        # asyncio.create_task 直接调用必炸 → run_coroutine_threadsafe 提交主循环
-        # 2026-11-13 商量(复核修正): 提交失败(主循环已关)必须杀进程+清注册+还槽, 不留孤儿
+        # asyncio.create_task 直接调用必炸 → run_coroutine_threadsafe 提交主循环。
+        # 2026-12-05 小欧: 执行体句柄必须是 asyncio Future(有 .done()); 宿主 id 是字符串、
+        #   无可判活句柄, 会让取消看护永远等满 finalize_timeout 并误标 killed/僵尸持槽。
+        # 2026-12-05 小欧: 登记必须先于等待协程提交 —— 否则极快命令可能在登记前
+        #   就 finish(未知任务), 随后登记出一条永久 running + 逻辑槽永不归还。先登记(handle=None),
+        #   提交成功再 set_handle 挂句柄; 提交失败走 finish(failed) 归还逻辑槽。
+        if _TASK_HUB is not None and _TASK_RECORD is not None:
+            _task_key = f"{_KIND_SHELL}:{shell_id}"
+            _rec = _TASK_RECORD(
+                task_key=_task_key, kind=_KIND_SHELL,
+                owner_task_id=task_id, session_id=session_id,
+                label=cmd_short[:200],
+                deadline=(time.monotonic() + timeout) if timeout else None,
+                handle=None)
+            _rec.cancel = functools.partial(_cancel_shell, shell_id)
+            # kind 专属事件字段由 adapter 填(Hub 零 if kind, 新 kind 零改动)
+            _rec.event_fields = {
+                "task_started": {"shell_id": shell_id, "command": cmd_short[:200]},
+                "task_status_changed": {"shell_id": shell_id},
+                "task_ended": {"shell_id": shell_id},   # rc 在 finish 时经 event_extra 补
+            }
+            if not _TASK_HUB.register(_rec, handle=None):
+                with _BG_LOCK:
+                    _info = _BG_REGISTRY.get(shell_id)
+                    if _info is not None:
+                        _info["outcome"] = "killed"   # 防后续兜底路径把已放弃的条目当 running
+                    _BG_REGISTRY.pop(shell_id, None)
+                _terminate_quiet(bg_task_id)
+                _TASK_HUB.release_slot(_KIND_SHELL)
+                hub_slot = False
+                _BG_SEM.release()
+                return _bg_error(command, cmd_short,
+                                 "后台命令数已达上限, 请稍后重试",
+                                 "属容量管理, 非命令本身错误", _dur(), shell_type, cwd)
+            hub_registered = True
+            hub_slot = False
+
         try:
             fut = asyncio.run_coroutine_threadsafe(_wait_and_notify(shell_id), _MAIN_LOOP)
         except Exception as _sub_e:
             with _BG_LOCK:
                 _BG_REGISTRY.pop(shell_id, None)
             _terminate_quiet(bg_task_id)
+            if _TASK_HUB is not None and hub_registered:
+                # 台账已在管: 走终态归还逻辑槽(若期间已被取消收敛则 finish 返回 False, 槽位已还)
+                _TASK_HUB.finish(_task_key, "failed", reason="error")
+                hub_registered = False
             _BG_SEM.release()
             logger.error(f"[bg_shell] {shell_id} 等待协程提交失败(主循环不可用), 后台任务已终结: {_sub_e}")
             return _bg_error(command, cmd_short,
                              f"等待协程提交失败: {_sub_e}", "服务正在关闭, 请稍后重试",
                              _dur(), shell_type, cwd)
+
+        # 提交成功才挂执行体句柄: 看护可判活; 若登记后已被取消/收敛, set_handle 不复活终态 — 小欧-2026-12-05
+        if _TASK_HUB is not None and hub_registered:
+            _TASK_HUB.set_handle(_task_key, fut)
         _BG_TASKS.add(fut)
         fut.add_done_callback(lambda f: _on_wait_future_done(shell_id, f))
-        logger.info(f"[bg_shell] 后台已启动 {shell_id} (task={task_id}, type={shell_type}, "
+        logger.info(f"[bg_shell] task_key=shell:{shell_id} 后台已启动 (task={task_id}, type={shell_type}, "
                     f"timeout={timeout}, out={output_file})")
         return build_success(
             # 异步启动没有"结果本体": shell_id/output_file 只是指针, 已进 llm_data.metrics,
@@ -284,6 +377,12 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
             _info = _BG_REGISTRY.get(shell_id)
             if _info is not None:
                 _info["sem_released"] = True
+        if _TASK_HUB is not None and hub_registered:
+            _TASK_HUB.finish(f"{_KIND_SHELL}:{shell_id}", "failed", reason="error")
+            hub_registered = False
+        elif _TASK_HUB is not None and hub_slot:
+            _TASK_HUB.release_slot(_KIND_SHELL)
+            hub_slot = False
         _BG_SEM.release()
         if bg_task_id:
             _terminate_quiet(bg_task_id)
@@ -419,6 +518,15 @@ async def _await_process(info: dict):
             st = await asyncio.to_thread(client.query, bg_task_id)
         except client.HostError as e:
             logger.warning(f"[bg_shell] 后台任务查询失败({bg_task_id}): {e}")
+            # 宿主死亡: 其名下未 finalize 的后台任务数(hub_task_lost), 量化波及面 — 小欧-2026-12-05
+            if _TASK_HUB is not None:
+                with _BG_LOCK:
+                    _lost = sum(1 for i in _BG_REGISTRY.values()
+                                if i.get("outcome") == "running")
+                try:
+                    _TASK_HUB.record_metric("hub_task_lost", _lost)
+                except Exception:
+                    pass
             return -1, "failed", time.monotonic()
         if not st.get("running"):
             break
@@ -494,11 +602,18 @@ async def _finish_and_notify(shell_id: str, info: dict, rc: int, outcome: str,
             info["duration_s"] = _elapsed_s(info)
     if killed:
         # 任务取消连带杀: 进程终结是取消动作的一部分, 不再发完成通知(否则会唤醒续跑, 取消后复活)
-        logger.info(f"[bg_shell] {shell_id} 已被任务取消连带杀, 跳过完成通知")
+        logger.info(f"[bg_shell] task_key=shell:{shell_id} 已被任务取消连带杀, 跳过完成通知")
         return
 
+    # 治理终态: killed 由 Hub 看护收敛, 其余在此换算落账 — 小欧-2026-12-05
+    if _TASK_HUB is not None:
+        _st, _rs = _HUB_STATE.get(outcome, ("failed", ""))
+        if _st != "cancelled":
+            _TASK_HUB.finish(f"{_KIND_SHELL}:{shell_id}", _st, reason=_rs,
+                             result_ref=info.get("output_file", ""), rc=rc)
+
     text = _build_notice_text(shell_id, info, rc, outcome)
-    logger.info(f"[bg_shell] 后台已结束 {shell_id} outcome={outcome} rc={rc} "
+    logger.info(f"[bg_shell] task_key=shell:{shell_id} 后台已结束 outcome={outcome} rc={rc} "
                 f"耗时{_fmt_duration(info['duration_s'])}")
     if _BG_NOTIFY_ROUTER is None:
         logger.warning(f"[bg_shell] {shell_id} 通知路由未注册, 降级落盘: {info['output_file']}")
@@ -551,34 +666,48 @@ def _read_output_tail(path: str, max_chars: int) -> tuple[str, bool]:
     return text[-max_chars:], len(text) > max_chars
 
 
-def kill_background_by_task(task_id: str) -> int:
-    """任务 cancelled 连带杀: 终结本 task_id 名下全部后台任务。返回终止数。
-    同步阻塞(每任务 ≤ RECV_SLACK); 事件循环内调用必须 asyncio.to_thread — 小欧-2026-11-27"""
-    n = 0
-    with _BG_LOCK:
-        targets = [sid for sid, i in _BG_REGISTRY.items() if i["task_id"] == task_id]
-    for sid in targets:
-        info = _BG_REGISTRY.get(sid)
-        if info and info.get("outcome") == "running":
-            try:
-                client.terminate(info.get("bg_task_id"))
-                with _BG_LOCK:
-                    # 锁内二次校验: 锁外判定到加锁之间等待协程可能已写终态(completed/timeout),
-                    #   无条件覆盖成 killed 会抹掉真实终态与耗时, 与 kill_all_background 同口径 — 小欧-2026-11-21
-                    _killed = info.get("outcome") == "running"
-                    if _killed:
-                        info["outcome"] = "killed"
-                        info["finished_at"] = time.time()
-                        info["t_end_mono"] = time.monotonic()
-                        info["duration_s"] = _elapsed_s(info)
-                if _killed:
-                    _mark_terminated(info, "任务取消")
-                    _release_slot(sid)
-                    n += 1
-                    logger.info(f"[bg_shell] 任务取消连带杀后台进程: {sid} (task={task_id})")
-            except Exception as e:
-                logger.warning(f"[bg_shell] 连带杀失败({sid}): {e}")
-    return n
+def _terminate_and_mark(sid: str) -> None:
+    """同步终止单个后台任务并落 killed 终态(原 kill_background_by_task 单人版, 逻辑原样)。
+    阻塞 socket 往返, 只能在工作线程执行(由 _cancel_shell offload) — 小欧-2026-12-05
+    """
+    info = _BG_REGISTRY.get(sid)
+    if not info or info.get("outcome") != "running":
+        return
+    _killed = False
+    try:
+        client.terminate(info.get("bg_task_id"))
+        with _BG_LOCK:
+            # 锁内二次校验: 锁外判定到加锁之间等待协程可能已写终态(completed/timeout),
+            #   无条件覆盖成 killed 会抹掉真实终态与耗时, 与 kill_all_background 同口径
+            _killed = info.get("outcome") == "running"
+            if _killed:
+                info["outcome"] = "killed"
+                info["finished_at"] = time.time()
+                info["t_end_mono"] = time.monotonic()
+                info["duration_s"] = _elapsed_s(info)
+    except Exception as e:
+        # 2026-12-05 小欧: terminate 失败也必须归还物理槽 + 置 killed, 否则 _BG_SEM
+        #   永久泄漏(后续后台命令全被拒)。进程可能仍在跑 → Hub 僵尸机制持 Hub 槽兜底。
+        logger.warning(f"[bg_shell] 连带杀失败({sid}): {e}")
+        with _BG_LOCK:
+            if info.get("outcome") == "running":
+                info["outcome"] = "killed"
+                info["finished_at"] = time.time()
+                info["t_end_mono"] = time.monotonic()
+                info["duration_s"] = _elapsed_s(info)
+                _killed = True
+    if _killed:
+        _mark_terminated(info, "任务取消")
+        _release_slot(sid)
+        logger.info(f"[bg_shell] task_key=shell:{sid} 任务取消连带杀后台进程")
+
+
+async def _cancel_shell(sid: str) -> None:
+    """Hub 取消回调(async): 阻塞 terminate 交线程池, 主循环不等待 socket。"""
+    info = _BG_REGISTRY.get(sid)
+    if not info or info.get("outcome") != "running":
+        return
+    await asyncio.to_thread(_terminate_and_mark, sid)
 
 
 def kill_all_background(reason: str = "shutdown") -> int:
@@ -603,7 +732,7 @@ def kill_all_background(reason: str = "shutdown") -> int:
                 _mark_terminated(info, reason)
                 _release_slot(sid)
                 n += 1
-                logger.info(f"[bg_shell] {reason} 终止后台进程: {sid}")
+                logger.info(f"[bg_shell] task_key=shell:{sid} {reason} 终止后台进程")
         except Exception as e:
             logger.warning(f"[bg_shell] {reason} 终止失败({sid}): {e}")
     return n

@@ -38,6 +38,7 @@ Author: 小沈 - 2026-05-31
 #   event=ask/answered/cancelled/expired(phase+outcome 合并), question 为第一个使用者, 用专用 InteractStep 类
 # 2026-11-24 商量 - complete_task 去 success 布尔: 改读 agent.status 经 status_table.tracker_terminal_status 翻译落库,
 #   取消独立落 cancelled(原调用点二值化把 CANCELLED 压成 failed, 任务列表/历史与 SSE、chat_tasks 不一致)
+# 2026-12-05 - 小欧 - complete_task 不再发终态信封, 终态事件收由治理台账统一发出, 消除双发与重复推送
 """
 
 import time
@@ -46,15 +47,10 @@ from typing import Dict, List, Optional
 from app.logger import log_and_print, logger
 from app.services.agent.status_table import (  # 商量 2026-11-24: 终态翻译唯一源(两套词表各一函数)
     tracker_terminal_status,
-    ui_terminal_status,
 )
 from app.services.agent.steps import (  # 2026-11-03 小欧 - 补 ReasoningStep: emit() 返回注解此前引用悬空名
     FinalStep,
     ReasoningStep,
-)
-from app.services.task.event_bus import (  # 商量 2026-11-24: 任务终态广播
-    EVENT_TASK_ENDED,
-    publish_for_task,
 )
 
 
@@ -225,11 +221,8 @@ class StepEmitter:
                 )
             except Exception as _e:
                 logger.warning(f"[TaskTracker] 完成任务失败: {_e}")
-        # 生命周期广播: status 取 UI 口径(completed/failed/cancelled), 与 chat_tasks 同词表;
-        #   publish_for_task 按 task_id 反查 session_id, 查不到则只带 task_id(前端按 task_id 匹配)
-        publish_for_task(EVENT_TASK_ENDED, self.agent.task_id, {
-            "status": ui_terminal_status(self.agent.status),
-        })
+        # 2026-12-05 小欧 - task_ended 唯一生产者已收编 Hub(agent_runner finally 的 hub.finish / 取消看护),
+        #   此处不再播报, 防 chat 终态双发与 Web Push 双推。
 
     def record_operation(self, operation_type: str, *, status: Optional[str] = None, error: Optional[str] = None, **kwargs):
         """Task追踪:记录一次操作(调用方传入真实status和error)

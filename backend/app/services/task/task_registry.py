@@ -55,6 +55,11 @@
 #   前端一条常驻 SSE 即时接流, 替代 ChatPage 每 3 秒查库轮询; 选本函数作播报点是因"任何任务诞生必过此处",
 #   挂编排层/业务调用点必漏(resume_session_with_notice 与 _create_and_launch_task 是两条独立路径, timer 是第三条);
 #   返回占位 tid(同会话已占位)时未真正注册, 不播报
+# 2026-12-05 - 小欧 - 取消预告统一由 Hub 发, set_cancelled 只写业务真相; 暂停/恢复经 Hub 台账
+#   播报(无记录时保留旧路径), task_started 信封增 kind; 任务清理改按 owner 交 Hub 级联取消,
+#   删除对工具层的反向依赖
+# 2026-12-05 - 小欧 - 暂停/恢复先查台账状态, 区分"无台账"与"状态未变": 仅无台账才回退旧播报,
+#   重复暂停不再双发 task_status_changed — 小欧-2026-12-05
 """
 task_registry — running_tasks 数据层唯一入口
 
@@ -86,6 +91,7 @@ from app.services.task.event_bus import (  # 2026-11-24 商量: 任务生命周�
     EVENT_TASK_STATUS_CHANGED,
     publish_event,
 )
+from app.services.task.task_hub import hub  # 2026-12-05 小欧: 后台任务治理统一台账(取消级联)
 from app.services.task.task_state import (
     running_tasks,
     running_tasks_lock,
@@ -150,6 +156,7 @@ async def register_task(task_id: str, session_id: Optional[str] = None) -> Optio
         publish_event(EVENT_TASK_STARTED, {
             "task_id": task_id,
             "session_id": session_id,
+            "kind": "chat",  # 2026-12-05 小欧: 任务事件统一带 kind(前端按 kind 分派)
             "created_at": _created_at.isoformat(),  # 本地 ISO 无 Z, 与 chat_tasks.created_at 同口径
         }, session_id)
         return None
@@ -354,11 +361,7 @@ async def set_cancelled(task_id: str, **extra) -> bool:
         task["cancelled"] = True
         task["status"] = "cancelled"
         task.update(extra)
-        # 2026-11-24 商量 - 状态变更广播(顶栏/任务面板即时反映取消, 不必等内容流收尾)
-        publish_event(EVENT_TASK_STATUS_CHANGED, {
-            "task_id": task_id,
-            "status": "cancelled",
-        }, task.get("session_id"))
+        # 2026-12-05 小欧 - 取消预告事件改由 hub.cancel 统一发, 此处只保留业务真相写入, 防双发。
         return True
 
 
@@ -403,11 +406,16 @@ async def set_paused(task_id: str) -> dict:
         pause_event = task.get("_pause_event")
         if pause_event:
             pause_event.clear()
-        # 2026-11-24 商量 - 状态变更广播
-        publish_event(EVENT_TASK_STATUS_CHANGED, {
-            "task_id": task_id,
-            "status": "paused",
-        }, task.get("session_id"))
+        # 2026-12-05 小欧 - 先查台账: 无记录(排队期/治理降级)才回退旧播报;
+        #   有记录时 set_state 返回 False(重复暂停/状态未变)不再重复播报, 避免同一状态双发。
+        _hub_key = f"chat:{task_id}"
+        if hub.state_of(_hub_key) is None:
+            publish_event(EVENT_TASK_STATUS_CHANGED, {
+                "task_id": task_id,
+                "status": "paused",
+            }, task.get("session_id"))
+        else:
+            hub.set_state(_hub_key, "paused")
         return api_success(message=f"任务 {task_id} 已暂停")
 
 
@@ -429,11 +437,15 @@ async def set_resumed(task_id: str) -> dict:
         pause_event = task.get("_pause_event")
         if pause_event:
             pause_event.set()
-        # 2026-11-24 商量 - 状态变更广播
-        publish_event(EVENT_TASK_STATUS_CHANGED, {
-            "task_id": task_id,
-            "status": "running",
-        }, task.get("session_id"))
+        # 2026-12-05 小欧 - 同 set_paused: 仅无台账才回退旧播报, 有台账由 Hub 统一播报
+        _hub_key = f"chat:{task_id}"
+        if hub.state_of(_hub_key) is None:
+            publish_event(EVENT_TASK_STATUS_CHANGED, {
+                "task_id": task_id,
+                "status": "running",
+            }, task.get("session_id"))
+        else:
+            hub.set_state(_hub_key, "running")
         return api_success(message=f"任务 {task_id} 已继续")
 
 
@@ -478,10 +490,10 @@ async def task_cleanup(task_id: str, llm_call_count: int = 0,
     cleaned = await cleanup_task(task_id)
     # 2026-11-13 商量(复核修正): 后台 shell 连带处置按终态分流 — 正常完成(completed)不杀,
     #   进程继续跑、完成后照常唤醒续跑; 非正常终态(failed/cancelled)杀进程树防孤儿。
+    # 2026-12-05 小欧: 改为 Hub 统一级联(非阻塞): 按 owner 收掉名下 shell/delegate,
+    #   替代原先只杀 shell 的 kill_background_by_task; 看护协程负责真正 terminate。
     if terminal_status != "completed":
-        from app.tools.fundamental import shell_background
-        # 2026-11-27 小欧 - terminate 是逐任务 socket 往返(每任务 ≤ RECV_SLACK), 事件循环内必须 offload
-        await asyncio.to_thread(shell_background.kill_background_by_task, task_id)
+        hub.cancel(owner_task_id=task_id)
     if cleaned:
         logger.info(f"[Cleanup] 任务 {task_id} 正常完成,已清理")
     else:

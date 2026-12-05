@@ -764,16 +764,26 @@ tuning:
     max_keepalive: 5               # 空闲保留连接条数供复用;0=用完即断
     stream_total_timeout: 500      # 单次回答从头到尾总时长上限,到点强制掐断(与间隔超时分工:本管总长)
 
-  # 并发配额（3 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
+  # 并发配额（4 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   concurrency:
     soft_pool_wait_timeout: 30.0   # 排队最多等N秒,超时熔断本次调用直接失败(不放行也不挤占连接池,防雪崩) — 小欧-2026-11-20
     shell_max_processes: 10        # 同时执行的shell子进程总数上限(每个约40MB),跑完即销毁不常驻 — 小欧-2026-11-06
-    shell_max_background: 5        # 后台命令并发上限(超出拒绝并提示稍后);后台命令无超时,完成自动通知续跑 — 商量-2026-11-13
+    task_hub_global_max: 32        # 全部活跃后台任务硬上限(未来兜底;当前分类之和16,不可达);0=不限制总上限 — 小欧-2026-12-05
+    task_hub_kind_max:             # 分类配额: chat 由 _TASK_GATE 排队执行, shell/delegate 超出拒绝并提示稍后 — 小欧-2026-12-05
+      chat: 3                      # 会话任务并发(旧键 agent.max_concurrent_tasks 迁移期作缺省)
+      shell: 5                     # 后台命令并发(旧键 shell_max_background 迁移期作缺省)
+      delegate: 8                  # 后台子 Agent 并发(此前无上限)
 
   # 后台命令结果文件（2 键）— 商量-2026-11-13
   shell_bg_max_output_mb: 512    # 单条后台命令输出上限MB,超限强杀防磁盘写满;并发5条峰值约2.5GB;0=不限
   shell_bg_result_retain_hours: 24 # 后台命令结果文件保留N小时,到期惰性清理
   shell_fg_max_output_mb: 64     # 单条前台命令输出上限MB,超限截断并标记truncated(仍读空管道防反压);下限1 — 小欧-2026-11-26 迁移
+
+  # 后台任务治理（3 键）— 小欧-2026-12-05
+  task_hub:
+    finalize_timeout_seconds: 8    # 取消后看护窗口(必须>宿主收尾5秒):超时强制收敛为 cancelled/killed 并保留槽位到执行体退出 — 小欧-2026-12-05
+    terminal_retain_count: 64      # 终态台账保留条数(断线重连对账用,与秒数先到者生效);0=不保留 — 小欧-2026-12-05
+    terminal_retain_seconds: 300   # 终态台账保留秒数(只影响内存台账,不动DB与输出文件);0=立即过期 — 小欧-2026-12-05
 
   # Agent 循环参数 — 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   agent:
