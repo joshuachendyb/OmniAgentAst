@@ -66,6 +66,7 @@
  2026-12-06 11:27 小欧 - 前台执行流程审查整改: 删 _execute_delegate 中 _resolve_child_env 死分支(该函数恒返回 None 错误位); 前台4处error补结构化 error_type(construct_failed/blocked_tools/timeout/execution_error), 与后台对称可细分
  2026-12-06 11:48 小欧 - 后台两种完成场景全局整改 C+B+P3: C-无会话归属降级前台(不启动无法通知的后台); B-父终态/通知失败时结果落库到会话保证可追溯; P3-shield保护inbox通知不被取消传播中断; session_id改由run_delegate传参不再重复查
  2026-12-06 12:10 小欧 - 三堂会审修复P3双投递: asyncio.shield只保内部coroutine外层仍抛CancelledError, 导致B兜底与被保护通知双投递(实测证实); 改为取消传播期直接跳过通知与兜底(父主动取消不需被告知, Hub看护已收敛), 去掉shield
+ 2026-12-06 13:15 小欧 - 会话归属统一: subagent session_id 改从DB反查(get_task_session_id, 与shell bg_shell_notifier同款), DB是权威任务清理后仍可查; 删死import get_task_field
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -86,7 +87,6 @@ from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治�
 from app.services.task.task_registry import inject_system_notice
 from app.services.task.task_state import (
     create_task_stream_buffer,
-    get_task_field,
     is_cancel_requested,
     reclaim_memory_buffer,
 )
@@ -574,8 +574,15 @@ async def run_delegate(
 
         # 后台分支: 与 shell 同构 —— if background 整段提前 return 到独立函数, 主函数主体只走前台 — 小欧 2026-12-06
         # C: 无会话归属时后台结果无处通知(工具层已承诺"完成后通知"), 降级前台当场给结果, 不启动无法兑现的后台 — 小欧 2026-12-06
+        # 会话归属从 DB 反查(与 shell bg_shell_notifier 同款): DB 是权威, 内存台账清理后仍能查到 — 小欧 2026-12-06
         if background:
-            _session_id = await get_task_field(root_task_id, "session_id")
+            try:
+                from app.db import db
+                from app.services.chat.storage import get_task_session_id
+                _session_id = await db.atxn("chat", lambda c: get_task_session_id(c, root_task_id))
+            except Exception as _sid_error:
+                logger.warning(f"[subagent_runner] 任务 {root_task_id} 会话反查异常, 降级前台: {_sid_error}")
+                _session_id = None
             if _session_id:
                 return await _execute_background_delegate(parent_agent, config, prompt, description, context,
                                                           model, AgentStatus, root_task_id, _session_id)
