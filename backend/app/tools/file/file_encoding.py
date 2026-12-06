@@ -21,6 +21,8 @@ DRY: 从 write_text_file/read_text_file/edit_text_file 提取 — 小欧 2026-06
    三重补丁(病根: 试探顺序依赖, 同一文件不同入口结果不一致; 阈值把"判定正确但个别字节坏"整文件判失败);
    返回 ReadOutcome(内容/编码/错误/可疑/有损/原因), 可疑与有损分离; safe_read_lines 增 error 通道,
    供 grep 把"读不了的文件"显性列出而不是静默跳过; 解码统一走 text_encoding.decode_with_encoding 单源。
+ 2026-12-06 15:04 小欧 - 加一行读取日志(文件->编码/suspect/lossy): 判定模块本身没有路径,
+   此路径日志与 text_encoding 的评分/判定日志配对, 供后续按文件追查判定结果。
 """
 
 import asyncio
@@ -141,6 +143,11 @@ async def read_file_with_encodings(
         return ReadOutcome(text, preferred, None, bool(damaged), bool(damaged), reason)
 
     text, verdict = decode_bytes(raw)
+    # 追查用: 读取路径与 text_encoding 判定模块没有路径上下文, 在此补"文件 -> 结果"一行
+    logger.debug(
+        f"[file_encoding] 读取 {path} -> {verdict.encoding} "
+        f"suspect={verdict.suspect} lossy={verdict.lossy}"
+    )
     return ReadOutcome(text, verdict.encoding, None, verdict.suspect, verdict.lossy, verdict.reason)
 
 

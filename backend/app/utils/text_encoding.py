@@ -19,6 +19,9 @@
 #   该罚分只针对 legacy CJK 候选(gb18030/big5)的 Big5↔GBK 互读, 对已由 BOM 确认的 utf 内容不适用。
 # 2026-12-06 小欧 - 修复 reason 重复堆叠"含N处无法解码字节": decode_bytes 整块解码的损坏量
 #   与判定层已经写入的损坏文案重复; 判定层已标 lossy 时不再二次追加。
+# 2026-12-06 15:04 小欧 - 加编码匹配关键点日志(只记异常/决策点, 正常路径不打): BOM不可信/BOM解码失败回落/
+#   无候选可解码兜底/候选评分Top3+差值/最终判定; 文件入口(detect_file_encoding)与读取路径另补一行
+#   "文件->结果", 使日志能按文件追查; 不逐候选打日志, 避免读文件/搜索时刷屏。
 """text_encoding — 文本编码判定的唯一入口
 
 纯逻辑模块: 输入字节, 输出 TextEncodingVerdict。不做文件 IO, 不依赖 chardet。
@@ -40,6 +43,8 @@
 
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+
+from app.logger import logger  # 2026-12-06 小欧: 编码匹配关键点日志
 
 DEFAULT_SAMPLE_BYTES = 64 * 1024  # 编码判定采样上限 — 小欧-2026-12-05
 _SCORE_SAMPLE_CHARS = 8192        # 评分只看头部+尾部各 4K 字符, 控制大文件判定开销 — 小欧-2026-12-06
@@ -199,10 +204,14 @@ def _signature_verdict(data: bytes) -> Optional[TextEncodingVerdict]:
     try:
         text = body.decode(enc)
     except (UnicodeDecodeError, LookupError):
+        # 关键点: 有 BOM 但按声明解不动(只是恰好以 BOM 字节开头的损坏/二进制), 回落评分层
+        logger.debug(f"[text_encoding] BOM签名 {enc} 但严格解码失败, 回落候选评分")
         return None
     # BOM 只定"编码", 不定"内容可信": 混编/错位文件(BOM + 别的编码追加)按声明能解出,
     # 但解出的文本是乱码, 必须显性标可疑而不是静默返回 — 小欧 2026-12-06
     if _plausibility(_text_features(text), enc) < 0.5:
+        # 关键点: BOM 命中但内容不可信(混编/错位), 最终会标可疑
+        logger.debug(f"[text_encoding] BOM签名命中 {enc}, 但内容不可信(疑似混编/错位), 标可疑")
         return TextEncodingVerdict(enc, 0.5, True,
                                    f"{enc.upper()} BOM 签名, 但解码内容不可信(疑似混编/错位)", (), True)
     return TextEncodingVerdict(enc, 1.0, False, f"{enc.upper()} BOM 签名", (), True)
@@ -447,11 +456,17 @@ def resolve_text_encoding(data: bytes) -> TextEncodingVerdict:
 
     scored = _score_candidates(data)
     if not scored:
+        # 关键点: 所有候选(含 latin-1)都不可解码, 只能兜底并标可疑
+        logger.debug(f"[text_encoding] 采样 {len(data)}B, 无候选可解码, 兜底 latin-1(suspect)")
         return TextEncodingVerdict("latin-1", 0.1, True, "没有任何候选编码可解码")
 
     best_score, best_enc, best_damaged, best_feat = scored[0]
     second = scored[1] if len(scored) > 1 else None
     gap = best_score - second[0] if second else best_score
+
+    # 关键点: 候选评分排名与冠亚军差值(差值< MARGIN 即无法确定)
+    top = ", ".join(f"{enc}={score:.2f}" for score, enc, _dmg, _f in scored[:3])
+    logger.debug(f"[text_encoding] 采样 {len(data)}B, 候选评分 {top}, 差值 {gap:.2f}")
 
     reasons: List[str] = []
     suspect = False
@@ -469,7 +484,7 @@ def resolve_text_encoding(data: bytes) -> TextEncodingVerdict:
         f"{enc}({score:.2f})" for score, enc, _dmg, _f in scored[1:4]
     )
     confidence = round(max(0.05, min(0.99, best_score)), 2)
-    return TextEncodingVerdict(
+    verdict = TextEncodingVerdict(
         encoding=best_enc,
         confidence=confidence,
         suspect=suspect,
@@ -478,12 +493,24 @@ def resolve_text_encoding(data: bytes) -> TextEncodingVerdict:
         bom=False,
         lossy=bool(best_damaged),
     )
+    # 关键点: 最终判定(编码/置信度/可疑/有损/原因), 排障时一条即够
+    logger.debug(
+        f"[text_encoding] 判定 {verdict.encoding} conf={verdict.confidence} "
+        f"suspect={verdict.suspect} lossy={verdict.lossy} reason={verdict.reason or '无'}"
+    )
+    return verdict
 
 
 def detect_file_encoding(path: Path) -> TextEncodingVerdict:
     """文件判定入口: 多读 8 字节, 避免固定采样把多字节字符切成半个序列 — 小欧 2026-12-06"""
     with Path(path).open("rb") as fh:
-        return resolve_text_encoding(fh.read(DEFAULT_SAMPLE_BYTES + 8))
+        verdict = resolve_text_encoding(fh.read(DEFAULT_SAMPLE_BYTES + 8))
+    # 追查用: 把"文件路径 -> 判定结果"钉在一行, 否则上面的评分日志对不上是哪个文件
+    logger.debug(
+        f"[text_encoding] 文件 {path} -> {verdict.encoding} conf={verdict.confidence} "
+        f"suspect={verdict.suspect} lossy={verdict.lossy}"
+    )
+    return verdict
 
 
 __all__ = [
