@@ -65,6 +65,7 @@
 # 2026-11-19 小欧 - paused SSE 帧带 backend_timeout(_emit_step_sse 新增可选参), 供前端人工暂停浮层倒计时 — 小欧-2026-11-19
 # 2026-12-05 - 小欧 - 取消统一交 Hub 治理(置标记+回调+看护), 本层只保留业务写入与结果判定;
 #   台账无记录时保留取消预告事件, 避免排队期取消丢失可见性
+# 2026-12-06 15:26 小欧 - 取消 chat = 取消名下全部后台子任务: cancel_task 在 hub.cancel(chat:xxx) 后加 hub.cancel(owner_task_id=xxx), 根治"用户取消父任务但后台shell/delegate仍跑"的退化(12-05删父取消轮询的替换方案只精确匹配task_key)
 """
 task_runtime — 运行态任务管理（内存）
 
@@ -185,6 +186,9 @@ async def cancel_task(task_id: str, session_id=None, source: str = "user_request
     # 2026-12-05 小欧 - 治理侧取消(置标记+回调+看护): 领取句柄/打断协程/关 LLM 连接已下沉到 chat 取消回调,
     #   本函数非阻塞(HTTP 不再等 finalize); 台账无此 key(排队未登记/已淘汰)时保留旧预告, 不丢可见性。
     _res = hub.cancel(task_key=f"chat:{task_id}")
+    # 取消 chat = 取消其名下全部后台子任务(shell/delegate): TaskRecord.owner_task_id 均为该 chat task_id,
+    # 按 owner 精确级联(前台子任务在 chat 协程栈内, chat cancel 打断时已传播, 无需单独处理) — 小欧 2026-12-06
+    hub.cancel(owner_task_id=task_id)
     if not any(_res.values()):
         publish_event(EVENT_TASK_STATUS_CHANGED,
                       {"task_id": task_id, "status": "cancelled", "kind": "chat"}, session_id)
