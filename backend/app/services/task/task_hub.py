@@ -20,6 +20,8 @@
 # 2026-12-05 小欧 复核整改: ①收敛终态事件状态与台账同值(原先写死 cancelled, 与 failed 台账矛盾);
 #   ②全局并发上限 0 按"不限制"处理(原先 0 会拒绝全部任务); ③补发待确认项判定改锁内读取;
 #   ④WebPush 对无会话定位的终态不推送(避免空通知)。
+# 2026-12-06 小欧 字段命名统一: 生命周期事件的发起任务 id 由 task_id 改 owner_task_id, 任务状态由
+#   status 改 state, 与 TaskRecord/快照/前端 store 同名字段对齐; 三个 data 构造器的形参 status 同步改 state。
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -356,8 +358,8 @@ class TaskHub:
                     orphan_ended = {
                         "kind": task_key.split(":", 1)[0],
                         "task_key": task_key,
-                        "task_id": None,
-                        "status": state,
+                        "owner_task_id": None,
+                        "state": state,
                         "reason": reason,
                         "finished_at": datetime.now().isoformat(),
                         "result_ref": result_ref,
@@ -541,20 +543,20 @@ class TaskHub:
     def _started_data(self, rec: TaskRecord) -> Dict[str, Any]:
         return self._event_data(rec, "task_started", {
             "kind": rec.kind, "task_key": rec.task_key,
-            "task_id": rec.owner_task_id, "owner_task_id": rec.owner_task_id,
+            "owner_task_id": rec.owner_task_id,
             "started_at_iso": rec.started_at_iso,
         })
 
-    def _status_data(self, rec: TaskRecord, status: str) -> Dict[str, Any]:
+    def _status_data(self, rec: TaskRecord, state: str) -> Dict[str, Any]:
         return self._event_data(rec, "task_status_changed", {
             "kind": rec.kind, "task_key": rec.task_key,
-            "task_id": rec.owner_task_id, "status": status,
+            "owner_task_id": rec.owner_task_id, "state": state,
         })
 
-    def _ended_data(self, rec: TaskRecord, status: str, reason: str) -> Dict[str, Any]:
+    def _ended_data(self, rec: TaskRecord, state: str, reason: str) -> Dict[str, Any]:
         return self._event_data(rec, "task_ended", {
-            "kind": rec.kind, "task_key": rec.task_key, "task_id": rec.owner_task_id,
-            "status": status, "reason": reason, "finished_at": rec.finished_at_iso or "",
+            "kind": rec.kind, "task_key": rec.task_key, "owner_task_id": rec.owner_task_id,
+            "state": state, "reason": reason, "finished_at": rec.finished_at_iso or "",
             "result_ref": rec.result_ref,
         })
 
@@ -723,7 +725,7 @@ class TaskHub:
             else:
                 rec.handle = None
             # 终态事件必须与台账同值: 孤儿收敛可能是 failed(chat), 写死 cancelled 会让
-            #   快照(state=failed)与事件(status=cancelled)互相矛盾 — 小欧-2026-12-05
+            #   快照(state=failed)与事件(state=cancelled)互相矛盾 — 小欧-2026-12-05
             data = self._ended_data(rec, state, reason)
             session_id = rec.session_id
         if release_slot_now and kind in (KIND_SHELL, KIND_DELEGATE):

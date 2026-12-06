@@ -11,6 +11,8 @@
  * 编辑历史: 2026-12-05 小欧 - 新建: 统一事件/快照数据入口, 幂等增量 + 会话范围快照对账
  * 编辑历史: 2026-12-05 小欧 - reconcile 按会话分槽单飞(原全局单飞吞掉跨会话请求);
  *   对账后清理非本会话终态项(防 byKey 长期缓慢增长) — 小欧-2026-12-05
+ * 编辑历史: 2026-12-06 小欧 - 字段名统一: applyEvent 读事件 state(原 status), 与 TaskRecord/快照同名;
+ *   事件载荷已无 status, 不再做 status→state 转换
  */
 import { useSyncExternalStore } from 'react';
 
@@ -90,7 +92,7 @@ export function applyEvent(ev: LifecycleEvent): void {
   const d = ev.data as {
     task_key?: unknown;
     kind?: unknown;
-    status?: unknown;
+    state?: unknown;
     command?: unknown;
     prompt?: unknown;
     started_at_iso?: unknown;
@@ -100,7 +102,7 @@ export function applyEvent(ev: LifecycleEvent): void {
   if (!taskKey || kind === null) return;
   if (!remember(`${taskKey}:${ev.event_id}`)) return;
 
-  const status = typeof d.status === 'string' ? d.status : 'running';
+  const state = typeof d.state === 'string' ? d.state : 'running';
   const existing = byKey.get(taskKey);
   if (ev.type === 'task_started') {
     const label =
@@ -112,19 +114,19 @@ export function applyEvent(ev: LifecycleEvent): void {
     byKey.set(taskKey, {
       taskKey,
       kind,
-      state: status,
+      state,
       label,
       startedAt: typeof d.started_at_iso === 'string' ? d.started_at_iso : '',
       sessionId: ev.session_id,
     });
   } else if (existing) {
-    existing.state = status;
+    existing.state = state;
   } else {
     // 增量先于 started 到达/断线缺口：先占位，随后由 reconcile 补全字段
     byKey.set(taskKey, {
       taskKey,
       kind,
-      state: status,
+      state,
       label: '',
       startedAt: '',
       sessionId: ev.session_id,

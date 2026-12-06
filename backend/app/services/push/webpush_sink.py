@@ -6,7 +6,9 @@
 # 2026-12-05 - 小欧 - task_ended 终态推送按 kind 过滤, 仅会话任务触发; 后台命令/子智能体 终态不推,
 #   避免与会话任务撞 tag 造成误推
 # 2026-12-05 - 小欧 - 终态做不出会话定位(反查不到)时不推 —— 台账缺失兜底播报的 task_ended
-#   没有 task_id/session_id, 直推会弹出"会话 的任务已结束"的空通知 — 小欧-2026-12-05
+#   没有 owner_task_id/session_id, 直推会弹出"会话 的任务已结束"的空通知 — 小欧-2026-12-05
+# 2026-12-06 - 小欧 - 字段命名统一: task_ended 载荷的 task_id/status 改 owner_task_id/state,
+#   与 Hub 事件/TaskRecord/前端 store 同名; 通知载荷 key 保持 task_id/status(外部契约)不变。
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -55,23 +57,23 @@ def _type_enabled(ev_type: str, data: Dict[str, Any], types: set) -> bool:
     return False
 
 
-async def _resolve_session_id(task_id: str, sid: Optional[str]) -> Optional[str]:
+async def _resolve_session_id(owner_task_id: str, sid: Optional[str]) -> Optional[str]:
     """信封 session_id 优先; 任务收尾窗口里 publish_for_task 可能反查不到, 回查 chat_tasks 一次。"""
     if sid:
         return sid
-    if not task_id:
+    if not owner_task_id:
         return None
 
     def _q(conn):
         row = conn.execute(
-            "SELECT session_id FROM chat_tasks WHERE task_id=?", (task_id,)
+            "SELECT session_id FROM chat_tasks WHERE task_id=?", (owner_task_id,)
         ).fetchone()
         return row[0] if row else None
 
     try:
         return await db.atxn("chat", _q)
     except Exception as e:
-        logger.warning(f"[WebPush] 反查 session_id 失败 task={task_id}: {e!r}")
+        logger.warning(f"[WebPush] 反查 session_id 失败 task={owner_task_id}: {e!r}")
         return None
 
 
@@ -124,19 +126,19 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
             "kind": kind,
         }
     if t == EVENT_TASK_ENDED:
-        status = data.get("status") or "completed"
+        state = data.get("state") or "completed"
         if not sid:
             # 无会话定位 = 台账缺失的兜底播报(或已删会话), 没有可跳转的会话页, 不推 — 小欧-2026-12-05
             return None
         return {
             "type": t,
-            "tag": f"task_{data.get('task_id')}",
-            "title": _TERMINAL_TITLE.get(status, "任务结束"),
-            "body": f"会话 {_short(sid)} 的任务已结束（{status}）",
+            "tag": f"task_{data.get('owner_task_id')}",
+            "title": _TERMINAL_TITLE.get(state, "任务结束"),
+            "body": f"会话 {_short(sid)} 的任务已结束（{state}）",
             "url": f"/?session_id={sid}" if sid else "/",
             "session_id": sid,
-            "task_id": data.get("task_id"),
-            "status": status,
+            "task_id": data.get("owner_task_id"),
+            "status": state,
         }
     return None
 
@@ -198,7 +200,12 @@ async def run_webpush_sink() -> None:
             if ev.get("type") not in _ALLOWED:
                 continue
             data = ev.get("data") or {}
-            sid = await _resolve_session_id(data.get("task_id") or "", ev.get("session_id"))
+            # task_ended 的发起任务 id 已改名 owner_task_id; HITL 信封仍是 task_id, 按事件类型取 — 小欧-2026-12-06
+            origin_task_id = (
+                data.get("owner_task_id") if ev.get("type") == EVENT_TASK_ENDED
+                else data.get("task_id")
+            )
+            sid = await _resolve_session_id(origin_task_id or "", ev.get("session_id"))
             item = _translate(ev, sid)
             if item is None:
                 continue
