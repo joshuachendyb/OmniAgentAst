@@ -10,6 +10,8 @@
 //   原 overflow:hidden + textOverflow:ellipsis + whiteSpace:nowrap 会把长命令摘要(如 git show fa644f85 --stat …)
 //   砍掉后半段并加省略号, 排查信息丢失; 与参数区/工具行口径统一。外层 alignItems:center→flex-start,
 //   折成多行时 ★ 与首行对齐而非悬在整块垂直中间; span 补 minWidth:0 才不会被 flex 撑破 — 小欧-2026-10-13
+// 编辑历史: 2026-12-06 16:58 小欧 - 展示层格式化: 耗时毫秒→时分秒(formatDurationHMS), token 数→K/M(formatTokenK);
+//   复用公用函数与 TaskInfoBar/TitleBlock 同口径, 后端 text 精确数字不变(LLM 消费), 只改前端展示
 /**
  * ToolResultRenderer - 工具结果"结论区"渲染器
  *
@@ -32,7 +34,8 @@ import {
   Radius,
 } from '@/utils/stepStyles';
 import type { ExecutionStep } from '../../../../types/execution';
-import { formatTimeHMS } from '@/utils/time';
+import { formatDurationHMS, formatTimeHMS } from '@/utils/time';
+import { formatTokenK } from '../taskinfo/infoMaps';
 
 /** 2026-10-11 小欧 - 失败/警告补充说明行的标签前缀(北京老陈令) */
 const tagLabel = (tag: string, text: string, color: string) => (
@@ -61,6 +64,14 @@ const ToolResultRenderer: React.FC<ToolResultRendererProps> = ({ step }) => {
   const metrics = (llmData.metrics || {}) as Record<string, unknown>;
   const labels = Object.entries(metrics).map(([k, v]) => {
     const m = (v || {}) as { text?: unknown; value?: unknown };
+    // 2026-12-06 16:58 小欧 - token 展示层折算 K/M(复用 formatTokenK, 与 TaskInfoBar/TitleBlock 同口径);
+    //   后端 text 保留精确数字供 LLM 消费, 前端只改展示, 不改数据 — 小欧-2026-12-06
+    if (k === 'usage') {
+      const uv = (m.value || {}) as { total_tokens?: unknown };
+      if (typeof uv.total_tokens === 'number') {
+        return `${k}: ${formatTokenK(uv.total_tokens)} tokens`;
+      }
+    }
     return `${k}: ${(m.text as string) ?? String(m.value ?? '')}`;
   });
   // 2026-10-11 小欧(北京老陈令) - 时间/耗时置于既有 metrics 标签之前, 便于一眼定位这次调用何时发生、多久
@@ -68,7 +79,11 @@ const ToolResultRenderer: React.FC<ToolResultRendererProps> = ({ step }) => {
     ? `时间: ${formatTimeHMS(step.timestamp)}`
     : '';
   const duration = llmData.duration_ms;
-  const durLabel = typeof duration === 'number' ? `耗时: ${duration}ms` : '';
+  // 2026-12-06 16:58 小欧 - 耗时毫秒转时分秒(formatDurationHMS 收秒, 故 /1000), 与 TaskInfoBar 耗时同口径
+  const durLabel =
+    typeof duration === 'number'
+      ? `耗时: ${formatDurationHMS(duration / 1000)}`
+      : '';
   const headLabels = [timeLabel, durLabel].filter(Boolean);
 
   return (

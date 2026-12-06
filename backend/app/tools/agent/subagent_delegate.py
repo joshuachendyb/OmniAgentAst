@@ -42,6 +42,7 @@ subagent — 子智能体委托工具实现（入口函数名 delegateagent 与�
 2026-12-06 08:57 小欧 - 全局三堂会审整改: 删参数校验分支冗余 summary_prefix(默认值即委派subagent); 清术语残留空格(子智能体+空格)
 2026-12-06 11:27 小欧 - 前台执行流程审查整改: _build_sync_error_result 补 construct_failed/blocked_tools/execution_error 三类的 code/message/hint(不可重试类不给"重试"), 与 runner 新 error_type 对齐
 2026-12-06 11:32 小欧 - 三堂会审补漏: 入口校验错误(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled)前后台都可能产生, 前台 _build_sync_error_result 也补映射, 与后台同口径细分
+2026-12-06 16:52 小欧 - 语义整改: _build_metrics 键 steps→llm_call_count、文案"N步"→"N轮"(值本就是LLM调用轮数非业务步数); 三处调用同步从 runner 的 llm_call_count 键取值, 消除"steps: 16步"失实
 """
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -190,14 +191,15 @@ def _build_subagent_llm_data(
     }
 
 
-def _build_metrics(steps: int, usage: Dict[str, Any]) -> Dict[str, Any]:
-    """steps/usage 关键量转 {value, text} 形；usage 三字段原生存 value 供父账合并 — 小欧 2026-11-28
-    前端按 {text, value} 渲染标签，tool_executor 读 usage.value 记账，两处共用同一槽位不重复
+def _build_metrics(rounds: int, usage: Dict[str, Any]) -> Dict[str, Any]:
+    """轮数(llm_call_count)/usage 关键量转 {value, text} 形；usage 三字段原生存 value 供父账合并 — 小欧 2026-12-06
+    rounds 来自 _execute_delegate 的 llm_call_count(LLM 调用轮数), 不是业务步数 step_count;
+    键名与文案统一轮数口径, 避免 LLM 把轮数误读成步骤数 — 小欧 2026-12-06
     """
-    if not usage and not steps:
+    if not usage and not rounds:
         return {}
     metrics: Dict[str, Any] = {
-        "steps": {"value": steps, "text": f"{steps}步"},
+        "llm_call_count": {"value": rounds, "text": f"{rounds}轮"},
     }
     if isinstance(usage, dict) and usage:
         prompt = usage.get("prompt_tokens", 0)
@@ -233,14 +235,14 @@ def _build_sync_success_result(
     """
     _content = result.get("content") or ""
     _usage = result.get("usage", {})
-    _steps = result.get("steps", 0)
+    _rounds = result.get("llm_call_count", 0)
     message = "完成但有警告" if code == "warning" else "成功"
     llm_data = _build_subagent_llm_data(
         code, duration_ms, agent, params, message,
         result_text=_content,
         detail="；".join(warnings) if warnings else "",
         hint="结论见详情；下次可少传 context 条目" if warnings else "",
-        metrics=_build_metrics(_steps, _usage),
+        metrics=_build_metrics(_rounds, _usage),
     )
     data = {"response": _content}   # 正文全文唯一出口: observation 详情行渲染(键名对齐 FinalStep.response) — 小欧 2026-12-06
     if warnings:
@@ -256,7 +258,7 @@ def _build_sync_error_result(
     code/message/detail 三者同源 _err_type, 严格一一对应; code 不进 LLM 文本供程序消费。
     """
     _usage = result.get("usage", {})
-    _steps = result.get("steps", 0)
+    _rounds = result.get("llm_call_count", 0)
     _err_type = str(result.get("error_type") or "")
     if not _err_type and result.get("reason") == "timeout":
         _err_type = "timeout"   # 墙钟超时走 status=error 分支, 靠 reason 归一 — 小欧 2026-12-06
@@ -320,7 +322,7 @@ def _build_sync_error_result(
         llm_data=_build_subagent_llm_data(
             "error", duration_ms, agent, params, _fail_message,
             result_text=_brief, code=_code, detail=_detail, hint=_hint,
-            metrics=_build_metrics(_steps, _usage),
+            metrics=_build_metrics(_rounds, _usage),
         ),
     )
 
@@ -335,7 +337,7 @@ def _build_background_error_result(
     禁止给不可重试类"稍后重试"(会让 LLM 在 ReAct 循环反复撞墙) — 小欧 2026-12-06
     """
     _usage = result.get("usage", {})
-    _steps = result.get("steps", 0)
+    _rounds = result.get("llm_call_count", 0)
     _detail = str(result.get("error_message") or result.get("content") or "未知原因")
     # 按 error_type 结构化分派; 文案只作 detail, 不参与分类 — 小欧 2026-12-06
     _type = str(result.get("error_type") or "")
@@ -353,7 +355,7 @@ def _build_background_error_result(
             "error", duration_ms, agent, params, _message,
             result_text=_detail, code=_code, detail=_detail,
             hint=_hint,
-            metrics=_build_metrics(_steps, _usage),
+            metrics=_build_metrics(_rounds, _usage),
             summary_prefix="后台执行subagent",
         ),
     )

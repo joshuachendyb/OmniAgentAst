@@ -71,6 +71,7 @@
  2026-12-06 13:47 小欧 - 全系统一致性: 统一路由已适配 inject_system_notice 结构化返回(delivered/persisted), inbox 满已落库不再触发 B 兜底重复落库
  2026-12-06 13:58 小欧 - 命名整改(与shell对称): 后台完成投递内联段抽成独立函数 handle_delegate_completion, 与 shell handle_shell_completion 对称; 通用投递函数改名 deliver_background_result
  2026-12-06 14:03 小欧 - 三堂会审清理: 删 handle_delegate_completion 死参数 cancel_requested(从未传入恒False, 取消已由 except CancelledError 覆盖, YAGNI)
+  2026-12-06 16:52 小欧 - 语义整改: _execute_delegate 返回键 steps→llm_call_count(值本就是LLM调用轮数, 非业务步数 step_count); 消除工具层把轮数渲染成"N步"的失实
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -728,14 +729,14 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         logger.warning(f"[subagent_runner] 子智能体{agent_id} 超时: {e}")
         return {"status": "error", "error_type": "timeout", "error_message": str(e),
                 "usage": _usage_of(sub_agent),
-                "steps": sub_agent.llm_call_count, "reason": "timeout"}
+                "llm_call_count": sub_agent.llm_call_count, "reason": "timeout"}
     except asyncio.CancelledError:
         raise                                   # 父任务取消：继续向上取消，终态由父侧收口
     except Exception as e:
         logger.warning(f"[subagent_runner] 子智能体{agent_id} 异常: {e}")
         return {"status": "error", "error_type": "execution_error",
                 "error_message": f"子智能体执行异常: {e}",
-                "usage": _usage_of(sub_agent), "steps": sub_agent.llm_call_count,
+                "usage": _usage_of(sub_agent), "llm_call_count": sub_agent.llm_call_count,
                 "reason": "error"}
     finally:
         await _close_quietly(_sub_client)       # 独立 client 归还（异常/取消路径同样清理）
@@ -756,7 +757,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         "error_type": error_type,
         "error_message": error_message,
         "usage": usage,
-        "steps": sub_agent.llm_call_count,
+        "llm_call_count": sub_agent.llm_call_count,
     }
 
 
