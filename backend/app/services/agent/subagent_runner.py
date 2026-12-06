@@ -72,6 +72,7 @@
  2026-12-06 13:58 小欧 - 命名整改(与shell对称): 后台完成投递内联段抽成独立函数 handle_delegate_completion, 与 shell handle_shell_completion 对称; 通用投递函数改名 deliver_background_result
  2026-12-06 14:03 小欧 - 三堂会审清理: 删 handle_delegate_completion 死参数 cancel_requested(从未传入恒False, 取消已由 except CancelledError 覆盖, YAGNI)
   2026-12-06 16:52 小欧 - 语义整改: _execute_delegate 返回键 steps→llm_call_count(值本就是LLM调用轮数, 非业务步数 step_count); 消除工具层把轮数渲染成"N步"的失实
+  2026-12-06 17:53 小欧 - 结束端 base 齐备: 失败 reason 归一到 Hub 白名单(timeout/error), 细分 error_type 经 hub.finish(event_extra) 送前端; 原 error_type 原样传被白名单归一为空致失败原因丢失
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -458,6 +459,8 @@ async def _execute_background_delegate(
 
     async def _background_task():
         nonlocal _result_ref
+        # 2026-12-06 17:53 小欧 - 结束端 base 齐备: reason 只落 Hub 白名单, 细分 error_type 保真经 event_extra 送前端
+        _error_type = ""
         _outcome_kind = "success"
         _reason = ""
         outcome = ""
@@ -477,8 +480,9 @@ async def _execute_background_delegate(
                 _outcome_kind = "success"
             else:
                 _outcome_kind = "failed"
-                # 失败类型优先取 error_type(终态真实类型), reason 仅超时/异常分支有; 二者同源 — 小欧 2026-12-06
-                _reason = str(result.get("error_type") or result.get("reason") or "error")
+                # 2026-12-06 17:53 小欧 - 细分 error_type 保真送前端(task_ended 的 event_extra), 不让业务错误类型污染 Hub 治理字段
+                _error_type = str(result.get("error_type") or result.get("reason") or "error")
+                _reason = "timeout" if _error_type == "timeout" else "error"
             # 异步委托完成后同样记父账；记账失败不阻断 inbox 通知
             try:
                 from app.services.agent.tool_executor import merge_delegate_usage
@@ -493,6 +497,7 @@ async def _execute_background_delegate(
         except Exception as e:
             _outcome_kind = "failed"
             _reason = "error"
+            _error_type = type(e).__name__
             outcome = f"委派subagent {delegate_id} 失败（{type(e).__name__}）: {e}"
         finally:
             # 2026-12-05 小欧 - 清账: 句柄强引用归 Hub 台账, 此处不再维护第二份登记
@@ -500,7 +505,8 @@ async def _execute_background_delegate(
             if _hub_ok and _outcome_kind != "cancelled":
                 hub.finish(f"delegate:{delegate_id}",
                            "completed" if _outcome_kind == "success" else "failed",
-                           reason=_reason, result_ref=_result_ref)
+                           reason=_reason, result_ref=_result_ref,
+                           error_type=_error_type)
             if _hub_ok:
                 # 结果投递抽独立函数(与 shell handle_shell_completion 对称) — 小欧 2026-12-06
                 try:
