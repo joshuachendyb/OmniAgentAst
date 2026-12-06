@@ -14,6 +14,11 @@
 #   ② Big5 被 GB18030 解成"汉字+假名"仍得 0.99 分, 静默乱码(新增假名/注音/韩文混入扣分);
 #   ③ BOM 只验"能解码"不验"内容可信", BOM+别编码追加的混编文件按声明解出乱码且不告警;
 #   ④ 解码走采样裁剪, 真实文件尾部残缺字节被静默丢弃(不报 lossy), 改整块严格解码。
+# 2026-12-06 小欧 - 修复合法日文 BOM 文件被误标可疑: _plausibility 的"汉字+假名/韩文混入"罚分
+#   原先对 utf 家族也生效, 导致汉字+假名混排的日文(utf-8-sig/utf-16 带 BOM)plausibility=0、误报可疑;
+#   该罚分只针对 legacy CJK 候选(gb18030/big5)的 Big5↔GBK 互读, 对已由 BOM 确认的 utf 内容不适用。
+# 2026-12-06 小欧 - 修复 reason 重复堆叠"含N处无法解码字节": decode_bytes 整块解码的损坏量
+#   与判定层已经写入的损坏文案重复; 判定层已标 lossy 时不再二次追加。
 """text_encoding — 文本编码判定的唯一入口
 
 纯逻辑模块: 输入字节, 输出 TextEncodingVerdict。不做文件 IO, 不依赖 chardet。
@@ -152,8 +157,14 @@ def decode_bytes(raw: bytes) -> Tuple[str, TextEncodingVerdict]:
     if text is None:
         text, damaged = _decode_full(raw, "latin-1")
     if damaged:
-        reason = "; ".join(p for p in (verdict.reason, f"含{damaged}处无法解码字节") if p)
-        verdict = verdict._replace(suspect=True, lossy=True, reason=reason)
+        # resolve_text_encoding 判定层已报告采样内的损坏并写入"含N处无法解码字节";
+        # 此处是整块严格解码的损坏量。判定层已标 lossy 时不重复追加, 只覆盖
+        # "尾部超出采样范围才坏"的场景 — 小欧 2026-12-06
+        if verdict.lossy:
+            verdict = verdict._replace(suspect=True, lossy=True)
+        else:
+            reason = "; ".join(p for p in (verdict.reason, f"含{damaged}处无法解码字节") if p)
+            verdict = verdict._replace(suspect=True, lossy=True, reason=reason)
     return text, verdict
 
 
@@ -354,7 +365,14 @@ def _plausibility(feat: Dict[str, Any], encoding: str) -> float:
     # 中文正文里混入假名/注音/韩文, 或混入希腊/西里尔等语种: CJK 双字节编码互读(Big5↔GBK)
     # 的典型形态。按比例扣分, 长文里偶引外文(比例极低)不受影响 — 小欧 2026-12-06
     if feat["cjk"] > 0.05 and (feat["rare"] or feat["mix"]):
-        q -= 10.0 * (feat["rare"] + feat["mix"])
+        if family == "cjk":
+            # legacy CJK 互读: 汉字被按另一 CJK 编码读出的假名/注音/韩文 + 生僻语种, 都是乱码信号
+            q -= 10.0 * (feat["rare"] + feat["mix"])
+        else:
+            # utf 内容(无 BOM 时已由结构/评分确认): 假名/注音/韩文是合法文字(日文/韩文), 不得因此
+            # 误判; 只有混入希腊/西里尔等生僻语种才是"BOM+别编码追加"的垃圾信号 — 修复合法日文
+            # 带 BOM 被误标可疑(实测 plausibility=0) — 小欧 2026-12-06
+            q -= 10.0 * feat["rare"]
     if family == "cjk":
         # 西文被按 CJK 读: 少量 CJK 且彼此孤立; 真中文 CJK 成串
         q -= 6.0 * feat["isolated_cjk"] * (1.0 - min(feat["cjk"] / 0.30, 1.0))
