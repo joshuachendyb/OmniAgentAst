@@ -1,28 +1,28 @@
 # -*- coding: utf-8 -*-
-"""subagent_runner — 子 Agent 创建与运行
+"""subagent_runner — 子智能体创建与运行
 
 职责：
   1. 查 SubagentRegistry 获取 SubagentConfig
   2. 创建子 UniversalAgent（独立 task_id、工具子集）
-  3. 组装子 Agent 的任务描述（任务描述段落 + prompt 执行规范 + context 附加上下文 + 输出要求）
+  3. 组装子智能体的任务描述（任务描述段落 + prompt 执行规范 + context 附加上下文 + 输出要求）
   4. 在私有事件总线 + 克隆上下文中跑有界 run_react_cycle
   5. 从 FinalStep.response 提取结果 + accumulated_usage，组装返回值
 
 事件总线（关键设计）：
   run_react_cycle 入口强制 get_stream_buffer(task_id) 非空，否则抛 RuntimeError。
-  子 Agent 在 _delegate_scope 内用 create_task_stream_buffer(sub_task_id, "") 领一张
+  子智能体在 _delegate_scope 内用 create_task_stream_buffer(sub_task_id, "") 领一张
   纯内存通行证（无 journal_sink / persist_sink）：不进父 SSE、不落 chat_task_steps。
   上下文副本使 clear_temp_auth（以及 task_id 等 set/reset 类操作）只作用于子作用域，父零污染。
   不用走 run_agent_in_background：那是用户任务语义（台账/取消/重连/统计），
   子过程是同步计算，套完整 runner 属类别错误。
 
 递归防护（fail-closed，三层）：
-  1. 配置层：子 Agent 分类先扣拒绝分类（AGENT/SYSTEM/MEDIA/宿主副作用），看不到 subagent 委托工具
+  1. 配置层：子智能体分类先扣拒绝分类（AGENT/SYSTEM/MEDIA/宿主副作用），看不到 subagent 委托工具
   2. 运行层：子作用域内 set_current_delegate_callback(None) → 工具即使被动态灌回也拿不到回调
   3. 深度层：_current_delegate_depth 硬顶（基础值取设置项 agent.subagent_max_delegate_depth，缺省 1 层；
      精确 allow_delegate 放宽到 2 层，硬顶仍 2），run_delegate 入口校验 — 小欧 2026-12-02
   注：第 1 层单独不够 —— auto_inject_from_search 会按 searchtool 结果 load_category 把 AGENT
-  整类灌回子 Agent，而 ToolRetryEngine 持有同一个 _tools_dict 引用。
+  整类灌回子智能体，而 ToolRetryEngine 持有同一个 _tools_dict 引用。
 
 编辑历史:
   2026-11-28 - 小欧 - 按参考设计落码：同步委托 + 私有 buffer + 上下文副本 +
@@ -40,9 +40,9 @@
 2026-11-28 小欧 - 跨端点判据提取 _endpoint_differs 去重(_needs_child_client 与 _cross_endpoint 共用), 移除未用的 ModelRef 导入与行尾空白
 2026-11-28 小欧 - 凭据与端点同口径(_resolve_child_env): 跨 provider 取目标 provider 配置的 key, 不再回落父 key(实测 agnes key 打 sensenova 端点 401), 父无 key 时不再误报"独立凭据为空";
   空白 key 按无鉴权端点不发 Authorization 头(与 is_blank_secret/auth_headers/resolver 同一约定); 复用父池判据收敛为单次计算(仅同 provider 同端点未自带凭据且换 model 才复用)
-2026-11-28 小欧 - 子Agent 快照补齐目标模型参数: 原只解析端点+凭据, 不解析 model_params, 跨 provider 子Agent 把全局 chat_template_kwargs 发给拒收它的上游(实测 opencli/beam-free 400 unsupported_parameter,
+2026-11-28 小欧 - 子智能体快照补齐目标模型参数: 原只解析端点+凭据, 不解析 model_params, 跨 provider 子智能体把全局 chat_template_kwargs 发给拒收它的上游(实测 opencli/beam-free 400 unsupported_parameter,
   其摘除声明本就在 config 的 model_params 里); 现与 resolver 会话快照同一解析口径(parse_model_params/_resolve_max_tokens, inherit_missing=False)
-2026-11-29 小欧 - 两路消息组装收口到 subagent_config.build_subagent_messages；子 Agent 改用 SubagentAgent 子类(自身 prompt 不拼主 Agent 通用)
+2026-11-29 小欧 - 两路消息组装收口到 subagent_config.build_subagent_messages；子智能体改用 SubagentAgent 子类(自身 prompt 不拼主 Agent 通用)
 2026-11-29 小欧 - 后台文案整改：启动摘要改 LLM 视角，inbox 结果按 status 区分完成/失败且硬截留痕，术语统一为委派subagent
 2026-11-29 小欧 - 声明式 ruleset：deny 工具名并入排除清单、allow 并入白名单（构造期）；带通配的路径规则未实现
  2026-11-29 小欧 - 澄清两层边界：构造期只处理纯工具名规则，通配路径规则在 tool_executor 调用期判定
@@ -50,14 +50,22 @@
  2026-12-02 小欧 - 对齐 opencode 2.2.5: 模型校验简化为仅判断有无(有直接用/无回落config/父模型); 后台通知按delegate_id去重; 基础深度可配置; 委托前权限断言
  2026-12-02 小欧 - 时间墙改缺省1小时(3600s,校验上限7200); 取消/超时时对独立client用cancel()强关在飞LLM请求补中断缺口(复用父client绝不cancel, 防误杀父请求及_cancelled终态污染)
  2026-12-02 小欧 - 墙钟超时生效值改读设置项 agent.subagent_timeout_s(最高优先级统一覆盖, 缺省/非法回落类型配置); 三处配置同步; 深度键统一 agent.subagent_max_delegate_depth 与超时同段相邻
- 2026-12-02 小欧 - _run_child_guarded docstring 补取消场景与作用域说明(超时/用户取消两条路径, 中断只作用于子Agent), 仅注释不改逻辑
+ 2026-12-02 小欧 - _run_child_guarded docstring 补取消场景与作用域说明(超时/用户取消两条路径, 中断只作用于子智能体), 仅注释不改逻辑
 2026-12-02 小欧 - 模型不可用容错: 工具model/config.model 提供方未配置或参数非法时按未传回落父会话/全局模型, 只告警不返回错误体; 跨provider配置解析失败不再拒绝委托; 移除后台通知去重集合(delegate_id 唯一无需去重)
 2026-12-05 小欧 - 后台委托接入治理台账: 先占配额再建协程, 句柄交台账; 删父取消轮询改由台账级联; 独立状态变量区分完成/失败/取消, 取消收敛走看护; 清账删过渡强引用表(update见下条)
  2026-12-05 23:26 小欧 - 失败回传保真: 终态提取返回 (带 error_type 前缀的正文, error_type, 无前缀原文), 返回体按语义拆 content/error_message/message; 失败 response 固定文案不再吞掉真实原因
  2026-12-05 23:53 小欧 - running 启动提示文案精简为两句(已启动+通知机制/禁令与出路), 去掉重复标识与元话语
+ 2026-12-06 07:19 小欧 - 后台启动 message 去重复 delegate_id(已由独立字段给); 工具出口三态不变, message 交由工具层归 status.hint 渲染成「建议:」行
+ 2026-12-06 07:40 小欧 - 执行层按 background 分流(对齐 shell): 后台段(配额/台账/后台协程/返回running)抽成独立函数 _execute_background_delegate, run_delegate 主函数 if background 提前 return, 主体只走前台; _execute_delegate 基础执行体前后台仍共用, 逻辑零改动
+ 2026-12-06 07:48 小欧 - 命名整改: 内层 _background→_background_task (与外层入口区分)
+ 2026-12-06 07:57 小欧 - 后台完成回灌整改: ①结论全文进 inbox(去掉 _text[:300] 硬截, 父LLM只见片段会臆测补全; 超长由 _absorb_inbox 50000 保尾兜底), Hub 台账 result_ref 仍留 200 摘要; ②失败 reason 优先取 error_type(终态真实类型)再 reason, 修 _reason 恒为 error 的退化
+ 2026-12-06 08:00 小欧 - 命名对称整改: _start_background_delegate→_execute_background_delegate, 与前台 _execute_delegate 对称; docstring 与编辑历史旧名同步订正
+ 2026-12-06 08:47 小欧 - 后台配额文案去空格: "后台子智能体 数已达上限"→"后台子智能体数已达上限"(术语替换副作用)
+ 2026-12-06 08:52 小欧 - 5处error返回补结构化 error_type(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled/background_quota_exceeded), 供工具层按类型分派而非匹配文案
+ 2026-12-06 08:57 小欧 - 全局三堂会审整改: 术语残留空格(子智能体+空格)清理; 修 register 竞态——先登记台账再 create_task, register 失败不建协程(原 create_task 早于 register, 失败时协程已启动无处取消); 用单元素 list 桥接 cancel 回调
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
-#   子Agent会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子Agent会话持久化(现用完即回收, 无持久会话)
+#   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
 import asyncio
 import contextvars
 import time
@@ -98,7 +106,7 @@ from app.tools.tool_types import ToolCategory
 
 
 class SubagentAgent(UniversalAgent):
-    """子 Agent：system prompt 只用自身 brief，不拼主 Agent 通用 prompt — 小欧 2026-11-29
+    """子智能体：system prompt 只用自身 brief，不拼主 Agent 通用 prompt — 小欧 2026-11-29
     只在子类覆盖，主 Agent 的 UniversalAgent._get_system_prompt 不改
     """
     def _get_system_prompt(self) -> str:
@@ -123,7 +131,7 @@ _CANCEL_GRACE_S = 5.0         # 取消后等待子任务真正退出的上限；
 
 @asynccontextmanager
 async def _delegate_scope(sub_task_id: str):
-    """私有事件总线 + 克隆上下文：子 Agent 的框架准入与全局状态隔离收口于此
+    """私有事件总线 + 克隆上下文：子智能体的框架准入与全局状态隔离收口于此
 
     约束：返回的 ctx 只能交给一个 asyncio.create_task 使用 —— 同一个 Context 不能被两个
     任务同时进入（否则 RuntimeError: cannot enter context）。
@@ -141,15 +149,15 @@ async def _delegate_scope(sub_task_id: str):
 async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
                              *, parent_task_id: str, timeout_s: float,
                              cancel_llm: bool = False) -> None:
-    """在子作用域内跑子 Agent：递归 fail-closed + 墙钟超时 + 父取消联动，收口在一处
+    """在子作用域内跑子智能体：递归 fail-closed + 墙钟超时 + 父取消联动，收口在一处
 
-    cancel_llm: 子 Agent 是否持有独立 llm_client（仅独立 client 才允许 cancel；
+    cancel_llm: 子智能体是否持有独立 llm_client（仅独立 client 才允许 cancel；
       复用父 client 时 cancel 会误杀父请求并污染其 _cancelled 终态）— 小欧 2026-12-02
 
-    取消场景与作用域（中断只作用于子 Agent，父 Agent 不因此被废）：
-      1. 墙钟超时：子 Agent 到时被强制终止并回收，父 Agent 收到失败观察结果后自行决策继续；
+    取消场景与作用域（中断只作用于子智能体，父 Agent 不因此被废）：
+      1. 墙钟超时：子智能体到时被强制终止并回收，父 Agent 收到失败观察结果后自行决策继续；
       2. 用户取消父任务：父先停，本收口保证子也真正停下（否则子空跑并往已回收 buffer 写而报错）。
-    两条路径都只在此收口子 Agent，不反向影响父；cancel_llm 仅子持独立 client 时为真，
+    两条路径都只在此收口子智能体，不反向影响父；cancel_llm 仅子持独立 client 时为真，
     共用父 client 时 cancel 会置 _cancelled 终态（reset_cancel 不清）并把父后续调用全废。
 
     为什么不用 `await asyncio.create_task(...)` 直等：父任务被取消时，等的一方抛
@@ -162,8 +170,8 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
     再 cancel 子协程 → 有界等待收尾 → 由上层回收 buffer。 — 小欧 2026-12-02
     """
     async def _child():
-        # 运行层 fail-closed：子作用域先清空委托回调；若子 Agent 精确放行嵌套委托，
-        # 入口层在子 Agent 实际调用委托工具时重新注入，仍受深度硬顶约束。
+        # 运行层 fail-closed：子作用域先清空委托回调；若子智能体精确放行嵌套委托，
+        # 入口层在子智能体实际调用委托工具时重新注入，仍受深度硬顶约束。
         _cb_token = set_current_delegate_callback(None)
         _d_token = _current_delegate_depth.set(_current_delegate_depth.get() + 1)
         try:
@@ -178,12 +186,12 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
         while True:
             done, _ = await asyncio.wait({task}, timeout=_POLL_S)
             if task in done:
-                task.result()                    # 子 Agent 的异常原样抛出（含 CancelledError）
+                task.result()                    # 子智能体的异常原样抛出（含 CancelledError）
                 return
             # 2026-12-05 小欧: 父取消轮询已删 —— 父任务取消会打断本 await, 由 finally cancel 子任务;
             #   取消唯一路径 cancel_task 必然 cancel agent 句柄(前提见 [13] 8.3.4)。
             if time.monotonic() >= deadline:
-                raise asyncio.TimeoutError(f"子Agent超时({timeout_s}s)已强制终止")
+                raise asyncio.TimeoutError(f"子智能体超时({timeout_s}s)已强制终止")
     finally:
         if not task.done():
             # 中断收口见本函数 docstring：仅独立 client 先 cancel 子 LLM 连接打断 TTFB，再 cancel 子协程 — 小欧 2026-12-02
@@ -192,9 +200,9 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
                 if _child_llm is not None:
                     try:
                         await _child_llm.cancel()
-                        logger.info(f"[subagent_runner] 子Agent {sub_agent.task_id} 独立client在飞LLM请求已强制中断")
+                        logger.info(f"[subagent_runner] 子智能体{sub_agent.task_id} 独立client在飞LLM请求已强制中断")
                     except Exception as e:
-                        logger.warning(f"[subagent_runner] 子Agent {sub_agent.task_id} 中断LLM请求失败: {e}")
+                        logger.warning(f"[subagent_runner] 子智能体{sub_agent.task_id} 中断LLM请求失败: {e}")
             task.cancel()
             # 有界等待：cancel() 只是"请求取消"，子任务若正卡在同步工具里，取消要等工具返回才生效。
             # 无界 await 会把父任务的超时/取消一起拖长（违背"耗时有界"），故设二次上限。
@@ -203,13 +211,13 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
                 # 放弃等待：buffer 会被上层回收，子任务后续 publish 会抛 RuntimeError 并被任务自身吞进
                 # "Task exception was never retrieved" 日志。这是"宁可留日志也不挂死父任务"的取舍。
                 logger.error(
-                    f"[subagent_runner] 子Agent {sub_agent.task_id} 取消后 {_CANCEL_GRACE_S}s 仍未退出，"
+                    f"[subagent_runner] 子智能体{sub_agent.task_id} 取消后 {_CANCEL_GRACE_S}s 仍未退出，"
                     f"放弃等待（其后续输出将因 buffer 已回收而报错）"
                 )
 
 
 def _is_delegate_readonly(name: str, meta, deny_categories, deny_tools, allow_tools) -> bool:
-    """子 Agent 只读判定：三份清单均来自 SubagentTools.md（代码无硬编码）— 小欧 2026-11-29"""
+    """子智能体只读判定：三份清单均来自 SubagentTools.md（代码无硬编码）— 小欧 2026-11-29"""
     if meta is None or not meta.visible_to_llm:
         return False
     if name in deny_tools or meta.category in deny_categories:
@@ -222,7 +230,7 @@ def _is_delegate_readonly(name: str, meta, deny_categories, deny_tools, allow_to
 
 
 def _find_unattended_blocker(sub_agent, *, allow_delegate: bool = False) -> Optional[str]:
-    """剩余工具里出现"需人工确认/交互"者即返回其名 — 子 Agent 没有前端出口，宁可拒绝委托
+    """剩余工具里出现"需人工确认/交互"者即返回其名 — 子智能体没有前端出口，宁可拒绝委托
 
     覆盖面：AGENT 分类 + needs_confirmation/confirm_fn；不可见工具跳过；精确 allow_delegate 只放行 subagent 委托工具。
     只读面另由 _is_delegate_readonly 与 _excluded 同源过滤；写/未知工具默认拒绝。
@@ -275,7 +283,7 @@ def _resolve_subagent_model(model: Optional[Dict[str, Any]], config_model: Optio
                             parent_model: Any, agent_id: str) -> Any:
     """模型决议单一真源：优先级 工具model > config.model > 父模型；返回 ModelRef。
     传了就用（不做白名单/类型/variant 校验）；参数非法或提供方未配置视为不可用，按未传回落
-    下一档，只告警不报错 —— 子Agent不得因指定模型不可用而启动失败 — 小欧 2026-12-02"""
+    下一档，只告警不报错 —— 子智能体不得因指定模型不可用而启动失败 — 小欧 2026-12-02"""
     from app.db.models.chat_models import ModelRef
     from app.services.model.resolver import get_ai_config_resolver
     resolver = get_ai_config_resolver()
@@ -285,13 +293,13 @@ def _resolve_subagent_model(model: Optional[Dict[str, Any]], config_model: Optio
         try:
             provider, name = candidate.provider, candidate.model
         except AttributeError as e:
-            logger.warning(f"[subagent_runner] 子Agent {agent_id} {source}模型格式非法，按未传回落: {e}")
+            logger.warning(f"[subagent_runner] 子智能体{agent_id} {source}模型格式非法，按未传回落: {e}")
             return None
         try:
             resolver.get_service_config(provider, name)
             return candidate
         except Exception as e:
-            logger.warning(f"[subagent_runner] 子Agent {agent_id} {source}模型 "
+            logger.warning(f"[subagent_runner] 子智能体{agent_id} {source}模型 "
                            f"{provider}/{name} 不可用，按未传回落: {e}")
             return None
 
@@ -301,7 +309,7 @@ def _resolve_subagent_model(model: Optional[Dict[str, Any]], config_model: Optio
         try:
             chosen = ModelRef(provider=model["provider"], model=model["model"])
         except Exception as e:
-            logger.warning(f"[subagent_runner] 子Agent {agent_id} 模型参数非法（需 provider+model），按未传回落: {e}")
+            logger.warning(f"[subagent_runner] 子智能体{agent_id} 模型参数非法（需 provider+model），按未传回落: {e}")
         if chosen is not None:
             chosen = _usable(chosen, "工具指定")
     if chosen is None and config_model is not None:
@@ -341,12 +349,12 @@ def _resolve_child_env(config: SubagentConfig, model_ref: Any, provider_differs:
         pcfg = get_ai_config_resolver().get_service_config(model_ref.provider, model_ref.model)
     except Exception as e:
         # 配置解析失败不阻断委托：按空配置继续（无鉴权端点既有约定）；模型不可用已在决议阶段回落 — 小欧 2026-12-02
-        logger.warning(f"[subagent_runner] 子Agent {agent_id} provider {model_ref.provider} 配置解析失败，按空配置继续: {e}")
+        logger.warning(f"[subagent_runner] 子智能体{agent_id} provider {model_ref.provider} 配置解析失败，按空配置继续: {e}")
         pcfg = {}
     if provider_differs:
         api_key = "" if is_blank_secret(pcfg.get("api_key")) else str(pcfg["api_key"]).strip()
         if not api_key:
-            logger.warning(f"[subagent_runner] 子Agent {agent_id} 目标 provider {model_ref.provider} "
+            logger.warning(f"[subagent_runner] 子智能体{agent_id} 目标 provider {model_ref.provider} "
                            f"未配置 api_key，按无鉴权端点处理（不带 Authorization 头）")
     else:
         api_key = agent.llm_client.api_key
@@ -367,9 +375,9 @@ def _resolve_child_env(config: SubagentConfig, model_ref: Any, provider_differs:
 
 
 def _child_llm_client(parent_llm, model_ref: Any, env: dict, shared_client: Any):
-    """子 Agent 的 llm_client 构造：优先父 BaseAIService.snapshot()。
+    """子智能体的 llm_client 构造：优先父 BaseAIService.snapshot()。
 
-    子 Agent 的 llm_call 按 StreamChunk 消费（llm_call.py 直读 chunk.stream_error），裸 LLMClient
+    子智能体的 llm_call 按 StreamChunk 消费（llm_call.py 直读 chunk.stream_error），裸 LLMClient
     产原始 SSE 字符串，驱动 Agent 必崩（'str' object has no attribute 'stream_error'）——实测
     同 provider 换 model 即失败。snapshot 保 StreamChunk 语义、参数继承与 close 三分支（共享池
     close 为 no-op），与会话模型覆盖(resolver.resolve_session_client)同一路径。
@@ -382,16 +390,122 @@ def _child_llm_client(parent_llm, model_ref: Any, env: dict, shared_client: Any)
     return create_llm_client(llm_model=model_ref, api_key=env["api_key"], shared_client=shared_client)
 
 
+async def _execute_background_delegate(
+    parent_agent, config: "SubagentConfig", prompt: str, description: str,
+    context: Optional[Dict[str, Any]], model: Optional[Dict[str, Any]],
+    AgentStatus, root_task_id: str,
+) -> Dict[str, Any]:
+    """后台委托执行分支(与 shell 同构: 主函数按 background 提前 return 到本函数) — 小欧 2026-12-06
+    占配额→建 delegate_id→后台协程(跑同一 _execute_delegate 基础执行体)→句柄交 Hub 台账→立即返回 running;
+    完成经 inbox 回灌、usage 并父账、Hub 落终态。前台零成本, 后台全部逻辑收在本函数。
+    命名: 与前台 _execute_delegate 对称, 后台入口名 _execute_background_delegate; 后台协程在 _background_task — 小欧 2026-12-06
+    """
+    delegate_id = "d-" + uuid.uuid4().hex[:12]
+    parent_task_id = root_task_id
+    session_id = await get_task_field(parent_task_id, "session_id")
+    if not hub.acquire_slot(KIND_DELEGATE):
+        return {"status": "error", "error_type": "background_quota_exceeded",
+                "error_message": "后台子智能体数已达上限，请稍后重试（可改为前台执行）"}
+
+    _hub_ok = False
+    _result_ref = ""
+
+    async def _background_task():
+        nonlocal _result_ref
+        _outcome_kind = "success"
+        _reason = ""
+        outcome = ""
+        try:
+            result = await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
+                                             description=description, model=model, root_task_id=parent_task_id)
+            # 按 runner 实际状态区分「完成/失败」，此前 failed 也报「完成」误导 LLM — 小欧 2026-11-29
+            _state = "完成" if result.get("status") == "success" else "失败"
+            if result.get("status") == "success":
+                _text = str(result.get("content", "") or "")
+            else:
+                _text = str(result.get("content", "") or result.get("error_message", "") or result.get("message", "") or "")
+            # 结论全文进 inbox(父LLM只见片段会臆测补全); 超长由 _absorb_inbox 的 temp_history_char_limit=50000 保尾兜底 — 小欧 2026-12-06
+            _result_ref = (_text[:200] + ("…" if len(_text) > 200 else ""))  # Hub 台账摘要, 只需短引用
+            outcome = f"委派subagent[{description}] {delegate_id} {_state}: {_text}"
+            if result.get("status") == "success":
+                _outcome_kind = "success"
+            else:
+                _outcome_kind = "failed"
+                # 失败类型优先取 error_type(终态真实类型), reason 仅超时/异常分支有; 二者同源 — 小欧 2026-12-06
+                _reason = str(result.get("error_type") or result.get("reason") or "error")
+            # 异步委托完成后同样记父账；记账失败不阻断 inbox 通知
+            try:
+                from app.services.agent.tool_executor import merge_delegate_usage
+
+                await merge_delegate_usage(parent_agent, result.get("usage") or {})
+            except Exception as merge_error:
+                logger.warning(f"[subagent_runner] 异步委托 {delegate_id} usage 合并失败: {merge_error}")
+        except asyncio.CancelledError:
+            _outcome_kind = "cancelled"
+            outcome = f"委派subagent {delegate_id} 因任务取消而终止"
+            raise
+        except Exception as e:
+            _outcome_kind = "failed"
+            _reason = "error"
+            outcome = f"委派subagent {delegate_id} 失败（{type(e).__name__}）: {e}"
+        finally:
+            # 2026-12-05 小欧 - 清账: 句柄强引用归 Hub 台账, 此处不再维护第二份登记
+            # 取消由看护收敛(cancelled 唯一入口, 4.4); 其余在此落终态, 业务通知仍由 adapter 自己发
+            if _hub_ok and _outcome_kind != "cancelled":
+                hub.finish(f"delegate:{delegate_id}",
+                           "completed" if _outcome_kind == "success" else "failed",
+                           reason=_reason, result_ref=_result_ref)
+            if _hub_ok and session_id:
+                await inject_system_notice(parent_task_id, outcome, session_id)
+            elif _hub_ok:
+                logger.warning(
+                    f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
+                )
+
+    # 先登记台账再建协程: register 失败则不创建后台任务, 杜绝执行体已启动却无处取消 — 小欧 2026-12-06
+    _task_box: list = []                         # 单元素容器桥接: register 时尚无 task
+    _rec = TaskRecord(
+        task_key=f"delegate:{delegate_id}", kind=KIND_DELEGATE,
+        owner_task_id=parent_task_id, session_id=session_id,
+        label=description[:200],
+        deadline=time.monotonic() + _effective_timeout(config),
+        handle=None)
+    _rec.cancel = lambda: _task_box[0].cancel() if _task_box else None   # 看护回调: task 建好后可用
+    _rec.event_fields = {
+        "task_started": {"delegate_id": delegate_id, "prompt": description[:200]},
+        "task_status_changed": {"delegate_id": delegate_id},
+        "task_ended": {"delegate_id": delegate_id},
+    }
+    if not hub.register(_rec):
+        hub.release_slot(KIND_DELEGATE)
+        return {"status": "error", "error_type": "background_quota_exceeded",
+                "error_message": "后台子智能体数已达上限，请稍后重试（可改为前台执行）"}
+    _task = asyncio.create_task(_background_task(), name=f"delegate-bg:{delegate_id}")
+    _task_box.append(_task)
+    _rec.handle = _task
+    _hub_ok = True
+    if is_cancel_requested(parent_task_id):      # 取消先于登记: 登记后立即补取消, 保证看护存在
+        hub.cancel(task_key=f"delegate:{delegate_id}")
+    # message 只写行为约束, 不重复 delegate_id(已单独字段给) — 小欧 2026-12-06
+    return {
+        "status": "running", "delegate_id": delegate_id,
+        "message": (
+            "后台任务已启动，完成后自动通知。"
+            "不要轮询或重复执行；继续不重叠工作，或告知用户后结束本轮。"
+        ),
+    }
+
+
 async def run_delegate(
     parent_agent,        # 父 Agent 实例（提供 llm_client / task_id）
-    agent: str,          # 目标子 Agent 类型（取自注册表）
+    agent: str,          # 目标子智能体类型（取自注册表）
     prompt: str,
     description: str = "",  # 本次委托简述，用于日志与 inbox 通知文案（父Agent快速识别）
     context: Optional[Dict[str, Any]] = None,
     background: bool = False,  # False 同步等待结果；True 后台运行 + inbox 回灌
     model: Optional[Dict[str, Any]] = None,  # 本次委托模型覆盖 {provider, model}（端点/凭据按 provider 从 config 查；None=用配置或父模型）
 ) -> Dict[str, Any]:
-    """执行一次子 Agent 委托；background=True 立即返回 delegate_id，完成后经 inbox 通知父任务"""
+    """执行一次子智能体委托；background=True 立即返回 delegate_id，完成后经 inbox 通知父任务"""
     from app.services.agent.status_table import AgentStatus
 
     registry = get_subagent_registry()
@@ -399,13 +513,14 @@ async def run_delegate(
     if config is None:
         available = registry.list_available()
         return {
-            "status": "error",
+            "status": "error", "error_type": "unknown_agent",
             "error_message": f"未知 agent '{agent}'，可用: {available}",
         }
 
     # 委托前权限断言: 独立 deny_agents 清单(SubagentTools.md defaults), 与工具权限 ruleset 解耦 — 小欧 2026-12-02
     if agent in load_deny_agents():
-        return {"status": "error", "error_message": f"agent={agent} 已被配置为禁止委托"}
+        return {"status": "error", "error_type": "agent_denied",
+                "error_message": f"agent={agent} 已被配置为禁止委托"}
 
     # 深度硬顶：基础深度可配置(agent.subagent_max_delegate_depth)，默认 1 层；
     # 精确 allow_delegate 的 Agent 放宽到 2 层，仍不超过 2 层 — 小欧 2026-12-02
@@ -416,8 +531,8 @@ async def run_delegate(
     _base_depth = _cfg_depth if isinstance(_cfg_depth, int) and not isinstance(_cfg_depth, bool) else MAX_DELEGATE_DEPTH
     max_depth = 2 if (config.allow_delegate or source_allows_delegate) else _base_depth
     if depth >= max_depth:
-        return {"status": "error",
-                "error_message": f"委托深度超限(当前 {depth}，上限 {max_depth})，子Agent不可再委托"}
+        return {"status": "error", "error_type": "delegate_depth_exceeded",
+                "error_message": f"委托深度超限(当前 {depth}，上限 {max_depth})，子智能体不可再委托"}
 
     # 根任务ID：首层委托记录主任务行ID，嵌套层沿克隆上下文继承；
     # 取消轮询/入口取消判定必须查根任务（running_tasks 只登记主任务行，"sub-" 子任务ID查不到）
@@ -428,104 +543,17 @@ async def run_delegate(
     )
     try:
         root_task_id = get_delegate_root_task() or parent_agent.task_id
-        # 父任务已取消 → 不启动子 Agent（运行中的子 Agent 由 _run_child_guarded 轮询联动）
+        # 父任务已取消 → 不启动子智能体（运行中的子智能体由 _run_child_guarded 轮询联动）
         if is_cancel_requested(root_task_id):
-            return {"status": "error", "error_message": "父任务已取消，跳过委托"}
+            return {"status": "error", "error_type": "parent_cancelled",
+                    "error_message": "父任务已取消，跳过委托"}
 
-        if not background:
-            return await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
-                                           description=description, model=model, root_task_id=root_task_id)
-
-        # 异步：句柄交 Hub，父任务取消由 Hub 级联 cancel 子任务句柄；配额先占后建任务 — 小欧-2026-12-05
-        delegate_id = "d-" + uuid.uuid4().hex[:12]
-        parent_task_id = root_task_id
-        session_id = await get_task_field(parent_task_id, "session_id")
-        if not hub.acquire_slot(KIND_DELEGATE):
-            return {"status": "error",
-                    "error_message": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
-
-        _hub_ok = False
-        _result_ref = ""
-
-        async def _background():
-            nonlocal _result_ref
-            _outcome_kind = "success"
-            _reason = ""
-            outcome = ""
-            try:
-                result = await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
-                                                 description=description, model=model, root_task_id=parent_task_id)
-                # 按 runner 实际状态区分「完成/失败」，此前 failed 也报「完成」误导 LLM — 小欧 2026-11-29
-                _state = "完成" if result.get("status") == "success" else "失败"
-                if result.get("status") == "success":
-                    _text = str(result.get("content", "") or "")
-                else:
-                    _text = str(result.get("content", "") or result.get("error_message", "") or result.get("message", "") or "")
-                _brief = _text[:300] + ("…" if len(_text) > 300 else "")   # 摘要硬截留痕 — 小欧 2026-11-29
-                outcome = f"委派subagent[{description}] {delegate_id} {_state}: {_brief}"
-                _result_ref = _brief[:200]
-                if result.get("status") == "success":
-                    _outcome_kind = "success"
-                else:
-                    _outcome_kind = "failed"
-                    _reason = str(result.get("reason") or "error")
-                # 异步委托完成后同样记父账；记账失败不阻断 inbox 通知
-                try:
-                    from app.services.agent.tool_executor import merge_delegate_usage
-
-                    await merge_delegate_usage(parent_agent, result.get("usage") or {})
-                except Exception as merge_error:
-                    logger.warning(f"[subagent_runner] 异步委托 {delegate_id} usage 合并失败: {merge_error}")
-            except asyncio.CancelledError:
-                _outcome_kind = "cancelled"
-                outcome = f"委派subagent {delegate_id} 因任务取消而终止"
-                raise
-            except Exception as e:
-                _outcome_kind = "failed"
-                _reason = "error"
-                outcome = f"委派subagent {delegate_id} 失败（{type(e).__name__}）: {e}"
-            finally:
-                # 2026-12-05 小欧 - 清账: 句柄强引用归 Hub 台账, 此处不再维护第二份登记
-                # 取消由看护收敛(cancelled 唯一入口, 4.4); 其余在此落终态, 业务通知仍由 adapter 自己发
-                if _hub_ok and _outcome_kind != "cancelled":
-                    hub.finish(f"delegate:{delegate_id}",
-                               "completed" if _outcome_kind == "success" else "failed",
-                               reason=_reason, result_ref=_result_ref)
-                if _hub_ok and session_id:
-                    await inject_system_notice(parent_task_id, outcome, session_id)
-                elif _hub_ok:
-                    logger.warning(
-                        f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
-                    )
-
-        _task = asyncio.create_task(_background(), name=f"delegate-bg:{delegate_id}")
-        _rec = TaskRecord(
-            task_key=f"delegate:{delegate_id}", kind=KIND_DELEGATE,
-            owner_task_id=parent_task_id, session_id=session_id,
-            label=description[:200],
-            deadline=time.monotonic() + _effective_timeout(config),
-            handle=_task)
-        _rec.cancel = lambda: _task.cancel()          # 同步闭包: 句柄在手, 看护协程在主循环执行
-        _rec.event_fields = {
-            "task_started": {"delegate_id": delegate_id, "prompt": description[:200]},
-            "task_status_changed": {"delegate_id": delegate_id},
-            "task_ended": {"delegate_id": delegate_id},
-        }
-        if not hub.register(_rec, handle=_task):
-            hub.release_slot(KIND_DELEGATE)
-            _task.cancel()
-            return {"status": "error",
-                    "error_message": "后台子 Agent 数已达上限，请稍后重试（可改为前台执行）"}
-        _hub_ok = True
-        if is_cancel_requested(parent_task_id):      # 取消先于登记: 登记后立即补取消, 保证看护存在
-            hub.cancel(task_key=f"delegate:{delegate_id}")
-        return {
-            "status": "running", "delegate_id": delegate_id,
-            "message": (
-                f"后台任务 {delegate_id} 已启动，完成后自动通知。"
-                "不要轮询或重复执行；继续不重叠工作，或告知用户后结束本轮。"
-            ),
-        }
+        # 后台分支: 与 shell 同构 —— if background 整段提前 return 到独立函数, 主函数主体只走前台 — 小欧 2026-12-06
+        if background:
+            return await _execute_background_delegate(parent_agent, config, prompt, description, context,
+                                                      model, AgentStatus, root_task_id)
+        return await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
+                                       description=description, model=model, root_task_id=root_task_id)
     finally:
         if _root_token is not None:
             reset_delegate_root_task(_root_token)
@@ -547,7 +575,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     # 只读白名单求差：边界来自项目根目录 SubagentTools.md（每次委托重读，改文件免重启）— 小欧 2026-11-29
     # 显式 allowlist + read 元数据均可放行，未知/写/需人工确认仍 fail-closed。
     _deny_cats, _deny_tools, _allow_map = load_baseline()
-    _allow_tools = _allow_map.get(agent_id, set())   # 按子 Agent 类型取各自的放行清单 — 小欧 2026-11-29
+    _allow_tools = _allow_map.get(agent_id, set())   # 按子智能体类型取各自的放行清单 — 小欧 2026-11-29
     _registered: set = set(tool_registry.get_all_implementations())
     _readonly_registered = {
         _name
@@ -574,7 +602,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         sub_categories = set(sub_categories) | {ToolCategory.AGENT}
         _excluded = _excluded - {"subagent"}
 
-    # 创建子 Agent（独立 task_id；默认继承父 llm_client，零新建池）
+    # 创建子智能体（独立 task_id；默认继承父 llm_client，零新建池）
     sub_task_id = f"sub-{agent.task_id}-{agent_id}-{uuid.uuid4().hex[:6]}"
     _sub_client = None
     # 模型决议单一函数：优先级 工具 model > config.model > 父模型；ModelRef 是唯一载体（provider+model，端点按 provider 查或回退父端点）— 小欧 2026-11-28
@@ -608,7 +636,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
             tool_names=_names,  # 名粒度放行：config.tool_names + ruleset allow，构造前生效；不能扩大只读面
             own_task_record=config.own_task_record,   # 与设计一致：子过程默认不落 tasks 台账；仅显式配置才建行
             allow_delegate=_allow_nested,   # 嵌套委托许可走构造期显式形参，运行器按 agent.allow_delegate 读取
-            system_prompt_prefix=_system_prompt,  # 子 Agent brief + prompt 参数，整条作 system 消息
+            system_prompt_prefix=_system_prompt,  # 子智能体brief + prompt 参数，整条作 system 消息
         )
         # 声明式权限 ruleset 挂到 agent，tool_executor 执行工具前读它判定（含通配路径规则）— 小欧 2026-11-29
         sub_agent._permissions = config.permissions
@@ -616,8 +644,8 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         # 构造失败（task_id 非法/依赖缺失等）必须在这里收口：下面的 try/finally 还没开始，
         # 独立 client 否则永远不关（共享 client 时 close 是 no-op，但独立池会漏）。
         await _close_quietly(_sub_client)
-        logger.warning(f"[subagent_runner] 子Agent {agent_id} 构造失败: {e}")
-        return {"status": "error", "error_message": f"子Agent构造失败: {e}"}
+        logger.warning(f"[subagent_runner] 子智能体{agent_id} 构造失败: {e}")
+        return {"status": "error", "error_message": f"子智能体构造失败: {e}"}
 
     # 配置层已扣分类，这里按工具元数据兜底：剩余工具若有需确认/交互者，直接拒绝委托
     _blocked = _find_unattended_blocker(sub_agent, allow_delegate=_allow_nested)
@@ -625,10 +653,10 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         await _close_quietly(_sub_client)
         return {"status": "error",
                 "error_message": f"agent={agent_id} 的工具集含需人工确认/交互工具 {_blocked}，"
-                           f"子Agent无交互出口，已拒绝委托"}
+                           f"子智能体无交互出口，已拒绝委托"}
 
     # 同步执行体：同步入口直接等结果；异步入口在后台任务里跑同一段，零逻辑分叉。
-    # 私有事件总线 + 克隆上下文：子 Agent 的终态清理（clear_temp_auth 等）与工具回调
+    # 私有事件总线 + 克隆上下文：子智能体的终态清理（clear_temp_auth 等）与工具回调
     # set/reset 全落在副本，父作用域零污染。
     try:
         async with _delegate_scope(sub_task_id) as scope_ctx:
@@ -638,14 +666,14 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
                 cancel_llm=(_sub_client is not None),  # 仅独立 client 可安全 cancel，复用父 client 绝不碰 — 小欧 2026-12-02
             )
     except asyncio.TimeoutError as e:
-        logger.warning(f"[subagent_runner] 子Agent {agent_id} 超时: {e}")
+        logger.warning(f"[subagent_runner] 子智能体{agent_id} 超时: {e}")
         return {"status": "error", "error_message": str(e), "usage": _usage_of(sub_agent),
                 "steps": sub_agent.llm_call_count, "reason": "timeout"}
     except asyncio.CancelledError:
         raise                                   # 父任务取消：继续向上取消，终态由父侧收口
     except Exception as e:
-        logger.warning(f"[subagent_runner] 子Agent {agent_id} 异常: {e}")
-        return {"status": "error", "error_message": f"子Agent执行异常: {e}",
+        logger.warning(f"[subagent_runner] 子智能体{agent_id} 异常: {e}")
+        return {"status": "error", "error_message": f"子智能体执行异常: {e}",
                 "usage": _usage_of(sub_agent), "steps": sub_agent.llm_call_count,
                 "reason": "error"}
     finally:
@@ -656,7 +684,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     usage = dict(sub_agent.accumulated_usage)  # 由 tool_executor 合并进父 Agent
 
     logger.info(
-        f"[subagent_runner] delegate_id={sub_task_id} 子Agent {agent_id} 完成: "
+        f"[subagent_runner] delegate_id={sub_task_id} 子智能体{agent_id} 完成: "
         f"status={'success' if success else 'failed'}, steps={sub_agent.llm_call_count}, "
         f"usage={usage}"
     )

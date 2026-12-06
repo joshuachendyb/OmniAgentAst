@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""subagent_config — 子Agent配置数据类 + SubagentRegistry
+"""subagent_config — 子智能体配置数据类 + SubagentRegistry
 
 小欧 2026-11-27 初版：字段、构造即校验、拒绝清单、注册表与内置 3 Agent
 小欧 2026-11-28 按 TDD 落码：补四类字段类型显式校验（禁止 int()/float() 隐式强转、
@@ -15,13 +15,13 @@ tool_categories 只收 ToolCategory 集合、track_task 只收 bool），避免�
 小欧 2026-11-28 委托工具描述改为 agent_register 静态字符串：可用 agent 列表由 LLM 侧 schema 描述引导；
 build_delegate_tool_description 随之删除
 小欧 2026-11-29 补内置 4 Agent 的 system_prompt：公共前缀 + 各角色定位，修正此前内置 Agent system role 空串
-小欧 2026-11-29 精简公共前缀：删废话句；子 Agent 只用自身 prompt，不拼主 Agent 通用 prompt
+2026-11-29 精简公共前缀：删废话句；子智能体只用自身 prompt，不拼主 Agent 通用 prompt
 小欧 2026-11-29 对齐 Agent Skills frontmatter：加 license/compatibility/metadata/allowed-tools/permissions 字段；name≤64、description≤1024；未知字段 warning
 小欧 2026-11-29 只读类业界插件兼容：md 容忍 BOM/开头空行；插件白名单经 normalize_name_set 归一(PascalCase 业界工具名→注册名)
 小欧 2026-11-29 4 内置 Agent 的 description/system_prompt 改从 SubagentTools.md 读取，代码仅留最小兜底（单一真源在文件）
 小欧 2026-11-29 配置字段 description 改名 capability（与 subagent 工具入参 description 区分）；插件 manifest 的 description 仍按业界标准读入映射到 capability
 小欧 2026-11-29 tool_categories/allow_delegate/permissions/model/timeout_s/output_instruction 纳入 SubagentTools.md 配置；内置与补注册统一从文件读完整配置
-小欧 2026-11-29 删除 api_key 字段：凭据决议全在主系统与运行期（跨 provider 取目标 provider 配置、同 provider 继承父），子 Agent 配置无入口设置，属死字段
+小欧 2026-11-29 删除 api_key 字段：凭据决议全在主系统与运行期（跨 provider 取目标 provider 配置、同 provider 继承父），子智能体配置无入口设置，属死字段
 小欧 2026-11-29 删除 license/compatibility/metadata 死字段：仅构造期校验无任何消费点；插件 frontmatter 的这三项保留在 _known 不告警但不落 config
 小欧 2026-11-29 system_base/default_output_template 文本挪到 SubagentTools.md 的 defaults；代码常量保留为兜底，文件优先
 小欧 2026-11-29 文案单一真源整改：删代码两文案常量，公共前缀只在 defaults.system_base 一处、各类型 system_prompt 只写专属部分由 _config_from_file 拼接；文件缺失返回空串不造假兜底
@@ -31,6 +31,7 @@ build_delegate_tool_description 随之删除
 小欧 2026-12-02 - timeout_s 缺省改 3600（1小时），校验上限 5..7200，SubagentTools.md 四类型同步
 小欧 2026-12-02 - 上一条的文件同步已撤销：SubagentTools.md 删全部 timeout_s，墙钟真源外移设置项 agent.subagent_timeout_s；dataclass/manifest 仍保留 timeout_s 作回落值
 小欧 2026-12-02 - 会审整改：explore 按只读代码库探索定位精简兜底工具分类为 fundamental，与 SubagentTools.md 同步
+小欧 2026-12-06 08:57 - 全局三堂会审整改: 术语残留空格(子智能体 后空格)统一清理
 """
 import json
 import re
@@ -49,7 +50,7 @@ from app.tools.tools_alias_mapper import normalize_name_set
 # 对齐 Agent Skills name 规范：小写字母开头 + 小写/数字/连字符/下划线，≤64 — 小欧 2026-11-29
 _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
-# 内置 4 个子 Agent 类型（单一真源：注册与 SubagentTools.md 校验共用）— 小欧 2026-11-29
+# 内置 4 个子智能体类型（单一真源：注册与 SubagentTools.md 校验共用）— 小欧 2026-11-29
 BUILTIN_AGENT_IDS = ("general", "explore", "reviewer", "kb_analyst")
 
 # 文案单一真源：公共 system 前缀与默认输出模板都在 SubagentTools.md 的 defaults 各定义一次 — 小欧 2026-11-29
@@ -70,18 +71,18 @@ def _default_output_template() -> str:
 
 @dataclass
 class SubagentConfig:
-    """子 Agent 配置 — 定义一个可委托的 Agent 实例的全部参数"""
+    """子智能体配置 — 定义一个可委托的 Agent 实例的全部参数"""
     agent_id: str                          # 唯一标识，如 "explore" / "reviewer" / "kb_analyst"
     capability: str                        # 能力说明（给 LLM 看，帮助主 Agent 选择委托目标）；与 subagent 工具入参 description 区分 — 小欧 2026-11-29
-    system_prompt: str = ""                # 子 Agent 的 system prompt
+    system_prompt: str = ""                # 子智能体的 system prompt
     tool_categories: Set[ToolCategory] = field(default_factory=lambda: {ToolCategory.FUNDAMENTAL})
     tool_names: Set[str] = field(default_factory=set)  # 精确放行白名单；空集=按分类+拒绝清单（不收窄）
-    allow_delegate: bool = False              # 是否允许子 Agent 再委托（深度上限由 1 放宽到 2）
+    allow_delegate: bool = False              # 是否允许子智能体再委托（深度上限由 1 放宽到 2）
     output_instruction: Optional[str] = None  # 输出约束（自由文本；None=默认完整报告模板）
     # 声明式权限 ruleset：[{action, resource, effect}]，构造期把工具名级 deny/allow 并入排除/白名单 — 小欧 2026-11-29
     permissions: List[Dict[str, str]] = field(default_factory=list)
     model: Optional[ModelRef] = None       # 模型身份唯一载体(provider+model+api_base?+display_name?)，含跨 provider 端点；None=继承父 Agent 会话/全局模型；禁裸 provider/api_base 散字段
-    timeout_s: float = 3600.0              # 墙钟超时（秒，缺省 1 小时），由守卫协程强制执行（子 Agent 不设步数上限）— 小欧 2026-12-02
+    timeout_s: float = 3600.0              # 墙钟超时（秒，缺省 1 小时），由守卫协程强制执行（子智能体不设步数上限）— 小欧 2026-12-02
     own_task_record: bool = False          # 是否为本 Agent 在 tasks 台账建行（子过程默认不建）— 小欧 2026-11-29 由 track_task 改名
 
     def __post_init__(self) -> None:
@@ -158,8 +159,8 @@ def _manifest_model(data: Dict[str, Any]) -> Optional[ModelRef]:
 
 def _collect_resource_files(def_path: str) -> str:
     """扫描插件目录的 scripts/references/assets，生成资源清单文本 — 小欧 2026-11-29
-    渐进披露：只列文件清单进 system prompt，不读内容；子 Agent 需要时用自己的只读工具读取。
-    用绝对路径（子 Agent 的工作目录不是插件目录，相对路径读不到）；子 Agent 只读，scripts 只能参考不能执行。
+    渐进披露：只列文件清单进 system prompt，不读内容；子智能体需要时用自己的只读工具读取。
+    用绝对路径（子智能体的工作目录不是插件目录，相对路径读不到）；子智能体只读，scripts 只能参考不能执行。
     单个目录扫描失败只记 warning 返回空串，不阻塞插件加载。
     """
     try:
@@ -181,7 +182,7 @@ def _collect_resource_files(def_path: str) -> str:
 
 
 class SubagentRegistry:
-    """SubagentConfig 注册表 — 管理所有可委托的子 Agent 配置"""
+    """SubagentConfig 注册表 — 管理所有可委托的子智能体配置"""
 
     def __init__(self):
         self._configs: Dict[str, SubagentConfig] = {}
@@ -447,10 +448,10 @@ def _register_from_file_safe(registry: SubagentRegistry, agent_id: str, *, capab
 
 
 def _register_builtin_subagents(registry: SubagentRegistry) -> None:
-    """内置 Agent 注册（4 个内置子 Agent：general 兜底排首位，其次三个专精类型）
+    """内置 Agent 注册（4 个内置子智能体：general 兜底排首位，其次三个专精类型）
     capability/system_prompt/tool_categories 单一真源在项目根 SubagentTools.md；代码只留最小兜底，文件缺失不崩 — 小欧 2026-11-29
     """
-    # 兜底子Agent：承接 explore/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
+    # 兜底子智能体：承接 explore/reviewer/kb_analyst 三个专精类型之外的所有未归类子任务
     # 4 内置统一从 SubagentTools.md 读完整配置，代码只留最小兜底（文件缺失不崩）— 小欧 2026-11-29
     _register_from_file_safe(registry, "general",
         capability="",   # 文案单一真源在文件；缺失由 _config_from_file 回落 agent_id 标识符，代码不留能力文案
@@ -483,8 +484,8 @@ def build_subagent_messages(
     description: str,
     context: Optional[Dict[str, Any]],
 ) -> Tuple[str, str]:
-    """一处组装子 Agent 的两路消息 — 小欧 2026-11-29
-    system = 子 Agent brief(config.system_prompt) + prompt 参数(执行规范) + 输出要求
+    """一处组装子智能体的两路消息 — 小欧 2026-11-29
+    system = 子智能体brief(config.system_prompt) + prompt 参数(执行规范) + 输出要求
     user   = description(做什么) + context
     参数按原始值执行，不截断；仅 context 键数超限记 warning
     """
