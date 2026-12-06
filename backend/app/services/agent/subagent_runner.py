@@ -64,6 +64,8 @@
  2026-12-06 08:52 小欧 - 5处error返回补结构化 error_type(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled/background_quota_exceeded), 供工具层按类型分派而非匹配文案
  2026-12-06 08:57 小欧 - 全局三堂会审整改: 术语残留空格(子智能体+空格)清理; 修 register 竞态——先登记台账再 create_task, register 失败不建协程(原 create_task 早于 register, 失败时协程已启动无处取消); 用单元素 list 桥接 cancel 回调
  2026-12-06 11:27 小欧 - 前台执行流程审查整改: 删 _execute_delegate 中 _resolve_child_env 死分支(该函数恒返回 None 错误位); 前台4处error补结构化 error_type(construct_failed/blocked_tools/timeout/execution_error), 与后台对称可细分
+ 2026-12-06 11:48 小欧 - 后台两种完成场景全局整改 C+B+P3: C-无会话归属降级前台(不启动无法通知的后台); B-父终态/通知失败时结果落库到会话保证可追溯; P3-shield保护inbox通知不被取消传播中断; session_id改由run_delegate传参不再重复查
+ 2026-12-06 12:10 小欧 - 三堂会审修复P3双投递: asyncio.shield只保内部coroutine外层仍抛CancelledError, 导致B兜底与被保护通知双投递(实测证实); 改为取消传播期直接跳过通知与兜底(父主动取消不需被告知, Hub看护已收敛), 去掉shield
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -394,7 +396,7 @@ def _child_llm_client(parent_llm, model_ref: Any, env: dict, shared_client: Any)
 async def _execute_background_delegate(
     parent_agent, config: "SubagentConfig", prompt: str, description: str,
     context: Optional[Dict[str, Any]], model: Optional[Dict[str, Any]],
-    AgentStatus, root_task_id: str,
+    AgentStatus, root_task_id: str, session_id: str,
 ) -> Dict[str, Any]:
     """后台委托执行分支(与 shell 同构: 主函数按 background 提前 return 到本函数) — 小欧 2026-12-06
     占配额→建 delegate_id→后台协程(跑同一 _execute_delegate 基础执行体)→句柄交 Hub 台账→立即返回 running;
@@ -403,7 +405,7 @@ async def _execute_background_delegate(
     """
     delegate_id = "d-" + uuid.uuid4().hex[:12]
     parent_task_id = root_task_id
-    session_id = await get_task_field(parent_task_id, "session_id")
+    # session_id 由 run_delegate 分流前查得并传入(C: 无会话归属已降级前台), 此处不再重复查 — 小欧 2026-12-06
     if not hub.acquire_slot(KIND_DELEGATE):
         return {"status": "error", "error_type": "background_quota_exceeded",
                 "error_message": "后台子智能体数已达上限，请稍后重试（可改为前台执行）"}
@@ -457,7 +459,28 @@ async def _execute_background_delegate(
                            "completed" if _outcome_kind == "success" else "failed",
                            reason=_reason, result_ref=_result_ref)
             if _hub_ok and session_id:
-                await inject_system_notice(parent_task_id, outcome, session_id)
+                # 取消传播期跳过通知与兜底: 父主动取消不需被告知"取消成功", Hub 看护已收敛终态、result_ref 留痕 — 小欧 2026-12-06
+                # 不用 asyncio.shield: shield 只保内部 coroutine, 外层仍抛 CancelledError, 会让 B 兜底与被保护的通知双投递 — 小欧 2026-12-06
+                _cancelled_notify = False
+                try:
+                    _delivered = await inject_system_notice(parent_task_id, outcome, session_id)
+                except asyncio.CancelledError:
+                    _cancelled_notify = True
+                # B: 仅非取消路径且通知失败时落库兜底, 保证结果可追溯(不 bind 终态任务) — 小欧 2026-12-06
+                if not _cancelled_notify and not _delivered and outcome:
+                    try:
+                        from app.db import db
+                        from app.services.chat.storage import insert_user_message
+
+                        def _save_result(c):
+                            return insert_user_message(
+                                c, session_id=session_id, content=outcome,
+                                msg_kind="system_notice")
+
+                        await db.atxn("chat", _save_result, retry_locked=3)
+                    except Exception as save_error:
+                        logger.warning(
+                            f"[subagent_runner] 异步委托 {delegate_id} 结果落库兜底失败: {save_error}")
             elif _hub_ok:
                 logger.warning(
                     f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
@@ -550,9 +573,13 @@ async def run_delegate(
                     "error_message": "父任务已取消，跳过委托"}
 
         # 后台分支: 与 shell 同构 —— if background 整段提前 return 到独立函数, 主函数主体只走前台 — 小欧 2026-12-06
+        # C: 无会话归属时后台结果无处通知(工具层已承诺"完成后通知"), 降级前台当场给结果, 不启动无法兑现的后台 — 小欧 2026-12-06
         if background:
-            return await _execute_background_delegate(parent_agent, config, prompt, description, context,
-                                                      model, AgentStatus, root_task_id)
+            _session_id = await get_task_field(root_task_id, "session_id")
+            if _session_id:
+                return await _execute_background_delegate(parent_agent, config, prompt, description, context,
+                                                          model, AgentStatus, root_task_id, _session_id)
+            logger.warning(f"[subagent_runner] 任务 {root_task_id} 无会话归属, 后台降级前台执行以保证结果可达")
         return await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
                                        description=description, model=model, root_task_id=root_task_id)
     finally:
