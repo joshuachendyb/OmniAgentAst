@@ -53,6 +53,11 @@
 # 2026-12-05 小欧 - 登记顺序整改: 台账登记提前到等待协程提交之前(零窗口),
 #   提交成功后经 hub.set_handle 挂执行体句柄; 提交失败走 hub.finish(failed) 归还逻辑槽,
 #   杜绝"执行体先完成 → finish 未知任务 → 登记后永久 running + 槽位泄漏"。
+# 2026-12-06 16:09 小欧 - 完成通知格式 A+B+C+D 增强: 结果全貌(大小/行数)+头尾双段+错误行自动提取+明确read指令;
+#   _read_output_summary 一次扫描拿开头/行数/关键行, 不塞全文; 解决单尾部漏报(错误在开头/中间)问题。
+# 2026-12-06 16:33 小欧 - 三堂会审整改: _read_output_tail/_read_output_summary 合并为 _read_output_notice 一次 open;
+#   开头段只返回展示用前300字符(扫描仍用全文, 防8MB全文塞进通知的回归); 超8MB行数标"≥N 行"下界不冒充精确值;
+#   关键行仅失败分支展示(避免成功命令"0 errors"类噪音); 开头被尾部覆盖时不重复展示。
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -63,11 +68,12 @@ shell() 保持同步函数, 本模块异步部分经 run_coroutine_threadsafe �
 import asyncio
 import functools
 import os
+import re
 import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from app.config import get_config
 from app.logger import logger
@@ -102,6 +108,11 @@ _BG_QUERY_INTERVAL = 2.0       # 轮询宿主 query 的间隔(原 _wait_process 
 _BG_CLEANUP_MAX_ATTEMPTS = 5   # 产物删除连续失败上限, 超过则放弃记录防注册表无限增长
 _NOTICE_TAIL_CHARS = 600       # 完成通知附带的输出尾部字符数(超则只给尾部并在正文声明截断) — 小欧-2026-11-21
 _NOTICE_CMD_CHARS = 200        # 完成通知里的命令展示上限(超则加省略号) — 小欧-2026-11-21
+# 2026-12-06 16:09 小欧 - 通知格式 A+B+C+D 增强: 结果全貌+头尾双段+错误行提取+明确read指令
+_NOTICE_HEAD_CHARS = 300       # 输出开头片段字符数(参数错误/早期日志常在开头)
+_NOTICE_KEYLINE_MAX = 5        # 关键行(ERROR/WARN等)最多提取条数
+_NOTICE_KEYLINE_RE = re.compile(r"(?i)\b(error|fatal|exception|traceback|failed|warning)\b")
+_NOTICE_SCAN_MAX_BYTES = 8 * 1024 * 1024   # 关键行扫描上限(防超大文件内存爆; 行数只统计已扫描部分)
 _NOTICE_FOOTER = "[结合上下文,核查执行结果]"   # 通知末行: 提醒 LLM 结合上下文核对结果 — 小欧-2026-11-21
 HD_Notice = "[后台通知]"                       # 后台完成通知正文前缀(唯一生产者在本模块) — 小欧-2026-11-21
 # outcome → (Hub state, reason) 换算表; killed 走看护路径收敛, adapter 侧不 finish — 小欧-2026-12-05
@@ -544,7 +555,8 @@ async def _await_process(info: dict):
 def _build_notice_text(shell_id: str, info: dict, rc: int, outcome: str) -> str:
     """拼完成通知正文(纯函数: 只读注册表快照, 不写状态不发路由, 便于单测) — 小欧-2026-11-21"""
     duration = _fmt_duration(info.get("duration_s") or 0.0)
-    tail, truncated = _read_output_tail(info["output_file"], _NOTICE_TAIL_CHARS)
+    # 2026-12-06 16:33 小欧 - 合并一次 open: 开头/尾部/行数文案/关键行一次拿齐, 不再两次读同一文件
+    head_text, tail, truncated, count_text, keylines = _read_output_notice(info["output_file"])
     rc_text = _rc_text(rc, success=(outcome == "completed"))
     if outcome == "timeout":
         head = (f"{HD_Notice} 后台shell 执行超时已被强制终止(shell_id={shell_id}, "
@@ -563,17 +575,33 @@ def _build_notice_text(shell_id: str, info: dict, rc: int, outcome: str) -> str:
         head = f"{HD_Notice} 后台shell 执行失败(shell_id={shell_id}, {rc_text}, 耗时{duration})"
         # 等待环节自身异常时 rc=-1, 此时"退出码非成功"的解释不成立, 不能笼统说去尾部找原因
         hint = ("等待进程时异常, 未能取得退出码, 请检查输出文件判断命令是否已执行"
-                if rc < 0 else "非成功退出, 详细原因见输出尾部")
+                if rc < 0 else "非成功退出, 详细原因见下方关键行与输出片段")
     lines = [head, f"命令: {_cmd_display(info['command'])}"]
     if info.get("cwd"):
         lines.append(f"工作目录: {info['cwd']}")
     if info.get("shell_type"):
         lines.append(f"Shell类型: {info['shell_type']}")
-    lines.append(f"输出文件: {info['output_file']}（完整输出可读此文件）")
+    # C 结果全貌: 输出大小/行数, 让 LLM 判断值不值得读全文 — 小欧 2026-12-06
+    written = _file_size(info["output_file"])
+    lines.append(f"结果全貌: 输出 {_fmt_bytes(written)}, {count_text}, {rc_text}")
+    # D 路径 + 明确 read 指令: 让路径从静态信息变成 LLM 可执行动作 — 小欧 2026-12-06
+    lines.append(f"输出文件: {info['output_file']}")
+    lines.append("  如需完整输出, 用 read 工具读取此路径(建议按 offset/limit 分段)")
     if hint:
         lines.append(f"提示: {hint}")
+    # B 关键行: ERROR/WARN/FATAL 等, 失败根因常在此而非尾部; 成功命令不展示(避免"0 errors"类噪音) — 小欧 2026-12-06
+    if keylines and outcome != "completed":
+        lines.append(f"关键行(自动提取, 共{len(keylines)}条):")
+        for lineno, content in keylines:
+            lines.append(f"  [L{lineno}] {content}")
+    # A 头尾双段: 单尾部会漏掉"开头就失败"的场景; 开头被尾部完全覆盖时不重复展示 — 小欧 2026-12-06
+    if head_text and head_text not in tail:
+        lines.append(f"输出开头(前{_NOTICE_HEAD_CHARS}字符):")
+        lines.append(head_text)
     lines.append(f"输出尾部(仅最后{_NOTICE_TAIL_CHARS}字符):" if truncated else "输出尾部:")
     lines.append(tail or "(无输出)")
+    if truncated or written > (_NOTICE_HEAD_CHARS + _NOTICE_TAIL_CHARS):
+        lines.append("[已省略中间内容, 全文见输出文件]")
     lines.append(_NOTICE_FOOTER)
     return "\n".join(lines)
 
@@ -646,24 +674,42 @@ async def _wait_and_notify(shell_id: str) -> None:
         _schedule_result_cleanup()
 
 
-def _read_output_tail(path: str, max_chars: int) -> tuple[str, bool]:
-    """读输出文件尾部, 返回 (文本, 是否被截断)。
+def _read_output_notice(path: str) -> Tuple[str, str, bool, str, list]:
+    """一次 open 读齐通知所需信息: (开头, 尾部, 尾部是否截断, 行数文案, 关键行) — 小欧 2026-12-06
 
-    只给尾部却不说截断, LLM 会把尾部当完整输出(真错误在最前面时就会误判"日志里没有错误"),
-    故截断标记必须回给调用方写进通知 — 小欧-2026-11-21
+    后台命令已结束、文件不再增长。原 _read_output_tail/_read_output_summary 各开一次文件,
+    合为一次 open 减少重复 IO: 开头/行数/关键行走头部扫描, 尾部走末尾 seek。
+    超 _NOTICE_SCAN_MAX_BYTES 时行数只统计前段, 文案标"≥N 行"不冒充精确值 — 小欧 2026-12-06
     """
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as f:
-            if size > max_chars * 4:
-                f.seek(-max_chars * 4, os.SEEK_END)
-            data = f.read()
+            raw_head = f.read(_NOTICE_SCAN_MAX_BYTES + 1)
+            # 小文件 raw_head 已含全文, 直接复用不再二次读; 大文件才 seek 末尾取尾部 — 小欧 2026-12-06
+            raw_tail = raw_head if size <= _NOTICE_TAIL_CHARS * 4 else None
+            if raw_tail is None:
+                f.seek(-_NOTICE_TAIL_CHARS * 4, os.SEEK_END)
+                raw_tail = f.read()
     except OSError as e:
-        # 读不到尾部不等于没输出, 必须留痕: 通知里只能给"读取失败", 排障要看日志 — 小欧-2026-11-21
-        logger.warning(f"[bg_shell] 读取输出尾部失败 {path}: {e}")
-        return "(输出文件读取失败)", False
-    text = data.decode("utf-8", errors="replace")
-    return text[-max_chars:], len(text) > max_chars
+        logger.warning(f"[bg_shell] 读取输出失败 {path}: {e}")
+        return "(输出文件读取失败)", "(输出文件读取失败)", False, "行数未知", []
+
+    scan_truncated = len(raw_head) > _NOTICE_SCAN_MAX_BYTES
+    head_full = raw_head[:_NOTICE_SCAN_MAX_BYTES].decode("utf-8", errors="replace")
+    head_text = head_full[:_NOTICE_HEAD_CHARS]  # 只返回展示用前300字符, 扫描/行数仍用 head_full
+    tail_text = raw_tail.decode("utf-8", errors="replace")
+    tail = tail_text[-_NOTICE_TAIL_CHARS:]
+    tail_truncated = len(tail_text) > _NOTICE_TAIL_CHARS
+
+    lines = head_full.splitlines()
+    keylines: list = []
+    for idx, line in enumerate(lines, 1):
+        if _NOTICE_KEYLINE_RE.search(line):
+            keylines.append((idx, line.strip()[:_NOTICE_CMD_CHARS]))
+            if len(keylines) >= _NOTICE_KEYLINE_MAX:
+                break
+    count_text = f"≥{len(lines)} 行(仅前{_fmt_bytes(_NOTICE_SCAN_MAX_BYTES)})" if scan_truncated else f"{len(lines)} 行"
+    return head_text, tail, tail_truncated, count_text, keylines
 
 
 def _terminate_and_mark(sid: str) -> None:

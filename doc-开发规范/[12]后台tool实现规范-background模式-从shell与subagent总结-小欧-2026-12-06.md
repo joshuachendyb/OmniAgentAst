@@ -3,10 +3,11 @@
 > 文档名称：[12] 后台tool实现规范-background模式-从shell与subagent总结
 > 创建时间：2026-12-06 14:22:48
 > 编写人：小欧
-> 版本：v1.5
+> 版本：v1.6
 > 关联文档：[1] Omni系统Tool编写规范-入口与出口（`doc-开发规范/[1]Omni系统Tool编写规范-入口与出口-从file类工具总结-小欧-2026-11-20.md`）——本文是 [1] 在 `background=true` 下的专项补充；入口/出口三字段契约沿用 [1]，不重复。
 > 基线实现：`backend/app/tools/fundamental/shell_background.py`（shell 启动）、`backend/app/services/agent/subagent_runner.py`（subagent 启动/执行）、`backend/app/tools/agent/subagent_delegate.py`（subagent 返回组装）、`backend/app/services/chat/background_notifier.py`（统一路由，shell/subagent 共用）。
 > 版本历史：
+>   - v1.6 2026-12-06 16:41:19 小欧 同步 shell 完成通知格式实现（A+B+C+D）：纠正"结论全文不硬截"一刀切口径——shell 输出文件是最终结果，通知给"全路径+部分内容"而非全文，全文按路径用 read 工具取；3.2/4.2/4.3/自查清单分类写明；新增 7.1 完成通知正文格式（底线结构+四增强+不塞全文+关键行仅失败分支）
 >   - v1.5 2026-12-06 15:09:40 小欧 明确"失败 vs 取消"处理差异：总览图原把「取消/失败」合并成一支错误（失败也走通知/唤醒，取消才跳过），拆成两支并新增 6.2 对照表；6.2→6.3、6.3→6.4、6.4→6.5 顺延；自查清单补失败通知项；恢复被误删的 v1.1~v1.4 历史
 >   - v1.4 2026-12-06 14:37:27 小欧 全文一致性/通顺性/逻辑核查整改：修"情况6"笔误、3.2 包壳补 build_error、3.2.4 message 细分口径说明、自查清单补 error 态项
 >   - v1.3 2026-12-06 14:34:43 小欧 纠正概念混淆：出口三态(success/warning/error)与生命周期三情况(启动/父中/父后)是两个维度；3.2.4 改为出口三态组装表、3.2.5 结果载体维度
@@ -128,7 +129,7 @@
 | 情况2 父任务中 | `inject_system_notice` → inbox 消息（system_notice） | 调用已结束，只能异步注入 |
 | 情况3 父已完成 | `resume_session_with_notice` → 新轮次 system_notice 消息 | 父任务已终态，只能唤醒新轮次 |
 
-三者**信息载荷**（结论全文/状态/标识）一致但**载体**不同：**不要把完成结果塞进启动时的 tool 返回体**（那时结果还没产生），也**不要把启动返回当成最终结果**（那是"已受理"）。情况2/3 的处理见第四、五章。
+三者**信息载荷**（结果——subagent 结论全文 / shell 输出路径+片段；状态；标识）一致但**载体**不同：**不要把完成结果塞进启动时的 tool 返回体**（那时结果还没产生），也**不要把启动返回当成最终结果**（那是"已受理"）。情况2/3 的处理见第四、五章。
 
 ### 3.3 启动六步（顺序不可换）
 
@@ -162,14 +163,16 @@
 
 ### 4.2 关键规则
 
-- **结论全文**：不硬截短文本；超长由父侧 `_absorb_inbox` 的 `temp_history_char_limit=50000` 保尾兜底（原 300 字硬截已废，父 LLM 只见片段会臆测补全）。
+- **结果投递按 tool 类型分**：
+  - subagent：**结论全文**不硬截短；超长由父侧 `_absorb_inbox` 的 `temp_history_char_limit=50000` 保尾兜底（原 300 字硬截已废，父 LLM 只见片段会臆测补全）。
+  - shell：输出文件是命令**最终结果本身**，通知正文给**全路径 + 部分内容**（结果全貌/头尾双段/关键行/明确 read 指令），不塞全文——全文按路径用 read 工具取；这是"结果可达"，不是"只见片段臆测"。
 - **僵尸判活**：`is_task_stale(active_tid)` 为真则跳过该任务，找新活跃任务重试；都没有才走情况3（唤醒）。
 - **成功判据**：`inject_system_notice` 返回结构化 `{delivered, persisted, reason}`——`delivered=True`（投 inbox）或 `persisted=True`（已落库，如 inbox 满）**都算已交付**；只有两者都 False 才走兜底。
 - **去重**：`persisted=True` 且 `delivered=False` 时**不得再兜底落库**（否则双落库，实测验证过）。
 
 ### 4.3 父 LLM 看到的
 
-一条 system_notice 消息（正文为 outcome 全文），下一轮经 `_absorb_inbox` 并入对话历史。LLM 读到的是完整结论，可据此继续决策。
+一条 system_notice 消息（正文为 outcome 全文），下一轮经 `_absorb_inbox` 并入对话历史。LLM 读到的是完整结论（subagent）或结果文件路径与关键片段（shell），可据此继续决策。
 
 ---
 
@@ -258,6 +261,14 @@
 
 **差异合理性**：shell 是外部进程（输出在文件、跨线程、会话可能已删），需落盘兜底 + 会话存活校验；subagent 是协程（结果在内存、主循环内），落库兜底即可。差异来自执行载体不同；治理层（Hub）与路由层（deliver_background_result）已统一。
 
+### 7.1 完成通知正文格式（shell 基线）
+
+- **定性**：shell 输出文件是命令最终结果本身，不是中间过程；通知职责是让结果可达。
+- **底线结构**：至少两部分——输出文件全路径 + 部分内容。路径是完整结果的锚点，片段是即时可用的摘要。
+- **最优结构**：结果全貌（大小/行数/rc）；头尾双段（前 300 + 后 600 字符）；关键行提取（error/fatal/exception/traceback/failed/warning，带行号，仅失败分支展示）；明确 read 指令（"如需完整输出，用 read 工具读取此路径，建议按 offset/limit 分段"）。
+- **不塞全文**：全文按路径按需读，通知只承载结果语义、不撑爆上下文；超扫描上限时行数标"≥N 行"下界。
+- **实现落点**：`_build_notice_text` 拼正文，`_read_output_notice` 一次 open 拿开头/尾部/行数/关键行。
+
 ---
 
 ## 八、自查清单（写/改后台 tool 后逐项核对）
@@ -273,7 +284,7 @@
 
 **情况2（父任务中）**
 - [ ] 有活跃任务走 inject_system_notice 投 inbox，下一轮 drain_inbox 消费
-- [ ] 结论全文投递不硬截（50000 保尾兜底）
+- [ ] 结果投递按 tool 分类核对：subagent 结论全文不硬截（50000 保尾兜底）；shell 通知含全路径 + 部分内容 + 明确 read 指令，不塞全文
 - [ ] 僵尸判活 + 新活跃任务重试
 - [ ] delivered/persisted 判据正确，已落库不重复兜底
 
