@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""subagent_baseline — 读取项目根目录 SubagentTools.md（YAML frontmatter），按子 Agent 类型解析工具边界 — 小欧 2026-11-29
+"""subagent_baseline — 读取项目根目录 SubagentTools.md（YAML frontmatter），按子智能体 类型解析工具边界 — 小欧 2026-11-29
 
 模式照 project_context.py（get_code_root 定位 + 大小写不敏感）；解析用 yaml.safe_load 读 frontmatter，稳定可靠。
 frontmatter 结构：defaults(共享禁止清单) + types(每类型 allow_tools)。代码内不写死任何名单。
@@ -151,7 +151,7 @@ def load_shared_text(key: str, fallback: str) -> str:
 
 def load_deny_agents() -> Set[str]:
     """读 defaults.deny_agents：禁止被委托的 Agent id 集合 — 小欧 2026-12-02
-    独立委托权限，与子 Agent 工具权限 ruleset 解耦；文件缺失/非法按空集合处理。"""
+    独立委托权限，与子智能体 工具权限 ruleset 解耦；文件缺失/非法按空集合处理。"""
     path = _resolve_path()
     try:
         with open(path, "r", encoding="utf-8") as f:

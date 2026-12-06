@@ -78,9 +78,9 @@ AGENT_TOOL_DESCRIPTIONS = {
     ),
     # 2026-11-28 小欧: 工具级路由描述(静态字符串, 同 question/schedule); 可用 agent 取值见 Schema 描述
     "subagent": (
-        "适用于: 把可独立完成的只读子任务交给子Agent在隔离上下文执行，完成后回传摘要供本Agent整合；"
+        "适用于: 把可独立完成的只读子任务交给子智能体在隔离上下文执行，完成后回传摘要供本Agent整合；"
         "类似的多步子任务:搜索多来源研究分析 、独立审查验证、特殊场景特殊专门工具集子任务、知识库多域对照及其它未归类子任务。"
-        "参数: agent(目标子Agent类型) + description(任务本身描述，做什么) + prompt(执行规范要求，怎么做：步骤/约束/输出) + context(可选附加上下文) + background(同步/异步模式，详见参数说明)。"
+        "参数: agent(目标子智能体类型) + description(任务本身描述，做什么) + prompt(执行规范要求，怎么做：步骤/约束/输出) + context(可选附加上下文) + background(同步/异步模式，详见参数说明)。"
         "[不建议] 在并行执行中使用本tool工具。"
     ),
     # 2026-11-30 小欧: 记忆工具描述收敛为一句话路由(对齐 question/schedule/subagent); 能力详情(何时用/行为/字段/约束)下沉到 Schema 类 docstring。
@@ -182,7 +182,7 @@ def _register_agent_tools():
         denied = load_deny_agents()
         available = [aid for aid in registry.list_available() if aid not in denied]
         if available:
-            base += "\n可用子Agent类型：" + "、".join(
+            base += "\n可用子智能体类型：" + "、".join(
                 f"{aid}（{cfg.capability}）"
                 for aid in available
                 if (cfg := registry.get(aid)) is not None

@@ -43,7 +43,7 @@ tool_executor — 工具执行逻辑
 # 2026-11-25 商量 - 注入发起会话ID set_current_session_id(源同 _sid=agent._start_meta, 空串归一 None),
 #   timer_set 等工具消费——定时器触发时回到发起会话创建任务; finally reset 防跨工具泄漏。
 # 2026-11-28 小欧 - 委托回调注入：按归一名仅在 delegateagent 调用期注入，finally 按 token 守卫 reset；
-#   同一 finally 内还要把子 Agent 用量并入父账（成功失败都记）。
+#   同一 finally 内还要把子智能体 用量并入父账（成功失败都记）。
 # 2026-11-28 小欧 - usage 合并容错：子用量非 dict 直接 no-op，脏数值安全归一为 0，不因记账击穿委托结果。
 # 2026-11-28 小欧 - 委托用量合并函数转公开 merge_delegate_usage：异步后台路径(委托运行器)跨模块调用，
 #   私有名下划线不再被外部 import，封装边界与调用关系一致。
@@ -70,12 +70,12 @@ from app.services.agent.tool_cache_manager import invalidate_tool_cache, patch_s
 from app.services.chat import storage
 from app.tools.context import (
     get_current_precheck_info,  # 2026-11-22 小欧 - 沙箱预检纯静态结果消费
-    get_current_session_id,  # 2026-12-03 小欧 - session_id 继承断裂修复: 子Agent 无 _start_meta 时回退克隆上下文继承值
+    get_current_session_id,  # 2026-12-03 小欧 - session_id 继承断裂修复: 子智能体 无 _start_meta 时回退克隆上下文继承值
     reset_current_delegate_callback,  # 2026-11-28 小欧 - 委托回调
     reset_current_generate_callback,  # 2026-11-20 小欧 - 生成回调
     reset_current_hooks,
     reset_current_notice_callback,
-    reset_current_permissions,  # 2026-11-29 小欧 - 子Agent权限ruleset
+    reset_current_permissions,  # 2026-11-29 小欧 - 子智能体权限ruleset
     reset_current_question_callback,
     reset_current_session_id,  # 2026-11-25 商量 - 发起会话ID
     reset_current_text_task,
@@ -83,7 +83,7 @@ from app.tools.context import (
     set_current_generate_callback,  # 2026-11-20 小欧 - 生图/生视频回调
     set_current_hooks,
     set_current_notice_callback,  # A1 安全hooks + 2026-10-20 纯文本LLM回调 + 2026-10-26 notice回调 — 小欧/小沈
-    set_current_permissions,  # 2026-11-29 小欧 - 子Agent权限ruleset
+    set_current_permissions,  # 2026-11-29 小欧 - 子智能体权限ruleset
     set_current_precheck_info,  # 2026-11-22 小欧 - 沙箱预检纯静态结果注入
     set_current_question_callback,  # 2026-11-18 商量 - question 阻塞问询回调
     set_current_session_id,  # 2026-11-25 商量 - 发起会话ID(供 timer_set 等工具回会话建任务)
@@ -161,7 +161,7 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
                 "action": {"tool": tool_name, "tool_zh": "", "params": {}},
                 "status": {"exec_code": "error", "message": "失败",
                            "code": ERR_PERMISSION_DENIED, "detail": f"权限规则判定={_effect}",
-                           "hint": "该操作不在当前子 Agent 的允许范围内，请改用其他方式或自行处理"},
+                           "hint": "该操作不在当前子智能体 的允许范围内，请改用其他方式或自行处理"},
                 "duration_ms": 0, "metrics": {},
             })
 
@@ -194,7 +194,7 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
 
     # 2026-11-20 小欧 - 注入生成回调(生图/生视频): 闭包调 invoke_generate, 工具层零越层拿产物。
     #   session_id 从 agent._start_meta 取, 供 b64 产物(如 SenseNova)落盘为 attachment
-    # 2026-12-03 小欧 - 继承断裂修复: 子 Agent 无 _start_meta（仅 chat 层 orchestrator 给主 Agent 注入），
+    # 2026-12-03 小欧 - 继承断裂修复: 子智能体 无 _start_meta（仅 chat 层 orchestrator 给主 Agent 注入），
     #   原直接读空串 → set_current_session_id(None) 会把 copy_context 继承的父 session_id 抹掉。
     #   回退到 ContextVar 继承值，既修断裂又不碰 _start_meta 属性本身
     #   （避免触发 react_loop/react_step 的 token 累计分支造成重复计数）。
@@ -218,7 +218,7 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
             return await run_delegate(parent_agent=agent, **kwargs)
 
         _delegate_token = set_current_delegate_callback(_delegate_cb)
-    # 2026-11-29 小欧 - 注入当前 Agent 的声明式权限 ruleset（子 Agent 由 runner 设 agent._permissions）
+    # 2026-11-29 小欧 - 注入当前 Agent 的声明式权限 ruleset（子智能体 由 runner 设 agent._permissions）
     #   判定已在入口前置完成, 此处仅注入供工具经 get_current_permissions 消费
     _perm_token = set_current_permissions(_agent_rules) if _agent_rules else None
     # 2026-11-22 小欧 - 消费沙箱预检纯静态结果(sandbox_resolve 注入): 读取后供 shell 等工具经
@@ -288,9 +288,9 @@ def _safe_int(value) -> int:
 
 
 async def merge_delegate_usage(agent, sub_usage: dict) -> None:
-    """子 Agent 用量并入父账 — 四层合并 + DB 落账（小欧 2026-11-28）
+    """子智能体 用量并入父账 — 四层合并 + DB 落账（小欧 2026-11-28）
 
-    成功与失败委托同样记账：子 Agent 已消耗的 token 是真实花费。
+    成功与失败委托同样记账：子智能体 已消耗的 token 是真实花费。
     判据 usage 存在性，不用 is_success（后者读工具执行状态，与是否产生 token 是两件事）。
     子用量非 dict 直接 no-op；脏数值经 _safe_int 归一，不抛。
     公开接口：同步路径由本模块 execute_tool 调用，异步后台路径由委托运行器调用。

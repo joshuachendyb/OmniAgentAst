@@ -22,10 +22,10 @@
 #   ②新增 _task_llm_model 任务级快照(构造时 L2 已生效), 供 react_cycle/telemetry 全程读快照,
 #   根治"单例被并发还原后记录到他人模型"竞态
 # 2026-08-23 - 小欧 - 注释卫生勘误: 行内注缩进噪声修正 + 两处日期笔误 08-22→08-23(无任何逻辑变更)
-# 2026-11-27 - 小欧 - 增 track_task 形参(默认 True)并删 **kwargs: 子Agent(委托)复用主任务ID时不再 create_task,
+# 2026-11-27 - 小欧 - 增 track_task 形参(默认 True)并删 **kwargs: 子智能体(委托)复用主任务ID时不再 create_task,
 #   避免覆盖主任务记录; kwargs 白名单早已删且全仓无调用方传参, 保留即"静默吞错", 改为显式形参漏改必炸
 # 2026-11-28 - 小欧 - track_task fail-fast: 传 "false"/0 等非 bool 值时 `if track_task:` 按真值处理,
-#   子Agent 会静默建台账行(进用户任务列表), 与"安全类承诺不走静默降级"冲突, 构造期直接 TypeError
+#   子智能体 会静默建台账行(进用户任务列表), 与"安全类承诺不走静默降级"冲突, 构造期直接 TypeError
 # 2026-11-29 小欧 - 形参改名 track_task→own_task_record：实义是"是否为本 Agent 新建台账行"，原名名不副实；行为零变更
 """
 Agent 核心基类 — 类骨架
@@ -61,7 +61,7 @@ class BaseAgent(ABC):
         max_steps: Optional[int] = None,
         own_task_record: bool = True,
     ):
-        # 2026-11-28 小欧 - fail-fast: "false"/0 等非 bool 值在 if 下按真值处理, 会让子Agent静默建台账行
+        # 2026-11-28 小欧 - fail-fast: "false"/0 等非 bool 值在 if 下按真值处理, 会让子智能体静默建台账行
         if not isinstance(own_task_record, bool):
             raise TypeError(
                 f"own_task_record 须为 bool, 收到 {type(own_task_record).__name__}: {own_task_record!r}"
@@ -97,7 +97,7 @@ class BaseAgent(ABC):
         # A6(2026-08-12): 由子类 UniversalAgent.__init__ 驱动 tool_loader 初始化, 抽象基类不依赖工具注册表
 
         # 原 AgentInitializer._init_task_tracking
-        # 2026-11-27 小欧 - own_task_record=False 时不建任务记录: 子Agent(委托)共用主任务ID,
+        # 2026-11-27 小欧 - own_task_record=False 时不建任务记录: 子智能体(委托)共用主任务ID,
         #   再 create_task 会覆盖主任务状态; 默认 True 主Agent行为不变。
         # 2026-11-29 小欧 - 形参 track_task→own_task_record 名副其实（实义=是否为本 Agent 新建台账行）
         self._task_tracker = None

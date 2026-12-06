@@ -454,7 +454,7 @@ TOOL_NAME_ALIASES = {
     "delegate_to_agent": "subagent",
     "call_agent": "subagent",
     "invoke_agent": "subagent",
-    # 2026-11-28 小欧 - 对照业界子Agent工具名补全变体：Claude Code=Task/Agent、Codex=spawn_agent、LangChain=task
+    # 2026-11-28 小欧 - 对照业界子智能体工具名补全变体：Claude Code=Task/Agent、Codex=spawn_agent、LangChain=task
     "task": "subagent",          # LangChain task / 生态常见名
     "agent": "subagent",         # Claude Code 新版 Agent tool
     "Task": "subagent",          # Claude Code Task tool(PascalCase)

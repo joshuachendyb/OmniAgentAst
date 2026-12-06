@@ -756,7 +756,7 @@ ERR_QUESTION = "ERR_QUESTION"
 ERR_SCHEDULE = "ERR_SCHEDULE"
 # 2026-11-28 小欧 - 委托工具错误码，与 question/schedule 同属 AGENT 注册域，三态出口 status.code 复用
 ERR_DELEGATE = "ERR_DELEGATE"
-ERR_PERMISSION_DENIED = "ERR_PERMISSION_DENIED"  # 2026-11-29 小欧 - 子Agent权限ruleset拒绝，与委托工具同域
+ERR_PERMISSION_DENIED = "ERR_PERMISSION_DENIED"  # 2026-11-29 小欧 - 子智能体权限ruleset拒绝，与委托工具同域
 # 2026-11-30 小欧 - 记忆工具错误码，与 question/schedule/delegate 同属 AGENT 注册域
 ERR_MEMORY_SEARCH = "ERR_MEMORY_SEARCH"
 ERR_MEMORY_CREATE = "ERR_MEMORY_CREATE"
@@ -992,7 +992,7 @@ ERR_GENERATE_PERSIST_FAILED = "ERR_GENERATE_PERSIST_FAILED"  # 厂商已生成�
 
 
 # ====================================================================
-# 17. 并行调度上限 — 【工具层】（单轮工具调用中的委托子 Agent 数硬顶）— 小欧 2026-11-28
+# 17. 并行调度上限 — 【工具层】（单轮工具调用中的委托子智能体 数硬顶）— 小欧 2026-11-28
 # ====================================================================
 # 使用对象: tool_runner.execute_tools 计数并拒绝超出部分; 其它模块不得另定义同名常量。
 MAX_PARALLEL_SUB_AGENTS: int = 6

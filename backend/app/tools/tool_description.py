@@ -16,7 +16,7 @@
 # 2026-10-19 小欧 缺库工具不暴露给 LLM: to_openai_tools 与 generate_param_reminder 两处改读
 #   ToolMetadata.visible_to_llm(= expose_to_llm and 依赖齐备)。原先缺库工具照常进 LLM 工具列表,
 #   LLM 试调一次才知不可用、白耗一轮; 两处必须同判据, 否则清单列了签名而实际调不通。
-# 2026-11-27 小欧 增 exclude 形参(工具名黑名单, 子Agent只读拒绝清单的可见性同源过滤);
+# 2026-11-27 小欧 增 exclude 形参(工具名黑名单, 子智能体只读拒绝清单的可见性同源过滤);
 #   description 取值改走 ToolMetadata.resolved_description(), 支持 callable 动态描述(delegateagent 零改代码)
 # 2026-11-28 小欧 exclude/tool_names fail-fast + 别名归一: 传 str 时 `name in str` 是子串判定而非集合判定,
 #   exclude="write" 会把 write 及任何子串命中项一起藏掉, tool_names="read" 会放进任何子串命中项 ——
@@ -46,7 +46,7 @@ def to_openai_tools(registry, categories: Optional[Set[ToolCategory]] = None,
         tool_names: 额外包含的指定工具名集合(即使其分类不在categories中) — 修复 2026-06-23 小欧
         strict: 是否启用strict模式(强制arguments符合Schema) - 小沈 2026-06-17;
                默认False(opencodeZen 会校验 strict 且本仓 schema 不合规) - 小欧 2026-10-02
-        exclude: 工具名黑名单(None=不排除) — 子Agent只读拒绝清单的可见性同源过滤 - 小欧 2026-11-27
+        exclude: 工具名黑名单(None=不排除) — 子智能体只读拒绝清单的可见性同源过滤 - 小欧 2026-11-27
 
     Returns:
         [{"type": "function", "function": {...}}, ...]

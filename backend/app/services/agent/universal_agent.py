@@ -16,8 +16,8 @@ Updated: 小健 - 2026-06-18 删除 _categories_config_cache（DRY原则）
     缓存 TTL 语义/_D_TOOL_CACHE_TTL 默认值零改动 — 小欧-2026-09-24
    2026-11-18 商量 - _INITIAL_CATEGORIES 增 AGENT(question/schedule): 两工具是会话内交互能力,
      若仅靠 searchtool 动态注入, LLM 不主动搜就永远看不到, 工具等于没上线 — 商量-2026-11-18
-   2026-11-27 小欧 - 增 excluded_tools(子Agent只读拒绝清单, 透传 ToolLoader) / track_task(透传 BaseAgent,
-     子Agent不建独立任务记录), 并删 **kwargs: 显式形参替代静默吞参, 漏改即构造报 TypeError
+   2026-11-27 小欧 - 增 excluded_tools(子智能体只读拒绝清单, 透传 ToolLoader) / track_task(透传 BaseAgent,
+     子智能体不建独立任务记录), 并删 **kwargs: 显式形参替代静默吞参, 漏改即构造报 TypeError
    2026-11-28 小欧 - 增 allow_delegate / system_prompt_prefix 显式形参: 替代委托运行器的实例猴子补丁
      (sub_agent._allow_delegate=... / 覆盖 _get_system_prompt), 控制位与提示词前缀走构造期契约
     2026-11-29 小欧 - 形参改名 track_task→own_task_record（透传 BaseAgent，实义=是否为本 Agent 新建台账行），行为零变更
@@ -88,7 +88,7 @@ class UniversalAgent(BaseAgent):
 
         # 工具加载(A6, 方案4.6.3步骤3): 从 BaseAgent.__init__ 移入本类, 抽象基类不依赖工具注册表
         self._tool_loader = ToolLoader(self)
-        # 2026-11-27 小欧 - excluded_tools: 子Agent只读拒绝清单, 装载/动态注入/可见性三处同源过滤
+        # 2026-11-27 小欧 - excluded_tools: 子智能体只读拒绝清单, 装载/动态注入/可见性三处同源过滤
         self._tool_loader.init_tools(initial_categories=initial_categories,
                                      excluded_tools=excluded_tools,
                                      tool_names=tool_names)
@@ -107,7 +107,7 @@ class UniversalAgent(BaseAgent):
         if not hasattr(self, 'prompts') or not self.prompts:
             return "System: 通用助手"
         _full = self.prompts.build_full_system_prompt()
-        # 子 Agent 委托场景的前缀(角色/输出约束)在构造期注入, 此处统一拼接 — 小欧 2026-11-28
+        # 子智能体 委托场景的前缀(角色/输出约束)在构造期注入, 此处统一拼接 — 小欧 2026-11-28
         _prefix = getattr(self, "_system_prompt_prefix", "")
         return f"{_prefix}\n\n{_full}" if _prefix else _full
 

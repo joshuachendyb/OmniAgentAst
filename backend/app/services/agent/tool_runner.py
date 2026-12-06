@@ -86,7 +86,7 @@ async def execute_tools(agent, all_calls: List[Dict], is_parallel: bool,
         if _over:
             for _i in _over:
                 _rejected[_i] = build_error(llm_data={
-                    "summary": f"subagent，失败：单轮并行子Agent上限 {MAX_PARALLEL_SUB_AGENTS}",
+                    "summary": f"subagent，失败：单轮并行子智能体上限 {MAX_PARALLEL_SUB_AGENTS}",
                     "action": {"tool": "subagent", "tool_zh": "委派",
                                "params": {"agent": (all_calls[_i].get("tool_params") or {}).get("agent", "")}},
                     "status": {"exec_code": "error", "message": "失败",

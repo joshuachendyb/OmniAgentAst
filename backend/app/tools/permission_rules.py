@@ -5,9 +5,9 @@
 - Wildcard.match：* → .*，? → .，路径分隔符 \\ 归一为 /，全串匹配
 - evaluate(action, resource, rules)：findLast 后匹配优先；无命中默认 ask
 - check(action, resources, rules)：deny 绝对优先（任一资源命中 deny 即 deny）；其余任一 ask 则 ask，否则 allow；
-  无规则时默认 allow（子 Agent 无 ruleset 时维持既有工具集边界，不额外收紧）
+  无规则时默认 allow（子智能体 无 ruleset 时维持既有工具集边界，不额外收紧）
 
-子 Agent 无交互出口，ask 由调用方按 deny 处理（与既有「拒绝需确认工具」一致）。
+子智能体 无交互出口，ask 由调用方按 deny 处理（与既有「拒绝需确认工具」一致）。
 """
 import re
 from typing import Dict, List

@@ -6,7 +6,7 @@
 # 2026-08-13 - 小欧 - 三堂会审修复#28: `initial_categories or list(ToolCategory)` 显式空set()为假值→回退"全部"
 #   【病根】调用方传空集合意图"加载指定(空)"却加载全量, 语义反转; 当前_INITIAL_CATEGORIES非空故潜伏
 #   【改法】`list(initial_categories) if initial_categories is not None else list(ToolCategory)`: 空集合=加载指定, None=加载全部
-# 2026-11-27 - 小欧 - 增 excluded_tools(子Agent只读拒绝清单): 清单存 agent._excluded_tools 作单一权威,
+# 2026-11-27 - 小欧 - 增 excluded_tools(子智能体只读拒绝清单): 清单存 agent._excluded_tools 作单一权威,
 #   init_tools 装载与 load_category 动态注入两处同源过滤(searchtool 灌回也被挡), 默认 None 主Agent行为不变
 # 2026-11-28 - 小欧 - excluded_tools fail-fast + 别名归一: 传 str 会被 set() 拆成单字符集合致拒绝清单静默失效
 #   (安全承诺不得静默降级), 构造期直接 TypeError; 名单统一过 normalize_tool_name, 写别名(write_file)同样生效
@@ -39,7 +39,7 @@ class ToolLoader:
                    tool_names: Optional[Set[str]] = None):
         """初始化工具,按分类注入工具给LLM
 
-        2026-11-27 小欧 - 增 excluded_tools: 子Agent只读拒绝清单, 存 agent._excluded_tools(单一权威),
+        2026-11-27 小欧 - 增 excluded_tools: 子智能体只读拒绝清单, 存 agent._excluded_tools(单一权威),
           装载时跳过; 与 load_category / 可见性(to_openai_tools exclude)同源, 防 searchtool 动态灌回。
         2026-11-28 小欧 - fail-fast: str 会被 set() 拆成单字符集合(write→{'w','r','i','t','e'})导致
           拒绝清单静默失效, 安全类承诺不接受静默降级, 构造期直接 TypeError; 名字过 normalize_tool_name,

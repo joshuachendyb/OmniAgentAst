@@ -10,7 +10,7 @@ tool_cache_manager — 工具缓存管理
 # 2026-08-05 小欧 patch_search_desc默认已注入分类去SHELL: shell工具已迁入FUNDAMENTAL, SHELL分类仅剩which, 不再列为默认注入(需要时经searchtool动态注入)
 # 2026-08-05 小欧 修复BUG A(DRY): unloaded计算删除硬编码默认分类{FUNDAMENTAL,FILE}, 改由_loaded_categories全权决定, 消除与_INITIAL_CATEGORIES重复定义失配隐患
 # 2026-10-02 小欧 patch_search_desc的unloaded叠加"该分类确有实现"条件: 零工具分类(SHELL消亡后)若进searchtool描述, LLM搜索无果、搜3次触发熔断FAILED
-# 2026-11-27 小欧 get_openai_tools 透传 agent._excluded_tools 作 exclude(子Agent只读拒绝清单);
+# 2026-11-27 小欧 get_openai_tools 透传 agent._excluded_tools 作 exclude(子智能体只读拒绝清单);
 #   _get_original_search_desc 改读 resolved_description(), 支持 callable 描述
 # 2026-11-28 小欧 精确白名单过滤时对已注册名 normalize_tool_name，与装载/动态注入同源
 

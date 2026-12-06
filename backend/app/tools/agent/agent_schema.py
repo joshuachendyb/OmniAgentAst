@@ -112,26 +112,26 @@ class ScheduleInput(BaseModel):
 
 
 class DelegateAgentInput(BaseModel):
-    """subagent 工具入参：把只读子任务交给隔离上下文中的子Agent执行；子Agent不继承父对话历史，仅能使用只读工具（不能写文件、执行命令或向用户提问）。"""
+    """subagent 工具入参：把只读子任务交给隔离上下文中的子智能体执行；子智能体不继承父对话历史，仅能使用只读工具（不能写文件、执行命令或向用户提问）。"""
     agent: str = Field(
         ...,
-        description="子Agent类型；可用类型见工具描述末尾的「可用子Agent类型」列表（含 SubagentTools.md 里配置的自定义类型）"
+        description="子智能体类型；可用类型见工具描述末尾的「可用子智能体类型」列表（含 SubagentTools.md 里配置的自定义类型）"
     )
     description: str = Field(
         ...,
-        description="子任务本身的描述（做什么，简短说明，必填）；会作为「任务描述」段落拼入子Agent任务"
+        description="子任务本身的描述（做什么，简短说明，必填）；会作为「任务描述」段落拼入子智能体任务"
     )
     prompt: str = Field(
         ...,
-        description="子任务的执行规范要求（怎么做：步骤、方法、约束、期望输出）；子Agent不继承父对话历史，必须自包含"
+        description="子任务的执行规范要求（怎么做：步骤、方法、约束、期望输出）；子智能体不继承父对话历史，必须自包含"
     )
     context: Optional[Dict[str, Any]] = Field(
         None,
-        description="附加上下文，键值对字典；会作为「附加上下文」段落拼入子Agent任务（子Agent不继承父对话历史）。适合放文件路径、数据片段、范围约束等补充信息（示例：{\"file\":\"src/a.py\",\"time_range\":\"2026\"}），按需传入可省略；建议键≤20个、键名≤100字、值≤200字；"
+        description="附加上下文，键值对字典；会作为「附加上下文」段落拼入子智能体任务（子智能体不继承父对话历史）。适合放文件路径、数据片段、范围约束等补充信息（示例：{\"file\":\"src/a.py\",\"time_range\":\"2026\"}），按需传入可省略；建议键≤20个、键名≤100字、值≤200字；"
     )
     background: bool = Field(
         False,
-        description="是否在后台异步运行：false（默认）=前台同步，本轮阻塞等子Agent完成并返回摘要+用量；true=立即返回 delegate_id（本次委托标识），子Agent后台执行、结果经 inbox 在后续轮次回灌，本轮拿不到结果不要基于它作答。当后续步骤依赖子Agent结果时用 false，不依赖结果、希望本轮继续做别的事时用 true。注：本轮为混合并行（subagent 与普通工具同轮）时，无论传 true/false 均强制前台同步执行，以保证时序确定。"
+        description="是否在后台异步运行：false（默认）=前台同步，本轮阻塞等子智能体完成并返回摘要+用量；true=立即返回 delegate_id（本次委托标识），子智能体后台执行、结果经 inbox 在后续轮次回灌，本轮拿不到结果不要基于它作答。当后续步骤依赖子智能体结果时用 false，不依赖结果、希望本轮继续做别的事时用 true。注：本轮为混合并行（subagent 与普通工具同轮）时，无论传 true/false 均强制前台同步执行，以保证时序确定。"
     )
 
 

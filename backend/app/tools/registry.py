@@ -16,7 +16,7 @@
 # 2026-11-19 - 小欧 - ToolMetadata 增 hide_from_steps 属性, register/_update_existing/_register_new/装饰器四处贯通透传;
 #   新增 visible_in_steps(name) 判据(未注册/默认可见零退化), 供 SSE 出口统一查工具行前端可见性。
 # 2026-11-27 - 小欧 - description 类型放宽为 Union[str, Callable[[], str]](register/_update_existing/_register_new 三处贯通);
-#   list_tools 改读 resolved_description(); to_openai_tools 增 exclude 黑名单形参透传(子Agent只读拒绝清单)。
+#   list_tools 改读 resolved_description(); to_openai_tools 增 exclude 黑名单形参透传(子智能体只读拒绝清单)。
 # 2026-12-02 小沈 - 增 visibility_predicate(运行期可见性谓词), register/register_tool/_update_existing/_register_new 贯通透传;
 #   由 ToolMetadata.visible_to_llm 统一消费, 记忆工具据此随 memory.enabled 显隐。
 """
@@ -441,7 +441,7 @@ class ToolRegistry:
                         exclude: Optional[Set[str]] = None) -> list:
         """生成OpenAI API格式的tools定义 — 委托给tool_description.to_openai_tools — 小沈 2026-06-09
 
-        2026-11-27 小欧 - 增 exclude(工具名黑名单): 子Agent只读拒绝清单的可见性过滤, 与装载/动态注入同源。
+        2026-11-27 小欧 - 增 exclude(工具名黑名单): 子智能体只读拒绝清单的可见性过滤, 与装载/动态注入同源。
         """
         return to_openai_tools(self, categories=categories, tool_names=tool_names, exclude=exclude)
 

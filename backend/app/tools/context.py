@@ -229,7 +229,7 @@ _current_delegate_callback: ContextVar[Optional[object]] = ContextVar(
     "current_delegate_callback", default=None
 )
 
-# 委托深度: 主 Agent 作用域为 0, 子 Agent 内部为 1。深度用 ContextVar 而非模块全局,
+# 委托深度: 主 Agent 作用域为 0, 子智能体 内部为 1。深度用 ContextVar 而非模块全局,
 # 才能在并发委托时各算各的(模块全局会被 6 路并发互相污染)。
 _current_delegate_depth: ContextVar[int] = ContextVar("current_delegate_depth", default=0)
 
@@ -247,7 +247,7 @@ def get_delegate_depth() -> int:
     return _current_delegate_depth.get()
 
 
-# 2026-11-29 小欧 - 当前 Agent 的声明式权限 ruleset（子 Agent 工具执行前判定）
+# 2026-11-29 小欧 - 当前 Agent 的声明式权限 ruleset（子智能体 工具执行前判定）
 # 入口层(tool_executor)持 agent 注入; 未注入/空列表=不额外判定(维持既有工具集边界)
 _current_permissions: ContextVar[Optional[list]] = ContextVar("current_permissions", default=None)
 
