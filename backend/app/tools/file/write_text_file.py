@@ -51,7 +51,10 @@
 #   改为写入不猜编码: 追加只认原文件判定结果, 可疑/有损即 fail-closed 报错并要求用户显式指定 encoding;
 #   _write_file_atomic 取消"编码无法表示字符时自动降级 utf-8 整写"分支(同为混合编码损坏源), 改为如实报错。
 # 2026-12-06 小欧 - 追加补换行的末字符判据改按目标编码解码(UTF-16LE/32LE 的 '\n' 末字节是 0x00, 旧判据会多插空行);
-#   显式指定 encoding 追加可疑文件时, 把"原文件编码判定不可靠"并入 warning, 不静默写。
+#   末字符换行判据改按目标编码解码(UTF-16LE/32LE 的 '\n' 末字节是 0x00, 旧判据会多插空行)。
+# 2026-12-06 14:40 小欧 - 正常场景测试暴露3处: ① 编码失败时 open('w') 已清空原文件, 改为先整段编码再落盘;
+#   ② fail-closed 的 hint 让用户"用 encoding 追加", 但安全层禁止 append+encoding, 改为"整文件重写";
+#   ③ 删不可达的追加编码告警分支(append+encoding 被安全层拒, 未指定时编码必与原文件一致)。
 """
 F2: write — 写文本文件
 
@@ -128,7 +131,7 @@ def _resolve_write_encoding(file_path: str, append: bool) -> Tuple[Optional[str]
     if data.get("suspect") or data.get("lossy"):
         return None, (
             f"无法可靠判定原文件编码（{data.get('reason') or '候选编码不可区分'}），"
-            "追加写入可能破坏原文件，已中止；请用 encoding 参数显式指定原文件编码"
+            "追加写入可能破坏原文件，已中止；请读取全文后显式指定编码整文件重写"
         )
     encoding = data.get("encoding")
     if not encoding:
@@ -145,6 +148,9 @@ def _write_file_atomic(content: str, path: Path, encoding: str,
     2026-12-06 小欧 - 取消 2026-08-07 的"编码无法表示时降级 utf-8 整写": 写不进去就如实报错,
       擅自改编码会把原文件变成混合编码(整文件双编码俱不可解), 是比报错更严重的损坏"""
     try:
+        # 先整段编码再落盘: 否则编码失败时 open('w') 已把原文件截断为 0 字节
+        # (实测: 向已有 gbk 文件写🙂, 工具报 error 但文件内容被清空) — 小欧 2026-12-06
+        content.encode(encoding)
         _long = to_win_long_path(path)  # 长路径: open/mkdir/stat 统一 \\?\ 前缀 — 小欧 2026-08-13
         if create_parents:
             os.makedirs(to_win_long_path(path.parent), exist_ok=True)
@@ -321,7 +327,7 @@ async def write(
             duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
             llm_data = _build_write_text_file_llm_data(
                 "error", duration_ms, file_path=file_path, detail=_enc_err,
-                hint="请用 encoding 参数指定原文件编码（如 gbk/utf-8）后重试",
+                hint="请先读取全文, 用 encoding 参数指定正确编码后整文件重写（append 模式不允许指定编码）",
                 user_encoding=encoding, user_append=append,
             )
             return build_error(data={}, llm_data=llm_data)
@@ -393,15 +399,9 @@ async def write(
             except Exception:
                 old_content = None
 
-        encoding_warning = None
-        if append and Path(to_win_long_path(path)).exists() and Path(to_win_long_path(path)).is_file():  # 长路径 — 小欧 2026-08-13
-            original_encoding, _orig_err = _resolve_write_encoding(file_path, True)
-            if _orig_err:
-                # 用户显式指定编码时仍允许写(用户断言优先), 但可疑/有损必须显性告警 — 小欧 2026-12-06
-                encoding_warning = f"{_orig_err}；当前按 '{encoding}' 追加，文件可能变为混合编码"
-            elif original_encoding and encoding != original_encoding:
-                encoding_warning = f"文件原始编码为'{original_encoding}',当前使用'{encoding}'写入,可能导致文件编码混乱"
-
+        # 2026-12-06 小欧 - 删除"追加编码不一致告警"分支(实测不可达): append+encoding
+        #   在 _check_write_safety 已被拒; 未指定 encoding 时 _resolve_write_encoding
+        #   取的就是原文件编码, 两者必然一致。失败路径已在 _resolve_write_encoding fail-closed。
         try:
             _hooks = get_current_hooks_or_noop()  # ContextVar 取安全 hooks(修复: _or_noop 兜底防 NPE) — 小沈 2026-08-13
             operation_id = _hooks.record_operation(
@@ -467,16 +467,6 @@ async def write(
                     return build_warning(
                         data={"content_preview": _build_content_preview(checked_content)},
                         llm_data=llm_data,
-                    )
-                if encoding_warning:
-                    llm_data = _build_write_text_file_llm_data("warning", duration_ms, file_path=str(path), bytes_written=bytes_written, detail=encoding_warning, mtime_warning=conflict_warning or "", user_encoding=encoding, user_append=append)
-                    if diff_text:
-                        llm_data["diff"] = diff_text
-                    return build_warning(
-                        data={"content_preview": _build_content_preview(checked_content)},
-                        llm_data=llm_data,
-                        # 文件确已落盘(仅编码有告警), 与 fetch_webpage 的 warning 声明同口径
-                        other_data=declare_artifact_file({}, str(path)),
                     )
                 llm_data = _build_write_text_file_llm_data("success", duration_ms, file_path=str(path), bytes_written=bytes_written, mtime_warning=conflict_warning or "", user_encoding=encoding, user_append=append)
                 if auto_removed_pyeof:

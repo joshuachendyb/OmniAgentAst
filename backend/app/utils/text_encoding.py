@@ -9,6 +9,11 @@
 #   西文重音符成对/CJK 孤立 各自扣分, 再叠加编码先验, 取最高分;
 #   BOM 为确定性签名, 命中即定案(不再被启发式否决); 可疑(suspect)与有损(lossy)解耦,
 #   判定不出高置信候选时才 suspect, 内容损坏由 lossy 单独表达; 新增 decode_bytes 单源解码入口。
+# 2026-12-06 14:05 小欧 - 正常场景覆盖测试暴露的4处漏洞:
+#   ① 纯 ASCII 捷径没排除 NUL, 无 BOM UTF-16LE 纯英文被判 utf-8, 读出满屏 \x00;
+#   ② Big5 被 GB18030 解成"汉字+假名"仍得 0.99 分, 静默乱码(新增假名/注音/韩文混入扣分);
+#   ③ BOM 只验"能解码"不验"内容可信", BOM+别编码追加的混编文件按声明解出乱码且不告警;
+#   ④ 解码走采样裁剪, 真实文件尾部残缺字节被静默丢弃(不报 lossy), 改整块严格解码。
 """text_encoding — 文本编码判定的唯一入口
 
 纯逻辑模块: 输入字节, 输出 TextEncodingVerdict。不做文件 IO, 不依赖 chardet。
@@ -98,6 +103,11 @@ def _trim_partial_tail(data: bytes, encoding: str) -> bytes:
                 return data
             if "end" not in exc.reason and "truncat" not in exc.reason:
                 return data
+            # 小欧 2026-12-06 - 仅"头字节+续字节齐全在尾部"判定为真截断才裁剪;
+            # 孤立头字节(如 latin-1 高字节被误读作 utf-8 头)不构成截断, 不吞字节,
+            # 必须走损坏上报(替换符/告警), 禁止静默丢弃 — 读不损坏(I3)红线
+            if exc.start + 1 >= len(data):
+                return data
             data = data[:exc.start]
     return data
 
@@ -114,6 +124,22 @@ def _decode_candidate(data: bytes, encoding: str) -> Tuple[Optional[str], int]:
         return text, text.count("\ufffd")
 
 
+def _decode_full(raw: bytes, encoding: str) -> Tuple[Optional[str], int]:
+    """整块严格解码, 不回退尾部不完整序列 — 小欧 2026-12-06
+
+    `_trim_partial_tail` 只用于"判定采样"避免把切断的多字节字符当成损坏;
+    真正解码用户数据时不裁剪: 被裁掉的字节就是丢失内容, 必须计入替换符并
+    由 lossy 显性上报(否则截断/混编文件会被静默吞掉尾部字节)。
+    """
+    try:
+        return raw.decode(encoding), 0
+    except LookupError:
+        return None, 0
+    except UnicodeDecodeError:
+        text = raw.decode(encoding, errors="replace")
+        return text, text.count("\ufffd")
+
+
 def decode_bytes(raw: bytes) -> Tuple[str, TextEncodingVerdict]:
     """按判定结果解码字节 — 全局单源解码入口 — 小欧 2026-12-06
 
@@ -122,9 +148,9 @@ def decode_bytes(raw: bytes) -> Tuple[str, TextEncodingVerdict]:
     if not raw:
         return "", TextEncodingVerdict("utf-8", 0.9, False, "空内容")
     verdict = resolve_text_encoding(raw)
-    text, damaged = _decode_candidate(raw, verdict.encoding)
+    text, damaged = _decode_full(raw, verdict.encoding)
     if text is None:
-        text, damaged = raw.decode("latin-1", errors="replace"), raw.count(b"\x00")
+        text, damaged = _decode_full(raw, "latin-1")
     if damaged:
         reason = "; ".join(p for p in (verdict.reason, f"含{damaged}处无法解码字节") if p)
         verdict = verdict._replace(suspect=True, lossy=True, reason=reason)
@@ -132,12 +158,12 @@ def decode_bytes(raw: bytes) -> Tuple[str, TextEncodingVerdict]:
 
 
 def decode_with_encoding(raw: bytes, encoding: str) -> Tuple[Optional[str], int]:
-    """按指定编码解码(仅回退采样尾部不完整序列) — 小欧 2026-12-06
+    """按指定编码解码 — 小欧 2026-12-06
 
     返回 (文本, 替换符数量); 编码名称不可用时文本为 None。
     供"用户显式指定编码"的读取路径使用, 与自动判定共用同一解码实现。
     """
-    return _decode_candidate(raw, encoding)
+    return _decode_full(raw, encoding)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -160,9 +186,14 @@ def _signature_verdict(data: bytes) -> Optional[TextEncodingVerdict]:
         return None
     body = _trim_partial_tail(data, enc)
     try:
-        body.decode(enc)
+        text = body.decode(enc)
     except (UnicodeDecodeError, LookupError):
         return None
+    # BOM 只定"编码", 不定"内容可信": 混编/错位文件(BOM + 别的编码追加)按声明能解出,
+    # 但解出的文本是乱码, 必须显性标可疑而不是静默返回 — 小欧 2026-12-06
+    if _plausibility(_text_features(text), enc) < 0.5:
+        return TextEncodingVerdict(enc, 0.5, True,
+                                   f"{enc.upper()} BOM 签名, 但解码内容不可信(疑似混编/错位)", (), True)
     return TextEncodingVerdict(enc, 1.0, False, f"{enc.upper()} BOM 签名", (), True)
 
 
@@ -182,6 +213,21 @@ def _rare_script(code: int) -> Optional[str]:
     return None
 
 
+def _mix_script(code: int) -> Optional[str]:
+    """CJK 邻近语种(假名/注音/韩文): 中文字节被按另一 CJK 编码解读时的典型产物 — 小欧 2026-12-06"""
+    for lo, hi, name in _MIX_RANGES:
+        if lo <= code <= hi:
+            return name
+    return None
+
+
+_MIX_RANGES = (
+    (0x3040, 0x30FF, "kana"),
+    (0x3100, 0x312F, "bopomofo"),
+    (0xAC00, 0xD7AF, "hangul"),
+)
+
+
 _RARE_RANGES = (
     (0x0370, 0x03FF, "greek"),
     (0x0400, 0x052F, "cyrillic"),
@@ -189,10 +235,24 @@ _RARE_RANGES = (
     (0x0590, 0x05FF, "hebrew"),
     (0x0600, 0x06FF, "arabic"),
     (0x0700, 0x074F, "syriac"),
+    (0x0780, 0x07BF, "thaana"),
     (0x0900, 0x097F, "devanagari"),
+    (0x0980, 0x09FF, "bengali"),
+    (0x0A00, 0x0A7F, "gurmukhi"),
+    (0x0A80, 0x0AFF, "gujarati"),
+    (0x0B00, 0x0B7F, "oriya"),
+    (0x0B80, 0x0BFF, "tamil"),
+    (0x0C00, 0x0C7F, "telugu"),
+    (0x0C80, 0x0CFF, "kannada"),
+    (0x0D00, 0x0D7F, "malayalam"),
+    (0x0D80, 0x0DFF, "sinhala"),
     (0x0E00, 0x0E7F, "thai"),
+    (0x0E80, 0x0EFF, "lao"),
+    (0x0F00, 0x0FFF, "tibetan"),
+    (0x1000, 0x109F, "myanmar"),
     (0x10A0, 0x10FF, "georgian"),
     (0x1200, 0x137F, "ethiopic"),
+    (0x1780, 0x17FF, "khmer"),
 )
 
 
@@ -207,9 +267,9 @@ def _text_features(text: str) -> Dict[str, Any]:
     if n == 0:
         return {"n": 0, "ctrl": 0.0, "repl": 0.0, "repl_count": 0, "pua": 0.0,
                 "cjk": 0.0, "isolated_cjk": 0.0, "rare": 0.0, "scripts": 0,
-                "long_paired": 0.0, "nonascii_real": 0, "ascii": 0.0}
+                "long_paired": 0.0, "nonascii_real": 0, "ascii": 0.0, "mix": 0.0}
 
-    c0 = c1 = repl = pua = rare = 0
+    c0 = c1 = repl = pua = rare = mix = 0
     nonascii = 0
     long_paired = 0
     ascii_count = 0
@@ -247,6 +307,11 @@ def _text_features(text: str) -> Dict[str, Any]:
                 if name:
                     rare += 1
                     scripts.add(name)
+                else:
+                    neighbor = _mix_script(code)
+                    if neighbor:
+                        mix += 1
+                        scripts.add(neighbor)
         i = j
 
     cjk_flags = [_is_cjk(ord(ch)) for ch in sample]
@@ -266,6 +331,7 @@ def _text_features(text: str) -> Dict[str, Any]:
         "isolated_cjk": (1.0 - cjk_run / cjk) if cjk else 0.0,
         "rare": rare / n,
         "scripts": len(scripts),
+        "mix": mix / n,
         "long_paired": (long_paired / nonascii) if nonascii else 0.0,
         "nonascii_real": nonascii - repl,
         "ascii": ascii_count / n,
@@ -285,6 +351,10 @@ def _plausibility(feat: Dict[str, Any], encoding: str) -> float:
         q -= 6.0 * feat["repl_count"] / damage_base
     if feat["scripts"] >= 2:   # 多种生僻语种混杂 = 字节被按错误编码解读
         q -= 8.0 * feat["rare"]
+    # 中文正文里混入假名/注音/韩文, 或混入希腊/西里尔等语种: CJK 双字节编码互读(Big5↔GBK)
+    # 的典型形态。按比例扣分, 长文里偶引外文(比例极低)不受影响 — 小欧 2026-12-06
+    if feat["cjk"] > 0.05 and (feat["rare"] or feat["mix"]):
+        q -= 10.0 * (feat["rare"] + feat["mix"])
     if family == "cjk":
         # 西文被按 CJK 读: 少量 CJK 且彼此孤立; 真中文 CJK 成串
         q -= 6.0 * feat["isolated_cjk"] * (1.0 - min(feat["cjk"] / 0.30, 1.0))
@@ -319,7 +389,9 @@ def _utf16_candidates(data: bytes) -> List[str]:
 
 def _score_candidates(data: bytes) -> List[Tuple[float, str, int, Dict[str, Any]]]:
     """候选编码逐个解码打分, 降序返回 (总分, 编码, 替换符数, 特征) — 小欧 2026-12-06"""
-    names = list(_CANDIDATE_ORDER) + _utf16_candidates(data)
+    # 无 BOM UTF-16 由 NUL 位置给出确定性证据(如 PowerShell > 重定向写 UTF-16LE 无 BOM);
+    # 证据确定的候选优先于模糊候选(CJK 通用编码), 避免打平后靠顺序误判 — 小欧 2026-12-06
+    names = list(_utf16_candidates(data)) + list(_CANDIDATE_ORDER)
     scored: List[Tuple[float, str, int, Dict[str, Any]]] = []
     for enc in names:
         text, damaged = _decode_candidate(data, enc)
@@ -350,7 +422,9 @@ def resolve_text_encoding(data: bytes) -> TextEncodingVerdict:
         return TextEncodingVerdict("utf-8", 0.5, True, "文件为全 NUL 字节, 疑似二进制")
 
     # 纯 ASCII: 所有候选结果一致, 直接定案(也避免短文本被评分噪声带偏)
-    if all(b < 0x80 for b in data):
+    # 例外: 含 NUL 的"纯 ASCII"是 UTF-16/二进制形态, 必须交给候选评分(否则 UTF-16LE
+    # 纯英文被当成 utf-8 读出满屏 \x00) — 小欧 2026-12-06
+    if b"\x00" not in data and all(b < 0x80 for b in data):
         return TextEncodingVerdict("utf-8", 0.99, False, "纯 ASCII")
 
     scored = _score_candidates(data)

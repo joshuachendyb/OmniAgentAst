@@ -60,6 +60,7 @@
 #   删除对工具层的反向依赖
 # 2026-12-05 - 小欧 - 暂停/恢复先查台账状态, 区分"无台账"与"状态未变": 仅无台账才回退旧播报,
 #   重复暂停不再双发 task_status_changed — 小欧-2026-12-05
+# 2026-12-06 13:47 小欧 - inject_system_notice 返回结构化结果(delivered/persisted/reason), 根治"已落库但投递失败"与"未落库"混淆导致调用方 fallback 重复落库; 全系统一致性整改
 """
 task_registry — running_tasks 数据层唯一入口
 
@@ -173,22 +174,26 @@ async def has_active_task_in_session(session_id: str) -> Optional[str]:
     return None
 
 
-async def inject_system_notice(task_id: str, content: str, session_id: Optional[str] = None) -> bool:
+async def inject_system_notice(task_id: str, content: str, session_id: Optional[str] = None) -> Dict[str, Any]:
     """向运行中任务注入一条系统通知(后台命令完成唤醒) — 商量 2026-11-13
 
     锁内只做存活判定与投递(零 await, 锁内禁挂起纪律), 落库在锁外:
       ①锁内存活校验 → ②锁外落库 → ③二次锁内存活校验+投 inbox;
     ②③窗口内任务终态则删除已落库消息补偿, 不留脏消息。
-    返回 True=已投递, False=任务不存活/落库失败/队列满。
+
+    返回结构化结果(2026-12-06 全局整改): delivered=已投 inbox, persisted=消息已落库,
+      reason=not_alive/no_session/save_failed/inbox_full/task_ended。
+    调用方据此区分"落库失败需兜底"(persisted=False)与"已落库但投递失败"(persisted=True,
+    delivered=False)——避免 fallback 重复落库。bool(result) 仍可用(有 dict 即真), 但调用方应读字段。
     """
     async with running_tasks_lock:
         _t = running_tasks.get(task_id)
         if not _t or _t.get("status") not in ("running", "paused"):
-            return False
+            return {"delivered": False, "persisted": False, "reason": "not_alive"}
         _sid = _t.get("session_id") or session_id
         if not _sid:
             logger.warning(f"[TaskRegistry] 任务 {task_id} 无会话归属, 系统通知无法落库")
-            return False
+            return {"delivered": False, "persisted": False, "reason": "no_session"}
     try:
         def _insert_and_bind(c):
             _uid = insert_user_message(
@@ -198,25 +203,25 @@ async def inject_system_notice(task_id: str, content: str, session_id: Optional[
         _uid = await db.atxn("chat", _insert_and_bind, retry_locked=3)
     except Exception as e:
         logger.error(f"[TaskRegistry] 系统通知落库失败(task={task_id}): {e}")
-        return False
+        return {"delivered": False, "persisted": False, "reason": "save_failed"}
     if (_uid or 0) <= 0:
-        return False
+        return {"delivered": False, "persisted": False, "reason": "save_failed"}
     async with running_tasks_lock:
         _t = running_tasks.get(task_id)
         _q = _t.get("_inbox") if _t else None
         if _t and _t.get("status") in ("running", "paused") and _q is not None:
             try:
                 _q.put_nowait((content, _uid))
-                return True
+                return {"delivered": True, "persisted": True, "reason": ""}
             except asyncio.QueueFull:
                 logger.warning(f"[TaskRegistry] 任务 {task_id} inbox 已满({INBOX_MAX}), 系统通知未投递(消息已落库)")
-                return False
+                return {"delivered": False, "persisted": True, "reason": "inbox_full"}
     # 落库窗口内任务已终态: 删除已落库消息补偿, 不留脏消息
     try:
         await db.atxn("chat", lambda c: delete_user_message(c, _uid), retry_locked=3)
     except Exception as e:
         logger.warning(f"[TaskRegistry] 系统通知补偿删除失败(task={task_id}, uid={_uid}): {e}")
-    return False
+    return {"delivered": False, "persisted": False, "reason": "task_ended"}
 
 
 async def inject_message_to_task(task_id: str, content: str, user_message_id: int) -> bool:

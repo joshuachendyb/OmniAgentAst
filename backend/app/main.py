@@ -107,6 +107,8 @@
 #   记忆关闭时零触点(不读库/不改库), 与"关闭即释放"承诺对齐。
 # 2026-12-05 - 小欧 - startup 绑定治理 Hub 主循环并注入 shell adapter 治理口; 播报与取消看护
 #   限定主循环, tools 层不反向依赖 services, 统一经启动代码注入(与既有通知路由同范式)。
+# 2026-12-06 小欧 - 后台通知路由模块改名 bg_shell_notifier→background_notifier(通用路由 shell/subagent 共用), startup import 路径同步; ruff 清 I001 import 排序(5处)
+# 2026-12-06 13:58 小欧 - 命名整改: notify_bg_shell_done→handle_shell_completion(shell完成编排,名副实), startup 注入同步
 
 import asyncio
 import sys
@@ -182,6 +184,10 @@ from app.logger.shared_handler import (  # 2026-10-29 小欧: /health + /v1/mode
     setup_uvicorn_loggers,
 )
 from app.monitoring import setup_monitoring
+from app.proc.spawn_gate import (  # 2026-11-04 小欧: 进程×线程创建闸门
+    install_spawn_gate,
+    mark_runtime_started,
+)
 from app.safety.trust_db import cleanup_expired_trust  # 2026-10-15 小欧: 过期会话信任回收(TTL)
 from app.services.chat.storage import (
     reconcile_orphaned_tasks,  # L0 启动期僵尸任务收尾(chat_tasks 状态单一 owner) — 小欧 2026-09-29
@@ -196,10 +202,6 @@ from app.tools.fundamental.shell_engine import (
 )
 from app.utils.background_tasks import (
     spawn_bg,  # 2026-11-03 小欧: 后台任务统一存引用防 GC(与 middleware 同源)
-)
-from app.proc.spawn_gate import (  # 2026-11-04 小欧: 进程×线程创建闸门
-    install_spawn_gate,
-    mark_runtime_started,
 )
 from app.utils.build_fingerprint import log_build_fingerprint  # 2026-11-15 小欧: 运行代码指纹
 from app.utils.time_utils import get_local_iso_timestamp  # 小欧 2026-08-08 全程统一本地时区
@@ -438,14 +440,17 @@ _mount(memory_router, "memory")
 _mount(fs_router, "fs")
 # 2026-11-15 小欧 - 输入预检路由([23] 阶段A: POST /inputs/preflight, 建议性不阻断) — 小欧-2026-11-15
 from app.api.v1.inputs import router as inputs_router
+
 _mount(inputs_router, "inputs")
 # 2026-11-16 小欧 - 优雅停机路由(POST /shutdown, 走 token 鉴权): 前端"关闭服务"按钮/自动化调用
 from app.api.v1.system_routes import router as system_router
+
 _mount(system_router, "system")
 
 
 # 2026-11-29 小欧 - WebPush 订阅端点(走 token 鉴权): 公钥/订阅/退订 — 小欧-2026-11-29
 from app.api.v1.push import router as push_router
+
 _mount(push_router, "push")
 
 
@@ -659,7 +664,7 @@ async def startup_event():
     # 2026-11-04 小欧 - 进程×线程创建闸门: 必须在任何运行期并发开始前装好(有界等待, 超限快速失败)
     install_spawn_gate()
     # 2026-11-13 商量 - 缓存主事件循环 + 注册后台完成通知路由(services 层回调, 防 tools→services 越层)
-    from app.services.chat.bg_shell_notifier import notify_bg_shell_done
+    from app.services.chat.background_notifier import handle_shell_completion
     from app.services.task.task_hub import KIND_SHELL, TaskRecord, hub
     from app.tools.fundamental.shell_background import (
         set_main_loop,
@@ -668,7 +673,7 @@ async def startup_event():
     )
     set_main_loop(asyncio.get_running_loop())
     hub.attach_loop(asyncio.get_running_loop())  # 2026-12-05 小欧: 治理 Hub 绑定主循环(播报/看护)
-    set_notify_router(notify_bg_shell_done)
+    set_notify_router(handle_shell_completion)
     set_task_hub(hub, TaskRecord, KIND_SHELL)  # 2026-12-05 小欧: 注入治理口(tools 不 import services)
     # 2026-11-13 商量 - 启动期清理上一世后台结果产物: 结果惰性清理只走注册表, 重启后注册表为空,
     #   上一世的 .log/.bat 永不会被清 → 磁盘残留泄漏; 此处一次性收口(只动 bgsh_* 命名空间)
@@ -738,6 +743,8 @@ async def startup_event():
         from app.services.chat.stream_orchestrator import resume_session_with_notice as _resume_cb
         from app.tools.timer.timer_set import (
             rebuild_timers_from_db as _rebuild_timers,
+        )
+        from app.tools.timer.timer_set import (
             set_timer_resume_callback as _set_resume_cb,
         )
         _set_resume_cb(_resume_cb)

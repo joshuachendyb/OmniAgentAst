@@ -67,6 +67,10 @@
  2026-12-06 11:48 小欧 - 后台两种完成场景全局整改 C+B+P3: C-无会话归属降级前台(不启动无法通知的后台); B-父终态/通知失败时结果落库到会话保证可追溯; P3-shield保护inbox通知不被取消传播中断; session_id改由run_delegate传参不再重复查
  2026-12-06 12:10 小欧 - 三堂会审修复P3双投递: asyncio.shield只保内部coroutine外层仍抛CancelledError, 导致B兜底与被保护通知双投递(实测证实); 改为取消传播期直接跳过通知与兜底(父主动取消不需被告知, Hub看护已收敛), 去掉shield
  2026-12-06 13:15 小欧 - 会话归属统一: subagent session_id 改从DB反查(get_task_session_id, 与shell bg_shell_notifier同款), DB是权威任务清理后仍可查; 删死import get_task_field
+ 2026-12-06 13:40 小欧 - 后台完成通知改走统一路由 route_background_notice(shell/subagent共用): 会话活跃投inbox/空闲唤醒新轮次(wake-on-idle, 对齐opencode/Claude业界模式), 失败才B落库兜底; 删死import inject_system_notice
+ 2026-12-06 13:47 小欧 - 全系统一致性: 统一路由已适配 inject_system_notice 结构化返回(delivered/persisted), inbox 满已落库不再触发 B 兜底重复落库
+ 2026-12-06 13:58 小欧 - 命名整改(与shell对称): 后台完成投递内联段抽成独立函数 handle_delegate_completion, 与 shell handle_shell_completion 对称; 通用投递函数改名 deliver_background_result
+ 2026-12-06 14:03 小欧 - 三堂会审清理: 删 handle_delegate_completion 死参数 cancel_requested(从未传入恒False, 取消已由 except CancelledError 覆盖, YAGNI)
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -84,7 +88,6 @@ from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治�
     TaskRecord,
     hub,
 )
-from app.services.task.task_registry import inject_system_notice
 from app.services.task.task_state import (
     create_task_stream_buffer,
     is_cancel_requested,
@@ -393,6 +396,45 @@ def _child_llm_client(parent_llm, model_ref: Any, env: dict, shared_client: Any)
     return create_llm_client(llm_model=model_ref, api_key=env["api_key"], shared_client=shared_client)
 
 
+async def handle_delegate_completion(
+    *, delegate_id: str, session_id: Optional[str], parent_task_id: str,
+    outcome: str,
+) -> None:
+    """后台委托完成后的业务编排(与 shell handle_shell_completion 对称) — 小欧 2026-12-06
+
+    会话有活跃任务→投 inbox / 无→唤醒新轮次(通用投递); 投递失败才落库兜底。
+    取消传播期由本函数内 except CancelledError 与外层 finally 的捕获覆盖, 不另设开关 — 小欧 2026-12-06
+    """
+    if not session_id:
+        logger.warning(f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过结果投递")
+        return
+    from app.services.chat.background_notifier import deliver_background_result
+    _delivered = False
+    try:
+        _delivered = await deliver_background_result(
+            session_id, parent_task_id, f"delegate:{delegate_id}", outcome,
+            log_tag="subagent")
+    except asyncio.CancelledError:
+        return  # 取消传播期: 父主动取消不需被告知, Hub 看护已收敛
+    except Exception as route_error:
+        logger.warning(f"[subagent_runner] 异步委托 {delegate_id} 结果投递异常: {route_error}")
+    # 投递失败才落库兜底(保证可追溯); 已落库(如 inbox 满)不再重复 — 小欧 2026-12-06
+    if not _delivered and outcome:
+        try:
+            from app.db import db
+            from app.services.chat.storage import insert_user_message
+
+            def _save_result(c):
+                return insert_user_message(
+                    c, session_id=session_id, content=outcome,
+                    msg_kind="system_notice")
+
+            await db.atxn("chat", _save_result, retry_locked=3)
+        except Exception as save_error:
+            logger.warning(
+                f"[subagent_runner] 异步委托 {delegate_id} 结果落库兜底失败: {save_error}")
+
+
 async def _execute_background_delegate(
     parent_agent, config: "SubagentConfig", prompt: str, description: str,
     context: Optional[Dict[str, Any]], model: Optional[Dict[str, Any]],
@@ -458,33 +500,15 @@ async def _execute_background_delegate(
                 hub.finish(f"delegate:{delegate_id}",
                            "completed" if _outcome_kind == "success" else "failed",
                            reason=_reason, result_ref=_result_ref)
-            if _hub_ok and session_id:
-                # 取消传播期跳过通知与兜底: 父主动取消不需被告知"取消成功", Hub 看护已收敛终态、result_ref 留痕 — 小欧 2026-12-06
-                # 不用 asyncio.shield: shield 只保内部 coroutine, 外层仍抛 CancelledError, 会让 B 兜底与被保护的通知双投递 — 小欧 2026-12-06
-                _cancelled_notify = False
+            if _hub_ok:
+                # 结果投递抽独立函数(与 shell handle_shell_completion 对称) — 小欧 2026-12-06
                 try:
-                    _delivered = await inject_system_notice(parent_task_id, outcome, session_id)
+                    await handle_delegate_completion(
+                        delegate_id=delegate_id, session_id=session_id,
+                        parent_task_id=parent_task_id, outcome=outcome)
                 except asyncio.CancelledError:
-                    _cancelled_notify = True
-                # B: 仅非取消路径且通知失败时落库兜底, 保证结果可追溯(不 bind 终态任务) — 小欧 2026-12-06
-                if not _cancelled_notify and not _delivered and outcome:
-                    try:
-                        from app.db import db
-                        from app.services.chat.storage import insert_user_message
+                    pass  # 取消传播期: 父主动取消不需被告知, Hub 看护已收敛
 
-                        def _save_result(c):
-                            return insert_user_message(
-                                c, session_id=session_id, content=outcome,
-                                msg_kind="system_notice")
-
-                        await db.atxn("chat", _save_result, retry_locked=3)
-                    except Exception as save_error:
-                        logger.warning(
-                            f"[subagent_runner] 异步委托 {delegate_id} 结果落库兜底失败: {save_error}")
-            elif _hub_ok:
-                logger.warning(
-                    f"[subagent_runner] 异步委托 {delegate_id} 无父会话归属，跳过 inbox 通知"
-                )
 
     # 先登记台账再建协程: register 失败则不创建后台任务, 杜绝执行体已启动却无处取消 — 小欧 2026-12-06
     _task_box: list = []                         # 单元素容器桥接: register 时尚无 task
@@ -574,7 +598,7 @@ async def run_delegate(
 
         # 后台分支: 与 shell 同构 —— if background 整段提前 return 到独立函数, 主函数主体只走前台 — 小欧 2026-12-06
         # C: 无会话归属时后台结果无处通知(工具层已承诺"完成后通知"), 降级前台当场给结果, 不启动无法兑现的后台 — 小欧 2026-12-06
-        # 会话归属从 DB 反查(与 shell bg_shell_notifier 同款): DB 是权威, 内存台账清理后仍能查到 — 小欧 2026-12-06
+        # 会话归属从 DB 反查(与 shell background_notifier 同款): DB 是权威, 内存台账清理后仍能查到 — 小欧 2026-12-06
         if background:
             try:
                 from app.db import db
