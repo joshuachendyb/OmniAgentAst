@@ -752,7 +752,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     usage = dict(sub_agent.accumulated_usage)  # 由 tool_executor 合并进父 Agent
 
     logger.info(
-        f"[subagent_runner] delegate_id={sub_task_id} 子智能体{agent_id} 完成: "
+        f"[subagent_runner] sub_task_id={sub_task_id} 子智能体{agent_id} 完成: "
         f"status={'success' if success else 'failed'}, steps={sub_agent.llm_call_count}, "
         f"usage={usage}"
     )

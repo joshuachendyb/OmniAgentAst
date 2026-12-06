@@ -125,6 +125,7 @@
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
 | `generate_operation_id` | 生成统一格式 op-{hex}, 全链路文件/任务操作 ID 同源(替代各处重复的 f"op-{uuid4().hex}") | 无 | str |
+| `generate_prefixed_id` | 新代码唯一的前缀 ID 生成器: `<prefix>_<hex>`, 默认 12 位(48bit); 前缀须小写语义词、位宽限 8~32, 非法抛 ValueError; 存量契约 ID 不走此函数不改名(见《[13] ID 命名规范》) | prefix: str, hex_len: int=12 | str |
 
 ### 1.10 路径处理（path_utils.py）
 
