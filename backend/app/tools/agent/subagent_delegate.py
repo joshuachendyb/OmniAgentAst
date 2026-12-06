@@ -40,6 +40,8 @@ subagent — 子智能体委托工具实现（入口函数名 delegateagent 与�
 2026-12-06 08:47 小欧 - 后台启动失败分类整改: 原5种错误一套文案(4种不可重试却给"稍后重试"误导LLM循环撞墙), 按文案关键词分三类(可重试配额/需换配置未知agent+禁止委托/不可重试深度超限+父取消), message/code/hint 各给出路与细分; 用现成 ERR_INVALID_PARAMS/ERR_PERMISSION_DENIED
 2026-12-06 08:52 小欧 - 根治分类依据: runner 5处error返回补结构化 error_type, 工具层改按 error_type 分派(文案改了不再失效); 同时整改后台成功分支 P1 message随warnings取"完成但有警告"(与前台对称)/P2 hint标点"。；"重复/P3 delegate_id缺失占位/P4 message缺失补行为约束兜底
 2026-12-06 08:57 小欧 - 全局三堂会审整改: 删参数校验分支冗余 summary_prefix(默认值即委派subagent); 清术语残留空格(子智能体+空格)
+2026-12-06 11:27 小欧 - 前台执行流程审查整改: _build_sync_error_result 补 construct_failed/blocked_tools/execution_error 三类的 code/message/hint(不可重试类不给"重试"), 与 runner 新 error_type 对齐
+2026-12-06 11:32 小欧 - 三堂会审补漏: 入口校验错误(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled)前后台都可能产生, 前台 _build_sync_error_result 也补映射, 与后台同口径细分
 """
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -268,22 +270,47 @@ def _build_sync_error_result(
             _brief = _brief[: -len(_suffix)]
             break
     _result_status = str(result.get("status") or "")
+    # 入口校验错误(unknown_agent等)前后台都可能产生, 前台也要与后台同口径细分 — 小欧 2026-12-06
     _code = {
         "rate_limit": "ERR_RATE_LIMIT",
         "quota_exceeded": "ERR_QUOTA_EXCEEDED",
         "timeout": "ERR_TIMEOUT",
+        "blocked_tools": ERR_PERMISSION_DENIED,
+        "construct_failed": ERR_INVALID_PARAMS,
+        "unknown_agent": ERR_INVALID_PARAMS,
+        "agent_denied": ERR_PERMISSION_DENIED,
     }.get(_err_type, ERR_DELEGATE)
     _fail_message = {
         "rate_limit": "限流失败",
         "quota_exceeded": "配额不足",
         "timeout": "超时失败",
+        "blocked_tools": "工具受限",
+        "construct_failed": "构造失败",
+        "execution_error": "执行异常",
+        "unknown_agent": "agent不可用",
+        "agent_denied": "agent不可用",
+        "delegate_depth_exceeded": "委托层级超限",
+        "parent_cancelled": "委托已取消",
     }.get(_err_type, "委托失败")
+    # hint 按可重试性给: 限流/配额/超时/执行异常可重试; 其余不可重试, 不给"重试" — 小欧 2026-12-06
     if _err_type == "rate_limit":
         _hint = "等待一段时间重试，或更换模型/provider"
     elif _err_type == "quota_exceeded":
         _hint = "今日额度已用完，更换模型/provider 后重试"
     elif _err_type == "timeout":
         _hint = "稍后重试或缩小任务范围后重派"
+    elif _err_type == "blocked_tools":
+        _hint = "换用不含交互工具的子智能体类型，或由主智能体直接完成"
+    elif _err_type == "construct_failed":
+        _hint = "检查子智能体配置后重派，或由主智能体直接完成"
+    elif _err_type == "execution_error":
+        _hint = "按报错原因处理后重试或自行完成"
+    elif _err_type in ("unknown_agent", "agent_denied"):
+        _hint = "改用工具描述里列出的可用子智能体类型，或自行完成任务"
+    elif _err_type == "delegate_depth_exceeded":
+        _hint = "由主智能体直接完成，勿再嵌套委托"
+    elif _err_type == "parent_cancelled":
+        _hint = "任务已取消，无需操作"
     elif _result_status == "error":
         _hint = "按报错原因处理后重试或自行完成"
     else:

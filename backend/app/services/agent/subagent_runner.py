@@ -63,6 +63,7 @@
  2026-12-06 08:47 小欧 - 后台配额文案去空格: "后台子智能体 数已达上限"→"后台子智能体数已达上限"(术语替换副作用)
  2026-12-06 08:52 小欧 - 5处error返回补结构化 error_type(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled/background_quota_exceeded), 供工具层按类型分派而非匹配文案
  2026-12-06 08:57 小欧 - 全局三堂会审整改: 术语残留空格(子智能体+空格)清理; 修 register 竞态——先登记台账再 create_task, register 失败不建协程(原 create_task 早于 register, 失败时协程已启动无处取消); 用单元素 list 桥接 cancel 回调
+ 2026-12-06 11:27 小欧 - 前台执行流程审查整改: 删 _execute_delegate 中 _resolve_child_env 死分支(该函数恒返回 None 错误位); 前台4处error补结构化 error_type(construct_failed/blocked_tools/timeout/execution_error), 与后台对称可细分
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -616,9 +617,8 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     # 只有"同 provider + 同端点 + 未自带凭据、仅换 model"这一种情形复用父池
     if _cross_endpoint or _model_ref.model != _parent_model.model:
         # OCP 扩展位：新建 client（端点、凭据、模型参数都按目标 provider+model 解析）
-        _env, _env_error = _resolve_child_env(config, _model_ref, _provider_differs, agent, agent_id)
-        if _env_error is not None:
-            return _env_error
+        # _resolve_child_env 永远返回 (env, None): 配置解析失败已改为按空配置告警继续, 无错误路径 — 小欧 2026-12-06
+        _env, _ = _resolve_child_env(config, _model_ref, _provider_differs, agent, agent_id)
         _shared = None if _cross_endpoint else _parent_http_client(agent.llm_client)
         _sub_client = _child_llm_client(agent.llm_client, _model_ref, _env, _shared)
         _llm_client = _sub_client
@@ -645,13 +645,14 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         # 独立 client 否则永远不关（共享 client 时 close 是 no-op，但独立池会漏）。
         await _close_quietly(_sub_client)
         logger.warning(f"[subagent_runner] 子智能体{agent_id} 构造失败: {e}")
-        return {"status": "error", "error_message": f"子智能体构造失败: {e}"}
+        return {"status": "error", "error_type": "construct_failed",
+                "error_message": f"子智能体构造失败: {e}"}
 
     # 配置层已扣分类，这里按工具元数据兜底：剩余工具若有需确认/交互者，直接拒绝委托
     _blocked = _find_unattended_blocker(sub_agent, allow_delegate=_allow_nested)
     if _blocked:
         await _close_quietly(_sub_client)
-        return {"status": "error",
+        return {"status": "error", "error_type": "blocked_tools",
                 "error_message": f"agent={agent_id} 的工具集含需人工确认/交互工具 {_blocked}，"
                            f"子智能体无交互出口，已拒绝委托"}
 
@@ -667,13 +668,15 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
             )
     except asyncio.TimeoutError as e:
         logger.warning(f"[subagent_runner] 子智能体{agent_id} 超时: {e}")
-        return {"status": "error", "error_message": str(e), "usage": _usage_of(sub_agent),
+        return {"status": "error", "error_type": "timeout", "error_message": str(e),
+                "usage": _usage_of(sub_agent),
                 "steps": sub_agent.llm_call_count, "reason": "timeout"}
     except asyncio.CancelledError:
         raise                                   # 父任务取消：继续向上取消，终态由父侧收口
     except Exception as e:
         logger.warning(f"[subagent_runner] 子智能体{agent_id} 异常: {e}")
-        return {"status": "error", "error_message": f"子智能体执行异常: {e}",
+        return {"status": "error", "error_type": "execution_error",
+                "error_message": f"子智能体执行异常: {e}",
                 "usage": _usage_of(sub_agent), "steps": sub_agent.llm_call_count,
                 "reason": "error"}
     finally:
