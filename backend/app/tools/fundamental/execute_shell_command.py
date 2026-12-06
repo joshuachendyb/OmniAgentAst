@@ -357,6 +357,7 @@ from app.tools.tool_fc_helper import _decode_bytes_safe
 from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.validate.timeout_validator import validate_timeout
 from app.utils.path_utils import get_tool_dir  # 2026-11-20 小欧: .bat 中间脚本落会话 temp 目录
+from app.utils.text_encoding import decode_with_encoding  # 重定向转码严格解码单源 — 小欧 2026-12-06
 from app.proc.proc_io import TRUNCATED_NOTE
 
 _SHELL_MAX_PROCESSES = int(get_config().get("tuning.concurrency.shell_max_processes", 10))
@@ -619,43 +620,78 @@ def _close_if_blocks(s: str) -> str:
 # ═══════════════════════════════════════════════════════
 
 def _convert_redirect_to_utf8(command: str, cwd: Optional[str] = None) -> None:
-    """Shell >重定向输出文件自动转为UTF-8 — 小欧 2026-12-06 编码可疑时跳过转换"""
+    """>重定向输出文件自动转 UTF-8 — 小欧 2026-12-06
+
+    判定可疑或有损时跳过(不猜测、不带着替换符改写); 写回用 newline='' 保持原换行符。
+    """
     target = _parse_redirect_path(command, cwd)
     if not target or not target.exists() or not target.is_file():
         return
     if target.stat().st_size > 1048576:
         return
-    result = get_file_encoding(str(target))
-    if result and result.get("data", {}).get("suspect"):
-        logger.warning(f"[Shell] 重定向文件编码判定可疑, 跳过自动转UTF-8: {target}")
+    result = get_file_encoding(str(target)).get("data", {})
+    encoding = result.get("encoding", "")
+    if result.get("suspect") or result.get("lossy"):
+        logger.warning(f"[Shell] 重定向文件编码判定可疑, 跳过自动转UTF-8: {target} ({result.get('reason', '')})")
         return
-    encoding = result.get("data", {}).get("encoding", "") if result else ""
     if encoding in ("", "utf-8", "utf-8-sig", "ascii"):
         return
     try:
-        with open(target, 'r', encoding=encoding, errors='replace') as f:
-            content = f.read()
-        with open(target, 'w', encoding='utf-8') as f:
-            f.write(content)
+        text, damaged = decode_with_encoding(target.read_bytes(), encoding)
+        if text is None or damaged:
+            logger.warning(f"[Shell] 重定向文件按 {encoding} 解码有损, 跳过自动转UTF-8: {target}")
+            return
+        with open(target, 'w', encoding='utf-8', newline='') as f:
+            f.write(text)
         logger.info(f"[Shell] >重定向文件自动转UTF-8: {target} (原编码:{encoding})")
     except Exception as e:
         logger.warning(f"[Shell] >重定向文件转UTF-8失败: {target}: {e}")
 
 
 def _parse_redirect_path(command: str, cwd: Optional[str] = None) -> Optional[Path]:
-    """解析Shell命令中 >/>> 重定向的目标文件路径"""
-    cleaned = re.sub(r'["\'][^"\']*["\']', '', command)
-    m = re.search(r'(?<![<>])>+\s*(\S+)', cleaned)
-    if not m:
-        return None
-    path_str = m.group(1)
-    if '?' in path_str or '*' in path_str or '|' in path_str:
-        return None
-    p = Path(path_str)
-    if not p.is_absolute():
-        base = Path(cwd) if cwd else Path.cwd()
-        p = base / p
-    return p
+    """解析 Shell 命令中 >/>> 重定向的目标文件路径 — 小欧 2026-12-06 支持带引号路径
+
+    旧实现先 `re.sub` 删掉所有带引号片段, 于是 `cmd > "D:\\a b\\out.txt"` 永远解析不到目标
+    (带空格的路径全被当引号内容删掉), 重定向输出的 GBK 文件就不会被转成 UTF-8。
+    现按字符扫描: 引号内的 > 不算重定向, 重定向目标允许引号包裹。
+    """
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if ch in ('"', "'"):
+            j = i + 1
+            while j < n and command[j] != ch:
+                j += 1
+            i = j + 1
+            continue
+        if ch == '>' and (i == 0 or command[i - 1] != '<'):
+            j = i + 1
+            if j < n and command[j] == '>':
+                j += 1
+            while j < n and command[j] in " \t":
+                j += 1
+            if j < n and command[j] in ('"', "'"):
+                quote = command[j]
+                k = j + 1
+                while k < n and command[k] != quote:
+                    k += 1
+                path_str = command[j + 1:k]
+            else:
+                k = j
+                while k < n and command[k] not in " \t|<>":
+                    k += 1
+                path_str = command[j:k]
+            if not path_str or path_str.startswith('&'):
+                return None  # 2>&1 之类的句柄重定向, 不是文件
+            if '?' in path_str or '*' in path_str or '|' in path_str:
+                return None
+            p = Path(path_str)
+            if not p.is_absolute():
+                base = Path(cwd) if cwd else Path.cwd()
+                p = base / p
+            return p
+        i += 1
+    return None
 
 
 # ═══════════════════════════════════════════════════════

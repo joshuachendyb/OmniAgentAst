@@ -487,7 +487,7 @@ RESPONSE_PREVIEW_LIMIT_CHARS: int = 2000               # 使用对象: llm_respo
 EXECUTE_SHELL_OUTPARM_LIMIT_CMD: int = 130             # 使用对象: execute_shell_command.py(cmd_short掐中保尾截断总预算=头110+尾20)
 # file/internal
 WRITE_INER_PREVIEW_CHARS: int = 50                 # 使用对象: write_text_file.py(文首文末预览字符数)
-READ_INER_CJK_SAMPLE: int = 100                    # 使用对象: read_text_file.py(CJK检测采样字符数)
+# 2026-12-06 小欧 - 删除 READ_INER_CJK_SAMPLE: CJK 采样随本地乱码检测一并删除(判定已收敛到 text_encoding 单源), 全仓零引用
 # fundamental/internal
 TOOL_SEARCH_INER_RESULTS_TOP: int = 10                 # 使用对象: tool_search.py(搜索结果top N)
 # network/internal

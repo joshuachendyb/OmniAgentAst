@@ -31,12 +31,17 @@ Safety层（app/safety/path_tool_safety_checker.py + app/safety/path_classify_ca
    【病根】Path(file_path).suffix 对 "x.tar.gz" 仅返回 ".gz", 致 ARCHIVE_EXTENSIONS 里的 .tar.gz/.tar.bz2 永不可命中,
    get_file_category 返回 "unknown"、check_file_type(archive) 误判非法
    【解决】_check_archive_file 与 get_file_category 增加 endswith 全串匹配, 复合后缀优先
+2026-12-06 小欧 修复: _detect_binary_content 任何 0x00 即判二进制 → UTF-16/32 文本被 read/write/edit 直接拒绝;
+   改为 BOM 签名优先 + 编码判定结论识别 UTF-16/32, 仅 NUL/控制符密集才判二进制。
 """
 from pathlib import Path
 from typing import Literal, Optional, Tuple
 
 from app.tools.tool_constants import BINARY_EXTENSIONS
 from app.tools.validate.tool_module_checker import check_tool_module
+
+# 二进制判据复用编码判定单源 — 小欧 2026-12-06
+from app.utils.text_encoding import resolve_text_encoding
 
 # ============================================================
 # 文件类型分类定义
@@ -325,23 +330,33 @@ def _check_not_binary(path: Path, suffix: str, check_content: bool, allow_create
 
 def _detect_binary_content(path: Path) -> Tuple[bool, str]:
     """
-    检测文件内容是否为二进制
-    
+    检测文件内容是否为二进制 — 小健 2026-06-24 — 小欧 2026-12-06 重写判据
+
     返回：
         (is_binary, reason)
+
+    2026-12-06 小欧 - 旧判据"任何 0x00 即二进制"把 UTF-16/32 文本一律拒之门外
+      (记事本/PowerShell 另存的 Unicode 文本全是 0x00 间隔)。现改为:
+      BOM 签名优先(签名即文本, 不再以 NUL 否决); 无 BOM 时看编码判定结论能否
+      识别为 UTF-16; 两者都不成立且含 NUL/控制符密集, 才算二进制。
     """
     try:
         with open(path, 'rb') as f:
             chunk = f.read(8192)
+        if not chunk:
+            return False, ""
 
-        # 检查空字节
+        verdict = resolve_text_encoding(chunk)
+        if verdict.bom:
+            return False, ""
         if b'\x00' in chunk:
+            if verdict.encoding in ("utf-16", "utf-16-le", "utf-16-be", "utf-32"):
+                return False, ""
             return True, "文件包含空字节(0x00)，疑似二进制文件"
 
-        # 检查BOM标记
-        null_count = chunk.count(b'\xff\xfe') + chunk.count(b'\xfe\xff')
-        if null_count > 0 and len(chunk) < 100:
-            return True, "文件包含BOM标记但内容过短，疑似二进制文件"
+        ctrl = sum(1 for b in chunk if b < 0x09 or 0x0E <= b <= 0x1F)
+        if ctrl / len(chunk) >= 0.30:
+            return True, "文件控制字符占比过高，疑似二进制文件"
 
         return False, ""
     except Exception:

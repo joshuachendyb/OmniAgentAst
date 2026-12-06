@@ -62,6 +62,8 @@ F1: read — 读取文本文件
 # 2026-11-27 小欧 - 互斥参数归约: tail 与 offset/limit 同时传入时按 tail 执行并返回 warning(原直接 error 需多一轮 LLM 重试);
 #   归约经 line_pager.reconcile_page_params 单点实现, 被忽略参数在 detail/hint 如实点名;
 #   同步将各错误/警告 hint 改为可复制的动作指引(点名参数+正确写法+替代路径)。
+# 2026-12-06 小欧 - 读取结果改接 ReadOutcome(可疑/有损/原因): 判定可疑与内容有损分开表述,
+#   告警文案带上判定原因, 不再只给一句"可能乱码"。
 
 import time as _time_mod
 from pathlib import Path
@@ -246,9 +248,12 @@ async def read(
         # 2026-10-21 小欧 - 读前闸门（防 OOM）：原来整文件读进内存（几百 MB 文件会炸），
         #   现在按 READ_INPUT_MAX_BYTES 截断读取；超限时如实告知 Agent"只读到前 N"。
         _read_capped = file_size > READ_INPUT_MAX_BYTES
-        content, used_encoding, error, _encoding_suspect = await _try_read_file_with_encodings(
+        _read_outcome = await _try_read_file_with_encodings(
             _p, encoding, max_bytes=READ_INPUT_MAX_BYTES
         )
+        content, used_encoding, error = _read_outcome.content, _read_outcome.encoding, _read_outcome.error
+        _encoding_suspect = _read_outcome.suspect or _read_outcome.lossy
+        _encoding_reason = _read_outcome.reason
         # 修复: 保存原始content用于record_read — 小欧 2026-08-05 4bug修复
         _original_content = content
         # 修复: 截断前计算真实总行数(必须在if外初始化, 否则翻页/空文件场景NameError) — 小欧 2026-08-05
@@ -298,8 +303,11 @@ async def read(
             _total_lines = _real_total_lines
         _warning = _data.pop("warning", None)
         if _encoding_suspect:
+            _enc_msg = "编码判定可疑, 内容可能乱码" if _read_outcome.suspect else "内容有损, 存在无法解码的字节"
+            if _encoding_reason:
+                _enc_msg = f"{_enc_msg}（{_encoding_reason}）"
             _warning = "; ".join(p for p in (
-                _warning, "编码判定可疑, 内容可能乱码；请用 encoding 参数指定正确编码后复核"
+                _warning, f"{_enc_msg}；请用 encoding 参数指定正确编码后复核"
             ) if p)
 
         duration_ms = int((_time_mod.perf_counter() - t0) * 1000)

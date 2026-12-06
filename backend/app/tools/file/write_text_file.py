@@ -47,6 +47,11 @@
 # 2026-11-21 小欧 - 产物声明迁出 tool_response: 改 declare_artifact_file 挂 other_data["artifacts"];
 #   编码告警的 warning 分支也声明(文件确已落盘, 与 success 同口径), 条目补 form 形态 — 小欧-2026-11-21
 # 2026-12-06 00:00 小欧 - 追加编码判定可疑时放弃原编码改用 utf-8, 防止 latin-1 乱码被继续写入
+# 2026-12-06 小欧 - 撤销上一条"可疑改 utf-8": 该做法把原文件改成混合编码(双编码俱不可解), 是新的损坏源;
+#   改为写入不猜编码: 追加只认原文件判定结果, 可疑/有损即 fail-closed 报错并要求用户显式指定 encoding;
+#   _write_file_atomic 取消"编码无法表示字符时自动降级 utf-8 整写"分支(同为混合编码损坏源), 改为如实报错。
+# 2026-12-06 小欧 - 追加补换行的末字符判据改按目标编码解码(UTF-16LE/32LE 的 '\n' 末字节是 0x00, 旧判据会多插空行);
+#   显式指定 encoding 追加可疑文件时, 把"原文件编码判定不可靠"并入 warning, 不静默写。
 """
 F2: write — 写文本文件
 
@@ -104,23 +109,31 @@ from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性�
 )
 
 
-def _detect_file_encoding_for_write(file_path: str, append: bool) -> str:
-    """统一编码检测 — 小沈 2026-05-25 — 小欧 2026-06-22 — 小欧 2026-06-30 抽公用 — 小欧 2026-12-06 可疑时改用utf-8"""
+def _resolve_write_encoding(file_path: str, append: bool) -> Tuple[Optional[str], str]:
+    """确定写入编码 — 小沈 2026-05-25 — 小欧 2026-06-30 抽公用
+
+    写入不猜编码（小欧 2026-12-06）：非追加写固定 utf-8；追加写只认原文件的判定结果，
+    判定可疑或有损时直接失败（返回错误），由调用方要求用户显式指定 encoding —
+    不再"可疑就改用 utf-8"，那会把原文件改成混合编码（双编码俱不可解的损坏）。
+    """
     if not append:
-        return "utf-8"
-    path = Path(file_path)
-    if not (Path(to_win_long_path(path)).exists() and Path(to_win_long_path(path)).is_file()):  # 长路径 — 小欧 2026-08-13
-        return "utf-8"
+        return "utf-8", ""
+    _p = Path(to_win_long_path(Path(file_path)))  # 长路径 — 小欧 2026-08-13
+    if not (_p.exists() and _p.is_file()):
+        return "utf-8", ""
     try:
-        result = get_file_encoding(str(path))
-        if result and result.get("data", {}).get("encoding"):
-            if result["data"].get("suspect"):
-                logger.warning(f"[write] 编码判定可疑, 追加改用 utf-8: {file_path}")
-                return "utf-8"
-            return result["data"]["encoding"]
-    except Exception:
-        logger.warning(f"[write] 编码检测失败: {file_path}")
-    return "utf-8"
+        data = get_file_encoding(file_path).get("data", {})
+    except Exception as exc:
+        return None, f"原文件编码检测失败：{exc}"
+    if data.get("suspect") or data.get("lossy"):
+        return None, (
+            f"无法可靠判定原文件编码（{data.get('reason') or '候选编码不可区分'}），"
+            "追加写入可能破坏原文件，已中止；请用 encoding 参数显式指定原文件编码"
+        )
+    encoding = data.get("encoding")
+    if not encoding:
+        return None, "无法确定原文件编码，追加写入已中止；请用 encoding 参数显式指定"
+    return encoding, ""
 
 
 def _write_file_atomic(content: str, path: Path, encoding: str,
@@ -128,46 +141,40 @@ def _write_file_atomic(content: str, path: Path, encoding: str,
     """原子写入文件 — 小沈 2026-05-25 — 小欧 2026-06-22 — 小欧 2026-06-24 返回具体错误信息 — 小欧 2026-08-06 追加补换行 — 小欧 2026-08-07 修复: 编码无法编码时降级utf-8
     2026-10-20 小欧 - 撤回当日早前的 4 元组改造: execute_with_safety 契约为统一打包 (是否成功, 错误信息)
       (operation_record.py:122, 七工具共用), 4 元组在 hook 路径解包崩溃(expected 4, got 2, E2E p0_01 实录);
-      编码降级告警由函数内 logger.warning 承担, 不越 hook 契约"""
+      错误信息由返回值承担, 不越 hook 契约
+    2026-12-06 小欧 - 取消 2026-08-07 的"编码无法表示时降级 utf-8 整写": 写不进去就如实报错,
+      擅自改编码会把原文件变成混合编码(整文件双编码俱不可解), 是比报错更严重的损坏"""
     try:
         _long = to_win_long_path(path)  # 长路径: open/mkdir/stat 统一 \\?\ 前缀 — 小欧 2026-08-13
         if create_parents:
             os.makedirs(to_win_long_path(path.parent), exist_ok=True)
         if append:
             # 追加且原文件非空末尾非换行符: 自动补换行, 避免与末行合并 — 小欧 2026-08-06
+            # 2026-12-06 小欧 - 末字符按目标编码解码判断, 不再只看最后一个原始字节:
+            #   UTF-16LE/UTF-32LE 的 '\n' 末字节是 0x00, 旧判据会误判"无换行"而多插一个空行
             if Path(_long).exists() and Path(_long).is_file() and Path(_long).stat().st_size > 0:
                 with open(_long, 'rb') as _rf:
-                    _rf.seek(-1, 2)
-                    _last_byte = _rf.read(1)
-                if _last_byte not in (b'\n', b'\r'):
+                    _size = _rf.seek(0, 2)
+                    _rf.seek(max(0, _size - 12))  # 12 字节覆盖 UTF-32 一个码元 + 余量
+                    _tail = _rf.read()
+                try:
+                    _tail_text = _tail.decode(encoding, errors='ignore')
+                except LookupError:
+                    _tail_text = ""
+                if not _tail_text.endswith(('\n', '\r')):
                     content = '\n' + content
         mode = 'a' if append else 'w'
         with open(_long, mode, encoding=encoding, newline='') as f:
             f.write(content)
         return True, ""
     except (UnicodeEncodeError, UnicodeDecodeError) as e:
-        # 修复(小欧 2026-08-07): GBK等编码无法编码emoji时, 自动降级以utf-8重写/追加
-        #   日志证据: 09:11:34 write_text_file.py:88 'gbk' codec can't encode '\U0001f602'
-        #   根因: _detect_file_encoding_for_write 对 append 返回文件原编码(如gbk), GBK无法编码emoji → 直接失败
-        #   设计: UTF-8是GBK超集, 追加模式下转utf-8写(仅当原文件内容可无损重读), 不再崩溃
-        if encoding and encoding.lower() != "utf-8":
-            try:
-                _fallback_mode = mode
-                if append and Path(_long).exists() and Path(_long).is_file() and Path(_long).stat().st_size > 0:
-                    # 追加且原文件非空: 先读回原内容, 再以utf-8整写(避免mode='a'+content重复原文件)
-                    with open(_long, 'r', encoding=encoding, newline='') as _rf:
-                        _existing = _rf.read()
-                    content = _existing + content
-                    _fallback_mode = 'w'
-                with open(_long, _fallback_mode, encoding="utf-8", newline='') as f:
-                    f.write(content)
-                logger.warning(f"[_write_file_atomic] 编码{encoding}无法编码,已降级为utf-8写入: {path}")
-                return True, ""
-            except (UnicodeEncodeError, UnicodeDecodeError) as e2:
-                error_msg = f"编码错误(utf-8降级也失败)：{e2}"
-                logger.error(f"[_write_file_atomic] 写入失败: {path}, {error_msg}")
-                return False, error_msg
-        error_msg = f"编码错误：{e}"
+        # 2026-12-06 小欧 - 取消"自动降级 utf-8 重写": 那会把 GBK/latin-1 文件改成混合编码
+        #   (整文件双编码俱不可解, 比报错更糟)。写入不猜编码, 失败即如实报错并给出出路。
+        error_msg = (
+            f"编码错误：内容含 '{encoding}' 无法表示的字符（{e}）。"
+            "追加/写入不会自动改用其他编码（会破坏原文件编码），"
+            "请去掉该字符，或用 encoding 参数显式指定目标编码后整文件重写"
+        )
         logger.error(f"[_write_file_atomic] 写入失败: {path}, {error_msg}")
         return False, error_msg
     except LookupError as e:
@@ -308,7 +315,16 @@ async def write(
         syntax_warn = _syn.error_text()
         syntax_hint = "文件已成功写入；请按上述提示用 edit 局部修正该处语法"
 
-    encoding = encoding or _detect_file_encoding_for_write(file_path, append)
+    if encoding is None:
+        encoding, _enc_err = _resolve_write_encoding(file_path, append)
+        if _enc_err:
+            duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
+            llm_data = _build_write_text_file_llm_data(
+                "error", duration_ms, file_path=file_path, detail=_enc_err,
+                hint="请用 encoding 参数指定原文件编码（如 gbk/utf-8）后重试",
+                user_encoding=encoding, user_append=append,
+            )
+            return build_error(data={}, llm_data=llm_data)
 
     # 早期encoding校验 — 小欧 2026-07-17
     try:
@@ -379,8 +395,11 @@ async def write(
 
         encoding_warning = None
         if append and Path(to_win_long_path(path)).exists() and Path(to_win_long_path(path)).is_file():  # 长路径 — 小欧 2026-08-13
-            original_encoding = _detect_file_encoding_for_write(file_path, True)
-            if encoding != original_encoding:
+            original_encoding, _orig_err = _resolve_write_encoding(file_path, True)
+            if _orig_err:
+                # 用户显式指定编码时仍允许写(用户断言优先), 但可疑/有损必须显性告警 — 小欧 2026-12-06
+                encoding_warning = f"{_orig_err}；当前按 '{encoding}' 追加，文件可能变为混合编码"
+            elif original_encoding and encoding != original_encoding:
                 encoding_warning = f"文件原始编码为'{original_encoding}',当前使用'{encoding}'写入,可能导致文件编码混乱"
 
         try:
@@ -407,7 +426,7 @@ async def write(
 
             duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
             # 2026-10-20 小欧 - 撤回 4 元组消费(随 _write_file_atomic 契约回退), 恢复 2 元组解包;
-            #   编码降级告警由 _write_file_atomic 内 logger.warning 记录(hook 契约不传额外字段)
+            #   失败原因由 error_detail 返回, 不再依赖函数内日志
             success, error_detail = None, None
             if isinstance(write_result, tuple):
                 success, error_detail = write_result
@@ -431,15 +450,10 @@ async def write(
 
                 record_write(file_path)
 
-                # 2026-10-20 小欧 - 回撤上一条"删调用方自算 bytes_written": 该变量是 HEAD 原有计算
-                #   (编码口径 len(checked_content.encode(encoding)), :408 注释所记低估由 trace 级日志说明),
+                # 2026-10-20 小欧 - 回撤上一条"删调用方自算 bytes_written": 该变量是 HEAD 原有计算,
                 #   删除它导致 warning/success 分支 NameError(E2E p0_01 实录), json/llm 数据仍需此字段
-                # 2026-10-20 小欧 - FIX: 落盘已降级 utf-8 时, 按请求编码算字节数会再抛 UnicodeEncodeError,
-                #   使成功的写入被外层 except 误报为失败; 恢复按实际编码口径兜底
-                try:
-                    bytes_written = len(checked_content.encode(encoding))
-                except (UnicodeEncodeError, LookupError):
-                    bytes_written = len(checked_content.encode("utf-8"))
+                # 2026-12-06 小欧 - 取消"降级 utf-8"后编码必然可编出内容, 删除 utf-8 兜底死分支
+                bytes_written = len(checked_content.encode(encoding))
                 if syntax_warn:
                     # 文件已写入但语法有问题需提示 — 小欧 2026-07-21(追加模式) / 2026-10-12 扩至整文件写
                     llm_data = _build_write_text_file_llm_data(

@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
-**最后更新时间**: 2026-12-06 00:00:16
+**最后更新时间**: 2026-12-06 12:13:48
 **严禁^^ 写又臭又长的更新说明
 ---
 
@@ -315,6 +315,19 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 ### 1.27 宿主进程（app/proc/host.py）
 
 独立进程入口（`python -m app.proc.host` 或 `--proc-host`）：一命令一连接、每命令独立 Job 杀树、流式回传 out/err、ping/pong 健康探测、父进程存活看门狗；入口首行装 `install_spawn_gate()`，确保本进程内 `CreateProcessW` 与 `Thread.start` 互斥。
+
+### 1.28 文本编码判定与解码（text_encoding.py）
+
+全系统唯一编码判据：签名层（BOM）→ 候选评分层（utf-8/gb18030/big5/cp1252/latin-1，有 NUL 位置证据时加 UTF-16）→ 判定层（FLOOR/MARGIN）。`suspect`=判定不可靠（必须显性告警），`lossy`=按判定编码解码有替换符（内容有损），两者解耦。
+
+| 函数/类型 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `resolve_text_encoding` | 按字节判定编码：BOM 签名定案（须可严格解码）；否则各候选实际解码评分（控制符/替换符/私用区/多语种混杂/CJK 孤立/西文重音符成对 + 编码先验）；最高分低于 FLOOR 或与次高分差小于 MARGIN → `suspect=True` | data: bytes | TextEncodingVerdict |
+| `decode_bytes` | 解码单源入口：按判定结果解码一次，产生替换符时置 `lossy/suspect` 并附原因；空输入返回 ("", 判定) | raw: bytes | Tuple[str, TextEncodingVerdict] |
+| `decode_with_encoding` | 按指定编码严格解码（仅回退采样尾部不完整序列），供"用户显式指定编码"路径 | raw: bytes, encoding: str | Tuple[Optional[str], int（替换符数）] |
+| `detect_file_encoding` | 文件入口：多读 8 字节避免采样切断多字节字符，再走 `resolve_text_encoding` | path: Path | TextEncodingVerdict |
+| `TextEncodingVerdict` | 判定结果（NamedTuple）：encoding/confidence/suspect/reason/alternatives/bom/lossy | — | NamedTuple |
+| `DEFAULT_SAMPLE_BYTES` | 判定采样上限 64KB（文件入口另加 8 字节尾部余量） | — | int |
 
 ---
 
@@ -689,7 +702,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `_check_module_available` | 检查模块可用性(带错误信息) | module_name | Tuple[bool, str] |
 | `_check_python_available` | 检查Python可用 | 无 | bool |
 | `_check_node_available` | 检查Node可用 | 无 | bool |
-| `_decode_bytes_safe` | 安全解码bytes为str(utf-8/gbk/latin-1多编码回退) | data, encodings | str |
+| `_decode_bytes_safe` | 安全解码bytes为str：显式 encodings 按序严格解码，否则走 `text_encoding.decode_bytes` 单源（取消 locale→gbk→latin-1 兜底，latin-1 永远成功会静默乱码） | data, encodings | str |
 | `_serialize_rows` | DataFrame转list[list] | df | List[List[Any]] |
 | `_load_dataframe` | 加载数据为DataFrame | source, **kwargs | DataFrame |
 | `parse_datetime_any` | 智能解析任意日期时间值 | value | Optional[datetime] |
@@ -704,10 +717,6 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `validate_csv_content` | 校验CSV内容 | content, max_check_lines | Optional[str] |
 | `validate_xml_content` | 校验XML内容 | content | Optional[str] |
 | `validate_html_content` | 校验HTML内容(HTMLParser) | content | Optional[str] |
-| `resolve_text_encoding` | 全局唯一文本编码判定(采样边界回退/单字节编码可疑标记) | data | TextEncodingVerdict |
-| `get_file_encoding` | 文件编码判定(单源包装) | file_path | Dict |
-| `safe_read_lines` | 流式逐行读取+编码判定 | file_path | Optional[Tuple] |
-| `read_file_with_encodings` | 多编码回退读取+可疑标记 | path, preferred, max_bytes | Tuple |
 | `_write_json` | 写JSON文件 | file_path, data, encoding, indent, ensure_ascii, create_parents | Dict |
 | `_read_csv_basic` | 基础读CSV | file_path, encoding, delimiter, has_header, max_rows, skip_blank_lines | Dict |
 | `_parse_yaml` | 解析YAML文件 | file_path, encoding | Any |
@@ -789,6 +798,20 @@ LLM 工具名与参数名的别名归一层，schema 校验前执行（调用点
 | `ERR_NET_*` 八码 | 错误码常量（`BAD_INPUT`/`NOT_FOUND`/`RATE_LIMITED`/`NEED_SETUP`/`UPSTREAM_BROKEN`/`TIMEOUT`/`NETWORK`/`INTERNAL`），**单一真源在 `app/tools/tool_constants.py`** | — | str |
 | `FINAL_CODES` | 命中即停的终止码集合（BAD_INPUT/NOT_FOUND） | — | frozenset |
 | `DEFAULT_COOLDOWN_SECONDS` | 分级冷却缺省（RATE_LIMITED 3600 / UPSTREAM_BROKEN 120 / TIMEOUT 60 / NEED_SETUP 60） | — | Dict |
+
+---
+
+### 4.7 文件编码与读取（app/tools/file/file_encoding.py）
+
+文件层唯一读取入口：判定一次（`text_encoding.detect_file_encoding`）→ 按判定结果解码一次。旧"按候选编码逐个试探 + 替换符阈值 + mojibake 检查"三重补丁已删（同一文件在 read/edit/grep 各入口结果不一致；判定正确但个别字节坏会被整文件判失败）。
+
+| 函数/类型 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `read_file_with_encodings` | 整文件读取：preferred 指定时严格按用户编码解码；未指定走判定单源；可疑/有损如实上报 | path, preferred, max_bytes | ReadOutcome |
+| `safe_read_lines` | 流式逐行读取（内存 O(行)）：立即 open 暴露权限/占用错误；中途个别非法字节用替换符兜底 | file_path: Path | LinesOutcome |
+| `get_file_encoding` | 编码判定字典包装（含 reason/alternatives/bom/lossy） | file_path: str | Dict |
+| `ReadOutcome` | 读取结果（NamedTuple）：content/encoding/error/suspect/lossy/reason；`lossy` 时 edit 拒绝写入防替换符回写 | — | NamedTuple |
+| `LinesOutcome` | 流式读取结果（NamedTuple）：lines/verdict/error；error 非空时调用方必须显性列出（grep 的 unreadable_files） | — | NamedTuple |
 
 ---
 
@@ -1058,6 +1081,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
+| v5.57 | 2026-12-06 12:13:48 | **文本编码判定/解码单源整改**: 新增 §1.28 `text_encoding.py`(`resolve_text_encoding` 评分制判定 / `decode_bytes` / `decode_with_encoding` / `detect_file_encoding` / `TextEncodingVerdict`, BOM 签名优先、suspect 与 lossy 解耦)与 §4.7 `file_encoding.py`(`ReadOutcome`/`LinesOutcome`/单次判定单次解码, safe_read_lines 增 error 通道)；§4.1 移除误挂的 4 个 file_encoding 条目并同步 `_decode_bytes_safe` 单源口径 | 小欧 |
 | v5.56 | 2026-12-02 10:52:32 | **记忆系统整改与术语统一**: 四类记忆、删除/恢复/待确认/移除口语化, 工具错误码 READ→GET/WRITE→CREATE/FORGET→DELETE, 函数说明同步; 签名与行为不变 | opencode |
 | v5.55 | 2026-11-27 07:28:20 | **§3.13 分层整改**: `vendor_spec.py` 是纯映射逻辑(零 I/O 零配置), 从 `services/generation/` 迁中立层 `app/utils/`, 供 tools 与 services 共用; generate_image/generate_video/media_generate 三处 import 同步改 `app.utils.vendor_spec`, 消除 tools→services 越层(架构边界测试违规项), 业务逻辑逐字未改 | 小欧 |
 | v5.54 | 2026-11-26 | **进程域常量集中与并发真 bug 修复**: client 13 个 + host 1 个超时/退避/流控常量迁入 `app/proc/constants.py`, 去下划线(域级不变量)并按相互制约关系分组标注(RECV_SLACK ≥ IDLE_JOIN / 判死 ≤ RECOVERY_BUDGET); 宿主排队后重算命令预算(修复客户端误杀宿主并连累在飞命令的真 bug); guardian 单次 ping 失败改同 tick 复检一次才判死(防慢 CreateProcess 误杀, 又不拖慢真僵死恢复); 37 项测试 + 150 命令并发压测通过 | 小欧 |

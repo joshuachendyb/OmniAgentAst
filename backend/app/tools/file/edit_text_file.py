@@ -54,6 +54,8 @@
 # 2026-11-21 小欧 - 产物声明迁出 tool_response: 改 declare_artifact_file 挂 other_data["artifacts"],
 #   success 与 warning(语法告警但已落盘)两态都声明, 条目补 form 形态 — 小欧-2026-11-21
 # 2026-12-06 00:33 小欧 - 编码判定单源化: 读取四元组接可疑标记, 可疑内容经 encoding_fallback 显性告知用户
+# 2026-12-06 小欧 - 读取改接 ReadOutcome: 有损解码(替换符)拒绝进入编辑, 防替换符写回文件造成不可逆损坏;
+#   指定编码无效的原"回退"分支随读取单次解码删除(不再按多编码试探)。
 """
 F4: edit — 编辑文本文件
 
@@ -403,16 +405,22 @@ async def _precise_replace_in_file(
         except Exception:
             pass
 
-        content, used_enc, err_msg, _encoding_suspect = await _try_read_file_with_encodings(Path(_long), encoding)
+        _read_outcome = await _try_read_file_with_encodings(Path(_long), encoding)
+        content, used_enc, err_msg = _read_outcome.content, _read_outcome.encoding, _read_outcome.error
         if err_msg:
             raise ValueError(err_msg)
-        # 编码回退反馈: 用户指定编码但实际以其它编码读取成功 → 生成提示(LLM可见, 增强不退化) — 小欧 2026-08-09
-        # 注意: 不能改 _try_read_file_with_encodings 第三参数(err_msg非None即raise, 会导致回退成功变失败)
+        # 有损读取禁止进入编辑: 替换符会被写回文件, 造成不可逆损坏 — 小欧 2026-12-06
+        if _read_outcome.lossy:
+            raise ValueError(
+                f"文件按 {used_enc} 解码后含无法还原的字节（{_read_outcome.reason or '存在替换符'}）；"
+                "继续编辑会把替换符写回文件，已中止。请用 encoding 参数指定正确编码后重试"
+            )
         _encoding_fallback = ""
-        if encoding and used_enc and used_enc != encoding:
-            _encoding_fallback = f"指定编码 '{encoding}' 无效或无法解码，已回退使用 '{used_enc}' 读取"
-        if _encoding_suspect:
-            _suspect_hint = "编码判定可疑, 内容可能乱码；请用 encoding 参数指定正确编码后复核"
+        if _read_outcome.suspect:
+            _suspect_hint = "编码判定可疑, 内容可能乱码"
+            if _read_outcome.reason:
+                _suspect_hint = f"{_suspect_hint}（{_read_outcome.reason}）"
+            _suspect_hint = f"{_suspect_hint}；请用 encoding 参数指定正确编码后复核"
             _encoding_fallback = "; ".join(p for p in (_encoding_fallback, _suspect_hint) if p)
         record_read(file_path, content)
 

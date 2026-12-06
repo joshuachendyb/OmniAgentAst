@@ -55,6 +55,8 @@
 # 2026-12-03 17:12:50 小欧 - file:// 被拒时 detail/hint 点名 readmedia 与已注入附件: 2026-12-02
 #   实测模型连试 file/回环/内网四次失败、绕8分钟, 只因错误文案未指明本地工具 — 小欧-2026-12-03
 # 2026-12-06 00:00 小欧 - 网页正文解码走 app/utils/text_encoding 单源, 按字节截断后的非 UTF-8 页面不再乱码
+# 2026-12-06 小欧 - 正文解码补 HTTP charset / meta charset 优先(HTML 规范顺序), 声明编码严格解码失败时回落内容判定;
+#   两处 decode 收口到 _decode_html_bytes, 声明与实际不符的页面不再整页乱码。
 """
 N3: fetchpage — 获取和处理网页内容
 
@@ -67,6 +69,7 @@ N3: fetchpage — 获取和处理网页内容
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 import asyncio
 import base64
+import codecs
 import json
 import re
 import sys
@@ -118,7 +121,7 @@ from app.tools.toolhelper.tool_utils import save_text_to_file
 from app.tools.validate.timeout_validator import validate_timeout
 from app.tools.validate.url_validator import transcode_url, validate_proxy, validate_url
 from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
-from app.utils.text_encoding import resolve_text_encoding
+from app.utils.text_encoding import decode_bytes, decode_with_encoding
 from app.utils.text_utils import smart_truncate_text
 
 _VOID_ELEMENTS = frozenset({
@@ -131,6 +134,77 @@ FETCHPAGE_PROMPT_EXTRACT_BUDGET = 60_000
 
 # 外部抓取API兜底内容的最短可用长度(字符): 低于此值视为导航壳/空页, 继续降级 — 商量 2026-11-24
 EXTERNAL_FETCH_MIN_CHARS = 200
+
+# HTML meta charset 只在前 4KB 内声明才有效(浏览器同规) — 小欧 2026-12-06
+_META_SCAN_BYTES = 4096
+_META_CHARSET_RE = re.compile(
+    rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_-]+)""", re.I
+)
+
+
+def _normalize_charset(name: str) -> Optional[str]:
+    """规范化 charset 名称, 不可用返回 None — 小欧 2026-12-06
+
+    HTML 里常见 gb2312/gbk 声明而实际是 gb18030 超集, 统一提升到 gb18030 才能
+    解出全部字符; utf8 等简写补上连字符。
+    """
+    if not name:
+        return None
+    charset = name.strip().strip('"\'')
+    if not charset:
+        return None
+    lowered = charset.lower().replace("_", "-")
+    if lowered in ("gb2312", "gbk", "gb18030", "x-gbk"):
+        return "gb18030"
+    if lowered in ("utf8", "utf-8"):
+        return "utf-8"
+    if lowered in ("utf16", "utf-16", "utf16le"):
+        return "utf-16"
+    try:
+        codecs.lookup(charset)
+    except LookupError:
+        return None
+    return charset
+
+
+def _charset_from_content_type(content_type: Optional[str]) -> Optional[str]:
+    """从 Content-Type 响应头取 charset — 小欧 2026-12-06"""
+    if not content_type:
+        return None
+    for part in content_type.split(";")[1:]:
+        key, _, value = part.partition("=")
+        if key.strip().lower() == "charset":
+            return _normalize_charset(value)
+    return None
+
+
+def _charset_from_meta(raw: bytes) -> Optional[str]:
+    """从 HTML 头部 meta 标签取 charset — 小欧 2026-12-06
+
+    按 latin-1 无损映射成 str 后匹配, 只碰 ASCII 结构不碰正文, 不会引入解码错误。
+    """
+    m = _META_CHARSET_RE.search(raw[:_META_SCAN_BYTES])
+    if not m:
+        return None
+    return _normalize_charset(m.group(1).decode("latin-1"))
+
+
+def _decode_html_bytes(raw: bytes, content_type: Optional[str] = None) -> str:
+    """网页正文解码 — 小欧 2026-12-06
+
+    优先级遵循 HTML 规范: 响应头 charset → meta charset → 内容判定单源。
+    声明编码必须能严格解码(无替换符)才采信, 声明错误/过时(常见)时回落判定,
+    避免"声明 utf-8 实为 GBK"整页乱码。
+    """
+    if not raw:
+        return ""
+    declared = _charset_from_content_type(content_type) or _charset_from_meta(raw)
+    if declared:
+        text, damaged = decode_with_encoding(raw, declared)
+        if text is not None and not damaged:
+            return text
+    text, _verdict = decode_bytes(raw)
+    return text
 
 
 def _match_attrs(attrs: Dict[str, str], required: Dict[str, str]) -> bool:
@@ -991,7 +1065,7 @@ async def fetchpage(
                                 llm_data = _build_fetch_webpage_llm_data("success", duration_ms, url, extract_format, cf_resp.status_code, mime_type=mime, prompt=prompt, js_render=js_render, timeout=timeout, proxy=proxy)
                                 return build_success(data=media_result["data"], llm_data=llm_data, other_data=media_result["other_data"])
                             raw = cf_resp.content[:FETCHPAGE_OUTLIMIT_BODY_BYTES]
-                            html_content = raw.decode(resolve_text_encoding(raw).encoding, errors="replace")
+                            html_content = _decode_html_bytes(raw, content_type)
                             status_code = cf_resp.status_code
                         else:
                             resp.raise_for_status()
@@ -1018,7 +1092,7 @@ async def fetchpage(
                             chunks.append(chunk[:remaining] if len(chunk) > remaining else chunk)
                             total += len(chunk)
                         _raw_body = b''.join(chunks)
-                        html_content = _raw_body.decode(resolve_text_encoding(_raw_body).encoding, errors='replace')
+                        html_content = _decode_html_bytes(_raw_body, content_type)
                         status_code = resp.status_code
 
             # 自动Playwright回退 — 小沈 2026-07-08 (从rolling-reader needs_browser() V4借鉴)

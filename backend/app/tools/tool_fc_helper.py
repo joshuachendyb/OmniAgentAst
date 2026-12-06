@@ -21,6 +21,8 @@ Tool函数公共辅助代码 — 纯逻辑函数集合
 # 2026-12-05 小欧 - 编码判定收敛至 app/utils/text_encoding 单源: 删两份本地采样试探, CSV 自动编码改调单源
 # 2026-12-06 00:33 小欧 - CSV 自动编码改流式采样读取, 避免整文件读入内存造成大文件 OOM
 # 2026-12-06 00:52 小欧 - CSV 自动编码改走 detect_file_encoding 文件入口, 避免固定采样切坏多字节字符
+# 2026-12-06 小欧 - _decode_bytes_safe 取消 locale→gbk→latin-1 兜底(latin-1 永远成功会静默乱码),
+#   无显式编码时统一走 decode_bytes 单源; _read_csv_basic 读取加 errors=replace 并把 encoding/suspect 回传调用方。
 
 # 【铁规】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
@@ -29,7 +31,6 @@ import configparser
 import csv
 import importlib
 import json
-import locale
 import re
 import sqlite3
 import subprocess
@@ -49,7 +50,7 @@ from app.proc.proc_io import (
     run as proc_run,  # 零线程读管道(取代 subprocess.run 的 _readerthread) — 2026-11-04 小欧
 )
 from app.tools.tool_constants import DEFAULT_TIMEOUT_SEC, QINGMING_DATES, SUBPROCESS_TIMEOUT_SHORT
-from app.utils.text_encoding import detect_file_encoding
+from app.utils.text_encoding import decode_bytes, detect_file_encoding
 
 # ═══════════════════════════════════════════════════════════════
 # 来自 common_helper.py
@@ -62,18 +63,25 @@ def _check_module(module_name: str) -> bool:
 
 
 def _decode_bytes_safe(data: Any, encodings: Optional[list] = None) -> str:
-    """安全解码bytes为str - 小沈 2026-06-09  fix:系统编码优先于utf-8防GBK被误读 — 小欧 2026-06-23 — 小欧 2026-06-24 utf-8优先防emoji乱码"""
+    """安全解码bytes为str — 小沈 2026-06-09 — 小欧 2026-12-06 无显式编码时走编码判定单源
+
+    encodings 显式给出(调用方确知来源编码)时按给定顺序严格解码, 全失败再按单源判定解码;
+    否则(控制台/管道输出等)走 resolve_text_encoding 单源, 不再用"locale→gbk→latin-1"逐层兜底
+    (latin-1 永远成功, 会把 GBK 中文静默解成乱码)。
+    """
     if data is None:
         return ""
     if isinstance(data, str):
         return data.replace('\r\n', '\n')
     if isinstance(data, bytes):
-        for enc in (encodings or ['utf-8', locale.getpreferredencoding(), 'gbk', 'latin-1']):
-            try:
-                return data.decode(enc).replace('\r\n', '\n')
-            except (UnicodeDecodeError, LookupError):
-                continue
-        return data.decode('latin-1').replace('\r\n', '\n')
+        if encodings:
+            for enc in encodings:
+                try:
+                    return data.decode(enc).replace('\r\n', '\n')
+                except (UnicodeDecodeError, LookupError):
+                    continue
+        text, _verdict = decode_bytes(data)
+        return text.replace('\r\n', '\n')
     return str(data)
 
 
@@ -495,15 +503,25 @@ def _write_json(file_path: str, data: Any, encoding: str = "utf-8", indent: int 
 
 
 def _read_csv_basic(file_path: str, encoding: str = "auto_detect", delimiter: str = "auto_detect", has_header: bool = True, max_rows: int = 500, skip_blank_lines: bool = True) -> Dict[str, Any]:
-    """读取CSV文件，返回纯dict — 小沈 2026-05-25 — 小欧 2026-12-06 自动编码改调单源"""
+    """读取CSV文件，返回纯dict — 小沈 2026-05-25 — 小欧 2026-12-06 自动编码改走单源 + 结果带 encoding/suspect
+
+    自动判定可疑时用替换符兜底读取(不让整个读取失败), 并把 encoding/suspect 一并返回,
+    由调用方显性告知用户"编码判定可疑, 表头可能乱码"。
+    """
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"文件不存在: {file_path}")
-    actual_encoding = detect_file_encoding(path).encoding if encoding == "auto_detect" else encoding
+    suspect = False
+    if encoding == "auto_detect":
+        verdict = detect_file_encoding(path)
+        actual_encoding = verdict.encoding
+        suspect = verdict.suspect or verdict.lossy
+    else:
+        actual_encoding = encoding
     actual_delimiter = ","
     if delimiter == "auto_detect":
         try:
-            with open(path, "r", encoding=actual_encoding, newline="") as f:
+            with open(path, "r", encoding=actual_encoding, errors="replace", newline="") as f:
                 sample_text = f.readline()
             if "\t" in sample_text:
                 actual_delimiter = "\t"
@@ -515,7 +533,7 @@ def _read_csv_basic(file_path: str, encoding: str = "auto_detect", delimiter: st
         actual_delimiter = delimiter
     rows = []
     headers = []
-    with open(path, "r", encoding=actual_encoding, newline="") as f:
+    with open(path, "r", encoding=actual_encoding, errors="replace", newline="") as f:
         reader = csv.reader(f, delimiter=actual_delimiter)
         for i, row in enumerate(reader):
             if skip_blank_lines and not any(cell.strip() for cell in row):
@@ -528,7 +546,8 @@ def _read_csv_basic(file_path: str, encoding: str = "auto_detect", delimiter: st
                     break
     if not has_header and rows:
         headers = [f"column_{i}" for i in range(len(rows[0]))] if rows else []
-    return {"headers": headers, "rows": rows, "total_rows": len(rows)}
+    return {"headers": headers, "rows": rows, "total_rows": len(rows),
+            "encoding": actual_encoding, "suspect": suspect}
 
 
 def _parse_yaml(file_path: str, encoding: str = "utf-8") -> Any:

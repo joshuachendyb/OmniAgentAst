@@ -22,6 +22,8 @@
 #   与 contract.max_urls 同一常量, 消 4/8 双真源致预检静默丢条目)
 # 2026-12-06 00:00 小欧 - 文本附件解码走 app/utils/text_encoding 单源: 可疑判定显性标记, 消除 latin-1 静默乱码
 # 2026-12-06 00:33 小欧 - 统一字节入口与路径入口的可疑标记格式, 保持两路解码一致
+# 2026-12-06 小欧 - 大附件档案头改为"整文件判定一次 + 流式读取": 旧实现逐行判定编码,
+#   同一文件前几行可能各用不同编码解码; 解码统一走 text_encoding.decode_bytes(含可疑/有损标记)。
 
 """attachments.extract — 按类型把附件变成注入文本。
 
@@ -46,7 +48,7 @@ from urllib.parse import urlsplit
 
 from app.file_browse import browse_service as browse
 from app.proc import proc_io
-from app.utils.text_encoding import resolve_text_encoding
+from app.utils.text_encoding import decode_bytes, detect_file_encoding
 from app.wire_prefix import (
     INLINE_ATT_BODY,
     INLINE_ATT_BODY_KIND,
@@ -218,43 +220,42 @@ def text_body_from_bytes(att: dict[str, Any], raw: Optional[bytes]) -> str:
 
 
 def _decode_text_bytes(raw: bytes) -> str:
-    """字节解码: 编码判定走全局单源, 可疑时显性标记, 不静默返回乱码 — 小欧 2026-12-06"""
-    verdict = resolve_text_encoding(raw)
-    text = raw.decode(verdict.encoding, errors="replace")
-    if verdict.suspect:
+    """字节解码: 判定与解码走全局单源, 可疑/有损时显性标记, 不静默返回乱码 — 小欧 2026-12-06"""
+    text, verdict = decode_bytes(raw)
+    if verdict.suspect or verdict.lossy:
         return f"[编码判定可疑, 内容可能乱码] {text}"
     return text
 
 
 def _head_and_count_bytes(raw: bytes, n: int) -> tuple[list[str], int]:
-    """字节直抽的头 n 行 + 总行数(与 _read_head_and_count 同口径)。"""
-    head: list[str] = []
-    total = 0
-    for line in raw.splitlines():
-        total += 1
-        if total <= n:
-            head.append(_decode_text_bytes(line))
-    return head, total
+    """字节直抽的头 n 行 + 总行数(整段判定一次, 与 _read_head_and_count 同口径) — 小欧 2026-12-06"""
+    text = _decode_text_bytes(raw)
+    lines = text.splitlines()
+    return lines[:n], len(lines)
 
 
 def _read_text_full(path: Path) -> str:
-    """读全文: utf-8 → gbk → latin-1 逐个试, 失败用 replace 兜底。"""
+    """读全文: 整文件判定编码后解码(可疑/有损带显性标记) — 小欧 2026-12-06"""
     return _decode_text_bytes(path.read_bytes())
 
 
 def _read_head_and_count(path: Path, n: int) -> tuple[list[str], int]:
-    """单遍扫描: 取前 n 行(rstrip) + 总行数。不整篇入内存。"""
+    """单遍扫描: 取前 n 行(rstrip) + 总行数; 整文件判定一次编码 — 小欧 2026-12-06
+
+    旧实现逐行调用编码判定, 同一文件的前几行可能各用不同编码解码(粒度不一致),
+    现在按整文件判定结果流式读取, 内存 O(行)。
+    """
+    verdict = detect_file_encoding(path)
+    marker = "[编码判定可疑, 内容可能乱码] " if (verdict.suspect or verdict.lossy) else ""
     head: list[str] = []
     total = 0
-    with open(path, "rb") as f:
-        for raw_line in f:
+    with open(path, "r", encoding=verdict.encoding, errors="replace") as f:
+        for line in f:
             total += 1
             if total <= n:
-                verdict = resolve_text_encoding(raw_line)
-                text = raw_line.decode(verdict.encoding, errors="replace").rstrip("\r\n")
-                if verdict.suspect:
-                    text = f"[编码判定可疑, 内容可能乱码] {text}"
-                head.append(text)
+                head.append(line.rstrip("\r\n"))
+    if marker and head:
+        head[0] = marker + head[0]
     return head, total
 
 
