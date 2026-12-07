@@ -55,6 +55,7 @@
 # 2026-12-06 14:40 小欧 - 正常场景测试暴露3处: ① 编码失败时 open('w') 已清空原文件, 改为先整段编码再落盘;
 #   ② fail-closed 的 hint 让用户"用 encoding 追加", 但安全层禁止 append+encoding, 改为"整文件重写";
 #   ③ 删不可达的追加编码告警分支(append+encoding 被安全层拒, 未指定时编码必与原文件一致)。
+# 2026-12-07 小欧 - append+encoding 仅在原文件编码可确定且一致时放行; 可疑/混编拒绝并给整文件重写出口。
 """
 F2: write — 写文本文件
 
@@ -321,14 +322,36 @@ async def write(
         syntax_warn = _syn.error_text()
         syntax_hint = "文件已成功写入；请按上述提示用 edit 局部修正该处语法"
 
+    # 2026-12-07 小欧 - append+encoding: 原文件编码可判定且不一致时拒绝(防混合编码);
+    #   原文件判定可疑/有损时允许显式断言, 解开"既拒追加又不给编码出口"的死锁。
+    if append and encoding:
+        _orig = get_file_encoding(file_path).get("data", {})
+        _orig_enc = _orig.get("encoding")
+        _same_utf8 = _orig_enc in ("utf-8", "utf-8-sig") and encoding in ("utf-8", "utf-8-sig")
+        _mismatch = (_orig.get("suspect") or _orig.get("lossy")
+                     or not _orig_enc or (_orig_enc != encoding and not _same_utf8))
+        if _mismatch:
+            duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
+            llm_data = _build_write_text_file_llm_data(
+                "error", duration_ms, file_path=file_path,
+                detail=(f"append模式不允许指定encoding：原文件编码为 {_orig_enc or '无法判定'}"
+                        f"（{_orig.get('reason') or '混编或编码可疑'}），指定 {encoding} 会形成混合编码"),
+                hint="请读取全文后用相同编码整文件重写；混编文件没有单一编码可安全追加",
+                user_encoding=encoding, user_append=append,
+            )
+            return build_error(data={}, llm_data=llm_data)
+
     if encoding is None:
         encoding, _enc_err = _resolve_write_encoding(file_path, append)
         if _enc_err:
             duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
+            # 提示必须可执行: 混编/判定可疑无单一编码可追加, 不能再让用户"指定 encoding" — 三堂会审 P1 整改
+            _enc_hint = ("请读取全文后整文件重写；混编文件没有单一编码可安全追加"
+                         if append and get_file_encoding(file_path).get("data", {}).get("suspect")
+                         else "请用 encoding 参数显式指定编码后追加，或读取全文后整文件重写")
             llm_data = _build_write_text_file_llm_data(
                 "error", duration_ms, file_path=file_path, detail=_enc_err,
-                hint="请先读取全文, 用 encoding 参数指定正确编码后整文件重写（append 模式不允许指定编码）",
-                user_encoding=encoding, user_append=append,
+                hint=_enc_hint, user_encoding=encoding, user_append=append,
             )
             return build_error(data={}, llm_data=llm_data)
 

@@ -8,6 +8,7 @@
 #   本文件业务代码逐字复制自原 check_content_safety + _check_text_content, 零改动。
 # 2026-10-20 05:27 小欧 - FIX _check_text_content: dict/list 转 JSON 的日志在 content 重新赋值之后
 #   才取 type, 恒记成 "str" 失去诊断价值; 先留原始类型再转换, 日志记录真实原始类型
+# 2026-12-07 小欧 - 放开 append+encoding: 原禁令与编码可疑时的 fail-closed 组合成死锁(既拒追加又不给出口)。
 """
 内容安全检查（validate层） — 所有写工具共用的写入内容校验
 
@@ -99,8 +100,8 @@ def _check_text_content(content: Any, options: dict, param_name: str) -> Tuple[O
             return f"{param_name}序列化失败: {e}", content
     if not isinstance(content, str):
         return f"{param_name}类型错误: 期望str/dict/list，实际{type(content).__name__}", content
-    if options.get("append") and options.get("encoding"):
-        return "append模式不允许指定encoding。追加时会自动检测原文件编码并使用相同编码写入。如需转换编码请先读取全文、转换后覆盖写入。", content
+    # 2026-12-07 小欧 - 放开 append+encoding: 编码检测可疑时原路径既拒绝追加又不给
+    #   encoding 出口(死锁)。显式 encoding 是用户断言, 编码失败由落盘处如实报错。
     return None, content
 
 

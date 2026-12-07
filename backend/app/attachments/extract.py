@@ -24,6 +24,7 @@
 # 2026-12-06 00:33 小欧 - 统一字节入口与路径入口的可疑标记格式, 保持两路解码一致
 # 2026-12-06 小欧 - 大附件档案头改为"整文件判定一次 + 流式读取": 旧实现逐行判定编码,
 #   同一文件前几行可能各用不同编码解码; 解码统一走 text_encoding.decode_bytes(含可疑/有损标记)。
+# 2026-12-07 小欧 - 大附件预览判定改走 decode_bytes 单源, 总行数按字节分块数 \n, 与全文读取同一告警口径。
 
 """attachments.extract — 按类型把附件变成注入文本。
 
@@ -48,7 +49,7 @@ from urllib.parse import urlsplit
 
 from app.file_browse import browse_service as browse
 from app.proc import proc_io
-from app.utils.text_encoding import decode_bytes, detect_file_encoding
+from app.utils.text_encoding import decode_bytes
 from app.wire_prefix import (
     INLINE_ATT_BODY,
     INLINE_ATT_BODY_KIND,
@@ -240,20 +241,25 @@ def _read_text_full(path: Path) -> str:
 
 
 def _read_head_and_count(path: Path, n: int) -> tuple[list[str], int]:
-    """单遍扫描: 取前 n 行(rstrip) + 总行数; 整文件判定一次编码 — 小欧 2026-12-06
+    """前 n 行预览 + 总行数 — 小欧 2026-12-06 / 2026-12-07 判定口径统一
 
-    旧实现逐行调用编码判定, 同一文件的前几行可能各用不同编码解码(粒度不一致),
-    现在按整文件判定结果流式读取, 内存 O(行)。
+    预览字节走 decode_bytes(与全文读取同一判定/解码/告警单源); 总行数按字节分块数 \n,
+    内存 O(块) 不随文件增大。预览只覆盖前 TEXT_INLINE_MAX 字节, 尾部损坏不在预览口径内。
     """
-    verdict = detect_file_encoding(path)
+    with open(path, "rb") as f:
+        head_raw = f.read(TEXT_INLINE_MAX)
+        total = head_raw.count(b"\n")
+        last = head_raw[-1:] if head_raw else b""
+        for chunk in iter(lambda: f.read(64 * 1024), b""):
+            total += chunk.count(b"\n")
+            if chunk:
+                last = chunk[-1:]
+    if total and last != b"\n":
+        total += 1
+    text, verdict = decode_bytes(head_raw)
+    lines = text.splitlines()
     marker = "[编码判定可疑, 内容可能乱码] " if (verdict.suspect or verdict.lossy) else ""
-    head: list[str] = []
-    total = 0
-    with open(path, "r", encoding=verdict.encoding, errors="replace") as f:
-        for line in f:
-            total += 1
-            if total <= n:
-                head.append(line.rstrip("\r\n"))
+    head = lines[:n]
     if marker and head:
         head[0] = marker + head[0]
     return head, total

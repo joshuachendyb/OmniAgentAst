@@ -311,6 +311,7 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
 #   ③宿主错误按 kind 区分 not_found(程序不存在)与宿主故障, 提示更准确。
 # 2026-11-27 - 小欧 - 阶段七: 后台装配由 _popen_factory(Popen)改为 _argv_factory(只算 argv/env),
 #   进程创建交给宿主 submit; 打开输出文件/句柄继承/脱离控制台由宿主完成, 主进程不再 CreateProcessW。
+# 2026-12-07 小欧 - _run_in_host 上抛 stdout/stderr 编码判定, 可疑/有损转 warning 显性告知, 不再静默乱码。
 import locale
 import os
 import re
@@ -353,7 +354,7 @@ from app.tools.tool_constants import (
     SHELL_OUTLIMIT_STDERR_TAIL_CHARS,
     SHELL_OUTLIMIT_STDOUT_MAX_CHARS,
 )
-from app.tools.tool_fc_helper import _decode_bytes_safe
+from app.tools.tool_fc_helper import _decode_bytes_safe_with_verdict
 from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.validate.timeout_validator import validate_timeout
 from app.utils.path_utils import get_tool_dir  # 2026-11-20 小欧: .bat 中间脚本落会话 temp 目录
@@ -637,7 +638,8 @@ def _convert_redirect_to_utf8(command: str, cwd: Optional[str] = None) -> None:
     if encoding in ("", "utf-8", "utf-8-sig", "ascii"):
         return
     try:
-        text, damaged = decode_with_encoding(target.read_bytes(), encoding)
+        # 本函数承诺"写回保持原换行符", 必须关闭内部 LF 归一 — 三堂会审 P1 整改
+        text, damaged = decode_with_encoding(target.read_bytes(), encoding, normalize=False)
         if text is None or damaged:
             logger.warning(f"[Shell] 重定向文件按 {encoding} 解码有损, 跳过自动转UTF-8: {target}")
             return
@@ -1145,7 +1147,8 @@ def _host_error_result(e, t0, processed_command, shell_type, timeout, cwd,
 
 def _run_in_host(argv, cwd, env, remaining):
     """前台经进程宿主执行一条命令, 返回解码后的
-    (stdout_str, stderr_str, timed_out, truncated, returncode)。
+    (stdout_str, stderr_str, stdout_verdict, stderr_verdict, timed_out, truncated, returncode)。
+    verdict 必须上抛, 否则控制台输出编码损坏静默 — 小欧 2026-12-07
 
     client.run 只回 truncated 标记(见其 run 文档), 留痕在此统一补齐; timeout 保留小数,
     不做 int 截断(否则 timeout=2 的预算被砍成 1s, 1.5s 命令被误杀)。
@@ -1154,9 +1157,10 @@ def _run_in_host(argv, cwd, env, remaining):
         argv, cwd=cwd, env=env, timeout=max(1.0, remaining))
     if truncated:
         stderr_b += TRUNCATED_NOTE
-    return (_fix_encoding(_decode_bytes_safe(stdout_b)),
-            _fix_encoding(_decode_bytes_safe(stderr_b)),
-            timed_out, truncated, returncode)
+    stdout_s, stdout_v = _decode_bytes_safe_with_verdict(stdout_b)
+    stderr_s, stderr_v = _decode_bytes_safe_with_verdict(stderr_b)
+    return (_fix_encoding(stdout_s), _fix_encoding(stderr_s),
+            stdout_v, stderr_v, timed_out, truncated, returncode)
 
 
 def shell(
@@ -1402,7 +1406,7 @@ def shell(
             # 2026-11-26 小欧 - 进程宿主接入: PS 分支改走进程宿主, CreateProcessW 移出主进程;
             #   一命令一连接 + 独立 Job 杀整树; 宿主不可用按 error 返回, 不保留本地回退路径。
             try:
-                stdout_str, stderr_str, timed_out, truncated, returncode = _run_in_host(
+                stdout_str, stderr_str, stdout_v, stderr_v, timed_out, truncated, returncode = _run_in_host(
                     [pwsh_exe, "-NoProfile", "-Command", processed_command],
                     cwd, _sanitize_env(), _remaining)
             except client.HostError as e:
@@ -1425,7 +1429,7 @@ def shell(
                 child_env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
                 # 2026-11-26 小欧 - .bat 写盘是纯文件 I/O, 留主进程; 执行交宿主, argv 不带 shell=True
                 try:
-                    stdout_str, stderr_str, timed_out, truncated, returncode = _run_in_host(
+                    stdout_str, stderr_str, stdout_v, stderr_v, timed_out, truncated, returncode = _run_in_host(
                         ["cmd.exe", "/c", bat_path], cwd, child_env, _remaining)
                 except client.HostError as e:
                     return _host_error_result(
@@ -1448,7 +1452,7 @@ def shell(
                 return build_error(data={}, llm_data=llm)
             # 2026-11-26 小欧 - bash 分支接入进程宿主, 与 PS 分支同构(见方案 7.2.5)
             try:
-                stdout_str, stderr_str, timed_out, truncated, returncode = _run_in_host(
+                stdout_str, stderr_str, stdout_v, stderr_v, timed_out, truncated, returncode = _run_in_host(
                     [bash_exe, "--noprofile", "--norc", "-c", processed_command],
                     cwd, _sanitize_env(), _remaining)
             except client.HostError as e:
@@ -1538,6 +1542,20 @@ def shell(
             _hint = (_nested_powershell_hint(processed_command, shell_type)
                      or _shell_mismatch_hint(shell_type, _stderr_for_diag)
                      or "请检查命令语法和参数")
+
+        # 控制台输出编码可疑/有损必须显性告知, 不得静默返回乱码 — 小欧 2026-12-07
+        _enc_notes = []
+        for _label, _v in (("stdout", stdout_v), ("stderr", stderr_v)):
+            if _v is not None and (_v.suspect or _v.lossy):
+                _enc_notes.append(f"{_label} 编码可疑/有损({_v.encoding}: {_v.reason or '解码损坏'})")
+        if _enc_notes:
+            _note = "；".join(_enc_notes)
+            data["_encoding_warning"] = _note
+            if _exec_code == "success":
+                _exec_code = "warning"
+                _detail = _note
+            else:
+                _detail = "; ".join(p for p in (_detail, _note) if p)
 
         # 只调 1 次 _build_..._llm_data
         llm = _build_execute_shell_command_llm_data(

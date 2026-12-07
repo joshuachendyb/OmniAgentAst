@@ -37,6 +37,7 @@ F1: read — 读取文本文件
 #   病根: read/edit 各持一份同名编码回退读取实现且行为不一致(edit对preferred也做替换符检查, read对preferred直接返回)
 #   方案: 合并为公共版(取增强语义: 所有编码统一替换符阈值+mojibake检查); 本文件删除本地两份, 以 read_file_with_encodings as _try_read_file_with_encodings 复用; 清理死import(asyncio/List/Tuple/READ_INER_CJK_SAMPLE/get_file_encoding)
 # 2026-12-05 小欧 - 编码判定单源化: 读取四元组接可疑标记, 可疑时转 warning 显性告知用户
+# 2026-12-07 小欧 - 提示按错误类型派生: 已指定编码/字节损坏时不让提示再说"请指定 encoding"。
 # 【铁规1】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
@@ -306,9 +307,14 @@ async def read(
             _enc_msg = "编码判定可疑, 内容可能乱码" if _read_outcome.suspect else "内容有损, 存在无法解码的字节"
             if _encoding_reason:
                 _enc_msg = f"{_enc_msg}（{_encoding_reason}）"
-            _warning = "; ".join(p for p in (
-                _warning, f"{_enc_msg}；请用 encoding 参数指定正确编码后复核"
-            ) if p)
+            # 出口按错误类型派生: 已指定编码/字节损坏时不能再让用户"指定编码" — 小欧 2026-12-07
+            if encoding:
+                _enc_action = "已按指定编码读取；若内容异常请换正确编码或修复原始字节"
+            elif _read_outcome.lossy:
+                _enc_action = "原文件含无法解码字节；请用正确 encoding 重读，或修复原始字节"
+            else:
+                _enc_action = "请用 encoding 参数指定正确编码后复核"
+            _warning = "; ".join(p for p in (_warning, f"{_enc_msg}；{_enc_action}") if p)
 
         duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
 
@@ -336,9 +342,9 @@ async def read(
                     p for p in (warning_hint, "越界参数已按边界值执行；下次请直接传允许范围内的值") if p
                 )
             if _encoding_suspect:
-                warning_hint = "；".join(
-                    p for p in (warning_hint, "请用 encoding 参数指定正确编码(如 utf-8/gbk)后重试") if p
-                )
+                _hint_enc = ("已指定编码仍未解决，请换正确编码或修复原始字节" if encoding
+                             else "请用 encoding 参数指定正确编码(如 utf-8/gbk)后重试")
+                warning_hint = "；".join(p for p in (warning_hint, _hint_enc) if p)
             llm_data = _build_read_text_file_llm_data(
                 "warning", duration_ms, file_path=file_path,
                 line_count=_line_count, total_lines=_total_lines, file_size=file_size, detail=_warning,

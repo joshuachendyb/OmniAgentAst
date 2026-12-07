@@ -56,6 +56,7 @@
 # 2026-12-06 00:33 小欧 - 编码判定单源化: 读取四元组接可疑标记, 可疑内容经 encoding_fallback 显性告知用户
 # 2026-12-06 小欧 - 读取改接 ReadOutcome: 有损解码(替换符)拒绝进入编辑, 防替换符写回文件造成不可逆损坏;
 #   指定编码无效的原"回退"分支随读取单次解码删除(不再按多编码试探)。
+# 2026-12-07 小欧 - fail-closed 给出口: 显式指定 encoding 时允许有损读取继续编辑并告警; 提示按是否已指定编码派生。
 """
 F4: edit — 编辑文本文件
 
@@ -409,18 +410,24 @@ async def _precise_replace_in_file(
         content, used_enc, err_msg = _read_outcome.content, _read_outcome.encoding, _read_outcome.error
         if err_msg:
             raise ValueError(err_msg)
-        # 有损读取禁止进入编辑: 替换符会被写回文件, 造成不可逆损坏 — 小欧 2026-12-06
-        if _read_outcome.lossy:
+        # 有损读取: 未指定编码时禁止编辑(替换符会被写回); 用户显式指定编码视为断言,
+        #   允许继续并显性告警, 避免"提示指定编码但已指定"的死锁 — 小欧 2026-12-07
+        if _read_outcome.lossy and not encoding:
             raise ValueError(
                 f"文件按 {used_enc} 解码后含无法还原的字节（{_read_outcome.reason or '存在替换符'}）；"
                 "继续编辑会把替换符写回文件，已中止。请用 encoding 参数指定正确编码后重试"
             )
         _encoding_fallback = ""
+        if _read_outcome.lossy and encoding:
+            _encoding_fallback = (
+                f"按指定编码 {encoding} 读取含无法还原的字节，替换符可能随编辑写回文件；请确认内容无误"
+            )
         if _read_outcome.suspect:
             _suspect_hint = "编码判定可疑, 内容可能乱码"
             if _read_outcome.reason:
                 _suspect_hint = f"{_suspect_hint}（{_read_outcome.reason}）"
-            _suspect_hint = f"{_suspect_hint}；请用 encoding 参数指定正确编码后复核"
+            if not encoding:
+                _suspect_hint = f"{_suspect_hint}；请用 encoding 参数指定正确编码后复核"
             _encoding_fallback = "; ".join(p for p in (_encoding_fallback, _suspect_hint) if p)
         record_read(file_path, content)
 

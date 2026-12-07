@@ -23,6 +23,7 @@ Tool函数公共辅助代码 — 纯逻辑函数集合
 # 2026-12-06 00:52 小欧 - CSV 自动编码改走 detect_file_encoding 文件入口, 避免固定采样切坏多字节字符
 # 2026-12-06 小欧 - _decode_bytes_safe 取消 locale→gbk→latin-1 兜底(latin-1 永远成功会静默乱码),
 #   无显式编码时统一走 decode_bytes 单源; _read_csv_basic 读取加 errors=replace 并把 encoding/suspect 回传调用方。
+# 2026-12-07 小欧 - 新增 _decode_bytes_safe_with_verdict: 控制台输出的 suspect/lossy 必须上抛, 不得丢弃。
 
 # 【铁规】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
@@ -62,27 +63,30 @@ def _check_module(module_name: str) -> bool:
     return available
 
 
-def _decode_bytes_safe(data: Any, encodings: Optional[list] = None) -> str:
-    """安全解码bytes为str — 小沈 2026-06-09 — 小欧 2026-12-06 无显式编码时走编码判定单源
+def _decode_bytes_safe_with_verdict(data: Any, encodings: Optional[list] = None) -> Tuple[str, Any]:
+    """安全解码bytes为str + verdict — 小沈 2026-06-09 — 小欧 2026-12-07 新增带判定版本
 
-    encodings 显式给出(调用方确知来源编码)时按给定顺序严格解码, 全失败再按单源判定解码;
-    否则(控制台/管道输出等)走 resolve_text_encoding 单源, 不再用"locale→gbk→latin-1"逐层兜底
-    (latin-1 永远成功, 会把 GBK 中文静默解成乱码)。
+    verdict 不得丢弃: 调用方必须把 suspect/lossy 显性告知。显式 encodings 是用户断言,
+    解码结果无判定结论故 verdict=None; 兜底走 decode_bytes 单源时返回其 verdict。
     """
     if data is None:
-        return ""
+        return "", None
     if isinstance(data, str):
-        return data.replace('\r\n', '\n')
+        return data.replace('\r\n', '\n'), None
     if isinstance(data, bytes):
         if encodings:
             for enc in encodings:
                 try:
-                    return data.decode(enc).replace('\r\n', '\n')
+                    return data.decode(enc).replace('\r\n', '\n'), None
                 except (UnicodeDecodeError, LookupError):
                     continue
-        text, _verdict = decode_bytes(data)
-        return text.replace('\r\n', '\n')
-    return str(data)
+        return decode_bytes(data)
+    return str(data), None
+
+
+def _decode_bytes_safe(data: Any, encodings: Optional[list] = None) -> str:
+    """仅取文本的便捷包装; 需要 suspect/lossy 时调用 _decode_bytes_safe_with_verdict。"""
+    return _decode_bytes_safe_with_verdict(data, encodings)[0]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -394,7 +398,7 @@ def _read_stream_nonblocking(stream, encoding: str = "utf-8") -> str:
             return bytes_data.decode(encoding)
         except UnicodeDecodeError:
             pass
-    return _decode_bytes_safe(bytes_data)
+    return _decode_bytes_safe_with_verdict(bytes_data)[0]
 
 
 # ═══════════════════════════════════════════════════════════════

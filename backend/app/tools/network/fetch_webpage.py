@@ -57,6 +57,7 @@
 # 2026-12-06 00:00 小欧 - 网页正文解码走 app/utils/text_encoding 单源, 按字节截断后的非 UTF-8 页面不再乱码
 # 2026-12-06 小欧 - 正文解码补 HTTP charset / meta charset 优先(HTML 规范顺序), 声明编码严格解码失败时回落内容判定;
 #   两处 decode 收口到 _decode_html_bytes, 声明与实际不符的页面不再整页乱码。
+# 2026-12-07 小欧 - charset 归一: iso-8859-1/latin-1 声明按 HTML5 规则升为 cp1252, 防弯引号/欧元变 C1 控制符。
 """
 N3: fetchpage — 获取和处理网页内容
 
@@ -156,6 +157,9 @@ def _normalize_charset(name: str) -> Optional[str]:
     lowered = charset.lower().replace("_", "-")
     if lowered in ("gb2312", "gbk", "gb18030", "x-gbk"):
         return "gb18030"
+    # HTML5: iso-8859-1 声明的网页实际按 Windows-1252 解码, 否则弯引号/欧元变 C1 控制符 — 小欧 2026-12-07
+    if lowered in ("iso-8859-1", "iso8859-1", "latin1", "latin-1", "l1"):
+        return "cp1252"
     if lowered in ("utf8", "utf-8"):
         return "utf-8"
     if lowered in ("utf16", "utf-16", "utf16le"):
