@@ -1,3 +1,87 @@
+1.18.3
+发布时间: 2026-12-07 13:05:00 - OmniAgent-2026-12-07
+
+## 1.18.3汇总 从上一个 tag v1.18.2(2026-12-05)以来全部 71 个 commit(feat 2 / fix 19 / refactor 8 / test 3 / config 1 / docs 35 / chore 1 / merge 2); 本批三条主线: ①子智能体返回通道重构与全系统后台通知统一(执行层按 background 分流、四态组装对称命名、data 正文键 response、结构化 error_type、session_id DB 反查统一 shell 模式、后台完成投 inbox/唤醒新轮次、background_notifier 改名); ②文本编码判定核心重写与文件四工具改造(证据分层与 LF 归一、BOM 一致性、候选评分 FLOOR-MARGIN、verdict 上抛 fail-closed、读不损坏/写不猜编码/搜不假阴、共享方法收口并名副实更名 text_codec/file_text_reader); ③[11]后台任务前端显示统一架构设计文档定稿(第一期 base+subagent 二级、二期 subagent 三级、第十章完整代码设计与缺陷复核整改至 v1.99，前端长文本折行修复)
+### 1.18.3.1 新增功能
+[feat] feat:text_encoding.py与file_encoding.py 编码匹配关键点debug日志: 候选评分Top3+差值/最终判定/BOM不可信与解码失败回落/无候选兜底, 文件入口与读取路径各补一行 文件->结果 便于按文件追查, 正常路径与逐候选不打 - 小欧-2026-12-06
+[feat] feat:task_hub.py 后台任务治理统一架构落地(Hub台账/五动作/五态/取消看护/配额/快照,三adapter接入,事件收口kind化,前端按kind分派+快照对账,设置页7键登记) - 小欧-2026-12-05
+### 1.18.3.2 缺陷修复
+[fix] fix:ContextOverviewCard.tsx 长文本折行: flex item 加 minWidth:0 + overflowWrap:anywhere, 会话内容由 div 改 span 参与同行换行 - 小欧-2026-12-07
+[fix] fix:text_encoding.py等9文件+[10]文档 编码判定核心重写: 证据分层与LF归一、BOM一致性、verdict上抛与fail-closed出口，含三堂会审6处整改 - 小欧-2026-12-07
+[fix] fix:subagent_runner.py+[11] delegate结束端reason归一与error_type送达+UI交互框架总定案与10遍一致性整改 - 小欧-2026-12-06
+[fix] fix:subagent_runner.py+subagent_delegate.py+ToolResultRenderer 轮数语义整改(steps→llm_call_count/N步→N轮)与前端耗时token展示格式化 - 小欧-2026-12-06
+[fix] fix:shell_background.py+[11]+[12] 后台shell完成通知格式A+B+C+D增强与三堂会审整改及两文档规范同步 - 小欧-2026-12-06
+[fix] fix:task_runtime.py 取消chat级联名下全部后台子任务: cancel_task增 hub.cancel(owner_task_id=task_id), 根治2026-12-05删父取消轮询后台仍跑的功能退化 - 小欧-2026-12-06
+[fix] fix:text_encoding.py 合法日文BOM误报可疑与损坏原因重复堆叠: _plausibility假名/韩文混入罚分仅对legacy CJK候选生效(utf家族只罚希腊/西里尔), decode_bytes在判定层已标lossy时不再二次追加损坏文案(仅补报尾部超出采样范围) - 小欧-2026-12-06
+[fix] fix:text_encoding,file_encoding,write_text_file等12文件 编码判定三层重写(BOM签名/候选评分/FLOOR-MARGIN), 写不猜编码fail-closed, 读不损坏, 搜不假阴, 网页charset优先, 42格场景矩阵22-42到42-42零回归 - 小欧-2026-12-06
+[fix] fix:subagent_runner.py 后台两种完成场景全局整改C+B+P3: 无会话归属降级前台, 父终态结果落库兜底, 取消传播期跳过通知避免shield双投递 - 小欧-2026-12-06
+[fix] fix:subagent_runner.py/subagent_delegate.py 前台执行流程三堂会审整改: 删_resolve_child_env死分支, 前台error补结构化error_type(构造失败/工具受限/超时/执行异常), 入口校验错误前后台同口径细分 - 小欧-2026-12-06
+[fix] fix:text_encoding,file_encoding,grep_file_content,tool_fc_helper等4文件 编码判据真机12场景漏洞修复 - 小欧-2026-12-06
+[fix] fix:subagent_delegate.py/observation_formatter.py 注释与编辑历史整改: summary回归结论摘要(非统计数字串), 新增Tool编写规范3.2.3 status五字段通用铁律并订正3.2.2 - 小欧-2026-12-06
+[fix] fix:text_encoding,file_encoding,grep_file_content等11文件 编码判定单源化根治中文静默乱码 - 小欧-2026-12-06
+[fix] fix:subagent_delegate.py/subagent_runner.py/observation_formatter.py 子Agent结果回传通道整改: 失败真实原因含error_type直达父Agent(同步/异步), 成功全文唯一出口消除重复投递, running中间态不泄露, result字段语义化content/error_message/message, 四态文案精装修 - 小欧-2026-12-06
+[fix] fix:execute_shell_command.py 失败hint增嵌套powershell提示(ps7里嵌powershell -command致\,LLM误判工具剥离反复重试,不改命令只提示) - 小欧-2026-12-05
+[fix] fix:前端启动/停止脚本 UTF-8 BOM(修复 PowerShell5.1 按GBK解析致param语法错+中文乱码,内容零改动) - 小欧-2026-12-05
+[fix] fix:task_hub.py等11文件 清理本轮新增注释与编辑历史中的评审标记和文档章节编号, 补齐注释署名日期, 只保留技术事实 - 小欧-2026-12-05
+[fix] fix:task_hub.py+shell_background.py 后台任务治理三堂会审整改(2 P1 + 12 P2)并修正复查新发现的终态值不一致/全局上限0反成禁用/无锁读/空通知 - 小欧-2026-12-05
+[fix] fix:task_hub.py+shell_background.py 深度场景测试发现并修复10个真实bug(僵尸槽位/意图污染/重复登记失管/handle误判/比较TypeError/配置0/终态回调/hang阻塞x2/terminate失败物理槽泄漏) - 小欧-2026-12-05
+### 1.18.3.3 重构优化
+[refactor] refactor:text_codec.py与file_text_reader.py等12文件 名副实整改: text_encoding→text_codec、file_encoding→file_text_reader、decode_bytes→decode_text_normalized、resolve/detect更名、check_conflict→check_external_mtime_change、_decode_text_only/with_verdict，全量测试264通过 - 小欧-2026-12-07
+[refactor] refactor: task_hub.py/bgTasksStore.ts/webpush_sink.py 生命周期事件字段统一(owner_task_id/state)，[11]v1.75/[13]v1.26 同步 - 小欧-2026-12-06
+[refactor] refactor:subagent返回通道重构与全系统后台通知统一 + 文本编码共享方法: 执行层按background分流, 四态组装对称命名, summary口径规范化, data键response, 错误结构化error_type, session_id DB反查统一shell模式, 后台完成投inbox/唤醒新轮次, inject_system_notice结构化返回根治双落库, 文件改名background_notifier, 命名整改名副实, 编码判定共享函数与配套文档 - 小欧-2026-12-06
+[refactor] refactor:subagent_runner.py 会话归属统一shell模式: session_id从内存台账改DB反查(get_task_session_id)与shell bg_shell_notifier同款, 删死import get_task_field - 小欧-2026-12-06
+[refactor] refactor:subagent_runner/subagent_delegate/subagent_config/observation_formatter 子智能体术语统一与返回通道重构: 执行层按background分流对齐shell, 工具层四态组装函数对称, summary口径规范化, data正文键content→response, 错误按结构化error_type分派, 修register竞态与超时/限流hint文案 - 小欧-2026-12-06
+[refactor] refactor:多文件 术语统一:代码文案/注释/编辑历史中 子Agent 混杂写法统一为 子智能体, 英文标识符subagent保持不变 - 小欧-2026-12-06
+[refactor] refactor:settings_registry+SettingsGroup 设置页调优分组与名称审计整改(分组按真实消费域、名称精确化为后台bash tool/后台subagent tool/并发会话数,显示名加括注,移除死配置keep_tail) - 小欧-2026-12-05
+[refactor] refactor:settings_registry.py 调优分组微调(后台命令域集中相邻,shell进程上限标签补含前后台,键值零变化) - 小欧-2026-12-05
+### 1.18.3.4 测试
+[test] test:e2etests 修正10个com-test文件名连字符不合规改为com_test_下划线 - 小欧-2026-12-05
+[test] test:e2etests 去除case写死代码根目录绝对路径(前端23 case+后端33), 改由paths.ts运行时解析REPO_ROOT/BACKEND_DIR/FRONTEND_DIR - 小欧-2026-12-05
+[test] test:governance_helpers+test_e2e_90~95+fre2e_25/26 后台任务治理E2E用例补齐(后端P0风格6例+前端kind分派回归+旧路径修正) - 小欧-2026-12-05
+### 1.18.3.5 配置
+[config] config:config.yaml.example 移除无消费方死配置 keep_tail,分组注释改3键并注明原因 - 小欧-2026-12-05
+### 1.18.3.6 文档
+[docs] docs:[11]后台任务tool前端显示统一架构设计 设计缺陷复核整改v1.99(输出字段按kind取tail/summary/孤儿组件挂载/采样移出Hub锁/游标_sample_lock/aria-live唯一化) - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 压缩不必要空行：删除表格行间空行347个、连续重复空行663个，代码块内空行与全部非空行零改动 - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 全文熟读10遍一致性/通顺性/逻辑性审查整改（v1.98）：统一事件字段顶层合入口径、重排章号引用、统一三级读取口端点、对齐4.8组件接口与第十章F1~F14 - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 新增第十章一期详细代码设计（后端B1~B6完整diff、前端F1~F14逐代码设计、前后端测试清单与实施顺序） - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 全文一致性审查整改：新增4.8前端组件接口章节，明确P1-S11执行顺序，P1-S0补充端点说明 - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 第5-9章及全文分期表述审计整改：统一一期=base+subagent二级，二期=subagent三级 - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 一期前后端设计审计整改：统一分期表述（一期=base+subagent二级，二期=subagent三级） - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 分期调整：一期=base一级+subagent二级，二期=subagent三级 - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计 重排章节号：第6/7/8章按实际位置顺序重编，修复交叉引用 - 小欧-2026-12-07
+[docs] docs:[11]后台任务tool前端明显显示 统一架构设计文档修订 - 小欧-2026-12-07
+[docs] docs:[11]后台任务显示架构 v1.93 一致性整改: 4.3.1/P2-S8三级端点修正 + 7.3 Hub零改动修正 + 全文10遍核查 + 8.8/第九章完整数据结构与风格统一 + artifacts五字段/final_stats - 小欧-2026-12-07
+[docs] docs:[11]后台任务显示架构 v1.87 内容逻辑整改: 修订噪声清理/标题对齐/6.2-6.3并入第七章/期次单源化/附录索引化 - 小欧-2026-12-06
+[docs] docs:[11]后台任务显示架构 v1.83 章节去重: 删除3.6事件契约/3.7取消/3.8续跑WebPush重复章节, 结构上移 - 小欧-2026-12-06
+[docs] docs:[11]后台任务显示架构 v1.80 严禁重复: 事件/信封/运行期结构单源化 - 小欧-2026-12-06
+[docs] docs:[11]后台任务显示架构 v1.76 全文一致性整改: status残留清理/心跳字段/前端字段camelCase/期次错标/播报文案/缺口编号 - 小欧-2026-12-06
+[docs] docs:id_utils.py subagent_runner.py FUNCTIONS.md [13]ID命名规范 统一ID规范: 新增generate_prefixed_id, 存量ID冻结不改名, 修sub_task_id日志标签 - 小欧-2026-12-06
+[docs] docs: [11]后台任务tool前端明显显示的统一架构设计及实施方案说明-小欧-2026-12-04.md 命名统一(state/owner_task_id)及10遍通读整改(v1.60~v1.74) - 小欧-2026-12-06
+[docs] docs:[11]后台任务tool前端显示设计 基于返回通道重构核查并整改(v1.56): _execute_delegate返回体改content/error_type无summary, bg_shell_notifier改名background_notifier, delegate结论全文与result_ref摘要两条通道说明 - 小欧-2026-12-06
+[docs] docs:[12]后台tool实现规范 明确失败与取消处理差异(v1.5): 总览图拆两支(失败走通知/唤醒, 取消跳过), 新增6.2五维对照表与代码锚点, 恢复被误删的v1.1-v1.4版本历史 - 小欧-2026-12-06
+[docs] docs:[11]编码检测方案对外对标评估报告 新增: 对标WHATWG/chardet/charset-normalizer/ftfy/uchardet/ICU/MLang/Notepad3逐维度评估, 实测更正二进制缺口误判与修复日文BOM误报/损坏原因重复堆叠, 全文一致性整改v1.4 - 小欧-2026-12-06
+[docs] docs:[12]后台tool实现规范-background模式 新建: 三种情况/两种场景骨架, 启动当场出口三态逐字段组装(严格对应[1]), 完成投inbox/唤醒新轮次, 统一路由与公共治理, shell/subagent基线对照, 自查清单 - 小欧-2026-12-06
+[docs] docs:[67]子Agent功能架构与流程分析 按2026-12-06返回通道重构同步(v2.0面目全非级+v2.1异步线框图): 术语统一子智能体, 同步/异步流程与7章按当前代码重写, 两完成场景与统一路由 - 小欧-2026-12-06
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明 三方审查23项问题整改(挂载/Popover/useBgTaskByKey/二期步骤重排/null口径/finish注入/输出端点/附录接口/AA等)升v1.55 - 小欧-2026-12-05
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明 以内容为准重定章节位置与标题v1.54 - 小欧-2026-12-05
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明 内容通顺准确技术化一致性整改v1.53 - 小欧-2026-12-05
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明 三方审查整改P0/P1/P2落实v1.52 - 小欧-2026-12-05
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明-小欧-2026-12-04.md shell一级base无二三级纠正提交 - 小欧-2026-12-05
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明-小欧-2026-12-04.md 全文一致性审查10维度整改并提交 - 小欧-2026-12-05
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明-小欧-2026-12-04.md 全文重排去重严禁引用 - 小欧-2026-12-05
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明-小欧-2026-12-04.md 文档改名 - 小欧-2026-12-05
+[docs] docs:[11]后台任务统一显示设计方案-小欧-2026-12-04.md 更新文档 - 小欧-2026-12-05
+[docs] docs:[11]后台任务统一显示设计方案 期次重排(老二期并入一期/新二期全局与历史视角)+一期完备判定清单+线框图 - 小欧-2026-12-05
+[docs] docs:notes 移除本地测试记录7份(测试产物不入库) - 小欧-2026-12-05
+[docs] docs:[11][13][16]后台任务治理文档更新(显示设计/治理架构/技术本质命名辨析) - 小欧-2026-12-05
+[docs] docs:[13]后台任务治理统一架构设计 v1.16 第九章重构为TDD实施与风险处置并合入验收,按定案删除回滚方案 - 小欧-2026-12-05
+### 1.18.3.7 杂项
+[chore] chore:config.yaml 更新代理节点列表(旧N214-N316替换为N1000-N1124等新出口及proxy-groups) - 北京老陈-2026-12-06
+### 1.18.3.8 合并
+Merge branch 'feature/task-hub-impl'
+Merge branch 'feature/task-hub-impl'
+
 1.18.2
 发布时间: 2026-12-05 08:00:46 - OmniAgent-2026-12-05
 
