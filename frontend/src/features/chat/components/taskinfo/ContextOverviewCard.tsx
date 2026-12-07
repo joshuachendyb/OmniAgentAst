@@ -269,8 +269,12 @@ export const ContextOverviewCard: React.FC<Props> = ({
                   fontWeight: FontWeight.BOLD,
                   color: Colors.TEXT.PRIMARY,
                   fontSize: FontSize.SECONDARY,
+                  // flex column 的 item 默认 min-width:auto 按内容撑宽 → 长串不折行;
+                  // minWidth:0 允许收缩, overflowWrap:anywhere 让超长模型名断行 — 小欧 2026-12-07
+                  minWidth: 0,
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-word',
+                  overflowWrap: 'anywhere',
                 }}
               >
                 {timestampText ? `${timestampText} ` : ''}
@@ -300,15 +304,14 @@ export const ContextOverviewCard: React.FC<Props> = ({
                   </span>
                 )}
                 {convContentText && (
-                  <div
+                  <span
                     style={{
                       color: Colors.TEXT.TERTIARY,
-                      whiteSpace: 'nowrap',
                       marginLeft: timestampText ? Spacing.MD : 0,
                     }}
                   >
                     {convContentText}
-                  </div>
+                  </span>
                 )}
               </SectionHead>
               {/* 2026-10-10 数据行按 HEAD_LABEL_WIDTH 缩进, 起点与标题行右侧文字对齐;
@@ -349,7 +352,15 @@ export const ContextOverviewCard: React.FC<Props> = ({
           >
             {/* 2026-10-10 小欧: 本段右侧 = content_link_mode(身份) + compressed(压缩情况),
                 同行顺序直显(同一 div 内并排, 不被容器 gap 撑开), 均 nowrap 不折行 */}
-            <div style={{ display: 'flex', whiteSpace: 'nowrap' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                whiteSpace: 'normal',
+                wordBreak: 'break-word',
+                minWidth: 0,
+              }}
+            >
               {timestampText && (
                 <span style={{ color: Colors.TEXT.TERTIARY }}>
                   {timestampText}
