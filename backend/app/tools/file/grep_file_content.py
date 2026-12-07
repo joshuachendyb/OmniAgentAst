@@ -60,12 +60,13 @@ F7: grep_file_content — 搜索文件内容
 import asyncio
 import fnmatch as fnm
 import os
-import regex as _regex_mod  # 2026-11-14 小欧 - 匹配引擎换regex库: 支持timeout防灾难回溯(事故根因), 语法兼容re
 import time as _time_mod
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional
 
-from app.tools.file.file_encoding import safe_read_lines
+import regex as _regex_mod  # 2026-11-14 小欧 - 匹配引擎换regex库: 支持timeout防灾难回溯(事故根因), 语法兼容re
+
+from app.tools.file.file_text_reader import safe_read_lines
 from app.tools.tool_constants import (
     BINARY_EXTENSIONS,
     ERR_FILE_CONTENT_SEARCH_FAILED,
@@ -88,6 +89,7 @@ from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性�
     OpCategory,
     check_path_four_level,
 )
+
 
 class GrepSyncResult(NamedTuple):
     """_grep_files_sync 返回值 — 小沈 2026-07-05 — 小欧 2026-07-07 加truncated_by_deadline — 小欧 2026-12-06 加suspect_files/unreadable_files"""
@@ -315,7 +317,7 @@ async def grep(
     context: int = 0,
 ) -> Dict[str, Any]:
     """搜索文件内容 — 小欧 2026-06-22 独立文件 — 小健 2026-06-24 参数简化 — 小欧 2026-07-11 新增context上下文行 — 小欧 2026-07-11 search_dir→path(单一路径参数统一命名path) — 小欧 2026-07-20 去 literal/output_mode,仅留90%场景参数(pattern/path/ignore_case/glob/context)
-    
+
     参数说明:
         pattern: 正则表达式搜索模式(Python re 语法); 搜含 . ( ) [ ] 等特殊字符的纯文本请自行转义(如 foo\\.bar)
         path: 搜索文件或目录（必填）
@@ -454,8 +456,10 @@ async def grep(
     if _tool_trunc:
         data["_truncated"] = True
         _reason = []
-        if _trunc_matches: _reason.append(f"匹配数超{GREP_OUTLIMIT_MATCHES_MAX}")
-        if _trunc_content: _reason.append(f"匹配内容超{GREP_OUTLIMIT_MATCH_CONTENT_CHARS}字符")
+        if _trunc_matches:
+            _reason.append(f"匹配数超{GREP_OUTLIMIT_MATCHES_MAX}")
+        if _trunc_content:
+            _reason.append(f"匹配内容超{GREP_OUTLIMIT_MATCH_CONTENT_CHARS}字符")
         data["truncated_reason"] = "、".join(_reason)
 
     duration_ms = int((_time_mod.perf_counter() - t0) * 1000)

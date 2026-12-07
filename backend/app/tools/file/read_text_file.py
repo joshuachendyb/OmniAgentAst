@@ -71,10 +71,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.logger import logger
-from app.tools.file.file_encoding import (
+from app.tools.file.file_state import record_read
+from app.tools.file.file_text_reader import (
     read_file_with_encodings as _try_read_file_with_encodings,  # 小欧 2026-08-09: 本地重复实现合并入公共file_encoding
 )
-from app.tools.file.file_state import record_read
 from app.tools.tool_constants import ERR_FILE_READ_FAILED, READ_INPUT_MAX_BYTES, READ_OUTLIMIT_CHARS
 from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.toolhelper.error_hints import hint_for_read_error  # 统一错误提示 - 小欧 2026-07-12

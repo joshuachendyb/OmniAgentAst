@@ -8,7 +8,7 @@
 # 2026-07-20 - 小欧 - MAX_READ_SIZE 依3.5改名 EDIT_INPUT_MAX_BYTES(edit 自有内部常量, 各 tool 独立不公用, INER_ 前缀; 3.4 硬安全网保留, 文件过大拒绝, 不截断)
 # 2026-07-20 - 小欧 - 门限复查: _build_edit_text_file_llm_data 移除顶层 "diff"(及 diff[:500] 截断, 违3.7); diff 统一经 data["diff"] → (已行×列收口+两态), 消除与 llm_data 段顶层 diff(:544)的重复渲染; 全/部分应用均置 data={"diff":...}
 # 2026-07-21 - 小欧 - 修字段语义错位(SLAP/KISS-DIRECT): 阻断写入的校验错误字段 encode_error→validation_error(原误将语法错误存入编码错误字段), 全文件6处同步
-# 2026-07-21 - 小欧 -  文件外部修改错误增强: check_conflict_strict 失败时附文件当前内容前2000字符到错误消息
+# 2026-07-21 - 小欧 -  文件外部修改错误增强: check_external_mtime_change_strict 失败时附文件当前内容前2000字符到错误消息
 # 2026-07-24 - 小欧 - 重构: 11处散落截断→main函数入口统一截断(3常量); helper/build函数去截断
 # 2026-07-25 - 小欧 - 修复: execute_with_safety返回值类型不匹配——病根: 2026-07-15 execute_with_safety改为返回(bool,str), edit是唯一未解包的调用方, tuple永为true致not success永假, 保险失效
 # 2026-07-25 - 小欧 - 修复: edit读文件后未调record_read——病根: conflict check无准确mtime基准, 使用前次操作(如write)的record_write mtime, Windows mtime波动致~50%误判
@@ -56,7 +56,8 @@
 # 2026-12-06 00:33 小欧 - 编码判定单源化: 读取四元组接可疑标记, 可疑内容经 encoding_fallback 显性告知用户
 # 2026-12-06 小欧 - 读取改接 ReadOutcome: 有损解码(替换符)拒绝进入编辑, 防替换符写回文件造成不可逆损坏;
 #   指定编码无效的原"回退"分支随读取单次解码删除(不再按多编码试探)。
-# 2026-12-07 小欧 - fail-closed 给出口: 显式指定 encoding 时允许有损读取继续编辑并告警; 提示按是否已指定编码派生。
+# 2026-12-07 小欧 - fail-closed 给出口: 显式指定 encoding 时允许有损读取继续编辑并告警; 提示按是否已指定编码派生;
+#   三堂会审整改: import 排序 I001 清零。
 """
 F4: edit — 编辑文本文件
 
@@ -80,10 +81,10 @@ from app.tools.context import (  # ContextVar hooks — 小欧 2026-08-12; 修�
     _current_task_id,
     get_current_hooks_or_noop,
 )
-from app.tools.file.file_encoding import (
+from app.tools.file.file_state import check_external_mtime_change_strict, record_read, record_write
+from app.tools.file.file_text_reader import (
     read_file_with_encodings as _try_read_file_with_encodings,  # 小欧 2026-08-09: 本地重复实现合并入公共file_encoding
 )
-from app.tools.file.file_state import check_conflict_strict, record_read, record_write
 from app.tools.file.file_write_arbiter import (
     claim_write,  # 2026-09-20 - 小欧 - A-2: 跨任务文件写仲裁(acquire_write/release_write 上下文)接入(X2) — 精确替换落盘前登记占用
 )
@@ -96,13 +97,13 @@ from app.tools.tool_constants import (
     ERR_FILE_EDIT_FAILED,
 )
 from app.tools.tool_response import build_error, build_success, build_warning
-from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
 from app.tools.toolhelper.error_hints import hint_for_write_error
 from app.tools.toolhelper.syntax_validator import (  # 小欧 2026-07-21 统一语法检测接入
     detect_language,
     validate_syntax,
 )
 from app.tools.validate.file_type_checker import check_for_text_tool
+from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
 from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性总入口; 仅业务警告, 合法性归 路径安全层
     OpCategory,
     check_path_four_level,
@@ -434,7 +435,7 @@ async def _precise_replace_in_file(
         # 编码预检移入 _replace_sync：验完整落盘内容(write_content)，
         # 覆盖 new_string + 原文 errors='replace' 残留的 U+FFFD，且在 open('w') 截断前失败 — 小欧 2026-07-11
 
-        conflict_err = check_conflict_strict(file_path)
+        conflict_err = check_external_mtime_change_strict(file_path)
         if conflict_err:
             try:
                 _preview = Path(_long).read_text("utf-8", errors="replace")[:2000]  # 长路径 — 小欧 2026-08-13

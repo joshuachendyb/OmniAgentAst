@@ -95,8 +95,8 @@ from app.tools.context import (  # ContextVar hooks — 小欧 2026-08-12; 修�
     _current_task_id,
     get_current_hooks_or_noop,
 )
-from app.tools.file.file_encoding import get_file_encoding
-from app.tools.file.file_state import check_conflict, is_unchanged, record_write
+from app.tools.file.file_state import check_external_mtime_change, is_unchanged, record_write
+from app.tools.file.file_text_reader import get_file_encoding
 from app.tools.tool_constants import ERR_FILE_WRITE_FAILED
 from app.tools.toolhelper.error_hints import hint_for_write_error
 from app.tools.toolhelper.syntax_validator import (  # 小欧 2026-07-21 统一语法检测接入
@@ -381,7 +381,7 @@ async def write(
         path = Path(file_path)
 
         # mtime 冲突检查 — 小欧 2026-07-05
-        conflict_warning = check_conflict(file_path)
+        conflict_warning = check_external_mtime_change(file_path)
         if conflict_warning:
             logger.warning(f"[write] {conflict_warning}")
 

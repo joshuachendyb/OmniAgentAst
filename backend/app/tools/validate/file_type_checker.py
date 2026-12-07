@@ -41,7 +41,7 @@ from app.tools.tool_constants import BINARY_EXTENSIONS
 from app.tools.validate.tool_module_checker import check_tool_module
 
 # 二进制判据复用编码判定单源 — 小欧 2026-12-06
-from app.utils.text_encoding import resolve_text_encoding
+from app.utils.text_codec import resolve_encoding
 
 # ============================================================
 # 文件类型分类定义
@@ -120,7 +120,7 @@ def check_file_type(
 ) -> Tuple[bool, str, Optional[str]]:
     """
     检查文件类型是否符合预期
-    
+
     参数：
         file_path: 文件路径
         expected_type: 期望的文件类型
@@ -132,13 +132,13 @@ def check_file_type(
             - "not_binary": 非二进制文件
         check_content: 是否检查文件内容（默认True）
         allow_create: 是否允许创建新文件（默认False，用于write操作）
-    
+
     返回：
         (is_valid, error_detail, suggested_tool)
         - is_valid: 是否符合预期
         - error_detail: 错误详情（is_valid=False时有值）
         - suggested_tool: 建议使用的工具（is_valid=False时有值）
-    
+
     示例：
         >>> is_valid, error, tool = check_file_type("test.png", "text")
         >>> if not is_valid:
@@ -346,7 +346,7 @@ def _detect_binary_content(path: Path) -> Tuple[bool, str]:
         if not chunk:
             return False, ""
 
-        verdict = resolve_text_encoding(chunk)
+        verdict = resolve_encoding(chunk)
         if verdict.bom:
             return False, ""
         if b'\x00' in chunk:
@@ -408,7 +408,7 @@ def check_for_document_tool(
 def get_file_category(file_path: str) -> Optional[str]:
     """
     获取文件类别
-    
+
     返回：
         "text" / "media" / "document" / "config" / "archive" / "binary" / "unknown"
     """

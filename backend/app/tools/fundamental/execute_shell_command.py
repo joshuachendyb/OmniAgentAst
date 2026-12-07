@@ -13,7 +13,7 @@
 #         formatter 读 _truncated 标记;
 #         storage MAX_TOOL_RESULT_STR_LEN 提至100000;
 # 2026-07-23 - 小欧 - BugFix: output_len 传原始截断前长度而非截断后长度, 避免 LLM 被误导
-# 2026-07-23 - 小欧 - 删 _safe_truncate_output(10MB 字节截断多余), 改直接 _decode_bytes_safe; 删 SHELL_OUTLIMIT_RAW_BYTES import; tool 层仅保留 _truncate_shell_field 50K/20K 唯一输出截断
+# 2026-07-23 - 小欧 - 删 _safe_truncate_output(10MB 字节截断多余), 改直接 _decode_text_only; 删 SHELL_OUTLIMIT_RAW_BYTES import; tool 层仅保留 _truncate_shell_field 50K/20K 唯一输出截断
 # 2026-07-23 - 小欧 - ERR_SHELL_EXEC 退出码释义映射: stderr/stdout全空时返回"退出码127(命令未找到)"等释义, 非纯数字
 # 2026-07-24 - 小欧 - BugFix:
 #         _build_execute_shell_command_llm_data 重构:
@@ -263,7 +263,7 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
        │   │   PYTHONIOENCODING: print()输出中文不崩
        │   │   PYTHONUTF8=1: open()默认用UTF-8避免gbk误读
        │   │
-       │   └── [出] proc.communicate() → _decode_bytes_safe()
+       │   └── [出] proc.communicate() → _decode_text_only()
        │       utf-8优先(gbk回退, latin-1回退)
        │       Python子进程(PYTHONIOENCODING)输出UTF-8直接命中
        │
@@ -276,7 +276,7 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
            │    Git Bash: /usr/bin/bash.exe
            │    WSL: /bin/bash (通过 WindowsApps 代理)
            │
-           └── [出] proc.communicate() → _decode_bytes_safe()
+           └── [出] proc.communicate() → _decode_text_only()
                stdout/stderr 以 UTF-8 解码
 
 
@@ -311,7 +311,8 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
 #   ③宿主错误按 kind 区分 not_found(程序不存在)与宿主故障, 提示更准确。
 # 2026-11-27 - 小欧 - 阶段七: 后台装配由 _popen_factory(Popen)改为 _argv_factory(只算 argv/env),
 #   进程创建交给宿主 submit; 打开输出文件/句柄继承/脱离控制台由宿主完成, 主进程不再 CreateProcessW。
-# 2026-12-07 小欧 - _run_in_host 上抛 stdout/stderr 编码判定, 可疑/有损转 warning 显性告知, 不再静默乱码。
+# 2026-12-07 小欧 - _run_in_host 上抛 stdout/stderr 编码判定, 可疑/有损转 warning 显性告知, 不再静默乱码;
+#   三堂会审整改: import 排序 I001、E701 多语句、W293 空行空白全部清零。
 import locale
 import os
 import re
@@ -328,6 +329,7 @@ from typing import Any, Dict, Literal, Optional
 from app.config import get_config  # 2026-11-06 小欧: 全局 shell 进程并发上限读配置(默认10)
 from app.logger import logger
 from app.proc import client  # 2026-11-26 小欧: 进程宿主客户端(shell 三分支外置)
+from app.proc.proc_io import TRUNCATED_NOTE
 from app.safety.shell_command_risk import check_shell_risk_command  # 2026-10-16: 中风险层独立
 from app.safety.shell_danger_command import check_shell_danger_command  # 2026-10-16: 危险层独立
 from app.tools.context import (  # 2026-11-22 小欧: 预检纯静态结果消费
@@ -335,7 +337,7 @@ from app.tools.context import (  # 2026-11-22 小欧: 预检纯静态结果消�
     get_current_session_id,  # 2026-12-05 小欧: 后台 shell 登记进 Hub 时携带发起会话
     get_current_task_id,
 )
-from app.tools.file.file_encoding import get_file_encoding
+from app.tools.file.file_text_reader import get_file_encoding
 from app.tools.fundamental import shell_background
 from app.tools.fundamental.shell_engine import (
     _replace_python3_safe,  # 2026-11-06 小欧: 去池化, 仅留命令规范化, 不再 import shell_pool/PersistentShell
@@ -354,12 +356,11 @@ from app.tools.tool_constants import (
     SHELL_OUTLIMIT_STDERR_TAIL_CHARS,
     SHELL_OUTLIMIT_STDOUT_MAX_CHARS,
 )
-from app.tools.tool_fc_helper import _decode_bytes_safe_with_verdict
+from app.tools.tool_fc_helper import _decode_text_with_verdict
 from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.validate.timeout_validator import validate_timeout
 from app.utils.path_utils import get_tool_dir  # 2026-11-20 小欧: .bat 中间脚本落会话 temp 目录
-from app.utils.text_encoding import decode_with_encoding  # 重定向转码严格解码单源 — 小欧 2026-12-06
-from app.proc.proc_io import TRUNCATED_NOTE
+from app.utils.text_codec import decode_with_encoding  # 重定向转码严格解码单源 — 小欧 2026-12-06
 
 _SHELL_MAX_PROCESSES = int(get_config().get("tuning.concurrency.shell_max_processes", 10))
 _SHELL_PROC_SEM = threading.BoundedSemaphore(_SHELL_MAX_PROCESSES)
@@ -453,7 +454,8 @@ def _translate_powershell_operators(command: str) -> str:
             result.append(ch); i += 1; skip_one = False; continue
         if in_lc:
             result.append(ch); i += 1
-            if ch == '\n': in_lc = False
+            if ch == '\n':
+                in_lc = False
             continue
         if in_bc:
             result.append(ch); i += 1
@@ -462,7 +464,8 @@ def _translate_powershell_operators(command: str) -> str:
             continue
         if stop:
             result.append(ch); i += 1
-            if ch == '\n': stop = False
+            if ch == '\n':
+                stop = False
             continue
         if i + 3 <= n and command[i:i+3] == '--%':
             result.append('--%'); i += 3; stop = True; continue
@@ -529,14 +532,16 @@ def _has_ps7_assignment_after_operator(command: str) -> bool:
         if skip_one:
             i += 1; skip_one = False; continue
         if in_lc:
-            if ch == '\n': in_lc = False
+            if ch == '\n':
+                in_lc = False
             i += 1; continue
         if in_bc:
             if ch == '#' and i < n and command[i] == '>':
                 in_bc = False; i += 1; continue
             i += 1; continue
         if stop:
-            if ch == '\n': stop = False
+            if ch == '\n':
+                stop = False
             i += 1; continue
         if i + 3 <= n and command[i:i+3] == '--%':
             i += 3; stop = True; continue
@@ -962,17 +967,17 @@ def _find_bash() -> Optional[str]:
 
 def _looks_like_bash(command: str) -> bool:
     """检测命令是否包含bash特有模式（Linux风格语法）
-    
+
     检测Linux风格语法特征，确定是否应该路由到bash:
     - 特定命令: mkdir -p, find . -name, grep, head -n, tail -n, chmod
     - 解释器: python3, pip3, apt, conda
     - 网络工具: wget, curl -o
     - 配置命令: ./configure, Makefile
     - 注意: cmd.exe的目标命令如dir, tasklist, systeminfo显示为非bash
-    
+
     Args:
         command: 要检查的命令字符串
-        
+
     Returns:
         bool: 如果检测到bash特征返回True，否则False
     """
@@ -1021,7 +1026,7 @@ def _looks_like_bash(command: str) -> bool:
 
 def _looks_like_ps(command: str) -> bool:
     """检测命令是否像PowerShell命令
-    
+
     检测Windows PowerShell特有语法特征，确定是否应该路由到PowerShell:
     - Verb-Noun cmdlet: Get-Process, Set-Content, Select-Object
     - PS环境变量: $env:PATH, $env:USERPROFILE
@@ -1032,10 +1037,10 @@ def _looks_like_ps(command: str) -> bool:
     - Write-* cmdlets: Write-Host, Write-Output, Write-Error, Write-Warning
     - Out-* cmdlets: Out-String, Out-File, Out-Default
     - Format-* cmdlets: Format-Table, Format-List, Format-Wide
-    
+
     Args:
         command: 要检查的命令字符串
-        
+
     Returns:
         bool: 如果检测到PowerShell特征返回True，否则False
     """
@@ -1068,7 +1073,7 @@ def _looks_like_ps(command: str) -> bool:
 
 def _looks_like_cmd(command: str) -> bool:
     """检测命令是否像CMD命令
-    
+
     检测Windows CMD特有语法特征，确定是否应该路由到CMD:
     - Windows特有环境变量: %PATH%, %TEMP%等（CMD才有的变量引用语法）
     - CMD特有循环语法: for %i in, for /f %i in
@@ -1076,10 +1081,10 @@ def _looks_like_cmd(command: str) -> bool:
       (注: systeminfo 已于 2026-08-07 移出CMD特征, 改走PS7引擎 — 小欧)
     - CMD特有入口点: cmd.exe /c
     - CMD特有文件操作: copy, del, rd
-    
+
     Args:
         command: 要检查的命令字符串
-        
+
     Returns:
         bool: 如果检测到CMD特征返回True，否则False
     """
@@ -1157,8 +1162,8 @@ def _run_in_host(argv, cwd, env, remaining):
         argv, cwd=cwd, env=env, timeout=max(1.0, remaining))
     if truncated:
         stderr_b += TRUNCATED_NOTE
-    stdout_s, stdout_v = _decode_bytes_safe_with_verdict(stdout_b)
-    stderr_s, stderr_v = _decode_bytes_safe_with_verdict(stderr_b)
+    stdout_s, stdout_v = _decode_text_with_verdict(stdout_b)
+    stderr_s, stderr_v = _decode_text_with_verdict(stderr_b)
     return (_fix_encoding(stdout_s), _fix_encoding(stderr_s),
             stdout_v, stderr_v, timed_out, truncated, returncode)
 

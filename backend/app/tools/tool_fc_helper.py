@@ -6,7 +6,7 @@ Tool函数公共辅助代码 — 纯逻辑函数集合
 【铁律】本文件严禁出现 build_success/build_error/build_warning/build3 和 llm_data
         所有返回结构化结果的逻辑必须在各tool主函数中处理
 【来源】从 toolhelper/ 目录迁移，合并以下文件中被tool引用的纯逻辑函数：
-  - common_helper.py: _check_module, _decode_bytes_safe
+  - common_helper.py: _check_module, _decode_text_only
   - exec_helper.py: _check_module_available, _validate_code_safety, _check_python_available, _check_node_available
   - data_helper.py: _serialize_rows, _load_dataframe
   - date_helper.py: parse_datetime_any, parse_datetime_string, is_holiday, calc_next_n_workday, get_holiday_date_by_name, resolve_timezone
@@ -20,10 +20,10 @@ Tool函数公共辅助代码 — 纯逻辑函数集合
 # 2026-08-29 - 小沈 - 修复: _get_connection 按连接串驱动前缀(driver-aware, make_url().get_backend_name())选 connect_args 键名(psycopg2→connect_timeout / pymysql/mysqldb/mysqlconnector→timeout / psycopg→connect_timeout, 默认 connect_timeout), 覆盖 PG/mysql 等; 原仅 mysql 字面判断转发, 致 PG 超时键名非法直连500, 与实现层 timeout 语义统一。
 # 2026-12-05 小欧 - 编码判定收敛至 app/utils/text_encoding 单源: 删两份本地采样试探, CSV 自动编码改调单源
 # 2026-12-06 00:33 小欧 - CSV 自动编码改流式采样读取, 避免整文件读入内存造成大文件 OOM
-# 2026-12-06 00:52 小欧 - CSV 自动编码改走 detect_file_encoding 文件入口, 避免固定采样切坏多字节字符
-# 2026-12-06 小欧 - _decode_bytes_safe 取消 locale→gbk→latin-1 兜底(latin-1 永远成功会静默乱码),
-#   无显式编码时统一走 decode_bytes 单源; _read_csv_basic 读取加 errors=replace 并把 encoding/suspect 回传调用方。
-# 2026-12-07 小欧 - 新增 _decode_bytes_safe_with_verdict: 控制台输出的 suspect/lossy 必须上抛, 不得丢弃。
+# 2026-12-06 00:52 小欧 - CSV 自动编码改走 detect_encoding 文件入口, 避免固定采样切坏多字节字符
+# 2026-12-06 小欧 - _decode_text_only 取消 locale→gbk→latin-1 兜底(latin-1 永远成功会静默乱码),
+#   无显式编码时统一走 decode_text_normalized 单源; _read_csv_basic 读取加 errors=replace 并把 encoding/suspect 回传调用方。
+# 2026-12-07 小欧 - 新增 _decode_text_with_verdict: 控制台输出的 suspect/lossy 必须上抛, 不得丢弃。
 
 # 【铁规】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
@@ -51,7 +51,7 @@ from app.proc.proc_io import (
     run as proc_run,  # 零线程读管道(取代 subprocess.run 的 _readerthread) — 2026-11-04 小欧
 )
 from app.tools.tool_constants import DEFAULT_TIMEOUT_SEC, QINGMING_DATES, SUBPROCESS_TIMEOUT_SHORT
-from app.utils.text_encoding import decode_bytes, detect_file_encoding
+from app.utils.text_codec import decode_text_normalized, detect_encoding
 
 # ═══════════════════════════════════════════════════════════════
 # 来自 common_helper.py
@@ -63,11 +63,11 @@ def _check_module(module_name: str) -> bool:
     return available
 
 
-def _decode_bytes_safe_with_verdict(data: Any, encodings: Optional[list] = None) -> Tuple[str, Any]:
+def _decode_text_with_verdict(data: Any, encodings: Optional[list] = None) -> Tuple[str, Any]:
     """安全解码bytes为str + verdict — 小沈 2026-06-09 — 小欧 2026-12-07 新增带判定版本
 
     verdict 不得丢弃: 调用方必须把 suspect/lossy 显性告知。显式 encodings 是用户断言,
-    解码结果无判定结论故 verdict=None; 兜底走 decode_bytes 单源时返回其 verdict。
+    解码结果无判定结论故 verdict=None; 兜底走 decode_text_normalized 单源时返回其 verdict。
     """
     if data is None:
         return "", None
@@ -80,13 +80,13 @@ def _decode_bytes_safe_with_verdict(data: Any, encodings: Optional[list] = None)
                     return data.decode(enc).replace('\r\n', '\n'), None
                 except (UnicodeDecodeError, LookupError):
                     continue
-        return decode_bytes(data)
+        return decode_text_normalized(data)
     return str(data), None
 
 
-def _decode_bytes_safe(data: Any, encodings: Optional[list] = None) -> str:
-    """仅取文本的便捷包装; 需要 suspect/lossy 时调用 _decode_bytes_safe_with_verdict。"""
-    return _decode_bytes_safe_with_verdict(data, encodings)[0]
+def _decode_text_only(data: Any, encodings: Optional[list] = None) -> str:
+    """仅取文本的便捷包装; 需要 suspect/lossy 时调用 _decode_text_with_verdict。"""
+    return _decode_text_with_verdict(data, encodings)[0]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -398,7 +398,7 @@ def _read_stream_nonblocking(stream, encoding: str = "utf-8") -> str:
             return bytes_data.decode(encoding)
         except UnicodeDecodeError:
             pass
-    return _decode_bytes_safe_with_verdict(bytes_data)[0]
+    return _decode_text_with_verdict(bytes_data)[0]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -488,7 +488,7 @@ def validate_html_content(content: str) -> Optional[str]:
 # 来自 data_format_helper.py (纯逻辑部分)
 # ═══════════════════════════════════════════════════════════════
 
-# 编码判定统一走 app/utils/text_encoding.resolve_text_encoding, 本文件不再保留本地采样试探实现
+# 编码判定统一走 app/utils/text_codec.resolve_encoding, 本文件不再保留本地采样试探实现
 
 # ═══════════════════════════════════════════════════════════════
 # 来自 data_format_helper.py — 格式读写函数(纯逻辑版，不含build3)
@@ -517,7 +517,7 @@ def _read_csv_basic(file_path: str, encoding: str = "auto_detect", delimiter: st
         raise FileNotFoundError(f"文件不存在: {file_path}")
     suspect = False
     if encoding == "auto_detect":
-        verdict = detect_file_encoding(path)
+        verdict = detect_encoding(path)
         actual_encoding = verdict.encoding
         suspect = verdict.suspect or verdict.lossy
     else:
@@ -796,7 +796,7 @@ def _strip_sql_comments_and_strings(sql: str) -> str:
 
 __all__ = [
     "_check_module",
-    "_decode_bytes_safe",
+    "_decode_text_only",
     "_check_module_available",
 
     "_check_python_available",

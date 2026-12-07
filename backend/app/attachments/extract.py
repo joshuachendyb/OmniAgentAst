@@ -20,11 +20,11 @@
 # 2026-11-16 小欧 bug猎修: ①裸链接正则不再吞尾随 ASCII 标点(句号/逗号是句读不是 URL 组成,
 #   此前 "https://a.com/x." 判成 binary 抓取错址); ②扫描上限单源化为 MAX_TEXT_URLS(=8,
 #   与 contract.max_urls 同一常量, 消 4/8 双真源致预检静默丢条目)
-# 2026-12-06 00:00 小欧 - 文本附件解码走 app/utils/text_encoding 单源: 可疑判定显性标记, 消除 latin-1 静默乱码
+# 2026-12-06 00:00 小欧 - 文本附件解码走 app/utils/text_codec 单源: 可疑判定显性标记, 消除 latin-1 静默乱码
 # 2026-12-06 00:33 小欧 - 统一字节入口与路径入口的可疑标记格式, 保持两路解码一致
 # 2026-12-06 小欧 - 大附件档案头改为"整文件判定一次 + 流式读取": 旧实现逐行判定编码,
-#   同一文件前几行可能各用不同编码解码; 解码统一走 text_encoding.decode_bytes(含可疑/有损标记)。
-# 2026-12-07 小欧 - 大附件预览判定改走 decode_bytes 单源, 总行数按字节分块数 \n, 与全文读取同一告警口径。
+#   同一文件前几行可能各用不同编码解码; 解码统一走 text_codec.decode_text_normalized(含可疑/有损标记)。
+# 2026-12-07 小欧 - 大附件预览判定改走 decode_text_normalized 单源, 总行数按字节分块数 \n, 与全文读取同一告警口径。
 
 """attachments.extract — 按类型把附件变成注入文本。
 
@@ -49,7 +49,7 @@ from urllib.parse import urlsplit
 
 from app.file_browse import browse_service as browse
 from app.proc import proc_io
-from app.utils.text_encoding import decode_bytes
+from app.utils.text_codec import decode_text_normalized
 from app.wire_prefix import (
     INLINE_ATT_BODY,
     INLINE_ATT_BODY_KIND,
@@ -222,7 +222,7 @@ def text_body_from_bytes(att: dict[str, Any], raw: Optional[bytes]) -> str:
 
 def _decode_text_bytes(raw: bytes) -> str:
     """字节解码: 判定与解码走全局单源, 可疑/有损时显性标记, 不静默返回乱码 — 小欧 2026-12-06"""
-    text, verdict = decode_bytes(raw)
+    text, verdict = decode_text_normalized(raw)
     if verdict.suspect or verdict.lossy:
         return f"[编码判定可疑, 内容可能乱码] {text}"
     return text
@@ -243,7 +243,7 @@ def _read_text_full(path: Path) -> str:
 def _read_head_and_count(path: Path, n: int) -> tuple[list[str], int]:
     """前 n 行预览 + 总行数 — 小欧 2026-12-06 / 2026-12-07 判定口径统一
 
-    预览字节走 decode_bytes(与全文读取同一判定/解码/告警单源); 总行数按字节分块数 \n,
+    预览字节走 decode_text_normalized(与全文读取同一判定/解码/告警单源); 总行数按字节分块数 \n,
     内存 O(块) 不随文件增大。预览只覆盖前 TEXT_INLINE_MAX 字节, 尾部损坏不在预览口径内。
     """
     with open(path, "rb") as f:
@@ -256,7 +256,7 @@ def _read_head_and_count(path: Path, n: int) -> tuple[list[str], int]:
                 last = chunk[-1:]
     if total and last != b"\n":
         total += 1
-    text, verdict = decode_bytes(head_raw)
+    text, verdict = decode_text_normalized(head_raw)
     lines = text.splitlines()
     marker = "[编码判定可疑, 内容可能乱码] " if (verdict.suspect or verdict.lossy) else ""
     head = lines[:n]

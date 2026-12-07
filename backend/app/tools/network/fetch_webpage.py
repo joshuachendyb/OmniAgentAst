@@ -54,7 +54,7 @@
 #   消除绕链第二实现, 反爬 SPA 站 Firecrawl/Tavily 云端代抓得以出场 — 商量-2026-11-24
 # 2026-12-03 17:12:50 小欧 - file:// 被拒时 detail/hint 点名 readmedia 与已注入附件: 2026-12-02
 #   实测模型连试 file/回环/内网四次失败、绕8分钟, 只因错误文案未指明本地工具 — 小欧-2026-12-03
-# 2026-12-06 00:00 小欧 - 网页正文解码走 app/utils/text_encoding 单源, 按字节截断后的非 UTF-8 页面不再乱码
+# 2026-12-06 00:00 小欧 - 网页正文解码走 app/utils/text_codec 单源, 按字节截断后的非 UTF-8 页面不再乱码
 # 2026-12-06 小欧 - 正文解码补 HTTP charset / meta charset 优先(HTML 规范顺序), 声明编码严格解码失败时回落内容判定;
 #   两处 decode 收口到 _decode_html_bytes, 声明与实际不符的页面不再整页乱码。
 # 2026-12-07 小欧 - charset 归一: iso-8859-1/latin-1 声明按 HTML5 规则升为 cp1252, 防弯引号/欧元变 C1 控制符。
@@ -122,7 +122,7 @@ from app.tools.toolhelper.tool_utils import save_text_to_file
 from app.tools.validate.timeout_validator import validate_timeout
 from app.tools.validate.url_validator import transcode_url, validate_proxy, validate_url
 from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
-from app.utils.text_encoding import decode_bytes, decode_with_encoding
+from app.utils.text_codec import decode_text_normalized, decode_with_encoding
 from app.utils.text_utils import smart_truncate_text
 
 _VOID_ELEMENTS = frozenset({
@@ -207,7 +207,7 @@ def _decode_html_bytes(raw: bytes, content_type: Optional[str] = None) -> str:
         text, damaged = decode_with_encoding(raw, declared)
         if text is not None and not damaged:
             return text
-    text, _verdict = decode_bytes(raw)
+    text, _verdict = decode_text_normalized(raw)
     return text
 
 
