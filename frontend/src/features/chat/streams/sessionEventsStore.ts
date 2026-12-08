@@ -15,7 +15,7 @@
  *
  * 编辑历史: 2026-11-24 商量 - 新建: 全局生命周期事件流 store, 订阅 SSE 信封 + 即时对账兜底
  * 编辑历史: 2026-12-04 小欧 - 新增 bg_shell_done: 后台完成无条件播报, 收到即触发对账
- * 编辑历史: 2026-12-05 小欧 - [13] 事件统一: 删 bg_shell_done(后台终态并入 task_ended+kind),
+ * 编辑历史: 2026-12-05 小欧 - 事件统一: 删 bg_shell_done(后台终态并入 task_ended+kind),
  *   LifecycleEvent.data 增 kind(任务事件 chat|shell|delegate; HITL 为 question|confirm) — 小欧-2026-12-05
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';

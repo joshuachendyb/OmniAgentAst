@@ -28,7 +28,7 @@
 # 2026-08-12 - 小欧 - A1越层前置: safety 整目录由 app.services.safety 提升为顶层 app.safety, import 路径同步更新(配合 tools 禁 app.services 守护规则)
 # 2026-08-12 - 小欧 - A1下沉: task_id ContextVar 迁至 app.tools.context, _current_task_id import 由 app.services.task.task_context 改 app.tools.context,
 #   消除 tools 层对 app.services 越层依赖(守护测试 tools 禁 app.services 规则), 行为零变化(同一 ContextVar 对象)
-# 2026-08-12 - 小欧 - A1后半面(4.1.7定案): 删除 from app.safety import record_operation/execute_with_safety,
+# 2026-08-12 - 小欧 - A1后半面: 删除 from app.safety import record_operation/execute_with_safety,
 #   改为 get_current_hooks() 取安全 hooks, 消除 tools→safety 越层; task_id 仍 _current_task_id.get()
 # 2026-08-13 - 小欧 - A5职责拆分: hint_* 错误提示函数/导入源改 app.tools.toolhelper.error_hints
 # 2026-08-13 - 小沈 - 修复: get_current_hooks() 改 get_current_hooks_or_noop() 兜底返回 NoOpHooks,
@@ -44,7 +44,7 @@
 #   上下文管理器), 防跨任务并行覆盖; 仅仲裁不强制, 冲突由调用方按策略处理, 行为零退化。
 #   compliance: DRY(复用 arbiter claim_write)/KISS-DIRECT
 # 2026-10-02 - 小欧 - 注册名收敛: action.tool "edit"→"edit"(2处), 与新注册名同源
-# 2026-10-05 - 小欧 - 结论性数字进 summary(小欧方案 A): summary 改 `新增{added}行，删除{removed}行`,
+# 2026-10-05 - 小欧 - 结论性数字进 summary: summary 改 `新增{added}行，删除{removed}行`,
 #   增减从 unified_diff 现算(`+` 去 `+++` 头 / `-` 去 `---` 头, 零新依赖); added/removed 同步入 metrics
 # 2026-10-12 小欧 - tool_zh改短名词: 编辑文件→编辑
 # 2026-10-16 - 小欧 - tool去检查化: 删 validate_path 合法性检查(归路径安全层), 仅留 for_write 大文件警告。
@@ -57,7 +57,7 @@
 # 2026-12-06 小欧 - 读取改接 ReadOutcome: 有损解码(替换符)拒绝进入编辑, 防替换符写回文件造成不可逆损坏;
 #   指定编码无效的原"回退"分支随读取单次解码删除(不再按多编码试探)。
 # 2026-12-07 小欧 - fail-closed 给出口: 显式指定 encoding 时允许有损读取继续编辑并告警; 提示按是否已指定编码派生;
-#   三堂会审整改: import 排序 I001 清零。
+#   合规整改: import 排序 I001 清零。
 """
 F4: edit — 编辑文本文件
 
@@ -67,7 +67,7 @@ F4: edit — 编辑文本文件
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; success/warning 按 _exec_code 选三态词
+# 2026-12-08 小欧 - status.message 收敛为三态词; success/warning 按 _exec_code 选三态词
 # 2026-12-08 小欧 - warning 分支 summary 状态词 "成功"→"完成但有警告": 与 status.message 三态词一致, 消除同返回体 summary 与 message 自相矛盾
 
 import asyncio
@@ -348,7 +348,7 @@ def _build_edit_text_file_llm_data(
         _hint_parts.append("建议使用 mode='all' 一次替换所有匹配")
     _hint = "；".join(_hint_parts) if _hint_parts else ""
     _exec_code = "warning" if (_warning_msg or mtime_warning or safety_hint or syntax_warning) else "success"
-    # 2026-10-05 小欧 - 结论性数字进 summary(小欧方案 A): 增减行数从 diff 现算
+    # 2026-10-05 小欧 - 结论性数字进 summary: 增减行数从 diff 现算
     #   (`+` 去 `+++` 头, `-` 去 `---` 头), summary 带 `新增N行，删除M行`; applied/total_matches 仍由 metrics 呈现
     _added = sum(1 for _ln in (diff or "").splitlines() if _ln.startswith("+") and not _ln.startswith("+++"))
     _removed = sum(1 for _ln in (diff or "").splitlines() if _ln.startswith("-") and not _ln.startswith("---"))
