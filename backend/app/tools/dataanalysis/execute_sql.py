@@ -33,6 +33,7 @@ execute_sql — 执行写操作SQL
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 安全阈值/危险SQL/影响行数进入detail/hint/metrics
 import re
 import sqlite3
 import time as _time_mod
@@ -125,7 +126,7 @@ def _build_execute_sql_llm_data(exec_code, duration_ms, sql, affected_rows, deta
         return {
             "summary": f"执行SQL{_target}，失败：{detail}" if detail else f"执行SQL{_target}，失败",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(执行SQL), 失败补原因(与 message 同源) — 小欧-2026-10-14
             "action": {"tool": "execute_sql", "tool_zh": "执行SQL", "params": _act_params},
-            "status": {"exec_code": "error", "message": detail if detail else "执行失败", "code": ERR_SQL_EXEC, "detail": detail, "hint": hint if hint else "请检查SQL语法"},
+            "status": {"exec_code": "error", "message": "失败", "code": ERR_SQL_EXEC, "detail": detail, "hint": hint if hint else "请检查SQL语法"},
             "duration_ms": duration_ms,
             "metrics": {},
         }
@@ -141,14 +142,14 @@ def _build_execute_sql_llm_data(exec_code, duration_ms, sql, affected_rows, deta
         return {
             "summary": f"执行SQL{_target}，警告：{msg}",  # 2026-10-14 小欧 - 实话实说(不能误导): 危险SQL已回滚仍写"成功"属谎报, 改警告并带原因 — 小欧-2026-10-14
             "action": {"tool": "execute_sql", "tool_zh": "执行SQL", "params": _act_params},
-            "status": {"exec_code": "warning", "message": msg, "code": "WARNING_DB_SAFETY", "detail": detail_msg, "hint": hint_msg},
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "WARNING_DB_SAFETY", "detail": detail_msg, "hint": hint_msg},
             "duration_ms": duration_ms,
             "metrics": {"affected_rows": {"value": affected_rows, "text": f"{affected_rows}行"}},
         }
     return {
         "summary": f"执行SQL{_target}，成功：影响{affected_rows}行",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh, 成功补影响行数(与 message 同源) — 小欧-2026-10-14
         "action": {"tool": "execute_sql", "tool_zh": "执行SQL", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"成功:影响{affected_rows}行", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"affected_rows": {"value": affected_rows, "text": f"影响{affected_rows}行"}},
     }

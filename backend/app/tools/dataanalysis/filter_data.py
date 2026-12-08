@@ -25,6 +25,7 @@ filter_data  按条件筛选/过滤数据
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 筛选计数保留在metrics/summary
 import time as _time_mod
 from typing import Any, Dict, List, Optional
 
@@ -69,7 +70,7 @@ def _build_filter_data_llm_data(exec_code, duration_ms, original_count=0, filter
     return {
         "summary": f"筛选数据{_target}，成功：{original_count}行筛出{filtered_count}行",  # 2026-10-14 小欧 - summary 统一口径: 成功补结果量(与 message 同源, 原 summary 裸"成功"无数字) — 小欧-2026-10-14
         "action": {"tool": "filter_data", "tool_zh": "筛选数据", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"成功:{original_count}行筛出{filtered_count}行", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"original_count": {"value": original_count, "text": f"{original_count}行"}, "filtered_count": {"value": filtered_count, "text": f"{filtered_count}行"}},
     }

@@ -21,6 +21,7 @@ F13: rename_file — 重命名文件
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 同名无操作等信息留在summary/metrics
 
 import time as _time_mod
 from pathlib import Path
@@ -115,8 +116,7 @@ async def rename(
         except OSError:
             _same_size = 0
         llm_data = _build_rename_file_llm_data("success", duration_ms, source, new_name=new_name, user_destination=destination, user_overwrite=overwrite, file_size=_same_size, changed=0)
-        llm_data["summary"] = f"重命名文件{source}，成功: {new_name}（名称相同，无操作）"
-        llm_data["status"]["message"] = "名称相同，无需重命名"
+        llm_data["summary"] = f"重命名文件{source}，成功: {new_name}（名称相同，无需重命名）"
         # ---- observation_formatter route -------------------------------------------
         # branch: #21 fallback (key:val) — skipped path
         # trigger: 无上述20条分支匹配 — skipped/reason 不命中专用分支

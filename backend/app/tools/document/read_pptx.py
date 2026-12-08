@@ -29,6 +29,7 @@ D3: read_pptx — 读取PPT文档
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 页码/字数/警告不放入message
 
 import time as _time_mod
 from pathlib import Path
@@ -65,17 +66,14 @@ def _build_read_pptx_llm_data(
     # success / warning (自然单位治理 2026-07-20 小欧: 按页翻页)
     if exec_code == "warning":
         summary_str = f"读PPT{file_path}，警告"  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(读PPT) — 小欧-2026-10-14
-        message_str = f"警告：{detail}" if detail else "警告"
     elif current_slide is not None:
         summary_str = f"读PPT{file_path}，成功：第{current_slide}页(共{slide_count}页)，{text_len}字符"
-        message_str = f"成功：第{current_slide}页(共{slide_count}页)，{text_len}字符"
     else:
         summary_str = f"读PPT{file_path}，成功：{slide_count}页，{text_len}字符"
-        message_str = f"成功：{slide_count}页，{text_len}字符"
     return {
         "summary": summary_str,
         "action": {"tool": "read_pptx", "tool_zh": "读PPT", "params": {"path": file_path}},
-        "status": {"exec_code": exec_code, "message": message_str, "code": "", "detail": detail, "hint": hint},
+        "status": {"exec_code": exec_code, "message": "成功" if exec_code == "success" else "完成但有警告", "code": "", "detail": detail, "hint": hint},
         "duration_ms": duration_ms,
         "metrics": {
             "slide_count": {"value": slide_count, "text": f"{slide_count}页"},

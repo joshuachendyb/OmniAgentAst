@@ -27,7 +27,7 @@ subagent — 子智能体委托工具实现（入口函数名 delegateagent 与�
 2026-12-02 14:17:53 小欧 - 空摘要补 NO_TEXT 兜底；后台返回文案补禁止 sleep/poll/询问状态/重复工作
 2026-12-05 23:26 小欧 - 回传通道整改: result 按语义拆 content/error_message/message(一名一义), data 正文键名统一 content; 失败正文取带 error_type 前缀的 content 并按错误类型给 hint; 工具出口只有 success/error/warning 三态, runner 内部 running 状态不外泄, 启动返回 data 只留 delegate_id
 2026-12-05 23:53 小欧 - 文案精装修: 状态词只在 formatter 观察行前缀出现一次(summary 去掉重复状态词); 失败观察行剥尾部建议句、hint 只给新动作; running 提示两句化; warnings 提示一句化; 参数校验空 agent 显示占位符
-2026-12-06 00:36 小欧 - summary 职责回归: 成功态 llm_data.summary 放结论摘要(原误改为统计数字串), 统计归 metrics; 失败态 code/message/detail 三者同源 error_type(超时经 reason 归一, 不再被外层状态覆盖成泛化码); 注释与编辑历史同步修正
+2026-12-06 00:36 小欧 - summary 职责回归: 成功态 llm_data.summary 放结论摘要(原误改为统计数字串), 统计归 metrics; 失败态 code/detail 同源 error_type; message 三态(超时经 reason 归一, 不再被外层状态覆盖成泛化码); 注释与编辑历史同步修正
 2026-12-06 07:19 小欧 - 后台启动返回按三态规范整改: 取消四态说法(工具出口只有success/error/warning); message 用规范状态词成功, 行为约束归 status.hint(「建议:」行), summary 去 id/元话语改短状态, data 只留 delegate_id; runner 通知文案去重复标识
 2026-12-06 07:25 小欧 - 结构重构(对齐 shell): 后台成功组装抽独立函数, 主函数用 if background 提前 return, 主体只走前台; 逻辑零改动
 2026-12-06 07:48 小欧 - 命名整改(名副实): 后台函数名点明"启动成功返回"(不含结论全文)
@@ -44,6 +44,7 @@ subagent — 子智能体委托工具实现（入口函数名 delegateagent 与�
 2026-12-06 11:32 小欧 - 三堂会审补漏: 入口校验错误(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled)前后台都可能产生, 前台 _build_sync_error_result 也补映射, 与后台同口径细分
 2026-12-06 16:52 小欧 - 语义整改: _build_metrics 键 steps→llm_call_count、文案"N步"→"N轮"(值本就是LLM调用轮数非业务步数); 三处调用同步从 runner 的 llm_call_count 键取值, 消除"steps: 16步"失实
 """
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 失败分类与原因保留在detail/hint/code
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -255,7 +256,7 @@ def _build_sync_error_result(
 ) -> Dict[str, Any]:
     """前台执行失败的返回组装 — 小欧 2026-12-06
     与 _build_background_error_result 按前台/后台分开(文案不同: 前台有 error_type 细分, 后台启动失败一律委托失败)。
-    code/message/detail 三者同源 _err_type, 严格一一对应; code 不进 LLM 文本供程序消费。
+    code/detail 同源 _err_type; message 三态, 严格一一对应; code 不进 LLM 文本供程序消费。
     """
     _usage = result.get("usage", {})
     _rounds = result.get("llm_call_count", 0)
@@ -317,11 +318,14 @@ def _build_sync_error_result(
         _hint = "按报错原因处理后重试或自行完成"
     else:
         _hint = "按原因处理后重试或自行完成"
+    _detail_out = _detail
+    if _fail_message and _fail_message not in _detail_out and _fail_message not in _hint:
+        _detail_out = f"{_fail_message}: {_detail_out}"
     return build_error(
         data={},
         llm_data=_build_subagent_llm_data(
-            "error", duration_ms, agent, params, _fail_message,
-            result_text=_brief, code=_code, detail=_detail, hint=_hint,
+            "error", duration_ms, agent, params, "失败",
+            result_text=_brief, code=_code, detail=_detail_out, hint=_hint,
             metrics=_build_metrics(_rounds, _usage),
         ),
     )
@@ -349,11 +353,14 @@ def _build_background_error_result(
         "parent_cancelled": ("委托已取消", ERR_DELEGATE, "任务已取消，无需操作"),
     }
     _message, _code, _hint = _spec.get(_type, ("委托失败", ERR_DELEGATE, "按报错原因处理后重试或自行完成"))
+    _detail_out = _detail
+    if _message and _message not in _detail_out and _message not in _hint:
+        _detail_out = f"{_message}: {_detail_out}"
     return build_error(
         data={},
         llm_data=_build_subagent_llm_data(
-            "error", duration_ms, agent, params, _message,
-            result_text=_detail, code=_code, detail=_detail,
+            "error", duration_ms, agent, params, "失败",
+            result_text=_detail, code=_code, detail=_detail_out,
             hint=_hint,
             metrics=_build_metrics(_rounds, _usage),
             summary_prefix="后台执行subagent",
@@ -415,7 +422,7 @@ async def delegateagent(
         return build_error(data={}, llm_data=_build_subagent_llm_data(
             "error", _elapsed_ms(start), agent or "?",
             _build_action_params(agent, prompt, description, context, background, model),
-            "参数错误", result_text="参数错误", code=ERR_INVALID_PARAMS, detail=err,
+            "失败", result_text="参数错误", code=ERR_INVALID_PARAMS, detail=err,
             hint="补齐必填项：agent/prompt/description 非空，context 为字典，model 仅 provider/model",
         ))
 

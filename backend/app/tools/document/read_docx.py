@@ -28,6 +28,7 @@ D2: read_docx — 读取Word文档
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 文档计数/警告不放入message
 
 import time as _time_mod
 from pathlib import Path
@@ -80,7 +81,7 @@ def _build_read_docx_llm_data(
     return {
         "summary": summary_str,
         "action": {"tool": "read_docx", "tool_zh": "读WORD", "params": _act_params},
-        "status": {"exec_code": exec_code, "message": ("成功：" if exec_code == "success" else "有警告：") + "，".join(parts), "code": "", "detail": detail, "hint": hint},
+        "status": {"exec_code": exec_code, "message": "成功" if exec_code == "success" else "完成但有警告", "code": "", "detail": detail, "hint": hint},
         "duration_ms": duration_ms,
         "metrics": {
             "para_count": {"value": para_count, "text": f"{para_count}段"},

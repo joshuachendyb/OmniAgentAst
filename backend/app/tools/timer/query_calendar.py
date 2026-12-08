@@ -10,6 +10,7 @@ query_calendar — 节日/日期查询
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 日历查询→查日历
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 日期/星期/假期不放入message
 
 import time as _time_mod
 from datetime import datetime
@@ -57,7 +58,7 @@ def _build_query_calendar_llm_data(exec_code: str, duration_ms: int, date_str: s
     return {
         "summary": f"查日历，成功：{date_str} {weekday_cn}，{'周末' if is_weekend else '工作日' if is_workday else '节假日'}{hol_str}{type_str}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(查日历), 成功后置 — 小欧-2026-10-14
         "action": {"tool": "calendar", "tool_zh": "查日历", "params": act_params},
-        "status": {"exec_code": "success", "message": f"完成:{date_str} {weekday_cn}", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {},
     }

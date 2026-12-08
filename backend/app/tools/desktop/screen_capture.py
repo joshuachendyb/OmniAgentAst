@@ -19,6 +19,7 @@ screen_capture — 屏幕截图
 # 2026-08-05 - 小欧 - 修复#5: dest=""空串绕过主函数校验后 Path("").mkdir() 报含糊错误, _screenshot/_snapshot 的 if dest is None 统一改 if not dest(空串也走临时路径)
 
 # 2026-11-15 小欧 - 截图失败时回传失败参数: 原取出即丢弃, LLM 拿不到失败入参无法自纠, 现随错误体回传
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 失败/成功不再携带摘要细节
 # 【铁规1】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
@@ -59,7 +60,7 @@ def _build_screen_capture_llm_data(exec_code: str, duration_ms: int, dest: Optio
         return {
             "summary": summary,
             "action": {"tool": "screen_capture", "tool_zh": "屏幕截图", "params": _act_params},
-            "status": {"exec_code": "error", "message": summary, "code": err_code or ERR_SCREENSHOT, "detail": detail, "hint": hint if hint else "请检查屏幕显示设置和权限"},
+            "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_SCREENSHOT, "detail": detail, "hint": hint if hint else "请检查屏幕显示设置和权限"},
             "duration_ms": duration_ms, "metrics": {},
         }
     metrics = {}
@@ -71,7 +72,7 @@ def _build_screen_capture_llm_data(exec_code: str, duration_ms: int, dest: Optio
     return {
         "summary": summary,
         "action": {"tool": "screen_capture", "tool_zh": "屏幕截图", "params": _act_params},
-        "status": {"exec_code": "success", "message": "完成", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": metrics,
     }
 

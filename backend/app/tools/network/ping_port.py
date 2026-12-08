@@ -18,6 +18,7 @@ N5: ping_port — 网络连通性诊断(ping+端口检测)
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 可达性/开放性等不放入message
 
 import asyncio
 import platform
@@ -109,7 +110,7 @@ def _build_ping_llm_data(exec_code: str, duration_ms: int, host: str = "", is_re
     return {
         "summary": f"Ping{host}，{'成功' if is_reachable else '失败'}：{status_text}{latency_str}",  # 2026-10-14 小欧 - 半角冒号改全角; Ping/端口是子模式动词(比 tool_zh 更准, 信息不减故保留) — 小欧-2026-10-14
         "action": {"tool": "ping_port", "tool_zh": "网络诊断", "params": _act_params},
-        "status": {"exec_code": "success" if is_reachable else "error", "message": f"{status_text}", "code": "" if is_reachable else ERR_NETWORK_TIMEOUT, "detail": "", "hint": ""},
+        "status": {"exec_code": "success" if is_reachable else "error", "message": "成功" if is_reachable else "失败", "code": "" if is_reachable else ERR_NETWORK_TIMEOUT, "detail": "" if is_reachable else status_text, "hint": "" if is_reachable else "请检查主机地址和网络连接"},
         "duration_ms": duration_ms, "metrics": metrics,
     }
 
@@ -131,7 +132,7 @@ def _build_port_check_llm_data(exec_code: str, duration_ms: int, host: str = "",
     return {
         "summary": f"端口{host}:{port}，成功：{port}（{service}）{status_text}",
         "action": {"tool": "ping_port", "tool_zh": "网络诊断", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"{status_text}", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": {},
     }
 

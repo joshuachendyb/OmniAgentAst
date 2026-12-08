@@ -10,6 +10,7 @@ S2: find_command — 查找系统命令路径
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 查找命令→找命令
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 命令可用性/数量保留在metrics/detail/summary
 
 import os
 import shutil
@@ -51,7 +52,7 @@ def _build_find_command_llm_data(
         return {
             "summary": f"找命令[{command}]，成功：命令不可用",
             "action": {"tool": "which", "tool_zh": "找命令", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "命令不可用", "code": "", "detail": "", "hint": hint},
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": "命令不可用", "hint": hint},
             "duration_ms": duration_ms,
             "metrics": {"available": {"value": available, "text": "可用" if available else "不可用"}},
         }
@@ -59,7 +60,7 @@ def _build_find_command_llm_data(
         return {
             "summary": f"找命令[{command}]，成功：找到{count}个路径",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(找命令), 成功后置 — 小欧-2026-10-14
             "action": {"tool": "which", "tool_zh": "找命令", "params": _act_params},
-            "status": {"exec_code": "success", "message": f"找到 {count} 个路径", "code": "", "detail": "", "hint": ""},
+            "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
             "duration_ms": duration_ms,
             "metrics": {"count": {"value": count, "text": f"{count}个"}},
         }
@@ -68,7 +69,7 @@ def _build_find_command_llm_data(
     return {
         "summary": f"找命令{command}，成功：{status}",
         "action": {"tool": "which", "tool_zh": "找命令", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"命令{status}", "code": "", "detail": "", "hint": hint},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": hint},
         "duration_ms": duration_ms,
         "metrics": {"available": {"value": available, "text": status}},
     }

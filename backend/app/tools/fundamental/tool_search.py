@@ -41,6 +41,7 @@ searchtool — BM25 全文检索搜索工具
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 匹配数量/可搜能力不放入message
 import math
 import time
 from collections import Counter
@@ -232,7 +233,7 @@ def _build_tool_search_llm_data(exec_code: str, duration_ms: int, query: str,
         return {
             "summary": f"搜TOOL'{query}'，成功：未匹配到工具（共 {total_tools} 个工具）",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜TOOL), 补"成功"(零匹配是成功执行) — 小欧-2026-10-14
             "action": {"tool": "searchtool", "tool_zh": "搜TOOL", "params": {"query": query}},
-            "status": {"exec_code": "warning", "message": "完成-未找到匹配工具", "code": "",
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "",
                        "detail": f"未找到与关键词匹配的工具。当前可搜的能力面: {_available}",
                        "hint": "建议更换关键词后重试（可参考上述能力面），或直接描述你要完成的任务"},
             "duration_ms": duration_ms,
@@ -241,7 +242,7 @@ def _build_tool_search_llm_data(exec_code: str, duration_ms: int, query: str,
     return {
         "summary": f"搜TOOL'{query}'，成功：匹配 {total_matched} 个（共 {total_tools} 个工具）",
         "action": {"tool": "searchtool", "tool_zh": "搜TOOL", "params": {"query": query}},
-        "status": {"exec_code": "success", "message": f"完成:匹配{total_matched}个", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"matched": {"value": total_matched, "text": f"{total_matched}个"}, "total": {"value": total_tools, "text": f"{total_tools}个"}},
     }

@@ -10,6 +10,7 @@ mouse_move — 移动鼠标到指定位置
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-07-30 - 小欧 - 运行时异常hint去掉"或pyautogui库是否可用"(pyautogui已通过检查)
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 鼠标移动→移动鼠标
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 坐标不放入message
 
 import time as _time_mod
 from typing import Any, Dict
@@ -33,7 +34,7 @@ def _build_mouse_move_llm_data(exec_code: str, duration_ms: int, x: int, y: int,
     return {
         "summary": f"移动鼠标到({x},{y})，成功",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(移动鼠标) — 小欧-2026-10-14
         "action": {"tool": "mouse_move", "tool_zh": "移动鼠标", "params": {"x": x, "y": y}},
-        "status": {"exec_code": "success", "message": f"完成:({x},{y})", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": {},
     }
 

@@ -20,6 +20,7 @@ generate_chart — 使用matplotlib生成数据可视化图表
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 图表类型/结果保留在summary/artifacts
 import json
 import os
 import time as _time_mod
@@ -73,7 +74,7 @@ def _build_generate_chart_llm_data(exec_code, duration_ms, chart_type="", dest="
         return {
             "summary": f"生成图表{_target}，失败：{detail}",
             "action": {"tool": "generate_chart", "tool_zh": "生成图表", "params": _act_params},
-            "status": {"exec_code": "error", "message": "生成图表失败", "code": ERR_DOC_CHART_GENERATE, "detail": detail, "hint": hint if hint else "请检查数据和参数"},
+            "status": {"exec_code": "error", "message": "失败", "code": ERR_DOC_CHART_GENERATE, "detail": detail, "hint": hint if hint else "请检查数据和参数"},
             "duration_ms": duration_ms,
             "metrics": {},
         }
@@ -83,7 +84,7 @@ def _build_generate_chart_llm_data(exec_code, duration_ms, chart_type="", dest="
     return {
         "summary": f"生成图表{_target}，成功：{chart_type}，已保存为{dest}",  # 2026-10-14 小欧 - summary 统一口径: 半角冒号改全角 — 小欧-2026-10-14
         "action": {"tool": "generate_chart", "tool_zh": "生成图表", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"成功:{chart_type}已保存", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": metrics,
     }

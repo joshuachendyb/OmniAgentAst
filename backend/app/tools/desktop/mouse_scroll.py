@@ -14,6 +14,7 @@ mouse_scroll — 鼠标滚轮滚动
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 滚动细节保留在summary/detail/hint
 
 import time as _time_mod
 from typing import Any, Dict
@@ -31,14 +32,14 @@ def _build_mouse_scroll_llm_data(exec_code: str, duration_ms: int, direction: st
         return {
             "summary": "鼠标滚动，失败",
             "action": {"tool": "mouse_scroll", "tool_zh": "鼠标滚动", "params": {"direction": direction, "amount": amount}},
-            "status": {"exec_code": "error", "message": "滚动失败", "code": err_code or ERR_DESKTOP_MOUSE_SCROLL, "detail": detail, "hint": hint if hint else "请检查滚动参数"},
+            "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_DESKTOP_MOUSE_SCROLL, "detail": detail, "hint": hint if hint else "请检查滚动参数"},
             "duration_ms": duration_ms, "metrics": {},
         }
     direction_cn = {"up": "向上", "down": "向下"}.get(direction, direction)
     return {
         "summary": f"鼠标滚动，成功：{direction_cn}，滚动{amount}次",  # 2026-10-14 小欧 - summary 统一口径: 完成改成功, 半角逗号改全角 — 小欧-2026-10-14
         "action": {"tool": "mouse_scroll", "tool_zh": "鼠标滚动", "params": {"direction": direction, "amount": amount}},
-        "status": {"exec_code": "success", "message": "完成", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": {},
     }
 

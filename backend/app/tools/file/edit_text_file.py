@@ -67,6 +67,7 @@ F4: edit — 编辑文本文件
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; success/warning 按 _exec_code 选三态词
 
 import asyncio
 import difflib
@@ -361,7 +362,7 @@ def _build_edit_text_file_llm_data(
     return {
         "summary": _summary,
         "action": {"tool": "edit", "tool_zh": "编辑", "params": _act_params},
-        "status": {"exec_code": _exec_code, "message": "完成", "code": "", "detail": _warning_msg or syntax_warning, "hint": _hint},
+        "status": {"exec_code": _exec_code, "message": "成功" if _exec_code == "success" else "完成但有警告", "code": "", "detail": _warning_msg or syntax_warning, "hint": _hint},
         "duration_ms": duration_ms,
         "metrics": {
             "applied": {"value": applied, "text": f"{applied}/{total}处"},

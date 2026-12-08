@@ -14,6 +14,7 @@ timer_clear — 清除定时器
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 已取消/不存在等不放入message
 
 import time as _time_mod
 from typing import Any, Dict
@@ -38,7 +39,7 @@ def _build_timer_clear_llm_data(exec_code: str, duration_ms: int, timer_id: str,
     return {
         "summary": f"清定时器{timer_id}，成功：{status_text}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(清定时器) — 小欧-2026-10-14
         "action": {"tool": "timer_clear", "tool_zh": "清定时器", "params": {"timer_id": timer_id}},
-        "status": {"exec_code": "success", "message": f"{status_text}", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {},
     }

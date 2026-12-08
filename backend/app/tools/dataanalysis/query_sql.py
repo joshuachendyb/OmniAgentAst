@@ -25,6 +25,7 @@ query_sql — 执行只读SQL查询
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 查询结果/错误原因不放入message
 import re  # 2026-07-31 小欧: CTE体写操作检测
 import sqlite3
 import time as _time_mod
@@ -92,7 +93,7 @@ def _build_query_sql_llm_data(exec_code, duration_ms, sql, row_count, columns, d
         return {
             "summary": f"查询SQL{_target}，失败",
             "action": {"tool": "query_sql", "tool_zh": "查询SQL", "params": _act_params},
-            "status": {"exec_code": "error", "message": detail if detail else "查询失败", "code": ERR_SQL_EXEC, "detail": detail, "hint": hint if hint else "请检查SQL语法"},
+            "status": {"exec_code": "error", "message": "失败", "code": ERR_SQL_EXEC, "detail": detail, "hint": hint if hint else "请检查SQL语法"},
             "duration_ms": duration_ms,
             "metrics": {},
         }
@@ -103,7 +104,7 @@ def _build_query_sql_llm_data(exec_code, duration_ms, sql, row_count, columns, d
     return {
         "summary": f"查询SQL{_target}，成功：{row_count}行，列：{col_text}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(查询SQL), 半角标点改全角 — 小欧-2026-10-14
         "action": {"tool": "query_sql", "tool_zh": "查询SQL", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"成功:{row_count}行", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"row_count": {"value": row_count, "text": f"{row_count}行"}, "columns": {"value": _preview_cols, "text": f"列: {col_text}"}},
         "truncated": truncated,

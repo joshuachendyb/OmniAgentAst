@@ -313,6 +313,7 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
 #   进程创建交给宿主 submit; 打开输出文件/句柄继承/脱离控制台由宿主完成, 主进程不再 CreateProcessW。
 # 2026-12-07 小欧 - _run_in_host 上抛 stdout/stderr 编码判定, 可疑/有损转 warning 显性告知, 不再静默乱码;
 #   三堂会审整改: import 排序 I001、E701 多语句、W293 空行空白全部清零。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; warning 用完成但有警告
 import locale
 import os
 import re
@@ -748,7 +749,7 @@ def _build_execute_shell_command_llm_data(
         return {
             "summary": f"执行Shell命令{cmd_short}，部分成功：{_warn_msg}{_switch_suffix}",  # 2026-10-14 小欧 - summary 统一口径: 去",提示说明", 警告信息保留 — 小欧-2026-10-14
             "action": {"tool": "bash", "tool_zh": "执行", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "成功（有警告）", "code": err_code or "", "detail": detail or f"退出码{returncode}，标准错误{stderr_len}字符", "hint": hint},
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": err_code or "", "detail": detail or f"退出码{returncode}，标准错误{stderr_len}字符", "hint": hint},
             "duration_ms": duration_ms,
             "metrics": {"exit_code": {"value": returncode, "text": f"退出码{returncode}"}, "stderr_len": {"value": stderr_len, "text": f"stderr {stderr_len}字符"}, **_switch_metric},
         }

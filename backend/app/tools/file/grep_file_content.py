@@ -56,6 +56,7 @@ F7: grep_file_content — 搜索文件内容
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 搜索数量/截断/可疑文件进入detail/hint/metrics
 
 import asyncio
 import fnmatch as fnm
@@ -136,11 +137,9 @@ def _build_grep_file_content_llm_data(
         _detail_parts = []
         _hint_parts = []
         summary_suffix = ""
-        warning_message = "结果可能不完整"
         if truncated:
             _timeout_suffix = f"，超时({_timeout_sec}秒)" if truncated_by_deadline else ""
             summary_suffix += f"（结果被截断，可能不完整）{_timeout_suffix}"
-            warning_message = "结果被截断，可能不完整"
             if truncated_by_deadline:
                 _detail_parts.append(f"搜索超时（{_timeout_sec}秒）")
                 _hint_parts.append(f"搜索超时（{_timeout_sec}秒），可缩小搜索范围或增加超时时间")
@@ -158,7 +157,7 @@ def _build_grep_file_content_llm_data(
         return {
             "summary": f"搜内容{{{pattern}}}，成功：{total_files}个文件{total_matches}行匹配{summary_suffix}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜内容), 去",提示说明" — 小欧-2026-10-14
             "action": {"tool": "grep", "tool_zh": "搜内容", "params": _act_params},
-            "status": {"exec_code": "warning", "message": warning_message, "code": "", "detail": warning_detail, "hint": warning_hint},
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": warning_detail, "hint": warning_hint},
             "duration_ms": duration_ms,
             "metrics": {
                 "total_files": {"value": total_files, "text": f"{total_files}个文件"},
@@ -168,7 +167,7 @@ def _build_grep_file_content_llm_data(
     return {
         "summary": f"搜内容{{{pattern}}}，成功：{total_files}个文件{total_matches}行匹配",
         "action": {"tool": "grep", "tool_zh": "搜内容", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"完成：{total_files}个文件{total_matches}行匹配", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {
             "total_files": {"value": total_files, "text": f"{total_files}个文件"},
