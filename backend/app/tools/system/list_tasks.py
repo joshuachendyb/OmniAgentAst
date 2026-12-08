@@ -10,7 +10,7 @@ list_tasks — 列出Windows计划任务
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 列出任务→列任务
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 任务数量/失败原因不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 # 2026-12-08 小欧 - P1 no-loss: 失败原因为空时补默认失败原因, 原message信息进入detail
 # 2026-12-08 小欧 - Phase3: summary 去与 detail/metrics 绝对重复的内容
 import platform
@@ -95,14 +95,14 @@ def _build_list_tasks_llm_data(exec_code: str, duration_ms: int, tasks: List[Dic
         return {
             "summary": "列任务，失败",
             "action": {"tool": "list_tasks", "tool_zh": "列任务", "params": _params},
-            "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_TASK_LIST, "detail": _detail, "hint": hint if hint else "请检查任务名称和系统设置"},
+            "status": {"exec_code": "error", "message": f"失败：{_detail}" if _detail else "失败", "code": err_code or ERR_TASK_LIST, "detail": _detail, "hint": hint if hint else "请检查任务名称和系统设置"},
             "duration_ms": duration_ms,
             "metrics": {},
         }
     return {
         "summary": f"列任务，成功：共{total_raw}个，匹配{total_matched}个",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(列任务) — 小欧-2026-10-14
         "action": {"tool": "list_tasks", "tool_zh": "列任务", "params": _params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：共{total_raw}个，匹配{total_matched}个", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"total": {"value": total_raw, "text": f"{total_raw}个"}, "matched": {"value": total_matched, "text": f"{total_matched}个"}},
     }

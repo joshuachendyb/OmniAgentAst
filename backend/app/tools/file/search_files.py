@@ -12,7 +12,7 @@
 # 2026-10-20 小欧 - find 搜索根类型校验: EXISTS→LIST_DIR(must_be=dir), 文件当搜索根原空匹配误报成功, 现报"不是目录"
 # 2026-11-13 商量 - 文件名匹配模式支持花括号多扩展名: fnmatch 不认 {a,b}, LLM 写 "*.{py,ts,tsx}"
 #   必然 0 命中; 改走单源 expand_braces 展开后任一模式命中即算命中(与 grep 工具同一单源, 不重复实现)
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 匹配数/截断不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import asyncio
 import fnmatch
@@ -121,7 +121,7 @@ def _build_search_files_llm_data(
     return {
         "summary": summary,
         "action": {"tool": "find", "tool_zh": "搜文件", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：共{total}个匹配项，第{user_offset+1}-{total}项" if user_offset else ("成功：未找到匹配" if total == 0 else f"成功：共{total}个匹配项"), "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {
             "total": {"value": total, "text": f"{total}个匹配"},

@@ -68,7 +68,7 @@ N3: fetchpage — 获取和处理网页内容
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 格式/HTTP/截断等不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 # 2026-12-08 小欧 - Phase2: warning summary 状态词统一完成但有警告
 # 2026-12-08 小欧 - Phase3: success detail 保留(summary 之外仍有独立说明, 旧测试亦依赖)
 import asyncio
@@ -606,7 +606,7 @@ def _build_fetch_webpage_llm_data(
     return {
         "summary": summary,
         "action": {"tool": "fetchpage", "tool_zh": "读网页", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": detail, "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{mime_type}，HTTP {status_code}" if mime_type else f"成功：{extract_format}格式，HTTP {status_code}", "code": "", "detail": detail, "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"status_code": {"value": status_code, "text": f"HTTP {status_code}"}},
     }

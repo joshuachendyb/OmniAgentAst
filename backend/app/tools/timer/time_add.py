@@ -13,7 +13,7 @@ time_add — 时间加减运算
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 时间结果保留在summary/metrics
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import time as _time_mod
 from datetime import datetime, timedelta, timezone
@@ -40,7 +40,7 @@ def _build_time_add_llm_data(exec_code: str, duration_ms: int, result_time: str,
     return {
         "summary": f"加减时间{delta:+g} {unit}，成功：{result_time}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(加减时间), 成功后置 — 小欧-2026-10-14
         "action": {"tool": "timeadd", "tool_zh": "加减时间", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{result_time}", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         # 2026-11-15 小欧 - 星期信息入 metrics(原先算出即丢弃, LLM 拿不到结果日是周几): 仅在成功分支给出
         "metrics": {"weekday": {"value": isoweekday, "text": weekday}},

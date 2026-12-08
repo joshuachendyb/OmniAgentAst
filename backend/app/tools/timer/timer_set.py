@@ -27,7 +27,7 @@ timer_set — 设置定时器
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 触发时间/延迟/ID不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import asyncio
 import math
@@ -227,7 +227,7 @@ def _build_timer_set_llm_data(exec_code: str, duration_ms: int, timer_id: str, t
     return {
         "summary": f"设定时器{_delay_sec}秒，成功：{timer_id}，{_delay_sec // 60}分钟后触发",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(设定时器) — 小欧-2026-10-14
         "action": {"tool": "timer_set", "tool_zh": "设定时器", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{_delay_sec // 60}分钟后触发" if _delay_sec >= 60 else f"成功：{_delay_sec}秒后触发", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"delay": {"value": delay, "text": f"{_delay_sec // 60}分钟"}},
     }

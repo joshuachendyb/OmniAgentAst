@@ -25,7 +25,7 @@ D7: write_pdf — 写入PDF文档
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 字符数不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import os
 import re
@@ -115,7 +115,7 @@ def _build_write_pdf_llm_data(
     return {
         "summary": f"写PDF{file_path}，成功：{char_count}字符",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(写PDF) — 小欧-2026-10-14
         "action": {"tool": "write_pdf", "tool_zh": "写PDF", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{char_count}字符", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {
             "char_count": {"value": char_count, "text": f"{char_count}字符"},

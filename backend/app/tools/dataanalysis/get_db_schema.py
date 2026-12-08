@@ -13,7 +13,7 @@ get_db_schema — 获取数据库结构元数据
 """
 # 【铁规】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 表数量保留在metrics/summary
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 # 2026-12-08 小欧 - Phase3: summary 去重复 detail/metrics
 
 import fnmatch
@@ -152,7 +152,7 @@ def _build_get_db_schema_llm_data(exec_code, duration_ms, total_tables=0, table_
     return {
         "summary": f"取结构{_target}，成功：{total_tables}个表",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(取结构) — 小欧-2026-10-14
         "action": {"tool": "get_db_schema", "tool_zh": "取表结构", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{total_tables}个表", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"total": {"value": total_tables, "text": f"{total_tables}个表"}, "tables": {"value": table_names, "text": f"表: {', '.join(table_names[:GET_DB_SCHEMA_OUTPARM_LIMIT_TABLES])}"}},
     }

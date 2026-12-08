@@ -39,7 +39,7 @@ question — 阻塞式人机问答(执行中收集偏好 / 澄清歧义 / 获取
 【铁规3】计时(duration_ms/wait_ms)只在 main 函数。
 【指标语义】metrics 裸数字不自解释, 等待时长等值必须在 detail 附语义说明("等待用户作答耗时 Nms")。
 """
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 未答/截断原因进入detail/hint
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 # 2026-12-08 小欧 - metrics.wait_ms 改结构化 {value, text}: 与其余工具 metrics 结构一致, text 供前端直接展示
 # 2026-12-08 小欧 - 等待时长语义说明拼进 detail(三态统一带): "等待用户作答耗时 Nms", 让裸指标可读
 import time as _time_mod
@@ -254,7 +254,7 @@ def _build_question_llm_data(
             hint_parts.append(UNANSWERED_HINT)
         # message 只表三态; 未答/截断细分进 detail/hint — 小欧-2026-12-08
         status = {
-            "exec_code": "warning", "message": "完成但有警告", "code": "",
+            "exec_code": "warning", "message": "完成但有警告：有未答和截断" if warnings and answered < total else ("完成但有警告：有截断" if warnings else "完成但有警告：有未答"), "code": "",
             "detail": "; ".join(detail_parts), "hint": "".join(hint_parts),
         }
     else:

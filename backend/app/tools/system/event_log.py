@@ -12,7 +12,7 @@ event_log — 获取系统事件日志
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 事件数量/失败原因不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import json as json_module
 import platform
 import subprocess
@@ -48,7 +48,7 @@ def _build_event_log_llm_data(exec_code: str, duration_ms: int, log_name: str, e
         return {
             "summary": err_summary,
             "action": {"tool": "event_log", "tool_zh": "读日志", "params": _act_params},
-            "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_SYSTEM_EVENT_LOG, "detail": detail, "hint": hint if hint else "请检查日志名称、级别和权限"},
+            "status": {"exec_code": "error", "message": f"失败：{detail}" if detail else "失败", "code": err_code or ERR_SYSTEM_EVENT_LOG, "detail": detail, "hint": hint if hint else "请检查日志名称、级别和权限"},
             "duration_ms": duration_ms,
             "metrics": {},
         }
@@ -56,7 +56,7 @@ def _build_event_log_llm_data(exec_code: str, duration_ms: int, log_name: str, e
     return {
         "summary": summary_text,
         "action": {"tool": "event_log", "tool_zh": "读日志", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{event_count}条事件", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"events": {"value": event_count, "text": f"{event_count}条"}},
     }

@@ -44,7 +44,7 @@ subagent — 子智能体委托工具实现（入口函数名 delegateagent 与�
 2026-12-06 11:32 小欧 - 三堂会审补漏: 入口校验错误(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled)前后台都可能产生, 前台 _build_sync_error_result 也补映射, 与后台同口径细分
 2026-12-06 16:52 小欧 - 语义整改: _build_metrics 键 steps→llm_call_count、文案"N步"→"N轮"(值本就是LLM调用轮数非业务步数); 三处调用同步从 runner 的 llm_call_count 键取值, 消除"steps: 16步"失实
 """
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 失败分类与原因保留在detail/hint/code
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -324,7 +324,7 @@ def _build_sync_error_result(
     return build_error(
         data={},
         llm_data=_build_subagent_llm_data(
-            "error", duration_ms, agent, params, "失败",
+            "error", duration_ms, agent, params, f"失败：{_fail_message}" if _fail_message else "失败",
             result_text=_brief, code=_code, detail=_detail_out, hint=_hint,
             metrics=_build_metrics(_rounds, _usage),
         ),
@@ -359,7 +359,7 @@ def _build_background_error_result(
     return build_error(
         data={},
         llm_data=_build_subagent_llm_data(
-            "error", duration_ms, agent, params, "失败",
+            "error", duration_ms, agent, params, f"失败：{_message}" if _message else "失败",
             result_text=_detail, code=_code, detail=_detail_out,
             hint=_hint,
             metrics=_build_metrics(_rounds, _usage),
@@ -422,7 +422,7 @@ async def delegateagent(
         return build_error(data={}, llm_data=_build_subagent_llm_data(
             "error", _elapsed_ms(start), agent or "?",
             _build_action_params(agent, prompt, description, context, background, model),
-            "失败", result_text="参数错误", code=ERR_INVALID_PARAMS, detail=err,
+            "失败：参数错误", result_text="参数错误", code=ERR_INVALID_PARAMS, detail=err,
             hint="补齐必填项：agent/prompt/description 非空，context 为字典，model 仅 provider/model",
         ))
 

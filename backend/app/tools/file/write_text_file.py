@@ -65,7 +65,7 @@ F2: write — 写文本文件
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; warning 原因保留在detail/hint
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 # 2026-12-08 小欧 - Phase4: [1] 3.4.2 最小样板; warning/success summary 带写入字节, syntax warning 补 artifacts
 
 import asyncio
@@ -242,7 +242,7 @@ def _build_write_text_file_llm_data(
         return {
             "summary": f"写文件{file_path}，完成但有警告：写入{bytes_written}字节",
             "action": {"tool": "write", "tool_zh": "写文件", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": detail or mtime_warning, "hint": hint or "请确认编码是否正确"},
+            "status": {"exec_code": "warning", "message": f"完成但有警告：{detail or mtime_warning}", "code": "", "detail": detail or mtime_warning, "hint": hint or "请确认编码是否正确"},
             "duration_ms": duration_ms,
             "metrics": {
                 "bytes_written": {"value": bytes_written, "text": f"{bytes_written}字节"},

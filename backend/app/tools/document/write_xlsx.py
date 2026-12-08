@@ -24,7 +24,7 @@ D6: write_xlsx — 写入Excel文档
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 警告/行数不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import time as _time_mod
 from pathlib import Path
@@ -135,14 +135,14 @@ def _build_write_xlsx_llm_data(
         return {
             "summary": f"写EXCEL{file_path}，警告：{detail}",
             "action": {"tool": "write_xlsx", "tool_zh": "写EXCEL", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": detail, "hint": hint if hint else "请检查传入的data参数"},
+            "status": {"exec_code": "warning", "message": f"完成但有警告：{detail}" if detail else "完成但有警告", "code": "", "detail": detail, "hint": hint if hint else "请检查传入的data参数"},
             "duration_ms": duration_ms,
             "metrics": {},
         }
     return {
         "summary": f"写EXCEL{file_path}，成功：{row_count}行",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(写EXCEL) — 小欧-2026-10-14
         "action": {"tool": "write_xlsx", "tool_zh": "写EXCEL", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{row_count}行", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {
             "row_count": {"value": row_count, "text": f"{row_count}行"},

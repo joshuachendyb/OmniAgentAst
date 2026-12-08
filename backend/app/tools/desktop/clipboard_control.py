@@ -21,7 +21,7 @@ clipboard_control — 剪贴板操作(read/write)
 # 2026-07-31 - 小欧 - 三堂会审修复B10:截断后char_count原为截断长度+标记,改报原始长度original_len
 # 2026-07-31 - 小欧 - 三堂会审修复B26:read路径pyperclip.paste失败补warning日志与write路径对齐
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 剪贴板→剪贴读写
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 读/写动作与字符数不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import ctypes
 import time as _time_mod
 from typing import Any, Dict, Literal, Optional
@@ -49,7 +49,7 @@ def _build_clipboard_control_llm_data(exec_code: str, duration_ms: int, action: 
     return {
         "summary": f"剪贴板{_action_zh}，成功：{char_count}个字符",  # 2026-10-14 小欧 - summary 统一口径: 英文 action 改中文(_action_zh), 成功后置 — 小欧-2026-10-14
         "action": {"tool": "clipboard_control", "tool_zh": "剪贴读写", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{char_count}个字符", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": {"chars": {"value": char_count, "text": f"{char_count}个"}},
     }
 

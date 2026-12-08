@@ -50,7 +50,7 @@ N4: searchweb — 搜索网络获取最新信息
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 搜索失败原因/结果数不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 # 2026-12-08 小欧 - Phase3: success summary 保持原文(含 result_count), 与 metrics.results 并存
 
 import asyncio
@@ -188,14 +188,14 @@ def _build_search_web_llm_data(
         return {
             "summary": f"{_zh}{{{query}}}，失败",
             "action": {"tool": "searchweb", "tool_zh": _zh, "params": _act_params},
-            "status": {"exec_code": "error", "message": "失败", "code": err_code, "detail": detail, "hint": hint if hint else "请检查搜索词和网络连接"},
+            "status": {"exec_code": "error", "message": f"失败：{detail}" if detail else "失败", "code": err_code, "detail": detail, "hint": hint if hint else "请检查搜索词和网络连接"},
             "duration_ms": duration_ms,
             "metrics": {},
         }
     return {
         "summary": f"{_zh}{{{query}}}，成功：{result_count}条结果",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜网络) — 小欧-2026-10-14
         "action": {"tool": "searchweb", "tool_zh": _zh, "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": detail, "hint": hint},
+        "status": {"exec_code": "success", "message": f"成功：{result_count}条结果", "code": "", "detail": detail, "hint": hint},
         "duration_ms": duration_ms,
         # 2026-11-23 小欧 - 无引擎(全链空/失败)时不输出 engine 指标: 原来给空串, 前端渲染成"引擎"空标签
         "metrics": {"results": {"value": result_count, "text": f"{result_count}条"},

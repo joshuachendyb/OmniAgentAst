@@ -20,7 +20,7 @@ registry_write — 写入Windows注册表键值
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 写入注册表→写注册表
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 写入值保留在summary
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import time as _time_mod
 import winreg
@@ -110,7 +110,7 @@ def _build_registry_write_llm_data(exec_code: str, duration_ms: int, path: str, 
     return {
         "summary": f"写注册表{path}，成功：{value_name}={value}（{value_type}）",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(写注册表) — 小欧-2026-10-14
         "action": {"tool": "registry_write", "tool_zh": "写注册表", "params": {"path": path, "value_name": value_name}},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{value_name}={value}", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {},
     }

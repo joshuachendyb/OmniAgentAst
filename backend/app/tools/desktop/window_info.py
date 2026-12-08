@@ -13,7 +13,7 @@ window_info — 列出所有窗口
 # 2026-07-30 - 小欧 - hint区分非Windows平台vs缺pywin32库
 # 2026-08-05 - 小欧 - 三堂会审修复#3: find_windows_by_title 加 IsWindowVisible 过滤, 与 window_focus/window_resize 枚举口径统一, 避免 set_window_state 操作隐藏窗口
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 获取→取窗口信息
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 窗口数量/筛选/错误不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import platform
 import time as _time_mod
 from typing import Any, Dict, List, Optional
@@ -133,13 +133,13 @@ def _build_window_info_llm_data(exec_code: str, duration_ms: int, window_count: 
         return {
             "summary": f"取窗口信息{_target}，失败" + (f"：{detail}" if detail else ""),
             "action": {"tool": "window_info", "tool_zh": "取窗口信息", "params": _act_params},
-            "status": {"exec_code": "error", "message": "失败", "code": ERR_WINDOW_LIST, "detail": detail, "hint": hint if hint else "请检查窗口筛选条件"},
+            "status": {"exec_code": "error", "message": f"失败：{detail}" if detail else "失败", "code": ERR_WINDOW_LIST, "detail": detail, "hint": hint if hint else "请检查窗口筛选条件"},
             "duration_ms": duration_ms, "metrics": {},
         }
     return {
         "summary": f"取窗口信息{_target}，成功：共{window_count}个窗口",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(取窗口信息) — 小欧-2026-10-14
         "action": {"tool": "window_info", "tool_zh": "取窗口信息", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{window_count}个窗口", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"windows": {"value": window_count, "text": f"{window_count}个"}},
     }

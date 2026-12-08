@@ -12,7 +12,7 @@ mouse_position — 获取鼠标当前位置
 # 2026-07-30 - 小欧 - error_detail/hint修正:不提win32api/pywin32(实际用ctypes标准库)
 # 2026-07-31 - 小欧 - 三堂会审修复B19:补import ctypes.wintypes,原ctypes主路径因未导入该子模块抛AttributeError成为死代码,始终走pyautogui fallback
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 获取鼠标位置→鼠标位置
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 坐标不放入message
+# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import ctypes
 import ctypes.wintypes
 import time as _time_mod
@@ -39,7 +39,7 @@ def _build_mouse_position_llm_data(exec_code: str, duration_ms: int, x=0, y=0, d
     return {
         "summary": f"获取鼠标位置，成功：当前({x},{y})",  # 2026-10-14 小欧 - summary 统一口径: 成功后置全角冒号(获取比 tool_zh 更动作, 保留) — 小欧-2026-10-14
         "action": {"tool": "mouse_position", "tool_zh": "鼠标位置", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：({x},{y})", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": {},
     }
 
