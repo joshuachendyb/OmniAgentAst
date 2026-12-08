@@ -215,6 +215,7 @@
 # 2026-12-08 小欧 - 移除 action.params 的 shell_type_requested(值恒为 auto, 与 summary 尾部及
 #   metrics.shell_type_switch 的切换说明冗余): 路由留痕唯一由 summary 尾部 + metrics.shell_type_switch 承担;
 #   同步删 _build 与 _host_error_result 的 requested 形参及全部调用实参, _requested_shell_type 变量随之删除
+# 2026-12-08 小欧 - error 分支 summary 补 _switch_suffix: 与 warning/success 对齐, 路由切换留痕三态一致
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -737,7 +738,7 @@ def _build_execute_shell_command_llm_data(
     if exec_code == "error":
         _detail = detail or (f"退出码{returncode}" if returncode is not None else "执行异常")
         return {
-            "summary": f"执行Shell命令{cmd_short}，失败",
+            "summary": f"执行Shell命令{cmd_short}，失败{_switch_suffix}",
             "action": {"tool": "bash", "tool_zh": "执行", "params": _act_params},
             "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_SHELL_EXEC, "detail": _detail, "hint": hint if hint else "请检查命令语法和参数"},
             "duration_ms": duration_ms,
