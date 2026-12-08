@@ -33,7 +33,7 @@
 # 2026-12-07 小欧 心跳间隔随事件下发: _started_data 与 _runtime_state 均携带 heartbeat_interval_s,
 #   前端据事件值校正失联阈值(不再硬编码 20), 配置热更后下一拍即生效 — 小欧-2026-12-07
 # 2026-12-07 小欧 心跳间隔缺省/下限常量化(_DEFAULT/_MIN_HEARTBEAT_INTERVAL_S), 消除散落魔法数 — 小欧-2026-12-07
-# 2026-12-08 小欧 三堂会审整改: ①register/_heartbeat_once 心跳间隔锁外取值(锁内零 stat I/O);
+# 2026-12-08 小欧 并发与收尾整改: ①register/_heartbeat_once 心跳间隔锁外取值(锁内零 stat I/O);
 #   ②取消意图判定并入登记锁、cancel 意图写入并入匹配锁, 消除"扫描-写意图/登记-查意图"TOCTOU;
 #   ③finish 锁外终态补偿采样, 收尾 exit_code/尾部落台账; ④心跳常驻协程改 spawn_bg;
 #   ⑤attach_loop 启动失败回滚标志。 — 小欧-2026-12-08
@@ -510,7 +510,7 @@ class TaskHub:
                 #   ① requested>0: 本次真取消了活跃任务(窗口期后登记的子任务应继承意图);
                 #   ② matched==0: cancel 先到、register 后到的纯窗口(预期有排队/提交中的任务)。
                 #   切忌对"全部 already_requested/already_terminal 且 requested=0"的冗余调用写意图,
-                #   否则 TTL 内同 owner 新建的无关任务会被 _has_cancel_intent 命中并秒取消(已实测 bug)。
+                #   否则 TTL 内同 owner 新建的无关任务会被 _has_cancel_intent 命中并秒取消。
                 if len(requested) > 0 or result["matched"] == 0:
                     now = time.monotonic()
                     if task_key is not None:
