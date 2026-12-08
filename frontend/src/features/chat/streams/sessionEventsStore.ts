@@ -9,6 +9,7 @@
  *   chatStream*   = 任务内容：seq + Journal + after_seq 续传，不许丢。
  *   可靠性模型 = 落库为真源 + 断点续传（断线/重启后按 lastEventId 回放补齐）；
  *   重连对账保留为额外兜底, 不再是唯一可靠性来源。
+ *   首次连接(无本地游标)以 ready 帧 max_event_id 播种, 不整段回放历史; 当前状态由对账快照负责。
  *
  * 心跳(task_heartbeat)可再生、不入库, 后端给 event_id=0 不占游标, 故不推进续传游标。
  *
@@ -112,6 +113,9 @@ function handleFrame(ev: LifecycleEvent): void {
     // id 持久化且跨重启连续: 正常保留 lastEventId 精确续传(不因进程重启清零、避免整段重放)。
     // 仅当手里游标越过后端最大 id(库被重置/清空)才归零, 否则下一次连接会跳过全部新事件。
     if (lastEventId > maxId) lastEventId = 0;
+    // 首次连接(尚无游标)以库内最大 id 播种: 只续传本次连接之后的新事件, 不整段回放历史。
+    // 当前可见状态由各消费方的「对账」(快照唯一入口)负责, 而非重放历史事件流累积。
+    else if (lastEventId === 0) lastEventId = maxId;
     return; // ready 不下发业务消费者
   }
   if (ev.type === 'ping') return; // 纯传输层保活

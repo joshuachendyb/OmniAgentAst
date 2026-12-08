@@ -11,6 +11,7 @@
 # 2026-12-04 小欧 - 新增 EVENT_BG_SHELL_DONE: 后台完成在路由入口无条件播报, 前端收到即对账 — 小欧-2026-12-04
 # 2026-12-05 - 小欧 - 删除 EVENT_BG_SHELL_DONE: 后台终态并入 task_ended(带 kind), 事件模型归一
 # 2026-12-08 - 小欧 - 游标播种失败改 fail-closed(不再从 0 起撞号丢事件), 交 main 降级; 明确单进程部署约束; 加 assert_single_worker 启动期断言 — 小欧-2026-12-08
+# 2026-12-08 小欧 - 屏障 set_result 加 done 守卫: flush 超时会 cancel barrier future, 写协程再 set_result 抛 InvalidStateError 且无 except 兜底会终结写协程致可靠通道静默死亡
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -164,7 +165,10 @@ class EventBus:
                 if kind == _Q_STOP:
                     return
                 if kind == _Q_BARRIER:
-                    item[1].set_result(True)
+                    # flush 超时会 cancel 该 future, set_result 对已取消 future 抛 InvalidStateError;
+                    # 写协程无 except 兜底, 一旦抛出即终结 → 后续事件永不落库(可靠通道静默死亡)。故先判 done
+                    if not item[1].done():
+                        item[1].set_result(True)
                     continue
                 ev = item[1]
                 try:

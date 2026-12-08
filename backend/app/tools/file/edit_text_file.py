@@ -68,6 +68,7 @@ F4: edit — 编辑文本文件
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; success/warning 按 _exec_code 选三态词
+# 2026-12-08 小欧 - warning 分支 summary 状态词 "成功"→"完成但有警告": 与 status.message 三态词一致, 消除同返回体 summary 与 message 自相矛盾
 
 import asyncio
 import difflib
@@ -352,7 +353,7 @@ def _build_edit_text_file_llm_data(
     _added = sum(1 for _ln in (diff or "").splitlines() if _ln.startswith("+") and not _ln.startswith("+++"))
     _removed = sum(1 for _ln in (diff or "").splitlines() if _ln.startswith("-") and not _ln.startswith("---"))
     if _exec_code == "warning":
-        _summary = f"编辑文件{file_path}，成功:替换 {applied}/{total_matches} 处;新增{_added}行，删除{_removed}行"
+        _summary = f"编辑文件{file_path}，完成但有警告:替换 {applied}/{total_matches} 处;新增{_added}行，删除{_removed}行"
         if _warning_msg:
             _summary += f"，注意: {_warning_msg}"
         if syntax_warning:
