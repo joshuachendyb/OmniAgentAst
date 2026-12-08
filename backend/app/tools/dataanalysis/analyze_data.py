@@ -26,6 +26,7 @@ analyze_data  对数据集进行统计分析
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 数据规模/数值列数保留在metrics/summary
+# 2026-12-08 小欧 - Phase3: error summary 去重复 detail; success summary 去重复 metrics
 import time as _time_mod
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -98,7 +99,7 @@ def _build_analyze_data_llm_data(exec_code, duration_ms, row_count=0, numeric_co
     _target = path or "数据集"
     if exec_code == "error":
         return {
-            "summary": f"分析数据{_target}，失败：{detail}",
+            "summary": f"分析数据{_target}，失败",
             "action": {"tool": "analyze_data", "tool_zh": "分析数据", "params": _act_params},
             "status": {"exec_code": "error", "message": "失败", "code": ERR_DOC_ANALYZE_DATA, "detail": detail, "hint": hint if hint else "请检查数据格式"},
             "duration_ms": duration_ms,

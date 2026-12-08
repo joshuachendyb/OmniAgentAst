@@ -26,6 +26,7 @@ D5: write_docx — 写入Word文档
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 段落/字符/表格数量不放入message
+# 2026-12-08 小欧 - Phase3: summary 去与 detail/metrics 绝对重复的内容
 
 import re
 import time as _time_mod
@@ -135,7 +136,7 @@ def _build_write_docx_llm_data(
         #   (写期异常可能部分落盘, 不置, 避免误报)。与 write_text_file 语法阻断同口径。
         _detail = detail + ("；文件未写入磁盘(未创建新文件, 也未覆盖已有文件)" if not_written else "")
         return {
-            "summary": f"写WORD{file_path}，失败：{_detail}",
+            "summary": f"写WORD{file_path}，失败",
             "action": {"tool": "write_docx", "tool_zh": "写WORD", "params": _act_params},
             "status": {"exec_code": "error", "message": "失败", "code": ERR_WRITE_DOCX, "detail": _detail, "hint": hint if hint else "请检查路径和权限"},
             "duration_ms": duration_ms,

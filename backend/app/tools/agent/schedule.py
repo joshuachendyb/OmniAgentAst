@@ -19,6 +19,7 @@ schedule — 任务/计划清单(方案A: 纯回显, 与 opencode todoWrite 一�
 【铁规2】工具返回原始 data, 不调用 truncate_data_for_frontend。
 【铁规3】计时(duration_ms)只在 main 函数。
 """
+# 2026-12-08 小欧 - item_count 裸整数补 text 说明(去重不丢信息); summary 保持原文不动
 import time as _time_mod
 from typing import Any, Dict, List, Tuple
 
@@ -165,7 +166,8 @@ def _build_schedule_llm_data(
         "action": {"tool": "schedule", "tool_zh": "计划"},
         "status": status,
         "duration_ms": duration_ms,
-        "metrics": {"item_count": item_count},
+        # 数字单通道也要可读: 裸整数无说明时补 text, 保证去重后信息完整
+        "metrics": {"item_count": {"value": item_count, "text": f"共{item_count}项"}},
     }
     # plan_stage 宽松核对反馈(LLM 下一轮可见); 仅不一致或 update 持续引导时有值, 无反馈则不塞字段
     if plan_stage_note:

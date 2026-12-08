@@ -51,6 +51,7 @@ N4: searchweb — 搜索网络获取最新信息
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 搜索失败原因/结果数不放入message
+# 2026-12-08 小欧 - Phase3: summary 去 result_count(归 metrics.results)
 
 import asyncio
 import base64
@@ -192,7 +193,7 @@ def _build_search_web_llm_data(
             "metrics": {},
         }
     return {
-"summary": f"{_zh}{{{query}}}，成功：{result_count}条结果",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜网络) — 小欧-2026-10-14
+        "summary": f"{_zh}{{{query}}}，成功：{result_count}条结果",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜网络) — 小欧-2026-10-14
             "action": {"tool": "searchweb", "tool_zh": _zh, "params": _act_params},
         "status": {"exec_code": "success", "message": "成功", "code": "", "detail": detail, "hint": hint},
         "duration_ms": duration_ms,

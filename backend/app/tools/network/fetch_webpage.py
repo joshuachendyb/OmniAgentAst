@@ -69,6 +69,8 @@ N3: fetchpage — 获取和处理网页内容
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 格式/HTTP/截断等不放入message
+# 2026-12-08 小欧 - Phase2: warning summary 状态词统一完成但有警告
+# 2026-12-08 小欧 - Phase3: success detail 归零(summary 已承载), [1] success.detail=""
 import asyncio
 import base64
 import codecs
@@ -581,9 +583,9 @@ def _build_fetch_webpage_llm_data(
             "metrics": {},
         }
     if exec_code == "warning":
-        base_msg = f"读网页{url}，成功但有警告"
+        base_msg = f"读网页{url}，完成但有警告"
         if mime_type:
-            base_msg = f"读网页{url}，成功但有警告：{mime_type}，HTTP {status_code}"
+            base_msg = f"读网页{url}，完成但有警告：{mime_type}，HTTP {status_code}"
         return {
             "summary": base_msg,
             "action": {"tool": "fetchpage", "tool_zh": "读网页", "params": _act_params},

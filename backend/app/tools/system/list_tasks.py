@@ -12,6 +12,7 @@ list_tasks — 列出Windows计划任务
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 列出任务→列任务
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 任务数量/失败原因不放入message
 # 2026-12-08 小欧 - P1 no-loss: 失败原因为空时补默认失败原因, 原message信息进入detail
+# 2026-12-08 小欧 - Phase3: summary 去与 detail/metrics 绝对重复的内容
 import platform
 import subprocess
 import time as _time_mod
@@ -92,7 +93,7 @@ def _build_list_tasks_llm_data(exec_code: str, duration_ms: int, tasks: List[Dic
     if exec_code == "error":
         _detail = detail if detail else "获取计划任务列表失败"
         return {
-            "summary": f"列任务，失败：{detail}",
+            "summary": "列任务，失败",
             "action": {"tool": "list_tasks", "tool_zh": "列任务", "params": _params},
             "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_TASK_LIST, "detail": _detail, "hint": hint if hint else "请检查任务名称和系统设置"},
             "duration_ms": duration_ms,
@@ -140,8 +141,8 @@ def list_tasks(task_name: Optional[str] = None, state: str = "all") -> dict:
     except subprocess.TimeoutExpired:
         duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
         timeout_sec = TOOL_TIMEOUTS.get("task_control", TOOL_TIMEOUTS["default"])
-        llm_data = _build_list_tasks_llm_data("error", duration_ms, [], 0, 0, detail="", hint="命令执行超时，可重试", task_name=task_name or "", state=state, err_code=ERR_SHELL_TIMEOUT)  # 2026-10-14 小欧 - hint 补空(内部超时) — 小欧-2026-10-14
-        llm_data["summary"] = f"列任务，失败：超时({timeout_sec}秒)"
+        # 超时真因进 detail(原覆盖 summary), 不再用默认失败原因冒充
+        llm_data = _build_list_tasks_llm_data("error", duration_ms, [], 0, 0, detail=f"命令执行超时({timeout_sec}秒)", hint="命令执行超时，可重试", task_name=task_name or "", state=state, err_code=ERR_SHELL_TIMEOUT)
         return build_error(data={}, llm_data=llm_data)
     except ValueError as e:
         duration_ms = int((_time_mod.perf_counter() - t0) * 1000)

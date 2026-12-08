@@ -124,7 +124,7 @@ def _build_write_xlsx_llm_data(
         #   仅写前检查点置位, 写期异常不置避免误报)
         _detail = detail + ("；文件未写入磁盘(未创建新文件, 也未覆盖已有文件)" if not_written else "")
         return {
-            "summary": f"写EXCEL{file_path}，失败：{_detail}",
+            "summary": f"写EXCEL{file_path}，失败",
             "action": {"tool": "write_xlsx", "tool_zh": "写EXCEL", "params": _act_params},
             "status": {"exec_code": "error", "message": "失败", "code": ERR_WRITE_XLSX, "detail": _detail, "hint": hint if hint else "请检查路径和权限"},
             "duration_ms": duration_ms,

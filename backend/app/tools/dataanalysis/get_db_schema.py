@@ -14,6 +14,7 @@ get_db_schema — 获取数据库结构元数据
 # 【铁规】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 表数量保留在metrics/summary
+# 2026-12-08 小欧 - Phase3: summary 去重复 detail/metrics
 
 import fnmatch
 import re
@@ -142,7 +143,7 @@ def _build_get_db_schema_llm_data(exec_code, duration_ms, total_tables=0, table_
     _target = path or db_name or "database"
     if exec_code == "error":
         return {
-            "summary": f"取结构{_target}，失败" + (f"：{detail}" if detail else ""),
+            "summary": f"取结构{_target}，失败",
             "action": {"tool": "get_db_schema", "tool_zh": "取表结构", "params": _act_params},
             "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_DB_CONNECTION, "detail": detail, "hint": hint},
             "duration_ms": duration_ms,

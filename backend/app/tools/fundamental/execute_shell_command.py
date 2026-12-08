@@ -314,6 +314,7 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
 # 2026-12-07 小欧 - _run_in_host 上抛 stdout/stderr 编码判定, 可疑/有损转 warning 显性告知, 不再静默乱码;
 #   三堂会审整改: import 排序 I001、E701 多语句、W293 空行空白全部清零。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; warning 用完成但有警告
+# 2026-12-08 小欧 - warning detail 复用 _warn_msg(与 summary 同源); summary 保持原文
 import locale
 import os
 import re
@@ -732,11 +733,11 @@ def _build_execute_shell_command_llm_data(
         _act_params["cwd"] = cwd
     _switch_metric = {"shell_type_switch": {"text": shell_type_switch}} if shell_type_switch else {}
     # 2026-11-15 小欧 - 切换说明追加到 summary 尾部(用户要求留痕附加信息放 summary 尾巴)
-    _switch_suffix = f"；{shell_type_switch}" if shell_type_switch else ""
+    _switch_suffix = f"；切换为{shell_type_switch}" if shell_type_switch else ""
     if exec_code == "error":
         _detail = detail or (f"退出码{returncode}" if returncode is not None else "执行异常")
         return {
-            "summary": f"执行Shell命令{cmd_short}，失败{_switch_suffix}",
+            "summary": f"执行Shell命令{cmd_short}，失败",
             "action": {"tool": "bash", "tool_zh": "执行", "params": _act_params},
             "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_SHELL_EXEC, "detail": _detail, "hint": hint if hint else "请检查命令语法和参数"},
             "duration_ms": duration_ms,
@@ -747,9 +748,9 @@ def _build_execute_shell_command_llm_data(
         # 2026-10-05 小欧 - 单通道去冗余: summary 不再嵌 _warn_msg, 统一 `执行Shell命令{cmd_short}，成功`;
         #   stderr 长度入 metrics 结构化承接, _warn_msg 仍由 detail 承载(⚠ 警告行)
         return {
-            "summary": f"执行Shell命令{cmd_short}，部分成功：{_warn_msg}{_switch_suffix}",  # 2026-10-14 小欧 - summary 统一口径: 去",提示说明", 警告信息保留 — 小欧-2026-10-14
+            "summary": f"执行Shell命令{cmd_short}，部分成功：{_warn_msg}{_switch_suffix}",
             "action": {"tool": "bash", "tool_zh": "执行", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "完成但有警告", "code": err_code or "", "detail": detail or f"退出码{returncode}，标准错误{stderr_len}字符", "hint": hint},
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": err_code or "", "detail": _warn_msg, "hint": hint},
             "duration_ms": duration_ms,
             "metrics": {"exit_code": {"value": returncode, "text": f"退出码{returncode}"}, "stderr_len": {"value": stderr_len, "text": f"stderr {stderr_len}字符"}, **_switch_metric},
         }
