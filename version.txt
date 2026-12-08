@@ -1,3 +1,32 @@
+1.18.4
+发布时间: 2026-12-08 19:53:52 - OmniAgent-2026-12-08
+
+## 1.18.4汇总 从上一个 tag v1.18.3(2026-12-07)以来全部 20 个 commit(feat 2 / fix 8 / refactor 2 / docs 8); 本批主线: ①后台任务治理前端浮层与后端生命周期事件持久化; ②app/tools message 三态词收敛与 summary/detail 去重(P1/Phase1/P3); ③question HITL 倒计时到点自动提交+后端 QUESTION_SUBMIT_GRACE 宽限; ④批量编辑 patch 工具设计书 [17] v2.8→v2.10; ⑤write_text_file Phase4 最小样板
+### 1.18.4.1 新增功能
+[feat] feat:后台任务浮层前端 快照唯一对账+图标胶囊键盘可达+运行期采样展示 - 小欧-2026-12-08
+[feat] feat:后台任务治理后端 生命周期事件持久化+单worker播种+终态快照自足+尝试集建链 - 小欧-2026-12-08
+### 1.18.4.2 缺陷修复
+[fix] fix:question HITL 倒计时到点自动提交+后端QUESTION_SUBMIT_GRACE宽限, metrics.wait_ms结构化 - 小欧-2026-12-08
+[fix] fix:chat+agent 多实例共享库防误收尾(owner归属+心跳)+历史步骤去重 - 小欧-2026-12-08
+[fix] fix:app/tools 三堂会审注释订正(search_web缩进与注释/execute_shell/fetch_webpage过期注释)+[19]文档更新时间订正 - 小欧-2026-12-08
+[fix] fix:write_text_file Phase4最小样板([1]3.4.2 summary带写入字节+warning artifacts) - 小欧-2026-12-08
+[fix] fix:app/tools P3 success/warning summary保持原文+error去重落detail+item_count补说明 - 小欧-2026-12-08
+[fix] fix:tool_facade+observation_formatter 三态词收敛下游适配(error字段detail优先不丢原因+观察行三态词去叠字) - 小欧-2026-12-08
+[fix] fix:app/tools Phase1 message三态词收敛收尾批次(10工具信息零丢失核查通过) - 小欧-2026-12-08
+[fix] fix:app/tools P1 message tri-state no-loss - 小欧-2026-12-08
+### 1.18.4.3 重构优化
+[refactor] refactor:后台任务治理 清理剩余编辑历史违规措辞(人名裁定/章节号/方案号/bug标签,纯注释) - 小欧-2026-12-08
+[refactor] refactor:后台任务治理 清理编辑历史违规措辞(去裁定与bug表述,保留技术逻辑) - 小欧-2026-12-08
+### 1.18.4.4 文档
+[docs] docs:[17]批量编辑patch设计书 v2.10 三堂会审余项整改 - 小欧-2026-12-08
+[docs] docs:[17]批量编辑patch设计说明书 v2.9 审查报告逐项补订 - 小欧-2026-12-08
+[docs] docs:批量编辑patch设计书v2.8 records单一真源重构 + [19]tool字段归一化处理(自notes调试笔记迁移升级V1.7) - 小欧-2026-12-08
+[docs] docs:批量编辑patch工具设计说明书 新建 - 小欧-2026-12-08
+[docs] docs:后台任务治理 新增6.7跨层一致性契约(终态尝试集/快照唯一对账/单worker) - 小欧-2026-12-08
+[docs] docs:observation三态口径 与Tool编写规范交叉对齐(三态词/detail细分/范本vs实际) - 小欧-2026-12-08
+[docs] docs:Omni系统Tool编写规范 修正message三态与detail细分矛盾及全文一致性 - 小欧-2026-12-08
+[docs] docs:doc-12月优化 提交文档11第6章一致性修订与文档13/18新增 - 小欧-2026-12-08
+
 1.18.3
 发布时间: 2026-12-07 13:05:00 - OmniAgent-2026-12-07
 
