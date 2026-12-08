@@ -40,6 +40,7 @@ N1: httpget — 发起HTTP请求
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; HTTP状态/内容类型不放入message
 import asyncio
 import json
 import time as _time_mod
@@ -90,7 +91,7 @@ def _build_http_request_llm_data(
     return {
         "summary": f"HTTP请求{url} {method}，成功：HTTP {status_code}{ctype_label}",  # 2026-10-14 小欧 - summary 统一口径: 成功后置全角冒号, 成功分支补方法(失败分支本就有) — 小欧-2026-10-14
         "action": {"tool": "httpget", "tool_zh": "HTTP请求", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"成功:HTTP {status_code}{ctype_label}", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"status_code": {"value": status_code, "text": f"HTTP {status_code}"}},
     }

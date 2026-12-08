@@ -41,6 +41,7 @@ N2: download — 下载文件到本地
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 下载大小/类型不放入message
 import os
 import time as _time_mod
 from typing import Any, Dict, Optional
@@ -107,7 +108,6 @@ def _build_download_file_llm_data(
             "metrics": {},
         }
     size_str = f"{file_size}字节" if file_size else ""
-    type_str = f", {content_type}" if content_type else ""
     # 2026-10-14 小欧 - summary 统一口径: 对象用 url(与失败分支一致), 结论=落盘路径+大小+类型(值全留, 去标签); status 原样不动 — 小欧-2026-10-14
     _result_parts = [dest_path]
     if size_str:
@@ -118,7 +118,7 @@ def _build_download_file_llm_data(
     return {
         "summary": summary,
         "action": {"tool": "download", "tool_zh": "下载", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功" + (f":{size_str}{type_str}" if size_str or type_str else ""), "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"file_size": {"value": file_size, "text": size_str}, "content_type": {"value": content_type, "text": content_type}},
     }

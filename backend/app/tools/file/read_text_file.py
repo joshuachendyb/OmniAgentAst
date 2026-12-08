@@ -65,6 +65,7 @@ F1: read — 读取文本文件
 #   同步将各错误/警告 hint 改为可复制的动作指引(点名参数+正确写法+替代路径)。
 # 2026-12-06 小欧 - 读取结果改接 ReadOutcome(可疑/有损/原因): 判定可疑与内容有损分开表述,
 #   告警文案带上判定原因, 不再只给一句"可能乱码"。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 读取范围/截断/警告不放入message
 
 import time as _time_mod
 from pathlib import Path
@@ -132,7 +133,7 @@ def _build_read_text_file_llm_data(
         return {
             "summary": f"读文件{file_path}，成功：{_ps}{line_count}行，{file_size}字节",  # 2026-10-14 小欧 - warning 分支补字节(与成功分支同口径, file_size 入参直取) — 小欧-2026-10-14
             "action": {"tool": "read", "tool_zh": "读文件", "params": _act_params},
-            "status": {"exec_code": "warning", "message": f"成功但有警告：{detail}", "code": "", "detail": detail, "hint": hint if hint else "请按警告内容调整翻页参数；读尾部请用 tail=N，读前 N 行请用 limit=N"},
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": detail, "hint": hint if hint else "请按警告内容调整翻页参数；读尾部请用 tail=N，读前 N 行请用 limit=N"},
             "duration_ms": duration_ms,
             "metrics": {
                 "lines": {"value": line_count, "text": f"{line_count}行"},
@@ -142,23 +143,23 @@ def _build_read_text_file_llm_data(
         }
     end_line = start_line + line_count - 1
     if total_lines == 0:
-        msg = "文件为空" if not encoding_name else f"文件为空，编码：{encoding_name}"
+        _result_text = "文件为空"
         hint_text = ""
     elif line_count == 0:
-        msg = "已无更多内容，当前读取结果为空"
+        _result_text = "已无更多内容，当前读取结果为空"
         hint_text = "已到文件末尾，没有更多内容；请改用 offset/tail 重读，或结束本轮读取"
     elif line_count < total_lines:
-        msg = f"成功：从第{start_line}-{end_line}行"
+        _result_text = f"从第{start_line}-{end_line}行"
         # 2026-11-27 小欧 - hint 给可下一轮直接复制的具体参数(原只说"继续读取", LLM 还得自己算行号)
         _next = f"offset={end_line + 1}" + (f", limit={user_limit}" if user_limit is not None else "")
         hint_text = f"下次传 {_next} 继续读取后续内容" if end_line < total_lines else ""
     else:
-        msg = f"成功：从第{start_line}-{end_line}行"
+        _result_text = f"从第{start_line}-{end_line}行"
         hint_text = ""
     return {
-        "summary": f"读文件{file_path}，成功：{_ps}{line_count}行，{file_size}字节",
+        "summary": f"读文件{file_path}，成功：{_result_text}；{_ps}{line_count}行，{file_size}字节",
         "action": {"tool": "read", "tool_zh": "读文件", "params": _act_params},
-        "status": {"exec_code": "success", "message": msg, "code": "", "detail": "", "hint": hint_text},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": hint_text},
         "duration_ms": duration_ms,
         "metrics": {
             "lines": {"value": line_count, "text": f"{line_count}行"},

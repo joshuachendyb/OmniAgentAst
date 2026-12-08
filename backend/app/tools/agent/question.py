@@ -37,6 +37,7 @@ question — 阻塞式人机问答(执行中收集偏好 / 澄清歧义 / 获取
 【铁规2】工具返回原始 data, 不调用 truncate_data_for_frontend。
 【铁规3】计时(duration_ms/wait_ms)只在 main 函数。
 """
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 未答/截断原因进入detail/hint
 import time as _time_mod
 from typing import Any, Dict, List, Tuple
 
@@ -243,16 +244,9 @@ def _build_question_llm_data(
         hint_parts = ([trunc_hint] if trunc_hint else [])
         if answered < total:
             hint_parts.append(UNANSWERED_HINT)
-        # message 按实际情况精确措辞(避免全答时仍说"有未答") — 小欧-2026-11-19
-        _has_unanswered = answered < total
-        if warnings and _has_unanswered:
-            _msg = "完成但有未答和截断"
-        elif warnings:
-            _msg = "完成但有截断"
-        else:
-            _msg = "完成但有未答"
+        # message 只表三态; 未答/截断细分进 detail/hint — 小欧-2026-12-08
         status = {
-            "exec_code": "warning", "message": _msg, "code": "",
+            "exec_code": "warning", "message": "完成但有警告", "code": "",
             "detail": "; ".join(detail_parts), "hint": "".join(hint_parts),
         }
     else:

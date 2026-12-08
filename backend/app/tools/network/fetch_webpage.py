@@ -68,6 +68,7 @@ N3: fetchpage — 获取和处理网页内容
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
+# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 格式/HTTP/截断等不放入message
 import asyncio
 import base64
 import codecs
@@ -592,10 +593,8 @@ def _build_fetch_webpage_llm_data(
         }
     if mime_type:
         summary = f"读网页{url}，成功：{mime_type}，HTTP {status_code}"
-        message = f"成功:{mime_type}，HTTP {status_code}"
     else:
         summary = f"读网页{url}，成功：{extract_format}格式，HTTP {status_code}"  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(读网页) — 小欧-2026-10-14
-        message = f"成功:{extract_format}格式，HTTP {status_code}"
     if truncated:
         summary += "（内容有部分截断）"
     # 2026-10-20 小欧 - FIX: success 分支原硬编码 detail="" 把 detail 丢弃, 注记(Jina兜底/prompt提取)无法呈现;
@@ -605,7 +604,7 @@ def _build_fetch_webpage_llm_data(
     return {
         "summary": summary,
         "action": {"tool": "fetchpage", "tool_zh": "读网页", "params": _act_params},
-        "status": {"exec_code": "success", "message": message, "code": "", "detail": detail, "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": detail, "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"status_code": {"value": status_code, "text": f"HTTP {status_code}"}},
     }
