@@ -66,6 +66,7 @@ F2: write — 写文本文件
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; warning 原因保留在detail/hint
+# 2026-12-08 小欧 - Phase4: [1] 3.4.2 最小样板; warning/success summary 带写入字节, syntax warning 补 artifacts
 
 import asyncio
 import codecs
@@ -239,7 +240,7 @@ def _build_write_text_file_llm_data(
         if mtime_warning:
             hint = ("；".join([hint, mtime_warning]) if hint else mtime_warning)
         return {
-            "summary": f"写文件{file_path}，成功",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(写文件) — 小欧-2026-10-14
+            "summary": f"写文件{file_path}，完成但有警告：写入{bytes_written}字节",
             "action": {"tool": "write", "tool_zh": "写文件", "params": _act_params},
             "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": detail or mtime_warning, "hint": hint or "请确认编码是否正确"},
             "duration_ms": duration_ms,
@@ -248,7 +249,7 @@ def _build_write_text_file_llm_data(
             },
         }
     return {
-        "summary": f"写文件{file_path}，成功",
+        "summary": f"写文件{file_path}，成功：写入{bytes_written}字节",
         "action": {"tool": "write", "tool_zh": "写文件", "params": _act_params},
         "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
@@ -491,6 +492,8 @@ async def write(
                     return build_warning(
                         data={"content_preview": _build_content_preview(checked_content)},
                         llm_data=llm_data,
+                        # 文件确已落盘, warning 与 success 同口径声明产出物
+                        other_data=declare_artifact_file({}, str(path)),
                     )
                 llm_data = _build_write_text_file_llm_data("success", duration_ms, file_path=str(path), bytes_written=bytes_written, mtime_warning=conflict_warning or "", user_encoding=encoding, user_append=append)
                 if auto_removed_pyeof:
