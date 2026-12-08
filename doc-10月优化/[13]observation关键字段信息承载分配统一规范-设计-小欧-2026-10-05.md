@@ -2,7 +2,7 @@
 
 **文档编号**：`doc-10月优化/[13]`
 **创建时间**：2026-10-05 22:03:53
-**更新时间**：2026-10-05 22:03:53
+**更新时间**：2026-12-08 10:20:34
 
 ## 版本历史
 
@@ -16,6 +16,7 @@
 | v1.5 | 2026-10-05 22:55:00 | 小欧 | 北京老陈指令「熟读全文查一致性」+「以真实 metrics 现状为据」：核对全量 metrics 现状后修正 8 处错误——①create_task/delete_task/get_system_info 的 error detail **已填**，由「需改（B）」改为合规不动；②timer_set success 原文是 `{_delay_sec//60}` 分钟，纠正笔误；③mouse_scroll 实有独立 error 分支（`鼠标滚动失败`，detail 已有），纠正「无 success/error 区分」；④download_file 的 success 有完整 summary 且 metrics 已含 `file_size`/`content_type`（此前漏登记）；⑤search_web error 的 **message 嵌了 detail**（非 summary，但同属冗余，需改 message）；⑥fetch_webpage error detail 已填合规不动 + 其 warning 含数字需去；⑦write_docx metrics 有三项非两项（补 `table_count`）；⑧window_info 的 `window_count` 确认 metrics 构造缺该键（需新增）。结论：metrics 全量经 AST+真实运行核查——除 move/rename/clipboard/window_info/notify/mouse_scroll 六处确缺外，其余 metrics 均已承载数字，**落地改法以「去 summary 数字为主、新增 metrics 为辅」为准** |
 | v1.6 | 2026-10-05 23:05:00 | 小欧 | 北京老陈裁定方案 A：§3.2 补「结论性数字进 summary」豁免（`新增N行，删除M行` 属结论核心而非统计冗余，summary 与 metrics 同值）；4.4.1 edit 行改为方案 A（summary 带增减行数，`applied`/`total_matches` 仍归 metrics） |
 | v1.7 | 2026-10-05 23:10:00 | 小欧 | 北京老陈裁定：move_file / rename_file / delete_file / compress_files 的 summary **不动**（路径对结论清晰；delete/compress 的数字列为结论性数字豁免）；4.4.1 四行改为「summary 不动」，4.4.11 汇总表 move/rename 仍落码（仅补 metrics）、delete/compress 移入不动列 |
+| v1.8 | 2026-12-08 10:20:34 | 小欧 | 与 `[1]` V2.3 对齐并修复交叉冲突：`status.message` 恒三态词（成功/完成但有警告/失败）；`status.hint` 三态渲染非空建议；`summary` 状态词统一 `完成但有警告`、不混 `警告`/`成功但有警告`、不塞 `detail`/`message`；补 `[1]` 精确模板与字段顺序映射；方案样例改为 `完成但有警告`、`message=失败`；metrics `{value,text}` / 直接数值与 `[1]` 对齐；`detail` 错误行 `❌`→`✖`；保留全部历史版本，不改代码 |
 
 ---
 
@@ -64,11 +65,11 @@
 | 字段 | 职责 | 写什么 | 不写什么 |
 |------|------|--------|----------|
 | `status.exec_code` | 成败三态 | success/error/warning | — |
-| `status.message` | **状态短句**（泛词） | `复制成功`/`搜索完成`/`通知发送成功` | 参数、结果量、真因 |
+| `status.message` | **三态状态词** | `成功` / `完成但有警告` / `失败`（与 `[1]` 一致） | 参数、结果量、真因、细分原因；原因归 `status.detail` |
 | `summary` | **摘要核心** | 操作 + 目标参数 + 成败结论 | 量化数字（归 metrics）、失败真因（归 detail） |
 | `status.detail` | **失败/警告真因** | 具体错误信息 | 参数、结果量 |
 | `status.hint` | 可执行建议 | `请检查源文件路径是否正确` | 参数重复 |
-| `metrics` | **结构化数字（唯一机读源）** | 全部量化数字（结果量）；文案取 `{value, text}` 形 | 路径/文本内容 |
+| `metrics` | **结构化数字（唯一机读源）** | 全部量化数字（结果量）；文案取 `{value, text}` 形（`[1]` 也允许直接数值；落码优先 `{value,text}`） | 路径/文本内容 |
 | `action.params` | 入参 | path/dest/encoding 等 | — |
 | `data` | 内容本体 | content/stdout/文件体 | 摘要 |
 
@@ -84,7 +85,7 @@ LLM 最终收到的 observation text = `format_llm_observation(data, llm_data)` 
 | `status.message` | 第2行 `观察:` | 与 summary 去叠字后 ` - ` 拼接（summary 以 message 开头则取一） |
 | `summary` | 第2行 `观察:` | 与 message 同行，L698-702 |
 | `status.detail` | 第3段 | 仅 error/warning 时 `✖ 错误:`/`⚠ 警告:` |
-| `status.hint` | 第4段 | 仅 error/warning 时 `建议:` |
+| `status.hint` | 第4段 | 三态均渲染非空 `建议:`；success 给后续可做动作，error/warning 给纠错；空串不渲染 |
 | `metrics`（各项 `{value,text}`） | 统计段 `统计:` | L717-738 通用渲染，取 text（空取 value），跳过 total_lines/page_count |
 | `diff` | 差异段 `差异:` | L740-754，行×列收口 |
 | `data`（经 `format_data_detail`） | 详情段 `详情:` | success/warning 时；error 时补 `诊断补充`/`错误详情`（防遮蔽 deleted_files 等） |
@@ -101,13 +102,15 @@ LLM 最终收到的 observation text = `format_llm_observation(data, llm_data)` 
 
 ### 3.3 summary 信息顺序（与 read_text_file 整改同源）
 
-`操作 → 目标参数 → 结论`（成功）；`操作 → 目标 → 失败`（error：真因归 detail，summary 仅保留操作与目标）。
+`操作 → 目标参数 → 结论`（success/`完成但有警告`）；`操作 → 目标 → 失败`（error：真因归 `detail`，`summary` 仅保留操作与目标）。
+
+`[1]` §3.2.1 给出精确模板：`{tool_zh}{target}，{成功/完成但有警告/失败}：{结果}`；其中 `操作=tool_zh`、`目标参数=target`、`结论=状态 + 结果`。状态词只用 `成功` / `完成但有警告` / `失败`；不要写 `警告`、`成功但有警告` 或把 `{detail}` 塞进 `message`。本节定义概念顺序，`[1]` 定义最终字符串模板。
 
 > 注：read_text_file 已落地的 summary 内嵌 `100/1167行，70544字节` 属「双通道」风格；新规范落地后其 summary 应改为 `读取文件{path}，成功`，行数/字节由 metrics 统计段呈现。方案见 4.6，`total_lines` 呈现归属配套见 5.1.1（硬要求）。
 
 ### 3.4 detail 与 summary 去冗余
 
-`detail`（`❌ 错误`行）已承载真因，**summary 不再嵌 detail 正文**（execute_shell_command warning 的 `_warn_msg` 即违例）。
+`detail`（`✖ 错误`行）已承载真因，**summary 不再嵌 detail 正文**（execute_shell_command warning 的 `_warn_msg` 即违例）。
 
 ---
 
@@ -124,7 +127,7 @@ LLM 最终收到的 observation text = `format_llm_observation(data, llm_data)` 
       "output_len": {"value": output_len, "text": f"输出{output_len}字符"},
   }
   ```
-- warning 分支（L582 邻域）：summary 改为 `执行Shell命令{cmd_short}，成功`（warning 态由 formatter 的 `工具执行:` 行呈现「完成-[有警告]」，summary 不重复该措辞；`_warn_msg` 归 detail，stderr 长度量迁入 metrics）：
+- warning 分支（L582 邻域）：summary 改为 `执行Shell命令{cmd_short}，完成但有警告：命令已执行`（`summary` 状态词用 `完成但有警告`，`message` 同为 `完成但有警告`；`_warn_msg` 归 `detail`，不重复真因；stderr 长度量迁入 metrics）：
   ```python
   "metrics": {
       "exit_code": {"value": returncode, "text": f"退出码{returncode}"},
@@ -210,7 +213,7 @@ LLM 最终收到的 observation text = `format_llm_observation(data, llm_data)` 
 | write_docx | error `写入Word {p}，失败: {detail}` / success `成功: {para_count}段, {char_count}字符`（metrics 另有 `table_count` 共三项） | A+B | error 去 detail；success summary → `写入Word {file_path}，成功`；三数**已在 metrics**，仅去 summary 数字 |
 | write_pdf | error `写入PDF {p}，失败: {detail}` / success `成功: {char_count}字符` | A+B | 同 write_docx 模式（metrics 已构造） |
 | write_pptx | error `写入PPT{p}，失败: {detail}` / success `成功: {slide_count}页` | A+B | 同 write_docx 模式（metrics 已构造） |
-| write_xlsx | error `写入Excel {p}，失败: {detail}` / warning `警告: {detail}` / success `成功: {row_count}行` | A+B | error/warning 去 detail；success summary 去数字（metrics 已构造） |
+| write_xlsx | error `写入Excel {p}，失败: {detail}` / warning `警告: {detail}`（旧扫描；方案 `完成但有警告`，真因归 `detail`，不塞 `message`） / success `成功: {row_count}行` | A+B | error/warning 去 detail；success summary 去数字（metrics 已构造）；warning 态 `message/summary` 改 `完成但有警告` |
 
 #### 4.4.5 desktop 类（10 个）
 
@@ -229,10 +232,10 @@ LLM 最终收到的 observation text = `format_llm_observation(data, llm_data)` 
 | tool | 现状 summary | 类型 | 改法 |
 |------|-------------|------|------|
 | download_file | error `下载文件{url}，失败`（detail 已填）/ success `下载并成功保存文件{dest_path},文件信息:大小: {size}类型:{type}`，`file_size`/`content_type` 已在 metrics | A | error **合规**（detail 已填，summary 不动）；success summary → `下载文件{url}，成功`；size/type 由 metrics 呈现 |
-| fetch_webpage | error `获取{url}网页，失败`（detail 已填，合规）/ warning `获取{url}资源，成功但有警告: {mime_type}，HTTP {status_code}` | A | error **合规不动**；warning summary 去数字 → `获取{url}网页，成功`；`status_code` 入 metrics |
+| fetch_webpage | error `获取{url}网页，失败`（detail 已填，合规）/ warning `获取{url}资源，成功但有警告: {mime_type}，HTTP {status_code}`（旧扫描；方案 `完成但有警告`，真因归 `detail`，数字不塞 `message`）| A | error **合规不动**；warning summary `成功但有警告`→`完成但有警告`；去数字 → `获取{url}网页，完成但有警告：资源已获取`；`status_code` 入 metrics |
 | http_request | error `HTTP请求:{url}，方法: {method} 失败`（detail 以此构造为准核对） / success `成功: (HTTP {status_code}) ({ctype})`，`status_code` **已在 metrics**（实测） | A | success summary → `HTTP请求:{url}，成功`；仅去 summary 数字 |
 | ping_port | 4 处，含 `Ping{host}，成功: {status_text} {latency}` / `端口检查成功: {port}（{service}）{status_text}` | A+B | summary 保留操作+目标；`latency`（avg/min/max_latency **已在 metrics**）仅需去 summary 数字；`status_text` 属结论描述可留或归 detail |
-| search_web | error `搜索{query}，失败`，但其 **message 嵌了 detail**（`f"搜索失败: {detail}"`，与 summary 不同但 message 与 detail 重复）/ success `成功: {result_count}条结果`，`results`/`engine` 已在 metrics | A+B | success 去数字；**error 的 message 去 detail**（message 只留状态短句 `搜索失败`，真因归 `✖ 错误` 行）；`result_count` 由 metrics 呈现 |
+| search_web | error `搜索{query}，失败`，但其 **message 嵌了 detail**（`f"搜索失败: {detail}"`，与 summary 不同但 message 与 detail 重复）/ success `成功: {result_count}条结果`，`results`/`engine` 已在 metrics | A+B | success 去数字；**error 的 message 去 detail**（message 只留三态 `失败`，真因归 `✖ 错误` 行）；`result_count` 由 metrics 呈现 |
 
 #### 4.4.7 system 类（6 个）
 
