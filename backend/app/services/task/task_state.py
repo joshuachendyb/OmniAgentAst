@@ -2,7 +2,7 @@
 # 2026-09-06 - 小欧 - 步骤1落盘(文档落码): StreamBuffer 新增 publish 生产者直写——dict()拷贝防调用方副作用
 #   + seq=len单调递增 + 持锁cond.notify_all原子唤醒(与agent_runner._append行199-210同模式), 为事件总线
 #   paused/resumed 唯一写入入口, 供真HITL / bypass / 沙盘网关 三网关链调用, 支撑文档路径1
-# 2026-09-06 - 小欧 - 漏洞加固(task006漏洞分析报告, 北京老陈同意): publish 的 seq=len+event_log.append 移入
+# 2026-09-06 - 小欧 - 漏洞加固: publish 的 seq=len+event_log.append 移入
 #   async with cond 锁内, 与 agent_runner._append 同步收紧, "seq分配+append+notify 持锁原子"注释声明名副其实;
 #   防 4C 阶段多生产者直写事件总线时 seq 分配被插入 await 导致重复序号(当前 asyncio 单线程单生产者无实际竞态,
 #   seq=len与append间无await点不会协程插队, 属防御性加固零行为变化)
@@ -12,8 +12,8 @@
 #   create_stream_buffer 升为唯一入口 create_task_stream_buffer(带落库能力)，旧入口降纯内存薄壳；
 #   reclaim_stream_buffer → reclaim_memory_buffer(300 秒只回收内存，不删 Journal)；
 #   get_task_status → get_running_task_status(读内存活跃表，与读数据库终态的那只不同名) — 小欧 2026-09-29
-# 2026-10-01 小欧 - 解 [1] A1(运行期逐步落库): StreamBuffer 增 persist_sink 可选 async 回调(由 agent_runner 注入 chat_task_steps 落库路由)，挂在 publish 收口而非调用点——事件有三条发布路径(_emit_publish / handle_action 直连 _buf.publish / _events 批量)，挂调用点必漏 thought/observation；纯内存 publish 与 Journal 版 publish_with_journal 同步承接。sink 调用于 publish_lock 锁外(注入方含 Prompt 日志文件写，持锁会把所有 publish 串行化)，seq 分配与 append 已在锁内原子完成故顺序安全。本模块保持 DB-agnostic，不感知 chat_task_steps
-# 2026-10-02 小欧 - 轮次边界 flush(北京老陈定案): StreamBuffer 增 flush_sink 可选 async 回调(由 agent_runner 注入)。
+# 2026-10-01 小欧 - 运行期逐步落库: StreamBuffer 增 persist_sink 可选 async 回调(由 agent_runner 注入 chat_task_steps 落库路由)，挂在 publish 收口而非调用点——事件有三条发布路径(_emit_publish / handle_action 直连 _buf.publish / _events 批量)，挂调用点必漏 thought/observation；纯内存 publish 与 Journal 版 publish_with_journal 同步承接。sink 调用于 publish_lock 锁外(注入方含 Prompt 日志文件写，持锁会把所有 publish 串行化)，seq 分配与 append 已在锁内原子完成故顺序安全。本模块保持 DB-agnostic，不感知 chat_task_steps
+# 2026-10-02 小欧 - 轮次边界 flush: StreamBuffer 增 flush_sink 可选 async 回调(由 agent_runner 注入)。
 #   persist_sink 管帧入队、flush_sink 等队列排空, 二者同源保证 chat_task_steps 落库。本模块仍 DB-agnostic。
 # 2026-11-03 小欧 - Journal buffer 复用提示 WARNING→INFO(正常复用) — 小欧-2026-11-03
 """
@@ -23,11 +23,11 @@ task_state — 运行态任务数据存储 + 只读查询
 无外部依赖(不导入 task_registry)，专为消除循环导入设计。
 小欧 2026-07-10
 
-北京老陈 2026-07-12: 新增 agent_streams/StreamBuffer，将"流态"(事件回放缓冲)
+2026-07-12: 新增 agent_streams/StreamBuffer，将"流态"(事件回放缓冲)
 与"控制态"(running_tasks) 分离，支撑前端 SSE 断线重连 — 小欧 2026-07-12
 """
 
-# 2026-10-01 小欧 - 运行期逐步落库(解 [1] A1, 见 doc-10月优化/[1]刷新后显示其他任务结果):
+# 2026-10-01 小欧 - 运行期逐步落库:
 #   StreamBuffer 新增 persist_sink 可选回调, 由 agent_runner 注入 chat_task_steps 落库路由;
 #   挂在 publish 收口(三条事件发布路径唯一交点)而非调用点, 否则 handle_action 直连 _buf.publish 的
 #   thought/observation 必漏; 纯内存 publish 与 Journal 版 publish_with_journal 同步承接。
@@ -36,14 +36,14 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from app.logger import logger  # [63] 3.6.2：降级日志需要（本文件此前无 logger）
+from app.logger import logger  # 降级日志需要（本文件此前无 logger）
 
 running_tasks_lock = asyncio.Lock()
 running_tasks: dict[str, dict] = {}
 
 
 # ============================================================
-# 流态缓冲(与控制态 running_tasks 分离) — 北京老陈 2026-07-12 断线重连
+# 流态缓冲(与控制态 running_tasks 分离) — 2026-07-12 断线重连
 # ============================================================
 
 @dataclass
@@ -61,11 +61,11 @@ class StreamBuffer:
     event_log: List[Dict] = field(default_factory=list)
     cond: asyncio.Condition = field(default_factory=asyncio.Condition)
     done: asyncio.Event = field(default_factory=asyncio.Event)
-    publish_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # [63] 同一 task 的 seq 分配与 Journal 写入不并发交叉（3.5 第 1 步）
+    publish_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # 同一 task 的 seq 分配与 Journal 写入不并发交叉
     journal_backed: bool = False
     # 运行期逐步落库回调(可选, 由 agent_runner 注入) — 小欧 2026-10-01
     #   签名: async sink(step_dict: dict) -> None。挂在 publish 收口而非调用点, 因事件有三条发布路径
-    #   (_emit_publish / handle_action 直连 _buf.publish / _events 批量), 挂调用点必漏(解 [1] A1)。
+    #   (_emit_publish / handle_action 直连 _buf.publish / _events 批量), 挂调用点必漏。
     #   本模块 DB-agnostic, 不感知 chat_task_steps; 具体落库口径由注入方决定。
     persist_sink: Optional[Callable[[Dict], Awaitable[None]]] = None
     # 轮次边界落库 flush 回调(可选, 由 agent_runner 注入) — 小欧 2026-10-02
@@ -93,7 +93,7 @@ agent_streams: dict[str, "StreamBuffer"] = {}
 
 
 def create_task_stream_buffer(task_id: str, session_id: str, journal_sink=None) -> StreamBuffer:
-    """[63] 3.6.2 唯一创建入口（生产链路）：组装 StreamBuffer + Journal sink（保持 DB-agnostic）
+    """唯一创建入口（生产链路）：组装 StreamBuffer + Journal sink（保持 DB-agnostic）
     journal_sink 签名: async sink(task_id, session_id, seq, event_type, payload_dict) -> None
     未传 sink 时退化为纯内存 buffer（测试夹具/纯内存场景）
     并发双建同一 task_id 时先到者胜：后到者复用已存在 buffer（sink 以首次注入为准），
@@ -116,14 +116,14 @@ def create_task_stream_buffer(task_id: str, session_id: str, journal_sink=None) 
     async def _journal_write_and_append(d: dict) -> int:
         """落库 → 进内存，顺序固定且不被取消打断（保证 seq 不被复用，见 _publish_with_journal 的 shield）"""
         degraded = False
-        for attempt in range(3):                      # [63] 3.5 第 6 步：有限重试
+        for attempt in range(3):                      # 有限重试
             try:
                 await journal_sink(task_id, session_id, d["seq"], d.get("type", ""), d)
                 state["degraded"] = False
                 break
             except Exception as exc:
                 if attempt == 2:
-                    degraded = True                   # 重试耗尽才降级，实时流不中断（3.5 第 6 步）
+                    degraded = True                   # 重试耗尽才降级，实时流不中断
                     state["degraded"] = True
                     logger.warning(f"[Journal] append 失败(已重试3次) task={task_id} seq={d['seq']}: {exc}")
                 else:
@@ -164,7 +164,7 @@ def create_task_stream_buffer(task_id: str, session_id: str, journal_sink=None) 
 
 
 def create_stream_buffer(task_id: str) -> "StreamBuffer":
-    """[63] 3.6.2 测试夹具薄壳：委托生产唯一入口（sink=None 纯内存退化），单一实现零重复（DRY）
+    """测试夹具薄壳：委托生产唯一入口（sink=None 纯内存退化），单一实现零重复（DRY）
     生产代码禁止裸调本入口 — 小欧 2026-09-29"""
     return create_task_stream_buffer(task_id, "", None)
 
@@ -175,7 +175,7 @@ def get_stream_buffer(task_id: str) -> Optional["StreamBuffer"]:
 
 
 def reclaim_memory_buffer(task_id: str) -> None:
-    """[63] 3.8 改名：只回收内存缓冲（event_log/cond/done），不触碰 chat_stream_events Journal — 小欧 2026-09-29"""
+    """改名：只回收内存缓冲（event_log/cond/done），不触碰 chat_stream_events Journal — 小欧 2026-09-29"""
     agent_streams.pop(task_id, None)
 
 
@@ -208,9 +208,9 @@ async def check_was_paused(task_id: str) -> bool:
 
 
 async def get_running_task_status(task_id: str) -> Optional[str]:
-    """[63] v1.33 命名裁定：读**内存 running_tasks 活跃表**的 status（None=不在活跃表）；
+    """命名说明：读**内存 running_tasks 活跃表**的 status（None=不在活跃表）；
     与 stream_event_journal.get_persisted_task_status（读 DB chat_tasks 持久终态）语义域正交，
-    北京老陈裁定"绝不允许同名"故改名。— 小欧 2026-09-29"""
+    与持久终态查询函数不同名。— 小欧 2026-09-29"""
     async with running_tasks_lock:
         task = running_tasks.get(task_id)
         return task.get("status") if task else None

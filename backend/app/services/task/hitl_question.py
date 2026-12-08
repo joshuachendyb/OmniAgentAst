@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 2026-11-18 商量 - 新建 question 三原语(对称 hitl_confirmation, 无信任语义): create/wait/resolve;
 #   阻塞等待经 Future 收口, 超时/取消/任务取消均以结构化结果返回, 过期清理复用 HITL 同源配置
-# 2026-11-18 商量 - 三堂会审复核: entry=None(已被过期清理摘除)改 expired=True — 三态全假会被上层读成"用户已回答"并空答案成功收口 — 商量-2026-11-18
+# 2026-11-18 商量 - 复核: entry=None(已被过期清理摘除)改 expired=True — 三态全假会被上层读成"用户已回答"并空答案成功收口 — 商量-2026-11-18
 # 2026-11-24 商量 - 新增问询待处理广播: create_question/resolve_question 经 event_bus 播报 hitl_pending/hitl_settled 信封; 新增 list_pending_questions 供前端对账(只返回 id+定位, 不含题目正文)
 # 2026-11-29 18:28:29 小欧 - hitl_settled 广播补齐定位信息: 改走 publish_for_task 与 pending 同路径,
 #   信封补齐 session_id 与 task_id(原 publish_event 传 None 使 session_id 恒缺失) — 小欧-2026-11-29

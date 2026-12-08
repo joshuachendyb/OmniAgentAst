@@ -3,8 +3,8 @@
 Task 系统模块入口
 
 编辑历史:
-  2026-09-29 小欧 - [63] 3.8 同步导出名: get_task_status → get_running_task_status(读内存 running_tasks
-    活跃表; 与 stream_event_journal.get_persisted_task_status 读 DB 持久终态语义正交, 北京老陈裁定"绝不允许同名",
+  2026-09-29 小欧 - 同步导出名: get_task_status → get_running_task_status(读内存 running_tasks
+    活跃表; 与 stream_event_journal.get_persisted_task_status 读 DB 持久终态语义正交, 绝不允许同名,
     故导出名/docstring/__all__ 三处一并跟进) — 小欧-2026-09-29
   2026-11-04 小欧 - 7 个判定/读字段函数改直连 task_state(真源), 消 task_registry 再导出链 — 小欧-2026-11-04
 

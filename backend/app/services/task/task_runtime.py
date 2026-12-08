@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-08-09 - 小欧 - 拆分(见doc-8月优化修复代码三堂会审报告v1.1): 暂停阻塞核心提取为 _pause_core,
+# 2026-08-09 - 小欧 - 拆分: 暂停阻塞核心提取为 _pause_core,
 #   react_cycle后台路径改 wait_for_resume(纯阻塞不产SSE), task_pause_check 保留产SSE供前端消费路径
 #   (openai._stream_with_control 的 task_pause_check_and_yield)。职责单一, 消除后台死路SSE事件。ast语法✓
-# 2026-08-17 - 小健 - 三堂会审收敛(北京老陈深挖db_ops/_stream_with_control): task_cancel_check_and_yield 删
+# 2026-08-17 - 小健 - 收敛(深挖db_ops/_stream_with_control): task_cancel_check_and_yield 删
 #   死参数 session_id/current_content(函数体从未使用, 调用点 stream_orchestrator 曾白算 current_content 传入);
 #   签名收窄为 (task_id, next_step, current_execution_steps), 消除 KISS-DIRECT 透传无用参数 — 小健 2026-08-17
 # 2026-08-18 - 小欧 - 弃用 next_step: 各函数删 next_step 参数, 统一经 _current_step(task_id)
 #   读 running_tasks[task_id].agent.llm_call_count(or 1 兜底); 删 Callable import — 小欧 2026-08-18
-# 2026-08-28 小欧 - yield日志审计: _pause_core 的 paused/resumed yield 前加 logger.info("[pause] task step"), 覆盖4个无日志yield(SRP); 三堂会审无逻辑修正
-# 2026-09-07 小欧 - 4.4.1(取消终态信号的分工): 新增 _cancel_final_dict(task_id) 顶层构造 final+cancelled(禁止 build_step_dict 防 data 嵌套, 前端读顶层 outcome 失效);
+# 2026-08-28 小欧 - yield日志审计: _pause_core 的 paused/resumed yield 前加 logger.info("[pause] task step"), 覆盖4个无日志yield(SRP); 无逻辑修正
+# 2026-09-07 小欧 - 取消终态信号的分工: 新增 _cancel_final_dict(task_id) 顶层构造 final+cancelled(禁止 build_step_dict 防 data 嵌套, 前端读顶层 outcome 失效);
 #   task_cancel_check_and_yield 去重检测扩展认 final+cancelled + 产出改 final; task_cancel_check 启动前分支同改。— 配套前端删 case 'cancelled', 取消收尾单一由 final+outcome=cancelled 承担。
-# 2026-09-07 小欧 - 4.4.1(B9): task_cancel_check_and_yield 去重删 type=cancelled 与 incident_value 两枝历史兼容分支(禁止backward; incident_value 线上零生产者, 运行任务只产新契约终态), 单条件完备
-# 2026-09-08 小欧 - 方案四/五(北京老陈, 见doc-9月优化): cancel_task/_cancel_final_dict 增 source 来源区分,
-#   CANCEL_SOURCE_TERMINAL_TEXT+cancel_terminal_text 按来源出终态文案(6.6.2 A-G 全覆盖); set_cancelled(**extra=cancel_source) 落库;
+# 2026-09-07 小欧 - task_cancel_check_and_yield 去重删 type=cancelled 与 incident_value 两枝历史兼容分支(禁止backward; incident_value 线上零生产者, 运行任务只产新契约终态), 单条件完备
+# 2026-09-08 小欧 - cancel_task/_cancel_final_dict 增 source 来源区分,
+#   CANCEL_SOURCE_TERMINAL_TEXT+cancel_terminal_text 按来源出终态文案(A-G 全覆盖); set_cancelled(**extra=cancel_source) 落库;
 #   C/D 随 agent._cancel_source 继承 A/B 来源; task_cancel_check(_and_yield) source 随 running_tasks.cancel_source 带出。
-# 2026-09-08 小欧 补缺日志(北京老陈"新改代码需合理log"核查): task_cancel_check 启动前取消分支补 logger.info
+# 2026-09-08 小欧 补缺日志(新改代码需合理log核查): task_cancel_check 启动前取消分支补 logger.info
 #   (含 source), 消费侧来源跟踪闭环(生产侧 cancel_task 已记录) — 小欧-2026-09-08
-# 2026-09-08 小欧 北京老陈指令(console可见性): cancel_task 入口 logger.info→log_and_print 双写 —
+# 2026-09-08 小欧 控制台可见性: cancel_task 入口 logger.info→log_and_print 双写 —
 #   setup_logger 的 console handler 仅放行 WARNING 以上(logger/__init__.py:112), info 不落控制台;
 #   双写后后端命令行(uvicorn窗口)直接可见取消请求(task/source) — 小欧-2026-09-08
 # 2026-09-14 小欧 - _cancel_final_dict 取消终态字段修正: 删 content 改 response, 与 FinalStep.to_dict() 对齐,
@@ -28,26 +28,26 @@
 #     取消全局单例作用在错误对象; 无 agent/无 llm_client 时回退注册 ai_service(兼容既路径)。
 #   compliance: KISS-DIRECT/禁止backward
 # 2026-09-20 - 小欧 - 修复: ①取消对象优先agent.llm_client(会话快照)而非全局ai_service; ②无agent/无llm_client时跳过cancel()(防误杀其他会话)
-# 2026-09-20 - 小欧 - D-8修复(F7重连终态重复下发): task_cancel_check_and_yield 增任务级 _cancel_sent 标记——
+# 2026-09-20 - 小欧 - 修复(重连终态重复下发): task_cancel_check_and_yield 增任务级 _cancel_sent 标记——
 #   重连编排层以空 execution_steps 进入时原列表扫描恒 False, cancelled 终态帧被重复下发; 本次下发置位标记,
 #   任务存活期为界(服务重启后任务即不在 running_tasks 无从重连), 非空列表含 DB 旧帧且未置位时保留原列表扫描。
 # 2026-10-01 - 小欧 - 删任务级 _cancel_sent 标记: 它把 cancelled 终态去重从连接级提升为任务级, 令同一任务的
 #   后到连接(重连/新标签页恢复)永远收不到终态、界面停在"执行中"。去重改回只认本连接 execution_steps 列表 ——
 #   该列表每连接专属(首连/重连各传本连接对象), 天然只对本连接去重。compliance: KISS-DIRECT/YAGNI/SRP
-# 2026-10-30 - 小欧 - P1修复(暂停双路径超时口径一致, 北京老陈调查): 后台 wait_for_resume(timeout=None) 与前端
+# 2026-10-30 - 小欧 - 修复(暂停双路径超时口径一致): 后台 wait_for_resume(timeout=None) 与前端
 #   task_pause_check_and_yield(timeout=300) 口径不一; 且 _pause_core 超时分支仅清 _was_paused 不清 paused 不 set 事件,
 #   300s 后后台路径仍无限等、前端路径醒来即空转, 任务真实卡在 SUSPENDED 永不结束。修复: ①常量
 #   _PAUSE_AUTO_RESUME_TIMEOUT(DRY 消魔数); ②wait_for_resume 默认改该常量(口径一致); ③超时分支改真恢复
 #   (复用 set_resumed: 清paused+置running+set事件, 双路径一同醒来继续), 暂停期间已取消则不自动恢复。
 #   compliance: KISS-DIRECT/DRY/SRP/禁止backward
-# 2026-10-30 - 小欧 - 取消=任务级取消(北京老陈: 重试中取消必须立即收敛): 置flag+关连接打不断
+# 2026-10-30 - 小欧 - 取消=任务级取消(重试中取消必须立即收敛): 置flag+关连接打不断
 #   "请求已发出、响应头未到"(TTFB)的等待 —— 本机实测(client_sdk 直连不响应服务端): cancel() 时
 #   _current_response 为 None, 取消后仍需等满 provider read_timeout 才结束(6s 超时实测 5.01s;
 #   生产 120~200s 即用户所见"约2分钟无cancel终态")。修复: cancel_task 追加 agent_task.cancel(),
 #   CancelledError 在任意 await 点立即生效; 终态由 agent_runner 既有 CancelledError 分支+finally
 #   守卫产出(唯一生产者, 落库与SSE同源)。配套: task_cancel_check_and_yield 仅在 agent 任务已结束
 #   时才合成取消终态(防与 agent 终态重复)。compliance: KISS-DIRECT/DRY/SRP
-# 2026-10-30 - 小欧 - R4修复(buffer 已有真实终态时不再合成): task_cancel_check_and_yield 新增 task_buffer 参数,
+# 2026-10-30 - 小欧 - 修复(buffer 已有真实终态时不再合成): task_cancel_check_and_yield 新增 task_buffer 参数,
 #   取消分支先扫 buffer.event_log 是否已含 type=final —— 已含则返回 None 继续转发。病根: 合成后调用方 return,
 #   会把手上这帧(可能正是真实 final)与其后 final_stats 一并截断, 前端拿不到统计/DB 与 SSE 口径分叉。
 #   只在取消分支扫描(低频), 不做逐帧 O(n)。compliance: KISS-DIRECT/DRY/SRP
@@ -97,7 +97,7 @@ from app.services.task.task_hub import (  # 2026-12-05 小欧: 取消统一走�
 )
 from app.services.task.task_registry import (
     build_step_dict,
-    set_cancelled,  # 2026-10-30 小欧 P1: 超时自动恢复复用 set_resumed(DRY)
+    set_cancelled,  # 2026-10-30 小欧: 超时自动恢复复用 set_resumed(DRY)
     set_resumed,
     set_was_paused,
 )
@@ -139,7 +139,7 @@ def _current_step(task_id: str) -> int:
 
 
 # ============================================================
-# 取消来源→用户可见终态文案(方案五 6.6.2 A-G 全覆盖, 北京老陈 2026-09-08)
+# 取消来源→用户可见终态文案(A-G 全覆盖)
 # ============================================================
 CANCEL_SOURCE_TERMINAL_TEXT: dict = {
     "user_requested": "任务已被用户取消",                           # A 人工
@@ -151,15 +151,15 @@ CANCEL_SOURCE_TERMINAL_TEXT: dict = {
 
 
 def cancel_terminal_text(source: Optional[str]) -> str:
-    """取消来源→终态文案(方案五 6.6.2): 缺省/未知来源回落既有文案"任务已被取消", 兼容原则 — 小欧 2026-09-08"""
+    """取消来源→终态文案: 缺省/未知来源回落既有文案"任务已被取消" — 小欧 2026-09-08"""
     return CANCEL_SOURCE_TERMINAL_TEXT.get(source or "", "任务已被取消")
 
 
 def _cancel_final_dict(task_id: str, source: Optional[str] = None) -> dict:
-    """组装取消终态 step dict(type=final, outcome=cancelled) — 小欧 2026-09-07 4.4.1:
+    """组装取消终态 step dict(type=final, outcome=cancelled) — 小欧 2026-09-07:
     前端 case 'cancelled' 已删, 取消收尾单一由 type=final+outcome=cancelled 承担。
     禁止 build_step_dict: 其 data 参数会被 MetaStep 包成 data 嵌套, 前端读顶层 outcome 会失效。
-    2026-09-08 小欧 方案五: response 按来源出文案, 顶层带 cancel_source 供前端展示/排查(随 step dict 一并落库)。
+    2026-09-08 小欧: response 按来源出文案, 顶层带 cancel_source 供前端展示/排查(随 step dict 一并落库)。
     2026-09-14 小欧 修复: 统一放 response 字段, 与 FinalStep.to_dict() 对齐(删 content, 前端只读 response)。"""
     return {
         "step": _current_step(task_id),
@@ -178,7 +178,7 @@ async def cancel_task(task_id: str, session_id=None, source: str = "user_request
         cancel_request_time=cancel_time.timestamp(),
         cancel_source=source,
     )
-    # 方案五 C/D 继承(6.6.2): 来源写回 agent._cancel_source, 使被打断的在飞 LLM 流(handle_answer C路径)
+    # C/D 继承: 来源写回 agent._cancel_source, 使被打断的在飞 LLM 流(handle_answer C路径)
     #   与循环顶检出(D路径)能读到 A/B 原来源, 一个取消动作一个来源(DRY/KISS) — 小欧 2026-09-08
     _task = running_tasks.get(task_id, {})
     _agent = _task.get("agent")
@@ -209,13 +209,13 @@ async def cancel_task(task_id: str, session_id=None, source: str = "user_request
 async def task_cancel_check_and_yield(
     task_id: str, current_execution_steps: list, task_buffer: StreamBuffer
 ) -> Optional[str]:
-    # 小健 2026-08-17 三堂会审收敛(KISS-DIRECT): 删死参数 session_id/current_content(函数体从未使用, 调用点白算)
+    # 小健 2026-08-17 收敛(KISS-DIRECT): 删死参数 session_id/current_content(函数体从未使用, 调用点白算)
     # 小欧 2026-08-18 删 next_step: 步号统一 _current_step(task_id)
     if await check_cancelled(task_id):
-        # 2026-09-07 小欧 4.4.1(B9): 去重只认 type=final+outcome=cancelled, 删 type=cancelled
+        # 2026-09-07 小欧: 去重只认 type=final+outcome=cancelled, 删 type=cancelled
         #   与 incident_value 两枝历史兼容分支(禁止backward; incident_value 线上零生产者, 迁移后亦无,
         #   运行任务只产新契约终态, 单条件即完备)
-        # 2026-10-01 小欧 D修: 删任务级 _cancel_sent 标记, 去重只认本连接 execution_steps 列表。
+        # 2026-10-01 小欧 修复: 删任务级 _cancel_sent 标记, 去重只认本连接 execution_steps 列表。
         #   病根: 该标记把去重从连接级提升为任务级, 同一任务的后到连接(重连/新标签页恢复)一律跳过,
         #   收不到 cancelled 终态 → 界面永久停在"执行中"。execution_steps 是每连接专属累积列表
         #   (首连 stream_orchestrator:383 / 重连 :833 均传本连接对象), 列表扫描天然只对本连接去重。
@@ -244,7 +244,7 @@ async def task_cancel_check_and_yield(
         if _task_handle is not None and not _task_handle.done():
             logger.info(f"[CancelCheck] 任务 {task_id} 取消中, agent 仍在收敛, 不合成终态(等其唯一终态帧)")
             return None
-        _cancel_source = running_tasks.get(task_id, {}).get("cancel_source")  # 方案五: source 随落库值带出 — 小欧 2026-09-08
+        _cancel_source = running_tasks.get(task_id, {}).get("cancel_source")  # source 随落库值带出 — 小欧 2026-09-08
         step_dict = _cancel_final_dict(task_id, _cancel_source)
         logger.info("[Step] 发送 final(cancelled) 步骤")
         current_execution_steps.append(step_dict)
@@ -262,9 +262,9 @@ async def task_cancel_check(
     task_id: str,
 ) -> tuple:
     if await check_cancelled(task_id):
-        # 4.4.1(2026-09-07 小欧): 启动前取消分支产出改 final+cancelled,
+        # 2026-09-07 小欧: 启动前取消分支产出改 final+cancelled,
         #   与 task_cancel_check_and_yield 同口径(前端删 case 'cancelled' 后仅认 final 收尾)
-        # 2026-09-08 小欧 方案五: source 随落库值带出
+        # 2026-09-08 小欧: source 随落库值带出
         _cancel_source = running_tasks.get(task_id, {}).get("cancel_source")
         logger.info(f"[CancelCheck] 启动前取消(任务启动即终止) task={task_id} source={_cancel_source or 'user_requested'}")  # 2026-09-08 小欧: 消费侧来源跟踪, 补缺日志 — 小欧-2026-09-08
         return True, format_agent_sse(_cancel_final_dict(task_id, _cancel_source))
@@ -307,7 +307,7 @@ async def _pause_core(
             await pause_event.wait()
     except asyncio.TimeoutError:
         logger.info(f"[task_pause_check] 任务{task_id}暂停超时({timeout}s),自动恢复")  # 2026-11-03 小欧: 自愈动作, 降 INFO
-        # 2026-10-30 小欧 P1: 超时=真恢复(复用 set_resumed, DRY): 清 paused+置 running+set 事件,
+        # 2026-10-30 小欧: 超时=真恢复(复用 set_resumed, DRY): 清 paused+置 running+set 事件,
         #   让后台 wait_for_resume 与前端消费路径一同醒来继续 —— 原实现仅清 _was_paused 不清 paused
         #   不 set 事件, 后台路径仍无限等, 任务永久卡 SUSPENDED/乒乓。暂停期间已取消则不自动恢复
         #   (取消终态由循环顶处理), 仅清 _was_paused。
@@ -339,7 +339,7 @@ async def _pause_core(
 async def wait_for_resume(task_id: str, timeout: Optional[float] = None) -> None:
     """仅阻塞等待暂停恢复(不产出SSE)。react_cycle 后台编排路径用 — 小欧 2026-08-09
     SSE 上报统一由前端消费路径 task_pause_check 负责, 后台路径不再产出死路事件。
-    2026-10-30 小欧 P1: 默认 timeout 与前端消费路径(task_pause_check_and_yield)同口径,
+    2026-10-30 小欧: 默认 timeout 与前端消费路径(task_pause_check_and_yield)同口径,
     防"前端300s自动恢复、后台无限等"双路径状态漂移致任务永久卡死。
     2026-11-19 小欧: 默认 None → 函数内读配置(常量兜底), 支持运行时改配置。"""
     async for _ in _pause_core(task_id, timeout if timeout is not None else _get_pause_timeout(), emit_sse=False):

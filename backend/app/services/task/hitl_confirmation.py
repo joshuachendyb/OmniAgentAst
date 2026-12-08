@@ -12,13 +12,13 @@
 # 2026-08-24 - 小欧 - 后端卡死修复收尾(offload): resolve_confirmation 为同步函数(API层直调),
 #   "信任本次会话"旁路落库块改 daemon 线程投递(本块原为 fire-and-forget: 失败只留日志不影响确认结果),
 #   调用线程零 sqlite3 I/O+锁重试 sleep, 落库语义不变
-# 2026-09-02 - 小欧 - 会话信任功能修复(v1.5, 详见doc-9月优化/会话信任功能修复方案):
-#   5.1: resolve_confirmation 由同步函数改 async def, 信任落库由 daemon Thread 异步投递改 await db.atxn 同步提交(删Thread, API返回前信任行已落库零竞态);
-#      反查 session_id 失败由静默跳过改 raise→atxn 回滚并告警(3.2 根因修复, 杜绝"勾信任却不落库"静默丢失);
-#   5.5③: _PendingConfirmation 增 path 字段; create_confirmation 增 path 透传参数(tool+path 精确信任落库, 北京老陈"只有tool+path才是准确对象"定案)
+# 2026-09-02 - 小欧 - 会话信任功能修复:
+#   resolve_confirmation 由同步函数改 async def, 信任落库由 daemon Thread 异步投递改 await db.atxn 同步提交(删Thread, API返回前信任行已落库零竞态);
+#      反查 session_id 失败由静默跳过改 raise→atxn 回滚并告警(根因修复, 杜绝"勾信任却不落库"静默丢失);
+#   _PendingConfirmation 增 path 字段; create_confirmation 增 path 透传参数(tool+path 精确信任落库)
 # 2026-09-03 - 小欧 - 清理过期确认超时可配置化: _cleanup_stale_confirmations 改读
 #   security.hitl_timeout(config.yaml优先, HITL_TIMEOUT 默认120兜底), 与真HITL确认超时同源。
-# 2026-09-03 - 小欧/北京老陈 - HITL全链路补日志: create_confirmation/wait_for_confirmation/resolve_confirmation
+# 2026-09-03 - 小欧 - HITL全链路补日志: create_confirmation/wait_for_confirmation/resolve_confirmation
 #   _cleanup_stale_confirmations 四处关键路径补info/warning日志, 改前静默返回False无法排查confirm_id去向
 # 2026-10-11 - 小欧 - 等待超时日志措辞去歧义: 等待结束处日志原写"[HITL] 确认超时", 易被读成
 #   "工具执行慢", 改写为"确认窗口已关闭(未获人工授权)"。expired 返回值/键名/超时时长来源均不变,
@@ -104,7 +104,7 @@ def _cleanup_stale_confirmations():
                  if v.future.done() or now - v.created_at > _hitl_timeout]
         for k in stale:
             _pending_confirmations.pop(k, None)
-        # 2026-09-03 小欧/北京老陈: 清理补日志 — 改前静默清理, 无法追踪confirm_id生命周期
+        # 2026-09-03 小欧: 清理补日志 — 改前静默清理, 无法追踪confirm_id生命周期
         if stale:
             logger.info(f"[HITL] 清理过期confirm: {stale}, hitl_timeout={_hitl_timeout}s")
 
@@ -135,7 +135,7 @@ async def create_confirmation(task_id: str, tool_name: str = "", path: Optional[
             future=future, created_at=time.time(), tool_name=tool_name,
             paths=paths or ((path,) if path else ()),
         )
-        # 2026-09-03 小欧/北京老陈: create_confirmation补日志 — 确认confirm_id生命周期起点
+        # 2026-09-03 小欧: create_confirmation补日志 — 确认confirm_id生命周期起点
         logger.info(f"[HITL] 创建confirm: confirm_id={confirm_id}, tool={tool_name}, path={path}")
     # 2026-11-24 商量 - HITL 待处理广播: 多端/后台标签页即时可见待确认项(信封不含正文, 前端按 confirm_id 拉详情)
     publish_for_task(EVENT_HITL_PENDING, task_id, {
@@ -162,7 +162,7 @@ async def wait_for_confirmation_result(confirm_id: str, timeout: int = 120) -> D
     with _pending_lock:
         entry = _pending_confirmations.get(confirm_id)
     if entry is None:
-        # 2026-09-03 小欧/北京老陈: entry=None补日志 — 改前静默返回False, 无法区分"不存在"和"已处理"
+        # 2026-09-03 小欧: entry=None补日志 — 改前静默返回False, 无法区分"不存在"和"已处理"
         logger.debug(f"[HITL] wait_for_confirmation: entry=None confirm_id={confirm_id}")  # 2026-11-03 小欧: 确认已失效, 降 DEBUG
         return {"confirmed": False, "trust_session": False}
 
@@ -208,12 +208,12 @@ async def resolve_confirmation(confirm_id: str, confirmed: bool, trust_session: 
     with _pending_lock:
         entry = _pending_confirmations.get(confirm_id)
     if entry is None:
-        # 2026-09-03 小欧/北京老陈: entry=None补日志 — 改前静默返回False, 无法排查confirm_id去向
+        # 2026-09-03 小欧: entry=None补日志 — 改前静默返回False, 无法排查confirm_id去向
         logger.debug(f"[HITL] resolve_confirmation: entry=None confirm_id={confirm_id}")  # 2026-11-03 小欧: 确认已失效, 降 DEBUG
         return False
 
     if entry.future.done():
-        # 2026-09-03 小欧/北京老陈: future.done()补日志 — 改前静默返回False, 无法确认是否已超时/已resolve
+        # 2026-09-03 小欧: future.done()补日志 — 改前静默返回False, 无法确认是否已超时/已resolve
         logger.debug(f"[HITL] resolve_confirmation: future已done confirm_id={confirm_id}")  # 2026-11-03 小欧: 重复确认, 降 DEBUG
         return False
 

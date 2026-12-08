@@ -1,15 +1,15 @@
 // 编辑历史: 2026-10-06 小欧 - MarkdownSlot 上移中立层后改指 @/components/markdown/MarkdownSlot(原 ../pipeline/MarkdownSlot), 内容未改。 — 小欧-2026-10-06
-// 编辑历史: 2026-08-26 小欧 - 修复C3: 左列created_at格式化为月/日 时:分(7.2时间显示)
-// 编辑历史: 2026-08-27 小欧 - 任务项新增response全文显示（设计文档4.8.2要求user_input+response双列）
+// 编辑历史: 2026-08-26 小欧 - 修复: 左列created_at格式化为月/日 时:分
+// 编辑历史: 2026-08-27 小欧 - 任务项新增response全文显示（user_input+response双列）
 // 编辑历史: 2026-08-27 小欧 - 复核修复: 任务项div补role/tabIndex/aria/keyDown无障碍可达; 边距6px8px→8px; 选中蓝#1890ff→#1677ff; 滚动容器加minHeight0/scrollbarWidth; focus浅蓝外晕与选中态隔离
 // 编辑历史: 2026-08-28 小欧 - 去双重滚动(外层保留), 选中去#e6f4ff填色改2px左线透明体系
 // 编辑历史: 2026-08-28 小欧 - 补user_input双列+Tag→点+Text轻量化, 字阶11→12, 截断lineClamp2
-// 编辑历史: 2026-09-01 小欧 - 方案C: 新任务被滚动容器隐藏修复(北京老陈反馈)。监听latestTaskId变化→scrollIntoView(block:'nearest')将最新任务带进可视区; 仅新任务诞生时触发, 可视区内不动, 不打断用户上翻历史 - 小欧-2026-09-01
+// 编辑历史: 2026-09-01 小欧 - 新任务被滚动容器隐藏修复。监听latestTaskId变化→scrollIntoView(block:'nearest')将最新任务带进可视区; 仅新任务诞生时触发, 可视区内不动, 不打断用户上翻历史 - 小欧-2026-09-01
 // 编辑历史: 2026-09-01 小欧 - 修复任务完成后左列"跳回第一个任务": 根因=刷新时loading=true使组件切Skeleton(旧列表卸载), 滚动容器内容高度骤降→scrollTop被浏览器clamp归零, 刷新完成列表回归但scrollTop仍停在顶部。修复=仅当"loading且无已有任务"才显Skeleton(首次加载), 否则保留旧列表渲染, 滚动位置不丢失(复核: 不打断刷新中UI, 首次加载行为不变) - 小欧-2026-09-01
-// 编辑历史: 2026-09-02 小欧 - task005修复(北京老陈定案): scrollIntoView 包 requestAnimationFrame——确保 React 提交 DOM(ref挂载)后视口就绪再滚动, 消除 latestTaskId 变化与 render 同批处理时 ref 未更新仍试图滚动的竞态; 不改触发条件/block, 行为不进反退 — 小欧-2026-09-02
+// 编辑历史: 2026-09-02 小欧 - scrollIntoView 包 requestAnimationFrame——确保 React 提交 DOM(ref挂载)后视口就绪再滚动, 消除 latestTaskId 变化与 render 同批处理时 ref 未更新仍试图滚动的竞态; 不改触发条件/block, 行为不进反退 — 小欧-2026-09-02
 // 编辑历史: 2026-09-02 小欧 - rAF保存ID+卸载cancel防泄漏 — 小欧-2026-09-02
-// 编辑历史: 2026-09-09 小欧 - UI视觉优化(北京老陈定案): ①选中态背景#e6f4ff+左侧3px蓝线+微圆角; ②回复区域背景#fafafa+左边框2px; ③元信息行(时间/模型/状态)置顶; ④间距优化: 内边距8→10px, 项间距4→2px; ⑤放弃序号标签(视觉噪音)和Tooltip方案(遮挡凌乱) - 小欧-2026-09-09
-// 编辑历史: 2026-09-09 小欧 - 新增复制按钮(北京老陈定案): 用户输入和回复区域右上角分别添加复制按钮, hover时显示, 点击复制对应文本, message.success提示 - 小欧-2026-09-09
+// 编辑历史: 2026-09-09 小欧 - UI视觉优化: ①选中态背景#e6f4ff+左侧3px蓝线+微圆角; ②回复区域背景#fafafa+左边框2px; ③元信息行(时间/模型/状态)置顶; ④间距优化: 内边距8→10px, 项间距4→2px; ⑤放弃序号标签(视觉噪音)和Tooltip方案(遮挡凌乱) - 小欧-2026-09-09
+// 编辑历史: 2026-09-09 小欧 - 新增复制按钮: 用户输入和回复区域右上角分别添加复制按钮, hover时显示, 点击复制对应文本, message.success提示 - 小欧-2026-09-09
 // 编辑历史: 2026-09-09 小欧 - 修复formatTime导入缺失(formatTime is not defined) + message.success/error改用showSuccess/handleError(lint规范) + t.response非空断言(TS2345) - 小欧-2026-09-09
 // 编辑历史: 2026-09-09 小欧 - 模型标签条件显示provider前缀: rightOpen=true(右侧展开)只显示model, rightOpen=false(右侧折叠)显示provider/model - 小欧-2026-09-09
 // 编辑历史: 2026-09-09 小欧 - 步数标签改轮次标签: total_steps→llm_call_count, "步"→"轮", 与TaskInfoBar一致; 模型/轮次标签颜色TERTIARY(#999)→PRIMARY(#595959)提亮 - 小欧-2026-09-09
@@ -31,7 +31,7 @@
 // 编辑历史: 2026-10-21 小杨 - 推荐只收文本预览；台账按 taskId 精确取，删最新批次兜底 — 小杨-2026-10-21
 // 编辑历史: 2026-10-23 小欧 - 推荐行 Tag 改显 r.path 全路径：与足迹面板口径一致（同源三处：树●/足迹/推荐），
 //   推荐行无目录上下文，同名不同目录文件靠文件名无法区分 — 小欧-2026-10-23
-// 编辑历史: 2026-10-28 小欧 - 插话并入滚动定位+自动展开(方案A, 北京老陈反馈): 监听 task_merged 事件, 插话并入现有任务时
+// 编辑历史: 2026-10-28 小欧 - 插话并入滚动定位+自动展开: 监听 task_merged 事件, 插话并入现有任务时
 //   滚动到该任务并自动展开其追加块(上方滚动守卫只认 latestTaskId 变化, 并入不产生新任务→条纹丝不动), 见 L231 区块 — 小欧-2026-10-28
 // 编辑历史: 2026-10-30 小欧 - 引用提示统一走 quoteWithToast(成功/超限/读取失败三分支唯一实现); 成功不弹
 //   (随后直接导航, 原页 toast 无意义), 失败由它统一点名(含"超上限", 原实现漏该分支误报"读取失败") — 小欧-2026-10-30
@@ -48,30 +48,30 @@
 // 编辑历史: 2026-11-14 商量 - 按用户反馈移除追加块内「系统通知」/「插话」两个冗余小标:
 //   系统通知正文自带「[系统通知]」前缀(消息头)可区分, 追加块上下文已明示为追加输入, 双标签意义不大;
 //   谓词 isNoticeInput/isInjectionInput 失去唯一消费点一并删除, 续跑徽标「系统通知 · 续跑」保留 — 商量-2026-11-14
-// 编辑历史: 2026-11-16 小欧 - [45]会话列表性能优化: 抽离 TaskItem 组件包 React.memo(字段级比较),
+// 编辑历史: 2026-11-16 小欧 - 会话列表性能优化: 抽离 TaskItem 组件包 React.memo(字段级比较),
 //   TaskListPanel 外层包 memo, ledger/推荐行预计算到 useMemo(消除 render 期间每任务同步调 store),
 //   SSE 流式/父级高频重渲时既得任务不再全量重建 DOM。行为零逻辑变更 — 小欧-2026-11-16
-// 编辑历史: 2026-11-17 小欧 - [46b] P2b 任务列表数据契约对齐: 台账行双源(store 实时优先, 冷启动取接口 ref_ledger 快照兜底, 根治冷启动台账缺失);
+// 编辑历史: 2026-11-17 小欧 - 任务列表数据契约对齐: 台账行双源(store 实时优先, 冷启动取接口 ref_ledger 快照兜底, 根治冷启动台账缺失);
 //   roundHits 双源(steps 实时优先, steps 无产出时取接口 tool_paths 快照兜底, 冷启动推荐行恢复, steps 有产出时避免同路径双源重复计数) — 小欧-2026-11-17
-// 编辑历史: 2026-11-18 小欧 - [46b] 会审整改: 推荐行快照源只取最新任务的 tool_paths(原全会话累加,
+// 编辑历史: 2026-11-18 小欧 - 推荐行快照源只取最新任务的 tool_paths(原全会话累加,
 //   旧任务触达凑数), 并去掉"实时源为空才用快照"的全有全无闸门, 改按路径各判 — 小欧-2026-11-18
 // 编辑历史: 2026-11-18 小沈 - 台账行响应式: 插话追加引用不产生新任务、不触发 tasks 刷新,
 //   原 memo 依赖 [sessionId, tasks] 不重算 → 插话引用/图片行不出现; 改订阅快照台账(引用变化才重渲) — 小沈-2026-11-18
 // 编辑历史: 2026-11-18 小沈 - 台账行三处真问题: ①与 ref_ledger 快照按 path+lineRange 合并
 //   (原 live 非空即全量覆盖, 丢快照里 live 未复现的条目); ②url 条目点击开外链(原来当文件重读必失败) — 小沈-2026-11-18
-// 编辑历史: 2026-11-20 小欧 - 修"复制失败" bug: 原 handleCopy 用裸 navigator.clipboard.writeText, 嵌入式浏览器/权限被拒/文档未聚焦时
+// 编辑历史: 2026-11-20 小欧 - 修"复制失败": 原 handleCopy 用裸 navigator.clipboard.writeText, 嵌入式浏览器/权限被拒/文档未聚焦时
 //   抛 NotAllowedError 必报"复制失败"(实测复现 Document is not focused); 改走统一 copyTextToClipboard(内建 execCommand 降级) — 小欧-2026-11-20
 // 编辑历史: 2026-11-21 小欧 - 后台完成通知正文前缀由「[系统通知]」改为「[后台通知]」: 上文 11-14 条目所称
 //   "正文自带前缀可区分"改以新前缀为准; 消息种类判定仍走 msg_kind=system_notice, 本文件零逻辑变更 — 小欧-2026-11-21
 
 /**
- * TaskListPanel - 左侧任务清单面板（left slot，4.3.2）
+ * TaskListPanel - 左侧任务清单面板
  *
- * 【小欧 2026-08-26 8.2】时间+状态徽标+耗时(原注释称"类型徽标(context_link_mode)"，该字段本文件零使用、实际从未渲染);
- * 当前任务高亮、点击联动右侧查看区（7.5）；不展示 token（4.5.1 三分归位）。
+ * 【小欧 2026-08-26】时间+状态徽标+耗时(原注释称"类型徽标(context_link_mode)"，该字段本文件零使用、实际从未渲染);
+ * 当前任务高亮、点击联动右侧查看区；不展示 token。
  *
- * 【小欧 2026-09-01 方案C】新任务在数组末尾+左列滚动容器→被隐藏。依赖外部 latestTaskRef
- * 挂到最新任务项, 监听 latestTaskId 变化时 scrollIntoView(nearest) 带进视野(见 4.3.2)。
+ * 【小欧 2026-09-01】新任务在数组末尾+左列滚动容器→被隐藏。依赖外部 latestTaskRef
+ * 挂到最新任务项, 监听 latestTaskId 变化时 scrollIntoView(nearest) 带进视野。
  *
  * 【小欧 2026-09-09 UI优化】选中态背景色+左侧边框加粗+微圆角; 回复区域背景色+左边框加粗;
  * 元信息行(时间/模型/状态)置顶; 间距优化; 放弃序号标签和Tooltip方案。
@@ -110,7 +110,7 @@ import type { SentRefLedgerEntry } from '../../streams/chatStreamTypes'; // 台�
 import { useRecentFiles } from '@/hooks/useRecentFiles';
 import { chatTokens } from '@/theme/tokens';
 import { CollapsibleText } from '../pipeline/CollapsibleText';
-// 2026-10-05 小欧 北京老陈指令(左列 task 卡 response 接 Markdown): 展开态渲染器, 恒开不受设置开关控制
+// 2026-10-05 小欧 左列 task 卡 response 接 Markdown: 展开态渲染器, 恒开不受设置开关控制
 //   (用户明示"task 下的 mark 显示不受设置的开关的控制") —— 直接传 markdown={true} 绕过 MD_IMPL 之外的开关
 import { MarkdownSlot } from '@/components/markdown/MarkdownSlot';
 
@@ -145,7 +145,7 @@ interface TaskListPanelProps {
 
 // ──────────────────────────────────────────────────────────────
 // TaskItem — 单任务项（memo 化，仅在自身数据变化时重渲）
-// 2026-11-16 小欧 - [45] P0: 从 TaskListPanel 的 tasks.map 内抽离, 包 React.memo +
+// 2026-11-16 小欧: 从 TaskListPanel 的 tasks.map 内抽离, 包 React.memo +
 //   字段级自定义比较; SSE 流式/父级高频重渲时既得任务不再全量重建 DOM — 小欧-2026-11-16
 // ──────────────────────────────────────────────────────────────
 /** 后台任务终态集(与 store 口径一致; 仅用于徽标计数过滤) */
@@ -488,7 +488,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
               wordBreak: 'break-word',
             }}
           >
-            {/* 2026-10-05 小欧 北京老陈指令: response 展开态按 Markdown 渲染, 折叠态维持原首2行纯文本。
+            {/* 2026-10-05 小欧: response 展开态按 Markdown 渲染, 折叠态维持原首2行纯文本。
                 renderExpanded 只在"已展开"时被 CollapsibleText 调用(不传则原样显示全文),
                 故折叠表现与改动前逐字一致; markdown 恒 true —— 本处不受「思考排版」设置开关控制。 */}
             <CollapsibleText
@@ -588,10 +588,10 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
   //   → recommend 恒为空 → **推荐行永远不渲染**（功能未交付）。
   //   现用与后端同口径的归一（绝对→相对 root、反斜杠→正斜杠）后再计数。
   const projectRoot = useProjectRoot();
-  // [46b] P2b 小欧 2026-11-17: 双源——①实时源: 本轮 steps(store 内存态, 任务运行中即时,
+  // 小欧 2026-11-17: 双源——①实时源: 本轮 steps(store 内存态, 任务运行中即时,
   //   与原口径一致: 被工具动过次数); ②快照源: 最新任务的 tool_paths(冷启动 store 无 steps 时
   //   接口兜底, 后端收尾已同口径派生归一)。
-  // 2026-11-18 小欧 会审整改: ①快照源只取最新任务 —— 原遍历全会话所有任务的 tool_paths 累加,
+  // 2026-11-18 小欧: ①快照源只取最新任务 —— 原遍历全会话所有任务的 tool_paths 累加,
   //   同一路径在几个旧任务出现过就凑够 2 次进推荐, 与"本轮触达"语义不符(推荐行本来只对最新任务显示);
   //   ②去掉 m.size===0 的全有全无闸门 —— 只要有一条实时路径, 快照源就整片失效, 冷启动任务
   //   永远补不齐; 现按路径各判: 实时已知次数以次数为准, 实时无此路径而快照有时按"本轮触达"计入。
@@ -662,7 +662,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
     []
   );
 
-  // 2026-09-01 小欧 方案C: 无外部ref时退化为自建内部ref, 保证定位逻辑始终可用
+  // 2026-09-01 小欧: 无外部ref时退化为自建内部ref, 保证定位逻辑始终可用
   const internalRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = latestTaskRef ?? internalRef;
 
@@ -670,7 +670,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
   const [expandedTasks, setExpandedTasks] = React.useState<Set<string>>(
     new Set()
   );
-  // 2026-11-16 小欧 - [45] 包 useCallback 稳定化, 供 TaskItem 复用不触发额外重渲 — 小欧-2026-11-16
+  // 2026-11-16 小欧 包 useCallback 稳定化, 供 TaskItem 复用不触发额外重渲 — 小欧-2026-11-16
   const toggleExpanded = useCallback((taskId: string) => {
     setExpandedTasks((prev) => {
       const next = new Set(prev);
@@ -680,14 +680,14 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
     });
   }, []);
 
-  // 2026-09-01 小欧 方案C: 新任务诞生(latestTaskId变化)且不在可视区时, 滚动带进视野; 可视区内不动不打扰
+  // 2026-09-01 小欧: 新任务诞生(latestTaskId变化)且不在可视区时, 滚动带进视野; 可视区内不动不打扰
   const prevLatestIdRef = useRef<string | null>(null);
   const rafIdRef = useRef<number | null>(null);
   useEffect(() => {
     if (!latestTaskId) return;
     if (prevLatestIdRef.current === latestTaskId) return; // 非新任务, 不滚动
     prevLatestIdRef.current = latestTaskId;
-    // 2026-09-02 小欧 task005修复(北京老陈定案): rAF 确保React提交DOM(ref挂载)后滚动, 消 latestTaskId 与 render 同批处理时 ref 未更新竞态 — 小欧 2026-09-02
+    // 2026-09-02 小欧: rAF 确保React提交DOM(ref挂载)后滚动, 消 latestTaskId 与 render 同批处理时 ref 未更新竞态 — 小欧 2026-09-02
     rafIdRef.current = requestAnimationFrame(() => {
       // scrollIntoView 沿祖先滚动链自动定位到最近滚动容器(SessionLayout左列overflowY:auto), 无需改布局骨架
       anchorRef.current?.scrollIntoView({ block: 'nearest' });
@@ -697,7 +697,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
     };
   }, [latestTaskId, anchorRef]);
 
-  // 2026-10-28 小欧 - 插话并入滚动定位+自动展开(方案A, 北京老陈反馈):
+  // 2026-10-28 小欧 - 插话并入滚动定位+自动展开:
   //   插话并入现有任务不产生新任务 → latestTaskId 不变 → 上方滚动守卫(非新任务不滚动)拦截 → 滚动条纹丝不动。
   //   改监听 useChatCallbacks.onMerged 派发的 task_merged 事件(精确信号, 唯一在插话并入瞬间触发,
   //   非历史加载/会话切换), 事件 detail.taskId = 被并入的目标任务; 触发后滚动到该任务并自动展开其追加块,
@@ -740,14 +740,14 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
       sessionId ? chatStreamStore.getSnapshot(sessionId).sentRefLedger : null
   );
 
-  // [45] P2 台账预计算(消除 render 期间每任务同步调 store): key=taskId, value=渲染节点;
+  // 台账预计算(消除 render 期间每任务同步调 store): key=taskId, value=渲染节点;
   //   tasks 未变化时 useMemo 缓存命中, SSE 流式期间不再每 tick 重算 — 小欧-2026-11-16
   const ledgerByTask = React.useMemo(() => {
     if (!sessionId || !liveLedger) return new Map<string, React.ReactNode>();
     const m = new Map<string, React.ReactNode>();
     for (const t of tasks) {
-      // [46b] P2b 小欧 2026-11-17: 台账双源——store 实时态优先(运行中即时),
-      //   store 为空(冷启动/刷新)时取任务接口快照(46b 落库)兜底, 根治冷启动台账缺失
+      // 小欧 2026-11-17: 台账双源——store 实时态优先(运行中即时),
+      //   store 为空(冷启动/刷新)时取任务接口快照兜底, 根治冷启动台账缺失
       // 2026-11-18 小沈 - 双源合并(原"live 非空即全量覆盖"): 两者口径不同, 覆盖会丢
       //   快照里 live 未复现的条目(跨轮/跨端); 同 path+lineRange 以 live 为准, 顺序 live 在前。
       const live = liveLedger.filter((e) => e.taskId === t.task_id);
@@ -789,7 +789,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
     return m;
   }, [sessionId, tasks, liveLedger, quoteAfterReread]);
 
-  // [45] 推荐行预计算(只对最新任务): 稳定引用供 TaskItemMemo 比较 — 小欧-2026-11-16
+  // 推荐行预计算(只对最新任务): 稳定引用供 TaskItemMemo 比较 — 小欧-2026-11-16
   const recommendNode = React.useMemo(() => {
     if (!sessionId || recommend.length === 0 || !latestTaskId) return null;
     return (
@@ -843,7 +843,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
   }
 
   // 上下文链接分组——按 t.context_root_task_id 归链(缺省=自身, 独立任务自成链),
-  //   升序(旧→新)首次遇到链根即分配组号。5.10.5: 只对链长>1 的根编号, 否则独立任务也占号,
+  //   升序(旧→新)首次遇到链根即分配组号。只对链长>1 的根编号, 否则独立任务也占号,
   //   用户会看到"链2"却无"链1"(空洞); 渲染判据同步改为"无组号不渲染", 与分配判据合一(单一判据)。
   const chainSizeOf = new Map<string, number>();
   for (const t of tasks) {
@@ -858,7 +858,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
     }
   }
 
-  // [45] P0 渲染: map 内只调 TaskItemMemo, 不再内联全部 JSX — 小欧-2026-11-16
+  // 渲染: map 内只调 TaskItemMemo, 不再内联全部 JSX — 小欧-2026-11-16
   return (
     <div
       style={{
@@ -869,7 +869,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
       }}
     >
       {tasks.map((t) => {
-        const active = t.task_id === activeTaskId; // 2026-09-01 小欧 方案C: 最新任务项挂锚点ref(供滚动定位)
+        const active = t.task_id === activeTaskId; // 2026-09-01 小欧: 最新任务项挂锚点ref(供滚动定位)
         const isLatest = t.task_id === latestTaskId;
         const root = t.context_root_task_id ?? t.task_id;
         const groupNo = groupNoOf.get(root);
@@ -898,7 +898,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
   );
 };
 
-// 2026-11-16 小欧 - [45] P0: 外层也包 memo, props 不变化时不重渲 — 小欧-2026-11-16
+// 2026-11-16 小欧: 外层也包 memo, props 不变化时不重渲 — 小欧-2026-11-16
 const TaskListPanelMemo = React.memo(TaskListPanel);
 
 export { TaskListPanelMemo as TaskListPanel };

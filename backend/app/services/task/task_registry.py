@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-07-15 - 小欧 - 注释说明 TASK_TIMEOUT 兜底清理意义(防 running_tasks 内存注册表泄漏); 老陈裁定改为按终态+超时清理: 仅清非活跃(running/paused 外)且超1h任务, 避免误伤长任务/暂停任务
+# 2026-07-15 - 小欧 - 注释说明 TASK_TIMEOUT 兜底清理意义(防 running_tasks 内存注册表泄漏); 按终态+超时清理: 仅清非活跃(running/paused 外)且超1h任务, 避免误伤长任务/暂停任务
 # 2026-09-20 - 小欧 - B组修复(并发守卫 + 收尾窗口 orphan 兜底): ①register_task 锁内同会话活跃任务互斥守卫(TOCTOU根治, 同会话任务必须串行, 违反即抛RuntimeError);
 #   ②cleanup_task 删任务前把未吸收的 inbox 消息转入模块级 _orphaned_inbox(task_id→list), drain_inbox 任务已删时从 orphan 找回——收尾窗口注入不静默丢失。
 #   compliance: SRP/KISS-DIRECT/DRY(复用inbox队列)/禁止backward
-# 2026-09-20 - 小欧 - 三堂会审修复: cleanup_expired_tasks过期清理前补orphan转移(与cleanup_task对齐, 防收尾窗口静默丢失)
+# 2026-09-20 - 小欧 - 修复: cleanup_expired_tasks过期清理前补orphan转移(与cleanup_task对齐, 防收尾窗口静默丢失)
 # 2026-09-20 - 小欧 - 提交前审查缺口补(3项): ①串行守卫命中加专属log(编排泛化error看不清TOCTOU根因);
 #   ②drain_inbox orphan找回路径加warning log(兜底命中可查); ③_orphaned_inbox加_ORPHAN_MAX_ITEMS=100上限
 #   与_trim_orphaned_inbox(终态任务无drain_inbox消费, 无上限即永久滞留内存), cleanup/过期两处转移后接入。
 #   compliance: KISS-DIRECT(上限防滞留即可, 不做TTL定时器)/禁止backward
-# 2026-09-20 - 小欧 - 串行守卫改方案②(北京老陈定案, 弃抛异常): register_task 守卫命中由 raise RuntimeError 改为
+# 2026-09-20 - 小欧 - 串行守卫改占位返回(弃抛异常): register_task 守卫命中由 raise RuntimeError 改为
 #   返回占位活跃task_id(str), 注册成功返回 None —— 调用方(编排层)拿返回值改道注入占位任务, 竞态下消息不丢;
 #   签名 None → Optional[str]。compliance: 与"注入不静默丢失"红线同哲学(KISS-DIRECT)
 # 2026-09-22 小欧 - constants.py 配置化迁移：import TASK_TIMEOUT 改别名 + timedelta 改读 tuning 配置
@@ -20,12 +20,12 @@
 # 2026-09-25 小欧 - v1.12 DRY 归一: 抽出 _drain_inbox(q) 供 drain_inbox / cleanup_task /
 #   cleanup_expired_tasks 三处共用(原三份逐字拷贝, 竞态兜底写法易漂移成不一致); 排空统一用
 #   except asyncio.QueueEmpty 兜底 break, 不用 while q.empty() 单一判据(empty() 与 get_nowait() 之间可能已被取空) — 小欧 2026-09-25); registry 只存任务身份/状态/inbox, 不 import 不持资源句柄(欠账②)
-# 2026-09-28 小欧 - 活跃任务注入缺陷修复(设计文档[76] 6.1): ①inbox 改投(内容, user_message_id)二元组,
+# 2026-09-28 小欧 - 活跃任务注入缺陷修复: ①inbox 改投(内容, user_message_id)二元组,
 #   uid 随消息同行, agent 侧不再重落库取 id(根治重复落库); ②_orphaned_inbox 值类型同步元组(收尾窗口不丢 uid);
 #   ③Queue(maxsize=INBOX_MAX) 队列上限 + QueueFull 捕获(满则 return False 走编排降级, 防异常上抛);
-#   ④uid<=0 拒注入(5.6 uid 缺失防御)。
+#   ④uid<=0 拒注入(uid 缺失防御)。
 #   compliance: SRP/KISS-DIRECT/DRY/禁止backward(删 str 兼容分支)
-# 2026-09-28 21:29 小欧 10轮会审 D-03 **撤销**前一版 F10(同 task_id 重复注册 return None 的守卫):
+# 2026-09-28 21:29 小欧 撤销前一版"同 task_id 重复注册 return None"的守卫:
 #   ①YAGNI — task_id 由 generate_task_id()=uuid4().hex 生成, 重复分支不可达;
 #   ②语义二义 — register_task 返回 Optional[str] 中 None=注册成功, 该守卫返 None 会被编排
 #      (stream_orchestrator `if _reg_res:` 假值分支) 误判为"注册成功" → 同一 task_id 启动第二个
@@ -73,7 +73,7 @@ Author: 小健 - 2026-05-31
 
 import asyncio
 from datetime import datetime, timedelta
-from typing import (  # 2026-09-20 小欧 13.4.1: drain_inbox 返回 List[str] 所需; 2026-09-28 inbox 元组化加 Tuple — 小欧-2026-09-28
+from typing import (  # 2026-09-20 小欧: drain_inbox 返回 List[str] 所需; 2026-09-28 inbox 元组化加 Tuple — 小欧-2026-09-28
     Any,
     Dict,
     List,
@@ -82,7 +82,7 @@ from typing import (  # 2026-09-20 小欧 13.4.1: drain_inbox 返回 List[str] �
 )
 
 from app.config import get_config
-from app.constants import INBOX_MAX  # 2026-09-28 小欧: 注入 inbox 队列上限(设计文档[76] 6.8)
+from app.constants import INBOX_MAX  # 2026-09-28 小欧: 注入 inbox 队列上限
 from app.db import db
 from app.logger import logger
 from app.services.agent.steps import MetaStep  # 小欧 2026-07-13: build_step_dict 统一走 MetaStep
@@ -104,7 +104,7 @@ from app.utils.response_utils import api_failure, api_success
 
 # B组调制(2026-09-20 小欧): 任务被 cleanup 删除后, 未吸收的 inbox 消息转入此处,
 # drain_inbox 找不到任务时从 orphan 找回, 保证收尾窗口注入不静默丢失 — SRP: 孤儿缓存独立于 running_tasks 生命周期
-# 2026-09-28 小欧: 值类型同步元组(内容, uid) — orphan 路径不改则收尾窗口注入的 uid 丢失, 重演同一根因(设计文档[76] 6.1②)
+# 2026-09-28 小欧: 值类型同步元组(内容, uid) — orphan 路径不改则收尾窗口注入的 uid 丢失, 重演同一根因
 _orphaned_inbox: Dict[str, List[Tuple[str, int]]] = {}
 
 # 缺口补(2026-09-20 小欧): orphan 上限, 超出丢弃最旧 —— 终态任务不会再有 drain_inbox 消费, 无上限即永久滞留。
@@ -127,17 +127,17 @@ def _trim_orphaned_inbox() -> None:
 
 async def register_task(task_id: str, session_id: Optional[str] = None) -> Optional[str]:  # 删 ai_service 参数 — 小欧-2026-09-25
     """注册任务到 running_tasks — 小欧 2026-09-20 X5: 增 session_id + 任务级 inbox(运行中注入) — 小欧-2026-09-20
-    B-3 守卫(2026-09-20 小欧, 北京老陈定案方案②): 锁内检查同 session 已有活跃任务(running/paused), 存在即
+    串行守卫(2026-09-20 小欧): 锁内检查同 session 已有活跃任务(running/paused), 存在即
     **返回该活跃任务 task_id** 而非抛异常 —— 根治编排层 has_active_task_in_session 与 register_task 分离 await
     的 TOCTOU(两会话并发双请求可注册双任务), 且不丢消息: 调用方(编排层)拿返回值改道注入占位任务, 消息保住。
-    返回 None=注册成功(本任务已入表); 返回 str=同会话已占位(本任务未入表)。同会话任务必须串行(北京老陈铁则)。"""
+    返回 None=注册成功(本任务已入表); 返回 str=同会话已占位(本任务未入表)。同会话任务必须串行。"""
     async with running_tasks_lock:
         if session_id:
             for _tid, _t in running_tasks.items():
                 if (_tid != task_id
                         and _t.get("session_id") == session_id
                         and _t.get("status") in ("running", "paused")):
-                    # 方案②(2026-09-20 小欧): 返回占位tid, 由调用方改道注入(不丢消息), 不再抛异常
+                    # 2026-09-20 小欧: 返回占位tid, 由调用方改道注入(不丢消息), 不再抛异常
                     logger.warning(
                         f"[B-3串行守卫] 会话 {session_id} 已被占位 {_tid}, 拒绝并行注册 {task_id}"
                         f"(TOCTOU: 编排层 has_active_task 与本注册存在分离窗口, 返回占位tid供注入)")
@@ -148,7 +148,7 @@ async def register_task(task_id: str, session_id: Optional[str] = None) -> Optio
             "cancelled": False,
             "paused": False,
             "session_id": session_id,          # X5/X6 同会话判定
-            "_inbox": asyncio.Queue(maxsize=INBOX_MAX),  # B机制: 运行中注入消息队列, agent 侧每轮 LLM 调用前合并吸收; 2026-09-28 小欧 加上限防无界堆积(设计文档[76] 6.1③)
+            "_inbox": asyncio.Queue(maxsize=INBOX_MAX),  # B机制: 运行中注入消息队列, agent 侧每轮 LLM 调用前合并吸收; 2026-09-28 小欧 加上限防无界堆积
             "created_at": _created_at,
             "_task": asyncio.current_task(),
             "_pause_event": asyncio.Event(),
@@ -232,7 +232,7 @@ async def inject_system_notice(task_id: str, content: str, session_id: Optional[
 async def inject_message_to_task(task_id: str, content: str, user_message_id: int) -> bool:
     """B机制: 向运行中任务 inbox 投递一条新用户消息(不打断工具执行, 由 agent 下一轮 LLM 调用前合并吸收)。
     返回 True=已投递; False=任务不存在/已终态/队列已满/uid非法(均由编排降级为新任务)。
-    2026-09-28 小欧(设计文档[76] 6.1): 改投(内容, uid)二元组, agent 侧直接取真实 uid 不再重落库;
+    2026-09-28 小欧: 改投(内容, uid)二元组, agent 侧直接取真实 uid 不再重落库;
     uid<=0 拒注入(防御, 绝不重落库); QueueFull 捕获 — maxsize 后满队列 put_nowait 抛异常上抛会使降级失效。"""
     async with running_tasks_lock:
         _t = running_tasks.get(task_id)
@@ -255,9 +255,9 @@ async def inject_message_to_task(task_id: str, content: str, user_message_id: in
 
 async def drain_inbox(task_id: str) -> List[Tuple[str, int]]:
     """B机制: agent 侧取走 inbox 全部积压消息(每轮 LLM 调用前合并吸收)。返回 [(内容, uid)] 列表(可为空)。
-    B-4/B-7 兜底(2026-09-20 小欧): 任务已被 cleanup 删除(收尾窗口)时, 从 _orphaned_inbox 找回未吸收注入消息,
+    兜底(2026-09-20 小欧): 任务已被 cleanup 删除(收尾窗口)时, 从 _orphaned_inbox 找回未吸收注入消息,
     保证注入成功即不静默丢失(编排可据此降级/续聊)。
-    2026-09-28 小欧: 返回契约改元组(设计文档[76] 6.1⑤), uid 随消息同行。 — 小欧 2026-09-20"""
+    2026-09-28 小欧: 返回契约改元组, uid 随消息同行。 — 小欧 2026-09-20"""
     async with running_tasks_lock:
         _t = running_tasks.get(task_id)
         if not _t:
@@ -289,7 +289,7 @@ def _drain_inbox(q: asyncio.Queue) -> list:
 
 async def cleanup_task(task_id: str) -> bool:
     """清理非cancelled任务,返回True=已清理,False=保留(cancelled记录)
-    B-4/B-7 兜底(2026-09-20 小欧): 删除任务前把未吸收的 inbox 消息转入 _orphaned_inbox,
+    兜底(2026-09-20 小欧): 删除任务前把未吸收的 inbox 消息转入 _orphaned_inbox,
     收尾窗口注入不随队列销毁丢失(drain_inbox 可找回)。"""
     async with running_tasks_lock:
         if task_id not in running_tasks:
@@ -310,12 +310,12 @@ async def cleanup_task(task_id: str) -> bool:
 
 
 async def cleanup_expired_tasks() -> None:
-    """清理过期任务(running_tasks 内存注册表兜底防泄漏) — 老陈 2026-07-15 注释说明
+    """清理过期任务(running_tasks 内存注册表兜底防泄漏) — 小欧 2026-07-15 注释说明
 
     设计意图:
       - running_tasks 是进程内内存字典, 正常任务跑完会由 cleanup_task/pop_task_field 自行移除;
         本函数仅作兜底, 清理遗留僵尸任务, 防内存注册表泄漏。
-      - 判定依据(老陈 2026-07-15 裁定: 按终态+超时, 避免误伤长任务):
+      - 判定依据(按终态+超时, 避免误伤长任务):
         仅清理「非活跃状态」且「创建超过 TASK_TIMEOUT(1小时)」的任务。
         活跃状态(running/paused)即使超 1 小时也保留 —— running 可能是 legit 长任务,
         paused 是用户暂停待恢复, 均不应被自动清掉; 取消(cancelled)等终态任务无恢复意义, 超时即清理。

@@ -5,7 +5,7 @@
 # 2026-12-05 小欧 全系统整改: ①取消意图集合根治窗口竞态; ②handle 判活; ③指标环可查;
 #   ④event_fields 下沉 kind 专属字段(Hub 零 if kind, 新 kind 零改动); ⑤无 loop 回调全留主循环防跨线程;
 #   ⑥僵尸满显式释放槽位防配额泄漏; ⑦旧配置键一次性告警; ⑧hub_cancel_latency_ms 埋点。
-# 2026-12-05 小欧 深度场景测试整改(9 个真实 bug): ①僵尸项执行体回报归还槽位; ②取消意图仅
+# 2026-12-05 小欧 深度场景测试整改: ①僵尸项执行体回报归还槽位; ②取消意图仅
 #   requested>0 或 matched==0 时写, 防 owner 意图污染后续新任务; ③重复登记已取消任务重挂回调
 #   与看护; ④handle 不可判活时不误标 killed, 按回调结果快速收敛; ⑤修正 requested(list) 与 int
 #   比较的 TypeError(曾致所有取消意图静默失效); ⑥配置 0 不再被 or 吞成缺省(终态保留/超时窗口);
@@ -783,7 +783,7 @@ class TaskHub:
             value = get_config().get("tuning.task_hub.finalize_timeout_seconds", None)
             if value is None:
                 return 8.0
-            return max(0.0, float(value))   # 0=不等待超时, 不得被 or 当缺省(实测 bug)
+            return max(0.0, float(value))   # 0=不等待超时, 不得被 or 当缺省
         except (TypeError, ValueError):
             return 8.0
 
@@ -959,7 +959,7 @@ class TaskHub:
             value = get_config().get("tuning.task_hub.terminal_retain_count", None)
             if value is None:
                 return 64
-            return max(0, int(value))      # 0=不保留, 不得被 or 吞成缺省(实测 bug)
+            return max(0, int(value))      # 0=不保留, 不得被 or 吞成缺省
         except (TypeError, ValueError):
             return 64
 
@@ -968,7 +968,7 @@ class TaskHub:
             value = get_config().get("tuning.task_hub.terminal_retain_seconds", None)
             if value is None:
                 return 300.0
-            return max(0.0, float(value))  # 0=立即过期, 不得被 or 吞成缺省(实测 bug)
+            return max(0.0, float(value))  # 0=立即过期, 不得被 or 吞成缺省
         except (TypeError, ValueError):
             return 300.0
 
