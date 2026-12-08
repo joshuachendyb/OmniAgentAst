@@ -218,6 +218,8 @@
 #   补取消; 终态由本层落账并出唯一终态事件; 并发闸门上限改读统一配额并在全空闲点热更。
 # 2026-12-05 - 小欧 - 取消回调两段各自兜异常(领取句柄并打断协程、关闭 LLM 连接), 失败只告警,
 #   不再让看护等满窗口误标 killed/进僵尸集。
+# 2026-12-08 小欧 - 运行中心跳: 任务执行期间每 15s 经 db_ops.heartbeat_task 刷新 chat_tasks.heartbeat_at,
+#   供启动收尾识别本任务仍活着; 协程随任务创建, finally 首步取消, 异常只告警不阻断。
 
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
@@ -253,6 +255,7 @@ from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源(�
 from app.services.agent.status_table import AgentStatus, set_cancelled, set_failed
 from app.services.agent.steps import FinalStep  # 小欧 2026-07-18: 加 FinalStep（多态自包含终态）
 from app.services.chat.storage import (
+    TASK_HEARTBEAT_INTERVAL_SEC,  # 2026-12-08 小欧 - 运行中心跳间隔
     derive_tool_paths_from_steps,
     update_user_message_final,  # v2.0 改动2 — 小欧 2026-08-19; [46b] P2b 收尾派生 tool_paths — 小欧 2026-11-17
 )
@@ -757,6 +760,21 @@ async def run_agent_in_background(
     # （无强引用时 Task 被 GC → CancelledError → finally 可能被打断 → DB 结果丢失）
     _terminal_status = "failed"  # fail-safe 预置: 异常早于终态判定时 finally 引用不炸且按失败处置 — 商量-2026-11-13
 
+    # 2026-12-08 小欧 - 运行中心跳: 多实例共享库时让启动收尾识别本任务仍活着, 不误标 failed
+    _heartbeat_task: Optional[asyncio.Task] = None
+
+    async def _heartbeat_loop() -> None:
+        while True:
+            await asyncio.sleep(TASK_HEARTBEAT_INTERVAL_SEC)
+            try:
+                if db_ops is not None and getattr(db_ops, "heartbeat_task", None) is not None:
+                    await db.atxn("chat", lambda c: db_ops.heartbeat_task(c))
+            except Exception as _hb_exc:
+                logger.warning(f"[Runner] 心跳刷新失败(task={task_id}): {_hb_exc}")
+
+    if db_ops is not None and getattr(db_ops, "heartbeat_task", None) is not None:
+        _heartbeat_task = asyncio.create_task(_heartbeat_loop())
+
     # ① 正常结束分支 — 小欧 2026-07-13
     try:
         # 注册 agent 到任务运行表，供暂停路径设置 AgentStatus.SUSPENDED — 小欧 2026-07-12
@@ -871,6 +889,9 @@ async def run_agent_in_background(
 
     # finally: 统一DB保存（①②③都会执行）— 小欧 2026-07-13
     finally:
+        # 2026-12-08 小欧 - 终态落库前停止心跳, 不留协程泄漏
+        if _heartbeat_task is not None:
+            _heartbeat_task.cancel()
         # 关闭本任务持有的客户端(快照恒私有, 无条件 close) — 小欧 2026-09-25
         #   三分支由 base_service.close/LLMClient.close 兜底: 共享池快照→归还 lease(ref-1, 归零自动关),
         #   独占池快照→aclose, 单例(relinquish 后 owns=False)→no-op; _is_snapshot 死判据消亡。

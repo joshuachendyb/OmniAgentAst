@@ -279,6 +279,7 @@
 #   run_agent_gated(agent_runner 外层 Semaphore 包装, 超限排队); 本层其余零改动 — 商量-2026-11-24
 # 2026-12-04 小欧 - 续跑僵尸清理归位编排层: 活跃任务守卫用 is_task_stale 判僵尸, 终态即清理后续跑;
 #   与通知路由层共用单一口径 — 小欧-2026-12-04
+# 2026-12-08 小欧 - 两处 db_ops 注入 heartbeat_task(运行中心跳), 供启动收尾区分活/死实例。
 """
 stream_orchestrator — 聊天流编排器(services 层)
 
@@ -346,6 +347,7 @@ from app.services.chat.storage import (  # 追加权威累计查询 — 小欧 2
     delete_user_message,  # 2026-11-14 商量 - 续跑失败补偿删除未投递的 system_notice 消息
     get_chain_summary_anchor,  # 2026-10-14 小欧 - linked 增量摘要: 锚点取数(只读, 经闭包注入 agent) — 小欧-2026-10-14
     get_previous_task_chain,
+    heartbeat_task,  # 2026-12-08 小欧 - 运行中心跳, 供启动收尾区分活/死实例
     get_session_link,  # 2026-10-03 小欧 - 文档[4] 5.10.1: link 开关真值 conn 级读(与 get_previous_task_chain 同族同出口), 经 db.atxn offload 出事件循环
     get_user_message_id,
     insert_task,
@@ -953,6 +955,7 @@ async def chat_stream_orchestrator(
                 task_model=agent.llm_client.llm_model,
                 creation_source=creation_source),
             update_task=lambda c, **kw: update_task(c, task_id=task_id, **kw),  # -1 chat_tasks 终态
+            heartbeat_task=lambda c: heartbeat_task(c, task_id=task_id),  # 2026-12-08 小欧 - 运行中心跳
             insert_token=lambda c, **kw: token_usage_insert(  # -3 共用 归一: task_model 传 ModelRef 小欧 2026-08-22
                 c, task_id=task_id, session_id=session_id,
                 task_model=agent.llm_client.llm_model, **kw),
@@ -1265,6 +1268,7 @@ async def resume_session_with_notice(
                 task_model=agent.llm_client.llm_model,
                 creation_source=creation_source),
             update_task=lambda c, **kw: update_task(c, task_id=task_id, **kw),
+            heartbeat_task=lambda c: heartbeat_task(c, task_id=task_id),  # 2026-12-08 小欧 - 运行中心跳
             insert_token=lambda c, **kw: token_usage_insert(
                 c, task_id=task_id, session_id=session_id,
                 task_model=agent.llm_client.llm_model, **kw),

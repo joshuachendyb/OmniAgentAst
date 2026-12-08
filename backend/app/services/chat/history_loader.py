@@ -19,6 +19,10 @@
 #   各自预扫描同一份steps(孤儿tool_call的_obs_ids与孤儿truncated_output的_action_ids互为逆条件),
 #   拆两处遍历必然漂移, 合并后配对一致性由构造保证。原两函数无外部调用方, 不保留兼容垫片。
 # 2026-10-14 小欧 - linked 增量摘要: _load_previous_messages 增 lower_message_id 可选下界(缺省 None=老行为, 增量传锚点 uid+1) — 小欧-2026-10-14
+# 2026-12-08 小欧 - 修复: 同一 AI 轮的步骤只装一次。同一 task 的多条 user 消息(运行中追加/修正)会被
+#   pairs JOIN 到同一个 ai_message_id, 逐条装入会让同一 tool_call id 重复, provider 报 HTTP 400
+#   Duplicate function call; 去重键含 pair_task_id(同 ai_message_id 可挂多个 task),
+#   user 消息与逐行最终答复全部保留, 只对步骤去重。
 """
 history_loader — 会话历史加载(多轮上下文DB读取)
 
@@ -243,6 +247,11 @@ def _load_previous_messages(session_id: str, context_root_task_id: Optional[str]
             # 北京老陈 2026-08-22 铁律: chat_messages 只写严禁读; 改读 chat_user_message+chat_tasks
             pairs = fetch_session_user_message_pairs(conn, session_id, lower_id=_lower_id, upper_id=upper_message_id)
             messages = []
+            # 2026-12-08 小欧 - 同一 AI 轮的步骤只装一次: 同一 task 的多条 user 消息(运行中追加/修正)
+            #   会被 pairs JOIN 到同一个 ai_message_id, 逐条装入会让同一 tool_call id 重复, provider 报
+            #   HTTP 400 Duplicate function call. 键含 pair_task_id(同 ai_message_id 可挂多个 task),
+            #   user 消息与逐行最终答复全部保留, 只对步骤去重。
+            _seen_step_keys: set = set()
             for p in pairs:
                 # 2026-11-13 商量: msg_kind=system_notice(后台唤醒通知)非用户发言, 不装 user 轮;
                 #   其触发的 AI 答复(含工具轮)保留, 语义真实(答复内容已吸收通知信息)。
@@ -251,6 +260,7 @@ def _load_previous_messages(session_id: str, context_root_task_id: Optional[str]
                 ai_id = p["ai_message_id"]
                 if ai_id is None:
                     continue
+
                 # 2026-10-01 小欧: 补传 task_id(解 [1] E3), 与 message_service/execution_stream 同源。
                 #   本函数是"喂 LLM 的历史", 安全性依赖 fetch 的 upper_id < 严格上界(排除本任务自身
                 #   已实时落库的步骤, 防自我回灌); 补 task_id 只收窄不放开, 不改变该边界语义。
@@ -258,7 +268,9 @@ def _load_previous_messages(session_id: str, context_root_task_id: Optional[str]
                 steps_json = safe_json_dumps(steps) if steps else None
                 # 2026-10-07 小欧: 按 step(轮次)分桶还原 FC 对, 每轮一条 assistant + 该轮 tool 交错。
                 #   任务最终答复(ai_content)独立成一条**不带 tool_calls** 的 assistant, 还原真实语义。
-                if steps_json:
+                _step_key = (ai_id, p.get("pair_task_id"))
+                if steps_json and _step_key not in _seen_step_keys:
+                    _seen_step_keys.add(_step_key)
                     turns = _collect_turns(ai_id, steps_json)
                     for _step_no in sorted(turns):
                         _turn = turns[_step_no]

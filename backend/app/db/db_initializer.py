@@ -130,19 +130,15 @@
 
 # 2026-12-01 opencode - _migrate_mem_handles 级联补向量表: 主键迁移后同步 memory_embeddings.item_id,
 #   先探 sqlite_master 表存在性再更新(增强关闭态库内无此表), 消除向量表指向旧 id 的悬空引用。
-
-
-
-
 # 2026-12-01 opencode - 记忆句柄列名统一: memory_items 主键 id→mem_handle, memory_audit.item_id→mem_handle,
 #   memory_embeddings.item_id→mem_handle; 建表列名同步, 存量库经 PRAGMA 探测后 ALTER RENAME COLUMN 幂等迁移;
 #   _migrate_memory_ids 更名 _migrate_mem_handles 并同步级联 SQL。
-
 # 2026-12-04 opencode - 帧类型迁移补一次性守卫: _migrate_step_type_context_rename 复用 migrate_steps 的
 #   _is_migration_applied/_mark_migration_applied, 成功回灌后登记 schema_migrations, 后续启动直接跳过(原每次
 #   全表 LIKE 扫描+逐行 JSON 解析在大库实测 44s 持写锁, 并发请求撞 database is locked); 异常路径不标记防半迁移
 #   永久跳过。
-
+# 2026-12-08 小欧 - chat_tasks 增执行归属与心跳三列(owner_boot_id/owner_pid/heartbeat_at): 新建 DDL 与存量库
+#   _ensure_column 同源幂等补列; 供启动收尾区分"本进程 / 他活实例 / 已死实例", 防多实例共享库时误标对方运行中任务。
 """
 db_initializer — 数据库初始化
 
@@ -152,10 +148,7 @@ db_initializer — 数据库初始化
 import json as _json
 import re
 import sqlite3
-
 from app.logger import logger
-
-
 def init_chat_db(get_conn):
     """初始化聊天数据库"""
     with get_conn("chat") as conn:
@@ -172,9 +165,7 @@ def init_chat_db(get_conn):
                 title_updated_at TEXT,  -- 本地ISO无Z
                 version INTEGER DEFAULT 1
             );
-            
 
-            
             -- 独立步骤表 — 小欧 2026-07-14; v2.0 改名 chat_task_steps — 小欧 2026-08-19
             -- 锚B解除("chat_messages 写保留当空气"): 外键 REFERENCES chat_messages(id)
             --   已退役(旧库经下方幂等表重建迁移); ai_message_id 为纯贯通键, 与 chat_tasks.ai_message_id 同名同值,
@@ -223,6 +214,9 @@ def init_chat_db(get_conn):
                 tool_paths_json TEXT DEFAULT '[]',
                  ai_message_id INTEGER,  -- v2.0 改动9新增: task→assistant 消息直达（与 user_message_id 对称），与 chat_task_steps.ai_message_id 同名贯通 — 小欧 2026-08-19
                 creation_source TEXT NOT NULL DEFAULT 'user',  -- 任务创建来源(user/system_resume/system_triggered) — 商量 2026-11-13
+                -- 2026-12-08 小欧 - 执行归属 + 心跳: 多实例共享库时, 启动收尾只处理"owner 已死且无心跳"的行,
+                --   防把另一实例正在执行的任务误标 failed/task_interrupted
+                owner_boot_id TEXT, owner_pid INTEGER, heartbeat_at TEXT,
                 created_at TEXT, updated_at TEXT,
                 FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
             );
@@ -488,6 +482,10 @@ def init_chat_db(get_conn):
         # [46b] P2b 小欧 2026-11-17: 渲染要素快照两列, 存量行 DEFAULT '[]' = 无台账/无推荐依据(零退化)
         _ensure_column(conn, "chat_tasks", "ref_ledger_json", "TEXT DEFAULT '[]'")
         _ensure_column(conn, "chat_tasks", "tool_paths_json", "TEXT DEFAULT '[]'")
+        # 2026-12-08 小欧 - 执行归属 + 心跳列(存量库幂等补): 空值=旧行, 收尾逻辑按旧口径处理
+        _ensure_column(conn, "chat_tasks", "owner_boot_id", "TEXT")
+        _ensure_column(conn, "chat_tasks", "owner_pid", "INTEGER")
+        _ensure_column(conn, "chat_tasks", "heartbeat_at", "TEXT")
         # 2026-10-15 小欧 - 会话信任 TTL 落列(存量库幂等补)。无 DEFAULT,
         #   历史行读出 NULL = 不过期, 语义与改动前一致(存量信任不被误杀)。— 小欧-2026-10-15
         _ensure_column(conn, "chat_session_trust", "expires_at", "TEXT")

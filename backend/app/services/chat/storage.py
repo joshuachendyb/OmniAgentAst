@@ -152,6 +152,9 @@
 # 2026-11-21 20:27 小欧 - list_session_task_artifacts 按产物五字段契约重写: 条目走 normalize_artifact
 #   规范化, 去重键走 artifact_dedup_key(替换 seen_paths), 存在性走 artifact_exists; form(file/dir/url)
 #   决定 rel_path 与 exists 口径, 修 URL 与解压目录被当本地文件判"已不存在", rel_path 现仅本地文件有值。
+# 2026-12-08 小欧 - 多实例共享库防误收尾: insert_task 落 owner_boot_id/owner_pid/heartbeat_at;
+#   新增 heartbeat_task 只刷 executing 行心跳; reconcile_orphaned_tasks 增条件
+#   "非本进程 owner + 心跳过期", 旧行(两列均空)退回 start_time<boot_iso 原口径。
 """
 storage — 会话存储业务逻辑
 从 conversation_storage.py 移入
@@ -159,9 +162,11 @@ storage — 会话存储业务逻辑
 """
 
 import json
+import os
 import sqlite3
 import threading
 import types  # 11.1 冻结 token 零值常量, 防外部 mutate 污染全局 — 小欧 2026-08-20
+import uuid
 from datetime import (  # 2026-11-03 小欧 - 在跑任务僵尸年龄窗(见 list_running_tasks)
     datetime,
     timedelta,
@@ -198,6 +203,13 @@ from app.utils.secret_utils import (
 from app.utils.time_utils import (
     get_local_iso_timestamp,  # 小欧 2026-08-08 全程统一本地时区: 本地ISO无Z入库
 )
+
+# 2026-12-08 小欧 - 执行归属: 进程启动唯一标识 + pid, 写入任务行供启动收尾区分"本进程/他进程"
+_PROCESS_BOOT_ID = uuid.uuid4().hex
+_PROCESS_PID = os.getpid()
+# 心跳间隔与失联阈值: 运行中每 15s 刷新 heartbeat_at, 超 120s 无心跳视为 owner 已死
+TASK_HEARTBEAT_INTERVAL_SEC = 15
+TASK_HEARTBEAT_STALE_SEC = 120
 
 # 存储每个session的消息ID
 # key: session_id, value: user_message_id 或 assistant_message_id
@@ -536,13 +548,15 @@ def insert_task(
     conn.execute(
         """INSERT INTO chat_tasks
            (task_id, session_id, user_message_id, ai_message_id, user_input, context_link_mode,
-            context_root_task_id, sessionModel, creation_source, start_time, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            context_root_task_id, sessionModel, creation_source, start_time, status, created_at, updated_at,
+            owner_boot_id, owner_pid, heartbeat_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (task_id, session_id, user_message_id, ai_message_id, user_input,
          context_link_mode, context_root_task_id,
          task_model.model_dump_json(),   # 必填参数直取( 删永不可达的 else None 死防御) 小欧 2026-08-22
          creation_source,
-         now, ChatTaskStatus.EXECUTING.value, now, now),
+         now, ChatTaskStatus.EXECUTING.value, now, now,
+         _PROCESS_BOOT_ID, _PROCESS_PID, now),
     )
 
 
@@ -609,17 +623,31 @@ def update_task(
                        level="error")
 
 
+def heartbeat_task(conn: Connection, task_id: str) -> int:
+    """刷新运行中任务的心跳, 供启动收尾判断 owner 是否仍活着 — 小欧 2026-12-08
+    只刷 executing 行; 返回影响行数(0=任务已终态或不存在, 属正常竞态)。"""
+    now = get_local_iso_timestamp()
+    return conn.execute(
+        "UPDATE chat_tasks SET heartbeat_at = ? WHERE task_id = ? AND status = ?",
+        (now, task_id, ChatTaskStatus.EXECUTING.value),
+    ).rowcount
+
+
 def reconcile_orphaned_tasks(conn: Connection, boot_iso: str) -> int:
-    """启动期僵尸任务收尾：把【上次进程崩溃遗留】的 status='executing' 残行改终态 — 小欧 2026-09-29
+    """启动期僵尸任务收尾：把【owner 已死】的 status='executing' 残行改终态 — 小欧 2026-09-29
     病根：status 只由 agent_runner finally 改（agent_runner.py:624），进程被 kill 时
     finally 不执行 → 残行永久 'executing'，前端徽标永远显示"执行中"。
-    boot_iso 归属判据：只收尾 start_time < boot_iso 的行。本项目固定单进程启动，这是防御性
-    护栏而非已观测场景；非严格归属（若将来多实例共享库，需加 owner_pid/boot_id 列）。
-    前提：两值同为本地 naive ISO，同机同时区可比；时钟回拨则不成立。
+    2026-12-08 小欧 - 多实例共享库修复(实测 8500 SPA 后端在跑的任务被开发后端误标 failed):
+      归属判据 = start_time < boot_iso(旧行) + 非本进程 owner + 无新鲜心跳;
+      - owner_boot_id 相同: 本进程自己的行, 绝不收尾;
+      - heartbeat_at 新鲜(<= TASK_HEARTBEAT_STALE_SEC): 另一活实例仍在执行, 不收尾;
+      - 旧行(owner/heartbeat 均空): 退回原 start_time < boot_iso 口径。
+    前提：各值同为本地 naive ISO，同机同时区可比；时钟回拨则不成立。
     终态复用 failed + error_type=task_interrupted；不新增状态值
     （'interrupted' 已被前端 ToolCallLine 占用为"工具被拒"语义）。
     duration 不补算：被打断无真实耗时，补算即编造。幂等，返回受影响行数。"""
     now = get_local_iso_timestamp()
+    stale_cutoff = (datetime.now() - timedelta(seconds=TASK_HEARTBEAT_STALE_SEC)).isoformat()
     cur = conn.execute(
         """UPDATE chat_tasks
            SET status = ?,
@@ -627,9 +655,12 @@ def reconcile_orphaned_tasks(conn: Connection, boot_iso: str) -> int:
                error_message = '服务重启导致任务中断，后端不支持续算，请重新发起',
                end_time = ?, updated_at = ?
          WHERE status = ?
-           AND (start_time IS NULL OR start_time < ?)""",
+           AND (start_time IS NULL OR start_time < ?)
+           AND COALESCE(owner_boot_id, '') <> ?
+           AND (heartbeat_at IS NULL OR heartbeat_at < ?)""",
         (ChatTaskStatus.FAILED.value, now, now,
-         ChatTaskStatus.EXECUTING.value, boot_iso),
+         ChatTaskStatus.EXECUTING.value, boot_iso,
+         _PROCESS_BOOT_ID, stale_cutoff),
     )
     return cur.rowcount
 

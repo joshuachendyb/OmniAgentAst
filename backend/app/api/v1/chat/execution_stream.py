@@ -15,6 +15,9 @@ execution_stream — 执行步骤流式查看
 #     (chat_user_message+chat_tasks 重建历史, assistant 正文取 response; 不读 chat_messages)
 # 2026-08-29 - 小沈 - 修复#16: 两处读库(生成器内 + 端点内)由同步 db.get_conn 改为 db.atxn 离载子线程, 不阻塞事件循环
 # 2026-10-01 - 小欧 - 解 [1] E3: 读步骤补传 task_id(p["pair_task_id"]), 与 message_service/history_loader 同源; 不传则同 ai_message_id 下的多任务步骤被跨任务混读
+# 2026-12-08 小欧 - 修复: 同一 AI 轮的步骤只回放一次。同一 task 的多条 user 消息(运行中追加/修正)会被
+#   pairs JOIN 到同一个 ai_message_id, 逐条回放会让同一 tool_call id 重复; 去重键含 pair_task_id,
+#   user 行与逐行最终答复保留, 只对步骤去重。
 
 import json
 from typing import Any, Dict, Optional
@@ -74,12 +77,22 @@ async def _generate_execution_stream(session_id: str):
             pairs = fetch_session_user_message_pairs(conn, session_id)
             if not pairs:
                 return None
+            # 2026-12-08 小欧 - 同一 AI 轮的步骤只回放一次: 同一 task 的多条 user 消息(运行中追加/修正)
+            #   会被 pairs JOIN 到同一个 ai_message_id, 逐条回放会让同一 tool_call id 重复.
+            #   键含 pair_task_id(同 ai_message_id 可挂多个 task); user 行与逐行最终答复保留, 只对步骤去重.
+            _seen_step_keys: set = set()
             for p in pairs:
                 # 用户消息气泡
                 rows_with_steps.append(("user", p["user_content"] or "", None))
                 ai_id = p["ai_message_id"]
                 if ai_id is None:
                     continue
+                _step_key = (ai_id, p.get("pair_task_id"))
+                if _step_key in _seen_step_keys:
+                    # 步骤已回放过: 只保留该行自己的最终答复(其 response 可能只在后一行非空)
+                    rows_with_steps.append(("assistant", p["ai_content"] or "", None))
+                    continue
+                _seen_step_keys.add(_step_key)
                 # 2026-10-01 小欧: 补传 task_id(解 [1] E3), 归属取 pair_task_id 与 message_service 同源
                 rows_with_steps.append((
                     "assistant", p["ai_content"] or "",
