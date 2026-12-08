@@ -70,7 +70,7 @@ N3: fetchpage — 获取和处理网页内容
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 格式/HTTP/截断等不放入message
 # 2026-12-08 小欧 - Phase2: warning summary 状态词统一完成但有警告
-# 2026-12-08 小欧 - Phase3: success detail 归零(summary 已承载), [1] success.detail=""
+# 2026-12-08 小欧 - Phase3: success detail 保留(summary 之外仍有独立说明, 旧测试亦依赖)
 import asyncio
 import base64
 import codecs

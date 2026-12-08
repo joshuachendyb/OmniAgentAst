@@ -745,8 +745,8 @@ def _build_execute_shell_command_llm_data(
         }
     if exec_code == "warning":
         _warn_msg = detail or f"退出码{returncode}，标准错误{stderr_len}字符"
-        # 2026-10-05 小欧 - 单通道去冗余: summary 不再嵌 _warn_msg, 统一 `执行Shell命令{cmd_short}，成功`;
-        #   stderr 长度入 metrics 结构化承接, _warn_msg 仍由 detail 承载(⚠ 警告行)
+        # 2026-12-08 小欧 - warning summary 保持原文(嵌 _warn_msg), detail 与 summary 同源;
+        #   stderr 长度入 metrics 结构化承接
         return {
             "summary": f"执行Shell命令{cmd_short}，部分成功：{_warn_msg}{_switch_suffix}",
             "action": {"tool": "bash", "tool_zh": "执行", "params": _act_params},
