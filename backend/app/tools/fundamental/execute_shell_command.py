@@ -212,6 +212,9 @@
 #   时, 外层 PowerShell 展开双引号内 $_ 致 .Length 错误, LLM 误判"bash tool 剥离 $_"反复重试;
 #   工具不改命令, 只在失败 hint 里提示直写原生命令或写 .ps1 — 小欧-2026-12-05
 # 2026-12-06 00:00 小欧 - 重定向文件编码判定可疑时跳过自动转 UTF-8, 防止乱码被固化
+# 2026-12-08 小欧 - 移除 action.params 的 shell_type_requested(值恒为 auto, 与 summary 尾部及
+#   metrics.shell_type_switch 的切换说明冗余): 路由留痕唯一由 summary 尾部 + metrics.shell_type_switch 承担;
+#   同步删 _build 与 _host_error_result 的 requested 形参及全部调用实参, _requested_shell_type 变量随之删除
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -714,19 +717,16 @@ def _build_execute_shell_command_llm_data(
     output_len: int = 0, stderr_len: int = 0, hint: str = "",
     *,
     cmd_short: str,
-    shell_type_requested: str = "",
     shell_type_switch: str = "",
 ) -> Dict[str, Any]:
     """execute_shell_command 的 llm_data 构建函数
     cmd_short: 命令预览（由调用者构造传入）
-    shell_type_requested/shell_type_switch: 三路路由改变了 shell_type 时的原值与切换说明(空=未切换)"""
+    shell_type_switch: 三路路由改变了 shell_type 时的切换说明(空=未切换)"""
     logger.debug(f"[Shell] _build llm: cmd_len={len(command)}, exec_code={exec_code}, rc={returncode}")
     # 2026-10-05 小欧: params存完整command(原存cmd_short缩写致LLM无法核对命令) — 小欧 2026-10-05
     _act_params = {"command": command}
     if shell_type:
         _act_params["shell_type"] = shell_type
-    if shell_type_switch and shell_type_requested:
-        _act_params["shell_type_requested"] = shell_type_requested
     if timeout:
         _act_params["timeout"] = timeout
     if cwd:
@@ -1131,7 +1131,7 @@ def _looks_like_cmd(command: str) -> bool:
 
 
 def _host_error_result(e, t0, processed_command, shell_type, timeout, cwd,
-                       cmd_short, requested, switch):
+                       cmd_short, switch):
     """宿主路径失败的统一 error 结构(PS/CMD/bash 三分支共用, 消除重复)。
 
     not_found: which 校验后程序/解释器消失等竞态, 不是"宿主故障", 单独提示;
@@ -1148,7 +1148,7 @@ def _host_error_result(e, t0, processed_command, shell_type, timeout, cwd,
         "error", d, processed_command, -1, shell_type, ERR_SHELL_EXCEPTION,
         detail, timeout=timeout, cwd=cwd or "", hint=hint,
         cmd_short=cmd_short,
-        shell_type_requested=requested, shell_type_switch=switch)
+        shell_type_switch=switch)
     return build_error(data={}, llm_data=llm)
 
 
@@ -1268,8 +1268,7 @@ def shell(
     #   三路检测原对显式类型也静默改写: 命令名跨平台(ls-remote 是 git 子命令、python 四种 shell
     #   都合法), 关键词判据必然误判, 且调用方看不到改写原因而反复绕圈(2026-12-04 实测)。
     #   现改为: 显式指定则原样执行; 未指定(None)才按收紧后的判据推断, 都不像回落 ps7。
-    #   校正结果经 shell_type_requested/shell_type_switch 回报供调用方学习; 显式模式无留痕。
-    _requested_shell_type = shell_type
+    #   校正结果经 shell_type_switch 回报供调用方学习; 显式模式无留痕。
     _shell_type_switch = ""
     if shell_type is None:
         _route_reason = ""
@@ -1284,7 +1283,6 @@ def shell(
             _route_reason = "command 命令是 PowerShell 特征"
         else:
             shell_type = "ps7"
-        _requested_shell_type = "auto"
         _shell_type_switch = (
             f"{_route_reason}，自动选用 {shell_type}" if _route_reason
             else f"无明确特征，默认选用 {shell_type}"
@@ -1303,7 +1301,7 @@ def shell(
             llm = _build_execute_shell_command_llm_data("error", d, processed_command, -1,
                 shell_type, ERR_SHELL_INJECTION, safety.message,
                 timeout=timeout, cwd=cwd or "", hint="命令被安全规则拦截，可缩小操作范围后重试", cmd_short=cmd_short,
-                shell_type_requested=_requested_shell_type, shell_type_switch=_shell_type_switch)  # 2026-10-14 小欧 - hint 修事实复述: 原只说"被拦截"(detail 已讲规则), 补换策略 — 小欧-2026-10-14
+                shell_type_switch=_shell_type_switch)  # 2026-10-14 小欧 - hint 修事实复述: 原只说"被拦截"(detail 已讲规则), 补换策略 — 小欧-2026-10-14
             return build_error(data={}, llm_data=llm)
         if safety.needs_confirm:
             logger.warning(f"[Shell] 中风险命令本级放行(确认由上游安全门禁承担, 无弹窗非缺陷): {safety.message}")
@@ -1318,7 +1316,7 @@ def shell(
             timeout=timeout, cwd=cwd or "",
             hint="该命令需人工确认, 不支持后台运行; 请去掉 background 参数前台执行",
             cmd_short=cmd_short,
-            shell_type_requested=_requested_shell_type, shell_type_switch=_shell_type_switch)
+            shell_type_switch=_shell_type_switch)
         return build_error(data={}, llm_data=llm)
 
     # ── 阶段 2.9【后台专属】: 转后台执行并立即返回 — 商量 2026-11-13 ──
@@ -1371,7 +1369,6 @@ def shell(
                 result["llm_data"]["action"]["params"]["timeout"] = timeout
             if _shell_type_switch:
                 # 后台分支 llm_data 由 shell_background 构建, 在此补路由留痕(与前台同口径)
-                result["llm_data"]["action"]["params"]["shell_type_requested"] = _requested_shell_type
                 result["llm_data"].setdefault("metrics", {})["shell_type_switch"] = {"text": _shell_type_switch}
                 if result["llm_data"].get("summary"):
                     result["llm_data"]["summary"] += f"；{_shell_type_switch}"
@@ -1390,7 +1387,7 @@ def shell(
                 shell_type, ERR_SHELL_EXCEPTION,
                 f"全局 shell 并发已达上限({_SHELL_MAX_PROCESSES}), 请稍后重试或减少并发",
                 timeout=timeout, cwd=cwd or "", hint="宿主并发限流, 非命令本身错误", cmd_short=cmd_short,
-                shell_type_requested=_requested_shell_type, shell_type_switch=_shell_type_switch)
+                shell_type_switch=_shell_type_switch)
             return build_error(data={}, llm_data=llm)
         _slot_acquired = True
         _remaining = timeout - (_time_mod.perf_counter() - t0)  # 2026-11-06 小欧: 排队耗时后重算剩余, drain 用此值(总时长≤timeout)
@@ -1408,7 +1405,7 @@ def shell(
                 llm = _build_execute_shell_command_llm_data("error", d, processed_command, -1,
                     shell_type, ERR_SHELL_EXCEPTION, "未找到 pwsh.exe/powershell.exe",
                     timeout=timeout, cwd=cwd or "", hint="请确认 PowerShell 已安装并在 PATH 中", cmd_short=cmd_short,
-                    shell_type_requested=_requested_shell_type, shell_type_switch=_shell_type_switch)
+                    shell_type_switch=_shell_type_switch)
                 return build_error(data={}, llm_data=llm)
             # 2026-11-26 小欧 - 进程宿主接入: PS 分支改走进程宿主, CreateProcessW 移出主进程;
             #   一命令一连接 + 独立 Job 杀整树; 宿主不可用按 error 返回, 不保留本地回退路径。
@@ -1419,7 +1416,7 @@ def shell(
             except client.HostError as e:
                 return _host_error_result(
                     e, t0, processed_command, shell_type, timeout, cwd, cmd_short,
-                    _requested_shell_type, _shell_type_switch)
+                    _shell_type_switch)
 
         elif shell_type == "cmd":  # ── 【CMD专属】: .bat 写盘 + 宿主执行 ──
             # 写入 .bat 执行，绕过 cmd.exe /c 的引号解析 bug — 小欧 2026-07-05
@@ -1441,7 +1438,7 @@ def shell(
                 except client.HostError as e:
                     return _host_error_result(
                         e, t0, processed_command, shell_type, timeout, cwd, cmd_short,
-                        _requested_shell_type, _shell_type_switch)
+                        _shell_type_switch)
             finally:
                 try:
                     os.unlink(bat_path)
@@ -1455,7 +1452,7 @@ def shell(
                 llm = _build_execute_shell_command_llm_data("error", d, processed_command, -1,
                     shell_type, ERR_SHELL_EXCEPTION, "bash解释器未找到(Git Bash/WSL)",
                     timeout=timeout, cwd=cwd or "", hint="请检查Git Bash或WSL是否安装", cmd_short=cmd_short,
-                    shell_type_requested=_requested_shell_type, shell_type_switch=_shell_type_switch)
+                    shell_type_switch=_shell_type_switch)
                 return build_error(data={}, llm_data=llm)
             # 2026-11-26 小欧 - bash 分支接入进程宿主, 与 PS 分支同构(见方案 7.2.5)
             try:
@@ -1465,7 +1462,7 @@ def shell(
             except client.HostError as e:
                 return _host_error_result(
                     e, t0, processed_command, shell_type, timeout, cwd, cmd_short,
-                    _requested_shell_type, _shell_type_switch)
+                    _shell_type_switch)
 
         # ── 阶段 4【通用】: 后处理(UTF-8 编码修复) ──
         # 小欧 2026-07-20: 依规则删除 SHELL_OUTPUT_MAX_CHARS 头尾截断; 工具输出截断收口于阶段 4.5(stdout 10K / stderr 头400+尾1100=1.5K) — 2026-11-27 小欧更新
@@ -1571,7 +1568,7 @@ def shell(
             timeout=timeout, cwd=cwd or "",
             output_len=_stdout_orig_len, stderr_len=_stderr_orig_len, hint=_hint,
             cmd_short=cmd_short,
-            shell_type_requested=_requested_shell_type, shell_type_switch=_shell_type_switch,
+            shell_type_switch=_shell_type_switch,
         )
         if _exec_code == "error":
             return build_error(data=data, llm_data=llm)
@@ -1584,7 +1581,7 @@ def shell(
         llm = _build_execute_shell_command_llm_data("error", d, processed_command, -1,
             shell_type, ERR_SHELL_EXCEPTION, str(e),
             timeout=timeout, cwd=cwd or "", hint="命令执行异常,请检查命令和系统环境", cmd_short=cmd_short,
-            shell_type_requested=_requested_shell_type, shell_type_switch=_shell_type_switch)
+            shell_type_switch=_shell_type_switch)
         return build_error(data={}, llm_data=llm)
     finally:
         if _slot_acquired:
