@@ -39,6 +39,10 @@
 #   供 shell 消费(原来只有 agent 链路注入, API 直调丢静态检查结果); ③注释去 sandbox_gate.py 行号引用(易过期) — 小欧-2026-11-23
 # 2026-11-27 11:15:24 小欧 - 授权改走 grant_temp_auth_scoped(目录级收敛): 与 agent 链路同口径, 同目录换文件免重复授权 — 小欧-2026-11-27
 # 2026-11-27 12:00:19 小欧 - 多目标一次点击全授: auth_paths 逐个 grant, 不逐个弹窗 — 小欧-2026-11-27
+# 2026-12-08 小欧 - P2 信息变薄修复: status.message 归一化为三态词后 /tool/execute 失败响应 error 字段
+#   只剩"失败"二字; _safe_status_message 改 detail 优先(detail 非空取 detail, 否则取 message),
+#   与 Phase1 三态词收敛(全工具 message→detail)对齐, 失败原因不丢。
+
 
 """
 tool_facade — 工具门面(API 适配层)
@@ -62,7 +66,9 @@ from app.tools.tool_types import ToolCategory
 
 
 def _safe_status_message(result: dict) -> str:
-    """2026-08-18 小健 修复(同源): result.llm_data.status 可能为 str, 防御 .get AttributeError"""
+    """2026-08-18 小健 修复(同源): result.llm_data.status 可能为 str, 防御 .get AttributeError
+    2026-12-08 小欧: detail 优先 —— status.message 已归一化为三态词(成功/完成但有警告/失败),
+    失败原因在 detail; detail 空时回退 message(兼容未收敛的旧式/异常返回)"""
     if not isinstance(result, dict):
         return ""
     _ld = result.get("llm_data")
@@ -71,6 +77,9 @@ def _safe_status_message(result: dict) -> str:
     _st = _ld.get("status")
     if not isinstance(_st, dict):
         return ""
+    _detail = _st.get("detail", "")
+    if isinstance(_detail, str) and _detail.strip():
+        return _detail
     return _st.get("message", "")
 from app.constants import TOOL_CACHE_TTL as _TOOL_CACHE_TTL
 from app.logger import logger

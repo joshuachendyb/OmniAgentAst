@@ -48,6 +48,8 @@
 # 2026-12-05 - 小欧 - subagent 详情正文键名由误名 summary 改为 content(与 read/fetchpage 对齐); 专属分支前置到通用 content 分支之前, 保证全文不截
 # 2026-12-06 - 小欧 - 修正上述分支注释: summary 已回归结论摘要(非短状态); 仅注释不改逻辑
 # 2026-12-06 08:42 小欧 - subagent 正文键名 content→response(对齐 FinalStep.response 来源): 专属分支判定同步改 data.response, 前置保证全文不截
+# 2026-12-08 小欧 - 观察行去叠字收敛: status.message 归一化为三态词后与首行"执行结果"完全重复,
+#   三态词不再拼入观察行; 非三态词(未收敛返回)仍按原 startswith 去叠字逻辑保留, 信息不丢。
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -739,9 +741,12 @@ def _format_llm_data(llm_data: Dict) -> str:
 
     # 第2行: 观察: {message} - {summary} — 小沈 2026-07-06
     # 2026-10-05 小欧 文档[8]序7: summary 以 message 开头时只取其一带内容, 去叠字; 语义不同保双段 — 小欧 2026-10-05
-    parts = [p for p in [message, summary] if p]
-    if len(parts) == 2 and summary.startswith(message):
-        parts = [summary if summary[len(message):].lstrip(" -—:：,，") else message]
+    # 2026-12-08 小欧: message 归一化为三态词后与首行"执行结果"完全重复, 三态词丢弃不拼;
+    #   非三态词(未收敛返回)保留并沿用原 startswith 去叠字
+    _msg = "" if message in ("成功", "完成但有警告", "失败") else message
+    parts = [p for p in [_msg, summary] if p]
+    if len(parts) == 2 and summary.startswith(_msg):
+        parts = [summary if summary[len(_msg):].lstrip(" -—:：,，") else _msg]
     obs_text = ' - '.join(parts) if parts else '(无额外信息)'
     text = f"{status_line}\n观察: {obs_text}"
 
