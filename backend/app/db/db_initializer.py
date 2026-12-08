@@ -286,6 +286,19 @@ def init_chat_db(get_conn):
             CREATE INDEX IF NOT EXISTS idx_stream_events_type
                 ON chat_stream_events(task_id, event_type, seq);
 
+            -- 全局生命周期事件 Journal —— 可靠变更流, 全局单调 id 作唯一续传游标。
+            -- 与 chat_stream_events(按 task_id+seq) 正交: 本表承载跨任务的起停/状态/HITL 信封,
+            -- 前端一条常驻 SSE 凭 id 断点续传, 任意断线/重启不丢(心跳等可再生遥测不入库)。— 小欧-2026-12-07
+            CREATE TABLE IF NOT EXISTS lifecycle_events (
+                id INTEGER PRIMARY KEY,          -- 全局单调, 应用侧播种递增, 跨重启连续
+                session_id TEXT,                 -- 可空(收尾窗口任务已从注册表移除)
+                event_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_lifecycle_events_created
+                ON lifecycle_events(created_at);
+
             -- 会话使用的目录列表：一个会话本次任务产物落在这里(可以有多个)
             -- 2026-10-10 小欧: path 列 COLLATE NOCASE。Windows 大小写不敏感是"比较规则"，
             --   `C:/A` 与 `c:/a` 是同一目录，库级必须判重；存储本身保大小写(面板可读)。

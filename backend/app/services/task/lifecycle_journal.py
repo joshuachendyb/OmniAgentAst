@@ -1,0 +1,74 @@
+# 全局生命周期事件 Journal：跨任务起停/状态/HITL 信封的持久流水（落库/回放/游标播种/清理）
+# 与 chat/stream_event_journal.py（按 task_id+seq 的 AI 正文流）正交——本模块的游标是全局单调 id，
+# 一条常驻 SSE 凭它对任意断线/重启做精确续传。表由 db_initializer 建，本模块只读写、零 DDL。
+# 编辑历史: 2026-12-07 小欧 - 新建: 生命周期事件由"可丢信封"升为"持久可靠流"。
+#   只收不可再生事件(task_started/ended/status_changed/hitl_pending/settled),
+#   心跳等可再生遥测不入库(见 event_bus.PERSISTED_EVENT_TYPES) — 小欧-2026-12-07
+import json
+from datetime import datetime, timedelta
+from typing import List, Optional, Tuple
+
+from app.db import db
+from app.utils.json_utils import (
+    safe_json_dumps,  # 复用 SafeJSONEncoder: 裸 json.dumps 遇不可序列化值会整帧丢失
+)
+from app.utils.time_utils import get_local_iso_timestamp
+
+PAGE_SIZE = 500
+
+
+async def append(event_id: int, session_id: Optional[str], event_type: str, payload: dict) -> None:
+    """单事件落库。id 由 event_bus 统一分配并播种自 DB 最大值, 跨重启连续;
+    INSERT OR IGNORE 防重复投递(同一 id 只认一行)。retry_locked=3 抗并发写锁 —
+    与 chat_stream_events 同款口径(5 会话并发实测撞锁)。"""
+    payload_json = safe_json_dumps(payload, ensure_ascii=False)
+    created_at = get_local_iso_timestamp()
+    await db.atxn("chat", lambda conn: conn.execute(
+        "INSERT OR IGNORE INTO lifecycle_events"
+        "(id, session_id, event_type, payload_json, created_at) VALUES (?,?,?,?,?)",
+        (event_id, session_id, event_type, payload_json, created_at)), retry_locked=3)
+
+
+async def read_after(after_id: int, limit: int = PAGE_SIZE) -> List[Tuple[int, str, Optional[str], dict]]:
+    """回放读取：id > after_id 升序、分页。返回 [(id, event_type, session_id, payload), ...]。
+    列 id 是 DB 权威游标（全局单调、必存在），回放推进只用它;
+    payload 是外部 JSON, 形状不可信——解析失败给空 dict, 由调用方按 type 决定是否转发。"""
+    def _q(conn):
+        return conn.execute(
+            "SELECT id, event_type, session_id, payload_json FROM lifecycle_events "
+            "WHERE id > ? ORDER BY id LIMIT ?", (after_id, limit)).fetchall()
+
+    rows = await db.atxn("chat", _q)
+    out: List[Tuple[int, str, Optional[str], dict]] = []
+    for r in rows:
+        try:
+            payload = json.loads(r["payload_json"])
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
+        out.append((int(r["id"]), str(r["event_type"]), r["session_id"], payload))
+    return out
+
+
+async def max_id() -> int:
+    """当前最大游标, 供 event_bus 启动播种 _next_id, 保证 id 跨重启连续不倒退。"""
+    def _q(conn):
+        row = conn.execute("SELECT COALESCE(MAX(id), 0) AS m FROM lifecycle_events").fetchone()
+        return int(row["m"]) if row else 0
+
+    return await db.atxn("chat", _q)
+
+
+async def retention_cleanup(retention_days: int) -> int:
+    """按创建时间清理超保留期事件, 返回删除行数。失败由调用方兜底(不阻断主链路)。"""
+    days = int(retention_days)
+    if days <= 0:
+        return 0
+
+    def _q(conn):
+        cutoff = (datetime.now() - timedelta(days=days)).isoformat()
+        cur = conn.execute("DELETE FROM lifecycle_events WHERE created_at < ?", (cutoff,))
+        return cur.rowcount or 0
+
+    return await db.atxn("chat", _q)

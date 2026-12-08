@@ -91,7 +91,10 @@ from app.services.task.event_bus import (  # 2026-12-05 小欧: 台账无记录�
     EVENT_TASK_STATUS_CHANGED,
     publish_event,
 )
-from app.services.task.task_hub import hub  # 2026-12-05 小欧: 取消统一走治理 Hub
+from app.services.task.task_hub import (  # 2026-12-05 小欧: 取消统一走治理 Hub; chat_status_payload 为状态事件单一 schema
+    chat_status_payload,
+    hub,
+)
 from app.services.task.task_registry import (
     build_step_dict,
     set_cancelled,  # 2026-10-30 小欧 P1: 超时自动恢复复用 set_resumed(DRY)
@@ -191,7 +194,7 @@ async def cancel_task(task_id: str, session_id=None, source: str = "user_request
     hub.cancel(owner_task_id=task_id)
     if not any(_res.values()):
         publish_event(EVENT_TASK_STATUS_CHANGED,
-                      {"task_id": task_id, "status": "cancelled", "kind": "chat"}, session_id)
+                      chat_status_payload(task_id, "cancelled"), session_id)
     if success:
         logger.info(f"[Task Cancelled] 任务 {task_id} 已标记为cancelled,保留记录")
         return api_success(message=f"任务 {task_id} 已取消", task_status="cancelled", cancel_time=cancel_time.isoformat())

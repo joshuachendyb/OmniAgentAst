@@ -10,35 +10,61 @@
 #   顶栏跨会话感知天然支持; 多用户时按 user 拆 dict[user_id, EventBus] 即可, 事件契约不变。
 # 2026-12-04 小欧 - 新增 EVENT_BG_SHELL_DONE: 后台完成在路由入口无条件播报, 前端收到即对账 — 小欧-2026-12-04
 # 2026-12-05 - 小欧 - 删除 EVENT_BG_SHELL_DONE: 后台终态并入 task_ended(带 kind), 事件模型归一
+# 2026-12-08 - 小欧 - 游标播种失败改 fail-closed(不再从 0 起撞号丢事件), 交 main 降级; 明确单进程部署约束; 加 assert_single_worker 启动期断言 — 小欧-2026-12-08
 """
-event_bus — 生命周期事件总线（纯内存 · 无 seq · 可丢）
+event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
 与 StreamBuffer 的分工（两者不可合并）:
   StreamBuffer(按 task_id): 承载 AI 正文(thought/工具/回答), 有 seq + Journal + after_seq 续传, 不许丢;
-  本模块(全局)            : 只承载"变更信封", 无 seq、不落库、允许丢 —— 丢了由前端重连对账兜底
-                            (拉 GET /sessions/tasks/running 与本地锚点比对, 不一致则重新锚定)。
+  本模块(全局)            : 承载"变更信封"(任务起停/状态/HITL)。其中不可再生事件
+                            (task_started/ended/status_changed/hitl_pending/settled) 同步入持久写队列,
+                            落 lifecycle_events 表, 前端凭全局单调 id 任意断线/重启精确续传;
+                            task_heartbeat 是可再生遥测, 只广播不入库(下拍自愈)。
 
-可靠性模型 = at-least-once 播报 + 幂等对账:
-  · 订阅者队列满时弃最旧保最新(慢消费者不拖垮生产者);
-  · ring 缓冲保留最近 N 条供短暂断线补发(优化项, 非可靠性依赖);
-  · 真正的可靠性来自对账 —— 与推送只负责叫醒、真相以 Journal + after_seq 为准的同哲学。
+可靠性模型(2026-12-07 升级):
+  · 不可再生事件: 落库为真源, 实时投递只是"叫醒", 丢了由回放补齐(不再依赖对账);
+  · 可再生事件(心跳): at-least-once 广播 + 丢弃保最新, 丢拍无害;
+  · 订阅者队列满仍弃最旧保最新, 但真源已落库, 不再造成事实缺失。
 
 设计约束: publish 必须同步、无 await、O(订阅者数), 允许在 asyncio.Lock 内调用
-  (任务诞生广播发生在 task_registry.register_task 的锁内)。
+  (任务诞生广播发生在 task_registry.register_task 的锁内); 落库由独立单写协程异步完成。
+部署约束: id 由进程内计数器分配并播种自 DB 最大值, 仅支持单 worker; 多进程部署须改由 DB 分配 id — 小欧-2026-12-08
 """
 import asyncio
+import os
 import time
-from collections import deque
-from typing import Any, Deque, Dict, List, Optional, Set
+from typing import Any, Dict, Optional, Set
 
 from app.logger import logger
 
 # 单订阅者队列上限: 满了弃最旧, 防慢消费者拖垮生产者
 _SUB_QUEUE_MAX = 256
-# 环形缓冲容量: 短暂断线(< N 条事件)可精确补发
-_RING_SIZE = 32
 # 心跳间隔(秒): SSE 端点据此保活, 同时作为"客户端断开检测"的节拍器
 HEARTBEAT_SECONDS = 20
+
+# 各部署栈声明的 worker 数环境变量, 命中任一 >1 即判多进程 — 小欧-2026-12-08
+_WORKER_ENV_VARS = ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS", "WORKERS")
+
+
+def assert_single_worker() -> None:
+    """部署约束断言: 生命周期事件 id 由进程内计数器分配并播种自 DB 最大值, 仅支持单 worker。
+
+    多 worker 会各自播种同一 max_id 后并行自增, 撞号被 lifecycle_events 的 INSERT OR IGNORE
+    静默吞掉导致丢事件。部署栈以环境变量显式声明 worker>1 时 fail-fast, 把"仅单 worker"
+    从口头约束升级为启动期可检测断言 — 小欧-2026-12-08
+    """
+    for var in _WORKER_ENV_VARS:
+        raw = os.environ.get(var, "").strip()
+        if raw.isdigit() and int(raw) > 1:
+            raise RuntimeError(
+                f"[EventBus] 检测到 {var}={raw}: 生命周期事件 id 仅进程内分配, "
+                f"多 worker 会撞号丢事件, 请以单 worker 部署"
+            )
+
+# 持久写队列的元素标记: 事件 / 回放屏障 / 停机排空信号
+_Q_EV = "ev"
+_Q_BARRIER = "barrier"
+_Q_STOP = "stop"
 
 
 class EventBus:
@@ -46,11 +72,13 @@ class EventBus:
 
     def __init__(self) -> None:
         self._subscribers: Set[asyncio.Queue] = set()
-        self._recent: Deque[Dict[str, Any]] = deque(maxlen=_RING_SIZE)
         self._next_id = 0
-        # epoch: 本进程内总线纪元。前端凭它判断"手里的 last_event_id 是否还属于当前总线",
-        # 进程重启后 epoch 变化 → 前端丢弃陈旧 last_event_id, 直接走对账。
+        # epoch: 本进程内总线纪元。仅供前端观测; 因 id 已持久化且跨重启连续(播种自 DB 最大值),
+        # 前端不再据此丢弃游标, 只在"游标 > 库内最大 id"(库被重置)时归零。
         self._epoch = int(time.time() * 1000)
+        # 持久写通道: 单写协程顺序落库, 与实时广播解耦。None = 尚未启动(startup 前)。
+        self._persist_q: Optional["asyncio.Queue"] = None
+        self._writer_task: Optional["asyncio.Task"] = None
 
     @property
     def epoch(self) -> int:
@@ -67,35 +95,113 @@ class EventBus:
         self._subscribers.discard(q)
         logger.info(f"[EventBus] 订阅者离开, 在线 {len(self._subscribers)} 个")
 
-    def replay_since(self, last_event_id: int) -> List[Dict[str, Any]]:
-        """重连补发: ring 内 event_id > last_event_id 的事件; 空结果由对账兜底 — 商量 2026-11-24"""
-        return [e for e in self._recent if e["event_id"] > last_event_id]
-
     def publish(
         self,
         event_type: str,
         payload: Dict[str, Any],
         session_id: Optional[str] = None,
     ) -> None:
-        """广播一条信封 — 同步、无 await、O(订阅者数), 可在 asyncio.Lock 内调用 — 商量 2026-11-24"""
-        self._next_id += 1
+        """广播一条信封 — 同步、无 await、O(订阅者数), 可在 asyncio.Lock 内调用 — 商量 2026-11-24
+
+        不可再生事件(task 起停/状态/HITL)在此同步入持久写队列, 与实时广播解耦;
+        心跳等可再生遥测只广播不入库, 且不推进全局游标(event_id=0),
+        避免客户端续传游标越过库内最大 id 而跳过后续真事件。— 小欧-2026-12-07
+        """
+        if event_type == EVENT_TASK_HEARTBEAT:
+            event_id = 0                     # 可再生, 不入库、不占全局游标
+        else:
+            self._next_id += 1
+            event_id = self._next_id
         ev: Dict[str, Any] = {
-            "event_id": self._next_id,
+            "event_id": event_id,
             "type": event_type,
             "session_id": session_id,
             "data": payload,
         }
-        self._recent.append(ev)
         for q in tuple(self._subscribers):
             try:
                 q.put_nowait(ev)
             except asyncio.QueueFull:
-                # 慢消费者: 弃最旧保最新 —— 信封可丢, 对账兜底(绝不让生产者被拖住)
+                # 慢消费者: 弃最旧保最新 —— 实时投递尽力而为; 真源已落库/可回放(绝不让生产者被拖住)
                 try:
                     q.get_nowait()
                     q.put_nowait(ev)
                 except Exception:  # 队列在竞态窗口内被取空, 忽略即可
                     pass
+        # 持久写: 队列无界(生命周期事件低频), 绝不丢; 落库异常由 writer 记 error, 不影响实时广播
+        if event_id and self._persist_q is not None and event_type in PERSISTED_EVENT_TYPES:
+            self._persist_q.put_nowait((_Q_EV, ev))
+
+    async def start_persistence(self) -> None:
+        """启动持久写通道: 播种全局游标(DB 最大值) + 起单写协程。幂等。
+        必须在对外服务前(startup)调用, 否则 _next_id 从 0 起可能与库内 id 冲突。— 小欧-2026-12-07
+        """
+        assert_single_worker()   # 多 worker 下 id 会撞号丢事件, 先于播种 fail-fast — 小欧-2026-12-08
+        if self._persist_q is not None:
+            return
+        from app.services.task import lifecycle_journal
+        # 2026-12-08 小欧 播种失败绝不降级为 0: 表 id 非 AUTOINCREMENT, 从 0 起必与库内旧行撞号,
+        #   INSERT OR IGNORE 会静默吞掉新事件。此处 fail-closed 交给 main 走"可靠通道不可用"降级
+        #   (实时广播仍可用, 仅不落库/不可回放), 由 main 记错并跳过启动。
+        try:
+            self._next_id = await lifecycle_journal.max_id()
+        except Exception as exc:
+            logger.error(f"[EventBus] 游标播种失败, 拒绝启动持久通道(防 id 重号丢事件): {exc!r}")
+            raise
+        self._persist_q = asyncio.Queue()
+        self._writer_task = asyncio.create_task(self._persist_loop(), name="event-bus:persist")
+        logger.info(f"[EventBus] 生命周期持久通道已启动, 起始 id={self._next_id}")
+
+    async def _persist_loop(self) -> None:
+        """单写协程: 顺序消费队列 → lifecycle_journal.append, 落库顺序 = 广播顺序。"""
+        from app.services.task import lifecycle_journal
+        q = self._persist_q
+        assert q is not None
+        while True:
+            item = await q.get()
+            try:
+                kind = item[0]
+                if kind == _Q_STOP:
+                    return
+                if kind == _Q_BARRIER:
+                    item[1].set_result(True)
+                    continue
+                ev = item[1]
+                try:
+                    await lifecycle_journal.append(
+                        ev["event_id"], ev.get("session_id"), ev["type"], ev["data"])
+                except Exception as exc:
+                    logger.error(
+                        f"[EventBus] 生命周期事件落库失败(可靠通道降级) "
+                        f"id={ev.get('event_id')} type={ev.get('type')}: {exc!r}")
+            finally:
+                q.task_done()
+
+    async def flush(self, timeout: float = 3.0) -> None:
+        """屏障: 等待此前入队事件全部落库。供 SSE 回放前收敛, 消除"已发布未落库"与
+        "回放已读库"之间的缝隙。写通道未启动或无积压时立即返回。— 小欧-2026-12-07
+        """
+        if self._persist_q is None:
+            return
+        fut = asyncio.get_running_loop().create_future()
+        self._persist_q.put_nowait((_Q_BARRIER, fut))
+        try:
+            await asyncio.wait_for(fut, timeout)
+        except Exception:
+            pass    # 屏障超时不阻断连接: 回放/实时仍可用, 仅极小概率漏一帧(对账仍兜底)
+
+    async def stop_persistence(self) -> None:
+        """停机时并入 STOP 标记, 排空在途事件后退出。— 小欧-2026-12-07"""
+        if self._persist_q is None:
+            return
+        self._persist_q.put_nowait((_Q_STOP, None))
+        if self._writer_task is not None:
+            try:
+                await asyncio.wait_for(self._writer_task, 5.0)
+            except Exception:
+                self._writer_task.cancel()
+        self._persist_q = None
+        self._writer_task = None
 
 
 #: 全局单总线 — 商量 2026-11-24
@@ -137,18 +243,45 @@ def publish_for_task(
 EVENT_TASK_STARTED = "task_started"
 EVENT_TASK_ENDED = "task_ended"
 EVENT_TASK_STATUS_CHANGED = "task_status_changed"
+EVENT_TASK_HEARTBEAT = "task_heartbeat"
 EVENT_HITL_PENDING = "hitl_pending"
 EVENT_HITL_SETTLED = "hitl_settled"
+
+#: 必落库的不可再生事件 —— 状态迁移事实, 一旦丢失无法从其它真源无损重建, 必须走可靠通道。
+#: task_heartbeat 可再生(下拍自愈)故不在列, 只广播不入库。— 小欧-2026-12-07
+PERSISTED_EVENT_TYPES = frozenset({
+    EVENT_TASK_STARTED,
+    EVENT_TASK_ENDED,
+    EVENT_TASK_STATUS_CHANGED,
+    EVENT_HITL_PENDING,
+    EVENT_HITL_SETTLED,
+})
+
+
+async def start_lifecycle_persistence() -> None:
+    """startup 调用: 起生命周期持久写通道并播种全局游标。— 小欧-2026-12-07"""
+    await bus.start_persistence()
+
+
+async def stop_lifecycle_persistence() -> None:
+    """shutdown 调用: 排空在途事件后停写。— 小欧-2026-12-07"""
+    await bus.stop_persistence()
+
 
 __all__ = [
     "EventBus",
     "bus",
     "publish_event",
     "publish_for_task",
+    "start_lifecycle_persistence",
+    "stop_lifecycle_persistence",
+    "PERSISTED_EVENT_TYPES",
     "HEARTBEAT_SECONDS",
+    "assert_single_worker",
     "EVENT_TASK_STARTED",
     "EVENT_TASK_ENDED",
     "EVENT_TASK_STATUS_CHANGED",
+    "EVENT_TASK_HEARTBEAT",
     "EVENT_HITL_PENDING",
     "EVENT_HITL_SETTLED",
 ]

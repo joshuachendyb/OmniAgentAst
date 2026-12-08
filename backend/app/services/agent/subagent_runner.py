@@ -10,8 +10,8 @@
 
 事件总线（关键设计）：
   run_react_cycle 入口强制 get_stream_buffer(task_id) 非空，否则抛 RuntimeError。
-  子智能体在 _delegate_scope 内用 create_task_stream_buffer(sub_task_id, "") 领一张
-  纯内存通行证（无 journal_sink / persist_sink）：不进父 SSE、不落 chat_task_steps。
+  子智能体在 _delegate_scope 内用 create_task_stream_buffer(sub_task_id, "", journal_sink=...)
+  领一张私有通行证: 不进父 SSE, 步骤经落库桥按子任务ID写持久化存储, 终态回收内存后仍可按子任务ID查回。
   上下文副本使 clear_temp_auth（以及 task_id 等 set/reset 类操作）只作用于子作用域，父零污染。
   不用走 run_agent_in_background：那是用户任务语义（台账/取消/重连/统计），
   子过程是同步计算，套完整 runner 属类别错误。
@@ -73,18 +73,33 @@
  2026-12-06 14:03 小欧 - 三堂会审清理: 删 handle_delegate_completion 死参数 cancel_requested(从未传入恒False, 取消已由 except CancelledError 覆盖, YAGNI)
   2026-12-06 16:52 小欧 - 语义整改: _execute_delegate 返回键 steps→llm_call_count(值本就是LLM调用轮数, 非业务步数 step_count); 消除工具层把轮数渲染成"N步"的失实
   2026-12-06 17:53 小欧 - 结束端 base 齐备: 失败 reason 归一到 Hub 白名单(timeout/error), 细分 error_type 经 hub.finish(event_extra) 送前端; 原 error_type 原样传被白名单归一为空致失败原因丢失
+  2026-12-07 小欧 - 子任务步骤持久化: 子作用域挂落库桥, 步骤按子任务ID落库, 终态回收内存后仍可查;
+    执行体返回体补子任务ID/工具链/产出物; 后台登记采样回调, 终态二级三样经台账事件附加字段送出。
+
+ 2026-12-07 小欧 - 二级正确性整改: ①落库桥只收业务步(丢 SSE-only 与预览 action), 消除逐 token
+   落库并让持久化工具链只含实际执行集; ②失败/超时返回体补 sub_task_id 与 artifacts, 后台终态在
+   结果缺链时从已持久化业务步补齐, 失败也有二级调用链。
+
+ 2026-12-07 小欧 - 结果入口对齐设计 6.3: Hub 终态改 result{ref, summary}, delegate 的 200 字摘要落
+   summary(ref 留空), 取代扁平 result_ref。
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
 import asyncio
 import contextvars
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.logger import logger
 from app.services.agent.universal_agent import UniversalAgent
+from app.services.task.event_bus import (
+    EVENT_TASK_ENDED,
+    EVENT_TASK_STARTED,
+    EVENT_TASK_STATUS_CHANGED,
+)
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理
     KIND_DELEGATE,
     TaskRecord,
@@ -137,6 +152,35 @@ _CANCEL_GRACE_S = 5.0         # 取消后等待子任务真正退出的上限；
 # 2026-12-05 小欧 - 清账(8.1 步骤6): 删 _background_delegates 过渡强引用表。
 #   在跑句柄由 Hub 台账持强引用(record.handle), 终态由 hub.finish 释放, 不再需要第二份登记。
 
+async def _persist_sub_step_sink(task_id: str, session_id: str, seq: int,
+                                 event_type: str, payload_dict: Dict[str, Any]) -> None:
+    """子任务步骤落库桥: 经缓冲区的落库扩展位接入, 步骤按子任务ID写持久化存储。
+
+    落库失败只记日志不抛: 持久化是二级的底座, 不阻断子任务执行。
+    只落「业务步」与 rejected: 与主链同口径丢弃 SSE-only(chunk/usage/notice 等)与预览 action,
+    避免逐 token 落库拖垮吞吐; 但 rejected(被拦截/拒绝/超时)必须落库——终态 build_tool_chain
+    读库拼"尝试集"时靠它补齐被拦截项, 否则全拦截轮漏计、部分拦截丢项, 与运行期采样不同口径。
+    — 小欧 2026-12-08
+    """
+    from app.monitoring.agent_telemetry import SSE_ONLY_TYPES
+
+    if payload_dict.get("_live_only"):
+        return
+    if event_type in SSE_ONLY_TYPES and event_type != "rejected":
+        return
+    try:
+        from app.db import db
+        from app.services.chat.storage import append_execution_step
+
+        def _write(conn):
+            append_execution_step(conn, 0, session_id or "", int(seq),
+                                  dict(payload_dict or {}), task_id=task_id)
+
+        await db.atxn("chat", _write)
+    except Exception as exc:
+        logger.warning(f"[subagent_runner] 子任务步骤落库失败 {task_id} seq={seq}: {exc!r}")
+
+
 @asynccontextmanager
 async def _delegate_scope(sub_task_id: str):
     """私有事件总线 + 克隆上下文：子智能体的框架准入与全局状态隔离收口于此
@@ -144,7 +188,7 @@ async def _delegate_scope(sub_task_id: str):
     约束：返回的 ctx 只能交给一个 asyncio.create_task 使用 —— 同一个 Context 不能被两个
     任务同时进入（否则 RuntimeError: cannot enter context）。
     """
-    create_task_stream_buffer(sub_task_id, "")   # journal_sink=None → 纯内存，无 SSE/DB sink；session_id 空串仅占位(不落库故无意义) — 小欧 2026-11-27
+    create_task_stream_buffer(sub_task_id, "", journal_sink=_persist_sub_step_sink)
     ctx = contextvars.copy_context()
     try:
         yield ctx
@@ -455,18 +499,22 @@ async def _execute_background_delegate(
                 "error_message": "后台子智能体数已达上限，请稍后重试（可改为前台执行）"}
 
     _hub_ok = False
-    _result_ref = ""
+    _result_summary = ""
+    _agent_holder: list = []              # 子智能体桥: 终态清空, 采样回调经它读
 
     async def _background_task():
-        nonlocal _result_ref
+        nonlocal _result_summary
         # 2026-12-06 17:53 小欧 - 结束端 base 齐备: reason 只落 Hub 白名单, 细分 error_type 保真经 event_extra 送前端
         _error_type = ""
         _outcome_kind = "success"
         _reason = ""
         outcome = ""
+        result: Dict[str, Any] = {}       # 二级三样经它带出(错误路径为空, 不造假)
         try:
             result = await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
-                                             description=description, model=model, root_task_id=parent_task_id)
+                                             description=description, model=model,
+                                             root_task_id=parent_task_id,
+                                             holder=_agent_holder)
             # 按 runner 实际状态区分「完成/失败」，此前 failed 也报「完成」误导 LLM — 小欧 2026-11-29
             _state = "完成" if result.get("status") == "success" else "失败"
             if result.get("status") == "success":
@@ -474,7 +522,7 @@ async def _execute_background_delegate(
             else:
                 _text = str(result.get("content", "") or result.get("error_message", "") or result.get("message", "") or "")
             # 结论全文进 inbox(父LLM只见片段会臆测补全); 超长由 _absorb_inbox 的 temp_history_char_limit=50000 保尾兜底 — 小欧 2026-12-06
-            _result_ref = (_text[:200] + ("…" if len(_text) > 200 else ""))  # Hub 台账摘要, 只需短引用
+            _result_summary = (_text[:200] + ("…" if len(_text) > 200 else ""))  # Hub 台账摘要, 只需短引用
             outcome = f"委派subagent[{description}] {delegate_id} {_state}: {_text}"
             if result.get("status") == "success":
                 _outcome_kind = "success"
@@ -503,10 +551,31 @@ async def _execute_background_delegate(
             # 2026-12-05 小欧 - 清账: 句柄强引用归 Hub 台账, 此处不再维护第二份登记
             # 取消由看护收敛(cancelled 唯一入口, 4.4); 其余在此落终态, 业务通知仍由 adapter 自己发
             if _hub_ok and _outcome_kind != "cancelled":
+                _extra: Dict[str, Any] = {"error_type": _error_type}
+                if result.get("llm_call_count") is not None:
+                    _extra["llm_call_count"] = result["llm_call_count"]
+                # 链: 成功路径已由执行体聚合; 失败路径结果不含则从已持久化业务步按序补,
+                #   保证「失败也有二级调用链」, 不伪造空值 — 小欧 2026-12-07
+                _chain = result.get("tool_chain") or []
+                if not _chain:
+                    _sid = result.get("sub_task_id")
+                    if _sid:
+                        try:
+                            from app.db import db
+                            from app.services.task.subagent_step_reader import build_tool_chain
+
+                            _chain = await db.atxn("chat", lambda c: build_tool_chain(c, _sid))
+                        except Exception as chain_error:
+                            logger.warning(
+                                f"[subagent_runner] 异步委托 {delegate_id} 失败链聚合失败: {chain_error}")
+                if _chain:
+                    _extra["tool_chain"] = _chain
+                if result.get("artifacts"):
+                    _extra["artifacts"] = result["artifacts"]
                 hub.finish(f"delegate:{delegate_id}",
                            "completed" if _outcome_kind == "success" else "failed",
-                           reason=_reason, result_ref=_result_ref,
-                           error_type=_error_type)
+                           reason=_reason,
+                           result={"ref": "", "summary": _result_summary}, **_extra)
             if _hub_ok:
                 # 结果投递抽独立函数(与 shell handle_shell_completion 对称) — 小欧 2026-12-06
                 try:
@@ -527,10 +596,22 @@ async def _execute_background_delegate(
         handle=None)
     _rec.cancel = lambda: _task_box[0].cancel() if _task_box else None   # 看护回调: task 建好后可用
     _rec.event_fields = {
-        "task_started": {"delegate_id": delegate_id, "prompt": description[:200]},
-        "task_status_changed": {"delegate_id": delegate_id},
-        "task_ended": {"delegate_id": delegate_id},
+        EVENT_TASK_STARTED: {"delegate_id": delegate_id, "prompt": description[:200]},
+        EVENT_TASK_STATUS_CHANGED: {"delegate_id": delegate_id},
+        EVENT_TASK_ENDED: {"delegate_id": delegate_id},
     }
+    from app.services.task.subagent_step_reader import sample_delegate_runtime
+    _sample_cursor: Dict[str, Any] = {}
+    _sample_lock = threading.Lock()
+
+    def _sample() -> Optional[Dict[str, Any]]:
+        agent = _agent_holder[0] if _agent_holder else None
+        if agent is None:
+            return None
+        with _sample_lock:
+            return sample_delegate_runtime(agent, _sample_cursor)
+
+    _rec.sample = _sample
     if not hub.register(_rec):
         hub.release_slot(KIND_DELEGATE)
         return {"status": "error", "error_type": "background_quota_exceeded",
@@ -628,9 +709,12 @@ async def run_delegate(
 async def _execute_delegate(agent, config: SubagentConfig, task: str,
                             context: Optional[Dict[str, Any]], AgentStatus,
                             *, description: str = "", model: Optional[Dict[str, Any]] = None,
-                            root_task_id: str) -> Dict[str, Any]:
+                            root_task_id: str,
+                            holder: Optional[list] = None) -> Dict[str, Any]:
     """同步执行体（原 run_delegate 主体），同步/异步两条入口共用，零逻辑分叉"""
     agent_id = config.agent_id       # 日志与 sub_task_id 的单一取名源，与注册表键同源
+    # 二级聚合函数提前导入: 失败/超时返回体也要带 artifacts(执行体仍在), 无需延后 — 小欧 2026-12-07
+    from app.services.task.subagent_step_reader import artifacts_paths, build_tool_chain
 
     # 分类层：配置的 categories 再扣一遍拒绝分类（配置可能来自 manifest，不可信）。
     # 显式传集合：空集就是零工具；不可写 `or None` —— 那会回落到
@@ -705,6 +789,9 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         )
         # 声明式权限 ruleset 挂到 agent，tool_executor 执行工具前读它判定（含通配路径规则）— 小欧 2026-11-29
         sub_agent._permissions = config.permissions
+        if holder is not None:
+            holder.clear()
+            holder.append(sub_agent)
     except Exception as e:
         # 构造失败（task_id 非法/依赖缺失等）必须在这里收口：下面的 try/finally 还没开始，
         # 独立 client 否则永远不关（共享 client 时 close 是 no-op，但独立池会漏）。
@@ -735,7 +822,8 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         logger.warning(f"[subagent_runner] 子智能体{agent_id} 超时: {e}")
         return {"status": "error", "error_type": "timeout", "error_message": str(e),
                 "usage": _usage_of(sub_agent),
-                "llm_call_count": sub_agent.llm_call_count, "reason": "timeout"}
+                "llm_call_count": sub_agent.llm_call_count, "reason": "timeout",
+                "sub_task_id": sub_task_id, "artifacts": artifacts_paths(sub_agent)}
     except asyncio.CancelledError:
         raise                                   # 父任务取消：继续向上取消，终态由父侧收口
     except Exception as e:
@@ -743,13 +831,28 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         return {"status": "error", "error_type": "execution_error",
                 "error_message": f"子智能体执行异常: {e}",
                 "usage": _usage_of(sub_agent), "llm_call_count": sub_agent.llm_call_count,
-                "reason": "error"}
+                "reason": "error",
+                "sub_task_id": sub_task_id, "artifacts": artifacts_paths(sub_agent)}
     finally:
+        if holder is not None:
+            holder.clear()
         await _close_quietly(_sub_client)       # 独立 client 归还（异常/取消路径同样清理）
 
     success = getattr(sub_agent, "status", None) == AgentStatus.COMPLETED
     content, error_type, error_message = _extract_terminal(sub_agent)
     usage = dict(sub_agent.accumulated_usage)  # 由 tool_executor 合并进父 Agent
+    # 二级三样: 轮数已有; 链从持久化步骤按序抽, 产出物从遥测取。
+    _tool_chain: List[str] = []
+    try:
+        from app.db import db
+
+        def _read_chain(conn):
+            return build_tool_chain(conn, sub_task_id)
+
+        _tool_chain = await db.atxn("chat", _read_chain)
+    except Exception as exc:
+        logger.warning(f"[subagent_runner] 工具链聚合失败 {sub_task_id}: {exc!r}")
+    _artifacts = artifacts_paths(sub_agent)
 
     logger.info(
         f"[subagent_runner] sub_task_id={sub_task_id} 子智能体{agent_id} 完成: "
@@ -764,6 +867,9 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         "error_message": error_message,
         "usage": usage,
         "llm_call_count": sub_agent.llm_call_count,
+        "sub_task_id": sub_task_id,
+        "tool_chain": _tool_chain,
+        "artifacts": _artifacts,
     }
 
 

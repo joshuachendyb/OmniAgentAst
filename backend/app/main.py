@@ -545,6 +545,14 @@ def _start_journal_retention_task() -> None:
                     logger.info(f"[Journal] WAL checkpoint busy={ck.get('busy')} pages={ck.get('log')}/{ck.get('wal')}")
             except Exception as exc:
                 logger.warning(f"[Journal] WAL checkpoint 失败: {exc}")
+            # 2026-12-07 小欧 - 生命周期事件同保留期清理: 与内容流 Journal 共用保留期配置, 失败只告警
+            try:
+                from app.services.task.lifecycle_journal import retention_cleanup as _lc_cleanup
+                ln = await _lc_cleanup(get_config().get("tuning.live_front.journal_retention_days", 7))
+                if ln:
+                    logger.info(f"[Lifecycle] 清理过期生命周期事件 {ln} 行")
+            except Exception as exc:
+                logger.warning(f"[Lifecycle] retention 清理失败: {exc}")
             await asyncio.sleep(3600)
     _journal_retention_ref = spawn_bg(_loop())   # 2026-11-03 小欧: 强引用防 GC 收口 spawn_bg(shutdown 仍按此引用 cancel)
     logger.info("Journal 保留期清理任务已启动")
@@ -756,6 +764,13 @@ async def startup_event():
     _start_cleanup_task()
     logger.info(f"[启动耗时] _start_cleanup_task: {time.time()-_t2:.3f}s")
     _start_journal_retention_task()   # [63] 3.6.7：Journal 保留期清理；保留期读 tuning.live_front 配置
+    # 2026-12-07 小欧 - 生命周期事件持久写通道: 播种全局游标(DB 最大值)+起单写协程。
+    #   必须早于对外服务就绪, 否则 _next_id 从 0 起可能与库内 id 重号; 失败降级不阻断启动(实时流仍可用)。
+    try:
+        from app.services.task.event_bus import start_lifecycle_persistence
+        await start_lifecycle_persistence()
+    except Exception as _e:
+        logger.error(f"[EventBus] 生命周期持久通道启动失败(可靠通道降级): {_e!r}")
     _start_monitoring_retention_task()  # 2026-11-03 xiaoou: monitoring.db retention (http/metrics 7d, task/llm 30d), never on request path
     # 2026-11-03 小欧 - chat_retention 启动参数: 只读 system.chat_retention_days(单一真源, 禁 backward),
     #   get_config() 单次; int() 失败降级 0 仅告警, 不让坏值抛穿启动。
@@ -846,6 +861,13 @@ async def shutdown_event():
 
     if _memory_consolidation_ref is not None and not _memory_consolidation_ref.done():   # [63] 记忆巩固任务随服务关闭取消
         _memory_consolidation_ref.cancel()
+
+    # 2026-12-07 小欧 - 生命周期持久写通道收口: 排空在途事件落库后再关 DB, 防停机窗口丢事件
+    try:
+        from app.services.task.event_bus import stop_lifecycle_persistence
+        await stop_lifecycle_persistence()
+    except Exception as _e:
+        logger.warning(f"[EventBus] 持久通道停机收口失败: {_e!r}")
 
     from app.api.v1.health import stop_db_status_refresher
     stop_db_status_refresher()   # 2026-11-15 小欧: DB 刷新任务随服务关闭取消

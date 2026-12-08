@@ -38,6 +38,9 @@
 #   (与 /chat/stream/{task_id} 的内容流职责正交)
 # 2026-12-05 - 小欧 - 新增 GET /chat/bg-tasks 快照端点, 返回 Hub 台账投影(活态/终态可切换);
 #   带 include_metrics 时附最近治理指标, 供断线对账与可观测性查询。
+# 2026-12-07 - 小欧 - 新增两个只读端点: current 取单条运行态快照, output 取展开态输出采样;
+#   二者共用 Hub 采样构造, 不建常驻轮询、不改任何台账状态。
+# 2026-12-07 - 小欧 - output 端点 delegate 摘要改读 result.summary(对齐设计 6.3 的 result{ref, summary})
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -229,32 +232,55 @@ async def _heartbeat_pump(q: "asyncio.Queue[dict]") -> None:
 @router.get("/chat/events")
 async def chat_events_stream(
     request: Request,
-    last_event_id: int = Query(0, ge=0, description="重连补发起点: ring 内 event_id > N 的信封"),
-    epoch: Optional[int] = Query(None, description="总线纪元; 与当前不符(进程已重启)则忽略 last_event_id"),
+    last_event_id: int = Query(0, ge=0, description="断点续传: 回放全局 id > N 的信封"),
+    epoch: Optional[int] = Query(None, description="总线纪元(仅观测); id 已持久化跨重启连续, 不再据此丢弃游标"),
 ):
-    """全局生命周期事件流(SSE) — 商量 2026-11-24
+    """全局生命周期事件流(SSE) — 商量 2026-11-24; 2026-12-07 升级为持久可靠流
 
-    职责: 广播"变了"的信封(task 起停/状态变更/HITL 待处理), 让前端即时接流, 替代 3 秒查库轮询。
+    职责: 推送任务起停/状态变更/HITL 待处理的"变更信封", 让前端即时接流, 替代 3 秒查库轮询。
     与 GET /chat/stream/{task_id} 的分工(两者不可合并):
-      本端点 = 变更通知, 无 seq 不落库, **允许丢**;
+      本端点 = 生命周期事件, 不可再生者落 lifecycle_events, 凭全局 id **精确断点续传, 不丢**;
       任务流 = AI 正文, 有 seq + Journal + after_seq 续传, 不许丢。
-    可靠性靠"重连对账"(前端连上后拉 GET /sessions/tasks/running 与本地锚点比对)
+    可靠性: 落库为真源, 实时投递只是叫醒; 任意断线/重启后按 last_event_id 回放补齐(不再依赖对账)。
     """
+
     async def _gen():
+        from app.services.task import lifecycle_journal
+
+        # 先订阅再回放: 回放读库期间产生的新事件进队列, 稍后按 id 去重补发, 不漏不重
         q = bus.subscribe()
         heartbeat = asyncio.create_task(_heartbeat_pump(q))
         try:
-            # 首帧声明 epoch: 前端据此判断手里的 last_event_id 是否还属于当前总线
+            # 屏障: 等订阅前已入队的事件全部落库, 消除"回放读库"与"实时队列"之间的缝隙
+            await bus.flush()
+            max_id = await lifecycle_journal.max_id()
+            # 首帧: 带库内最大 id, 前端据此判断手里游标是否越过(库被重置)而需归零
             yield _sse_frame({"event_id": 0, "type": "ready", "session_id": None,
-                              "data": {"epoch": bus.epoch}})
-            # 补发: epoch 不符(进程重启过)则忽略 last_event_id, 交由前端对账
-            if epoch is None or epoch == bus.epoch:
-                for _ev in bus.replay_since(last_event_id):
-                    yield _sse_frame(_ev)
+                              "data": {"epoch": bus.epoch, "max_event_id": max_id}})
+            # 断点续传: 从 last_event_id 之后按全局 id 精确回放(分页), 不受 ring 容量限制
+            # 游标越界(库被重置/清空, 客户端手里 id > 库内最大 id)则从库头重放, 防跳过全部新事件
+            sent_max = 0 if last_event_id > max_id else last_event_id
+            while True:
+                rows = await lifecycle_journal.read_after(sent_max)
+                if not rows:
+                    break
+                for eid, etype, sid, payload in rows:
+                    yield _sse_frame({"event_id": eid, "type": etype,
+                                      "session_id": sid, "data": payload})
+                    if eid > sent_max:
+                        sent_max = eid
+                if len(rows) < lifecycle_journal.PAGE_SIZE:
+                    break
             while True:
                 if await request.is_disconnected():
                     break
                 _ev = await q.get()   # 心跳保证 ≤ HEARTBEAT_SECONDS 必返回, 断开不会被无限挂住
+                eid = _ev.get("event_id", -1)
+                # 去重: 回放与实时可能重叠; 心跳/ping 的 id<=0 不参与游标也不去重
+                if eid > 0 and eid <= sent_max:
+                    continue
+                if eid > sent_max:
+                    sent_max = eid
                 yield _sse_frame(_ev)
         except asyncio.CancelledError:
             raise               # 客户端断开走正常取消语义, 不吞
@@ -313,3 +339,31 @@ def list_bg_tasks(session_id: Optional[str] = None, include_terminal: int = 0,
     if include_metrics:  # 治理指标可查询(内部环形缓冲, 不改 app/monitoring)
         res["metrics"] = hub.snapshot_metrics()
     return res
+
+
+@router.get("/chat/bg-tasks/{task_key}/current")
+def get_bg_task_current(task_key: str):
+    """单条运行态快照: 无台账返回 state=None, 前端静默降级。只读, 不建常驻轮询。"""
+    from app.services.task.task_hub import hub
+    from app.utils.response_utils import api_success
+    return api_success(state=hub.current(task_key))
+
+
+@router.get("/chat/bg-tasks/{task_key}/output")
+def get_bg_task_output(task_key: str):
+    """展开态输出采样: shell 给尾部与退出码, delegate 给结果摘要。只读原始输出、不是进度。"""
+    from app.services.task.task_hub import hub
+    from app.utils.response_utils import api_success
+    rec = hub.describe(task_key)
+    if rec is None:
+        return api_success(state=None)
+    state = hub.current(task_key) or {}
+    payload = state.get("payload") or {}
+    if rec.get("kind") == "shell":
+        return api_success(
+            task_id=rec.get("task_id"), kind="shell", state=rec.get("state", ""),
+            exit_code=payload.get("exit_code"), tail=payload.get("tail"),
+            output_bytes=payload.get("output_bytes"), output_lines=payload.get("output_lines"),
+            truncated=payload.get("truncated"))
+    return api_success(task_id=rec.get("task_id"), kind="delegate", state=rec.get("state", ""),
+                       summary=(rec.get("result") or {}).get("summary", ""))

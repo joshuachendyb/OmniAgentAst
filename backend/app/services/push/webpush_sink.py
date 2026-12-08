@@ -51,7 +51,7 @@ def _type_enabled(ev_type: str, data: Dict[str, Any], types: set) -> bool:
         #   只推 chat(缺省 chat 兼容升级当次无 kind 旧信封), 后台任务不误推、不与 chat 撞 tag。
         if data.get("kind", "chat") != "chat":
             return False
-        return "task_ended" in types
+        return EVENT_TASK_ENDED in types
     if ev_type == EVENT_HITL_PENDING:
         return ("hitl_question" if _normalize_kind(data.get("kind")) == "question" else "hitl_confirm") in types
     return False

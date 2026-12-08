@@ -92,7 +92,10 @@ from app.services.task.event_bus import (  # 2026-11-24 商量: 任务生命周�
     EVENT_TASK_STATUS_CHANGED,
     publish_event,
 )
-from app.services.task.task_hub import hub  # 2026-12-05 小欧: 后台任务治理统一台账(取消级联)
+from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理统一台账(取消级联); chat_status_payload 为状态事件单一 schema
+    chat_status_payload,
+    hub,
+)
 from app.services.task.task_state import (
     running_tasks,
     running_tasks_lock,
@@ -158,7 +161,9 @@ async def register_task(task_id: str, session_id: Optional[str] = None) -> Optio
             "task_id": task_id,
             "session_id": session_id,
             "kind": "chat",  # 2026-12-05 小欧: 任务事件统一带 kind(前端按 kind 分派)
-            "created_at": _created_at.isoformat(),  # 本地 ISO 无 Z, 与 chat_tasks.created_at 同口径
+            "state": "running",  # 2026-12-08 小欧: 与 shell/delegate 开始事件同 schema, 明确开始态
+            "owner_task_id": task_id,  # 统一事件形状: chat 任务自身即根任务
+            "started_at_iso": _created_at.isoformat(),  # 2026-12-08 小欧: 字段名对齐 bg 开始事件(原 created_at)
         }, session_id)
         return None
 
@@ -415,10 +420,8 @@ async def set_paused(task_id: str) -> dict:
         #   有记录时 set_state 返回 False(重复暂停/状态未变)不再重复播报, 避免同一状态双发。
         _hub_key = f"chat:{task_id}"
         if hub.state_of(_hub_key) is None:
-            publish_event(EVENT_TASK_STATUS_CHANGED, {
-                "task_id": task_id,
-                "status": "paused",
-            }, task.get("session_id"))
+            publish_event(EVENT_TASK_STATUS_CHANGED,
+                          chat_status_payload(task_id, "paused"), task.get("session_id"))
         else:
             hub.set_state(_hub_key, "paused")
         return api_success(message=f"任务 {task_id} 已暂停")
@@ -445,10 +448,8 @@ async def set_resumed(task_id: str) -> dict:
         # 2026-12-05 小欧 - 同 set_paused: 仅无台账才回退旧播报, 有台账由 Hub 统一播报
         _hub_key = f"chat:{task_id}"
         if hub.state_of(_hub_key) is None:
-            publish_event(EVENT_TASK_STATUS_CHANGED, {
-                "task_id": task_id,
-                "status": "running",
-            }, task.get("session_id"))
+            publish_event(EVENT_TASK_STATUS_CHANGED,
+                          chat_status_payload(task_id, "running"), task.get("session_id"))
         else:
             hub.set_state(_hub_key, "running")
         return api_success(message=f"任务 {task_id} 已继续")

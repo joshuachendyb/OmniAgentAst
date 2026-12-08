@@ -22,6 +22,21 @@
 #   ④WebPush 对无会话定位的终态不推送(避免空通知)。
 # 2026-12-06 小欧 字段命名统一: 生命周期事件的发起任务 id 由 task_id 改 owner_task_id, 任务状态由
 #   status 改 state, 与 TaskRecord/快照/前端 store 同名字段对齐; 三个 data 构造器的形参 status 同步改 state。
+# 2026-12-07 小欧 运行期遥测: TaskRecord 增采样回调/最近快照/心跳序号与相位(内部字段, 不进公开投影);
+#   心跳循环只发活跃项、随机相位散开, 采样与发送在锁外; 新增 current/describe 单条只读口。
+# 2026-12-07 小欧 收敛一致化: _converge 与 finish 同口径断开采样闭包(rec.sample=None), 防僵尸/超时
+#   收敛后仍持有执行体引用。
+# 2026-12-07 小欧 结果入口对齐设计 6.3: 台账/事件/快照统一 result{ref, summary} 对象, 取代扁平
+#   result_ref; shell 落 ref=输出文件(summary 空), delegate 落 summary=结论摘要(ref 空) — 小欧-2026-12-07
+# 2026-12-07 小欧 开始事件补 state: 开始态是台账事实(登记即 running), _started_data 明确携带
+#   rec.state, 前端不再靠默认值猜 — 小欧-2026-12-07
+# 2026-12-07 小欧 心跳间隔随事件下发: _started_data 与 _runtime_state 均携带 heartbeat_interval_s,
+#   前端据事件值校正失联阈值(不再硬编码 20), 配置热更后下一拍即生效 — 小欧-2026-12-07
+# 2026-12-07 小欧 心跳间隔缺省/下限常量化(_DEFAULT/_MIN_HEARTBEAT_INTERVAL_S), 消除散落魔法数 — 小欧-2026-12-07
+# 2026-12-08 小欧 三堂会审整改: ①register/_heartbeat_once 心跳间隔锁外取值(锁内零 stat I/O);
+#   ②取消意图判定并入登记锁、cancel 意图写入并入匹配锁, 消除"扫描-写意图/登记-查意图"TOCTOU;
+#   ③finish 锁外终态补偿采样, 收尾 exit_code/尾部落台账; ④心跳常驻协程改 spawn_bg;
+#   ⑤attach_loop 启动失败回滚标志。 — 小欧-2026-12-08
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -31,6 +46,7 @@
 """
 import asyncio
 import inspect
+import random
 import threading
 import time
 from collections import deque
@@ -40,6 +56,12 @@ from typing import Any, Callable, Dict, List, Optional
 
 from app.config import get_config
 from app.logger import logger
+from app.services.task.event_bus import (
+    EVENT_TASK_ENDED,
+    EVENT_TASK_HEARTBEAT,
+    EVENT_TASK_STARTED,
+    EVENT_TASK_STATUS_CHANGED,
+)
 from app.utils.background_tasks import spawn_bg
 
 KIND_CHAT = "chat"
@@ -59,6 +81,9 @@ _ACTIVE_FALLBACK_SECONDS = 24 * 3600.0
 _CANCEL_INTENT_TTL = 300.0
 # Hub 内部指标环形缓冲: 不改 app/monitoring, 但指标必须可查询, 否则可观测性等于没有
 _METRIC_RING_MAX = 256
+# 心跳间隔(秒): 配置 tuning.task_hub.heartbeat_interval_s 的代码缺省与合法下限(单处定义, 禁散落魔法数)
+_DEFAULT_HEARTBEAT_INTERVAL_S = 20.0
+_MIN_HEARTBEAT_INTERVAL_S = 2.0
 
 
 @dataclass
@@ -76,7 +101,7 @@ class TaskRecord:
     started_at_iso: str = field(default_factory=lambda: datetime.now().isoformat())
     finished_at: Optional[float] = None
     finished_at_iso: Optional[str] = None
-    result_ref: str = ""
+    result: Dict[str, str] = field(default_factory=lambda: {"ref": "", "summary": ""})
     can_pause: bool = False
     cancel_requested: bool = False
     deadline: Optional[float] = None   # monotonic 声明超时; Hub 只记录不执行
@@ -84,11 +109,29 @@ class TaskRecord:
     handle: Optional[Any] = None
     # adapter 填的 kind 专属事件字段, 按事件类型分桶; Hub 只做通用字段, 新增 kind 时 Hub 零改动(OCP)。
     event_fields: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # 运行期遥测内部字段: 采样回调、最近快照、心跳序号与相位。不进公开投影。
+    sample: Optional[Callable[[], Optional[Dict[str, Any]]]] = None
+    runtime_payload: Optional[Dict[str, Any]] = None
+    hb_seq: int = 0
+    hb_next: float = 0.0
+
+    @property
+    def local_id(self) -> str:
+        """任务本地 id(kind 前缀之后的部分): 事件与公开投影对外唯一标识。"""
+        return self.task_key.split(":", 1)[1]
 
     def to_public_dict(self) -> Dict[str, Any]:
-        """公开投影: 排除 cancel 回调与 handle(不可序列化), 也排除 adapter 内部事件字段。"""
-        return {f.name: getattr(self, f.name)
-                for f in fields(self) if f.name not in ("cancel", "handle", "event_fields")}
+        """公开投影: 排除 cancel 回调与 handle(不可序列化), 也排除 adapter 内部事件字段。
+
+        标识统一为 task_id(本地 id, 无 kind 前缀); task_key 仅作台账/路由内部键, 不对外暴露。
+        """
+        data = {f.name: getattr(self, f.name)
+                for f in fields(self) if f.name not in (
+                    "cancel", "handle", "event_fields", "task_key",
+                    "sample", "runtime_payload", "hb_seq", "hb_next")}
+        data["task_id"] = self.local_id
+        data["result"] = dict(self.result)
+        return data
 
 
 class TaskHub:
@@ -107,6 +150,7 @@ class TaskHub:
         # 内部指标环(供端点查询; 仍写结构化日志, 两者不互斥)
         self._metrics: "deque[Dict[str, Any]]" = deque(maxlen=_METRIC_RING_MAX)
         self._legacy_key_warned = False   # 旧配置键迁移告警只发一次, 防刷屏
+        self._heartbeat_started = False    # 心跳循环随首次绑定主循环只启动一次
 
     # ── 生命周期 ────────────────────────────────────────────────
 
@@ -118,6 +162,8 @@ class TaskHub:
                 pending = list(self._cancelling.keys())
                 start_reconcile = not self._reconcile_started
                 self._reconcile_started = True
+                start_heartbeat = not self._heartbeat_started
+                self._heartbeat_started = True
                 if pending:
                     logger.error(f"[TaskHub] attach_loop 补执行 {len(pending)} 个待看护取消: {pending}")
 
@@ -126,10 +172,18 @@ class TaskHub:
                     spawn_bg(self._watch_finalize(pending))
                 if start_reconcile:
                     spawn_bg(self._reconcile_loop())
+                if start_heartbeat:
+                    self._start_heartbeat()
 
             try:
                 loop.call_soon_threadsafe(_start)
             except RuntimeError:
+                # 2026-12-08 小欧 启动失败回滚标志: 否则标志已置 True 却未起协程, 后续 attach_loop 不再重试
+                with self._lock:
+                    if start_reconcile:
+                        self._reconcile_started = False
+                    if start_heartbeat:
+                        self._heartbeat_started = False
                 logger.error("[TaskHub] attach_loop 时主循环未运行, 看护与 reconcile 未启动")
         except Exception as exc:
             logger.error(f"[TaskHub] attach_loop 治理故障: {exc!r}")
@@ -221,6 +275,9 @@ class TaskHub:
 
             inherited = False
             recheck_cancel = False
+            cancel_hit = False
+            # 2026-12-08 小欧 锁内无外部 I/O: 心跳间隔(读配置会 stat)在进锁前取一次, 锁内只用值
+            hb_interval = self._heartbeat_interval()
             with self._lock:
                 existing = self._records.get(record.task_key)
                 if existing is not None:
@@ -256,7 +313,11 @@ class TaskHub:
 
                     record.handle = handle if handle is not None else record.handle
                     self._records[record.task_key] = record
-                    data = self._started_data(record)
+                    record.hb_next = time.monotonic() + random.uniform(0.0, hb_interval)
+                    data = self._started_data(record, hb_interval)
+                # 2026-12-08 小欧 取消意图判定并入登记锁: 消除"扫描-写意图"与"登记-查意图"的 TOCTOU 窗口
+                cancel_hit = self._has_cancel_intent(
+                    existing if existing is not None else record)
 
             if recheck_cancel:
                 # 重复登记命中已取消任务: 新 handle 已挂回, 重新发起看护
@@ -266,10 +327,10 @@ class TaskHub:
                     self._post(_restart_watch)
                 return True
             if not record.kind == KIND_CHAT and data is not None:
-                self._emit("task_started", data, record.session_id)
+                self._emit(EVENT_TASK_STARTED, data, record.session_id)
             # 根治"取消先于登记": 只要该 key/owner/session 已有未过期的取消意图,
             #   登记后立刻取消(看护必存在), 杜绝执行体已启动但台账永久 running。
-            if self._has_cancel_intent(record):
+            if cancel_hit:
                 logger.warning(f"[TaskHub] 登记命中未过期取消意图, 立即补取消: {record.task_key}")
                 self.cancel(task_key=record.task_key)
             return True
@@ -329,20 +390,25 @@ class TaskHub:
                 rec.state = state
                 data = self._status_data(rec, state)
                 session_id = rec.session_id
-            self._emit("task_status_changed", data, session_id)
+            self._emit(EVENT_TASK_STATUS_CHANGED, data, session_id)
             return True
         except Exception as exc:
             logger.error(f"[TaskHub] set_state 治理故障: {task_key} {exc!r}")
             return False
 
     def finish(self, task_key: str, state: str, reason: str = "",
-               result_ref: str = "", **event_extra: Any) -> bool:
+               result: Optional[Dict[str, str]] = None, **event_extra: Any) -> bool:
         """终态(仅 completed/failed, 首次生效)。只做治理, 不做业务续跑。
 
+        result: 结果入口 {ref, summary}(ref 定位符 / summary 一句话摘要, 可空)。
         event_extra: adapter 附加的事件字段(如 shell 的 rc), 只进 task_ended, 不写台账公开字段。
         """
         kind = None
         orphan_ended: Optional[Dict[str, Any]] = None
+        _result = {"ref": "", "summary": ""}
+        if isinstance(result, dict):
+            _result["ref"] = str(result.get("ref") or "")
+            _result["summary"] = str(result.get("summary") or "")
         try:
             if state not in ("completed", "failed"):
                 logger.warning(f"[TaskHub] finish 拒收 {state}(cancelled 唯一入口是 cancel)")
@@ -357,12 +423,12 @@ class TaskHub:
                     logger.warning(f"[TaskHub] finish 未知任务, 兜底播报终态: {task_key}")
                     orphan_ended = {
                         "kind": task_key.split(":", 1)[0],
-                        "task_key": task_key,
+                        "task_id": task_key.split(":", 1)[1],
                         "owner_task_id": None,
                         "state": state,
                         "reason": reason,
                         "finished_at": datetime.now().isoformat(),
-                        "result_ref": result_ref,
+                        "result": dict(_result),
                     }
                     orphan_ended.update(event_extra)
                 elif rec.state in TERMINAL:
@@ -377,7 +443,7 @@ class TaskHub:
                 else:
                     rec.state = state
                     rec.reason = reason
-                    rec.result_ref = result_ref
+                    rec.result = dict(_result)
                     rec.finished_at = time.monotonic()
                     rec.finished_at_iso = datetime.now().isoformat()
                     rec.handle = None
@@ -386,10 +452,21 @@ class TaskHub:
                     data = self._ended_data(rec, state, reason)
                     data.update(event_extra)      # 事件附加字段(rc 等), 不进 TaskRecord
                     session_id = rec.session_id
+            # 2026-12-08 小欧 终态补偿采样(锁外, 防持锁 I/O): 让输出端点 exit_code/尾部反映真实收尾;
+            #   采完再断采样闭包(与 _converge 一致)。孤儿/僵尸路径 rec 为 None 或已终态返回, 不采。
+            if rec is not None and rec.sample is not None:
+                try:
+                    _final = rec.sample()
+                    if _final is not None:
+                        rec.runtime_payload = _final
+                except Exception as exc:
+                    logger.warning(f"[TaskHub] 终态采样失败 {task_key}: {exc!r}")
+                finally:
+                    rec.sample = None
             if orphan_ended is not None:
-                self._emit("task_ended", orphan_ended, None)
+                self._emit(EVENT_TASK_ENDED, orphan_ended, None)
                 return False
-            self._emit("task_ended", data, session_id)
+            self._emit(EVENT_TASK_ENDED, data, session_id)
             return True
         except Exception as exc:
             logger.error(f"[TaskHub] finish 治理故障: {task_key} {exc!r}")
@@ -428,28 +505,27 @@ class TaskHub:
                     requested.append(rec.task_key)
                     notices.append((rec.task_key, self._status_data(rec, "cancelled"),
                                     rec.session_id))
-            result["requested"] = len(requested)
-
-            # 记录取消意图(按调用粒度, 不扩大): 仅两种情形需要写——
-            #   ① requested>0: 本次真的取消了活跃任务(窗口期后登记的子任务应继承意图);
-            #   ② matched==0: cancel 先到、register 后到的纯窗口(预期有排队/提交中的任务)。
-            #   切忌对"全部 already_requested/already_terminal 且 requested=0"的冗余调用写意图:
-            #   否则 TTL 内同 owner 新建的无关任务会被 _has_cancel_intent 命中并秒取消(已实测 bug)。
-            now = time.monotonic()
-            if len(requested) > 0 or result["matched"] == 0:
-                with self._lock:
+                # 2026-12-08 小欧 取消意图写入并入第一把锁: 匹配与写意图同锁, 消除 cancel 扫描后、
+                #   写意图前登记的新记录同时躲过匹配与意图命中的 TOCTOU。仅两种情形写——
+                #   ① requested>0: 本次真取消了活跃任务(窗口期后登记的子任务应继承意图);
+                #   ② matched==0: cancel 先到、register 后到的纯窗口(预期有排队/提交中的任务)。
+                #   切忌对"全部 already_requested/already_terminal 且 requested=0"的冗余调用写意图,
+                #   否则 TTL 内同 owner 新建的无关任务会被 _has_cancel_intent 命中并秒取消(已实测 bug)。
+                if len(requested) > 0 or result["matched"] == 0:
+                    now = time.monotonic()
                     if task_key is not None:
                         self._cancel_intents[f"task:{task_key}"] = now
                     if owner_task_id is not None:
                         self._cancel_intents[f"owner:{owner_task_id}"] = now
                     if session_id is not None:
                         self._cancel_intents[f"session:{session_id}"] = now
+            result["requested"] = len(requested)
 
             if not requested:
                 return result
 
             for _key, data, sid in notices:      # 预告: 即时可见, 终局由 task_ended 收敛
-                self._emit("task_status_changed", data, sid)
+                self._emit(EVENT_TASK_STATUS_CHANGED, data, sid)
 
             if self._loop is None:
                 # 2026-12-05 小欧(全系统整改): Hub 无法判断回调是否线程安全 ——
@@ -499,6 +575,107 @@ class TaskHub:
             logger.error(f"[TaskHub] snapshot 治理故障: {exc!r}")
             return []
 
+    # ── 运行期遥测: 心跳循环 + 单条只读口 ──────────────────────
+
+    def _heartbeat_interval(self) -> float:
+        """心跳间隔(秒): 配置唯一真源, 非法值回落缺省常量。"""
+        try:
+            v = get_config().get(
+                "tuning.task_hub.heartbeat_interval_s", _DEFAULT_HEARTBEAT_INTERVAL_S)
+            f = (float(v)
+                 if isinstance(v, (int, float)) and not isinstance(v, bool)
+                 else _DEFAULT_HEARTBEAT_INTERVAL_S)
+            return f if f >= _MIN_HEARTBEAT_INTERVAL_S else _DEFAULT_HEARTBEAT_INTERVAL_S
+        except Exception:
+            return _DEFAULT_HEARTBEAT_INTERVAL_S
+
+    def _runtime_state(self, rec: TaskRecord, *, with_hb_seq: bool = False) -> Dict[str, Any]:
+        """统一运行态快照: 恒定外壳 + 单一 payload(判别键=kind)。
+
+        payload 由 adapter 注册的采样回调给; 无回调或采样失败给 None, 不造假。
+        最近快照保留在台账上, 终态后单条只读口仍能返回终态快照。
+        """
+        payload = None
+        if rec.sample is not None:
+            try:
+                payload = rec.sample()
+            except Exception as exc:
+                logger.warning(f"[TaskHub] 采样失败 {rec.task_key}: {exc!r}")
+                payload = None
+        if payload is not None:
+            rec.runtime_payload = payload
+        data: Dict[str, Any] = {
+            "task_id": rec.local_id, "kind": rec.kind,
+            "owner_task_id": rec.owner_task_id, "session_id": rec.session_id,
+            "state": rec.state,
+            "elapsed_s": round(max(0.0, time.monotonic() - rec.started_at), 1),
+            "payload": rec.runtime_payload,
+            "heartbeat_interval_s": self._heartbeat_interval(),
+        }
+        if with_hb_seq:
+            data["hb_seq"] = rec.hb_seq
+        return data
+
+    def _heartbeat_once(self) -> None:
+        """一轮心跳: 锁内只记账(挑活跃项/递序号), 采样与发送在锁外。
+
+        采样可能读文件, 慢; 放锁外避免阻塞其它任务的台账读写。
+        """
+        try:
+            now = time.monotonic()
+            # 2026-12-08 小欧 锁内无外部 I/O: 心跳间隔锁外取一次(读配置会 stat), 整轮复用
+            hb = self._heartbeat_interval()
+            due: List[TaskRecord] = []
+            with self._lock:
+                for rec in self._records.values():
+                    if rec.state in TERMINAL:
+                        continue
+                    if now < rec.hb_next:
+                        continue
+                    rec.hb_seq += 1
+                    rec.hb_next = now + hb
+                    due.append(rec)
+            for rec in due:
+                data = self._runtime_state(rec, with_hb_seq=True)
+                self._emit(EVENT_TASK_HEARTBEAT, data, rec.session_id)
+        except Exception as exc:
+            logger.warning(f"[TaskHub] 心跳轮询异常: {exc!r}")
+
+    def current(self, task_key: str) -> Optional[Dict[str, Any]]:
+        """单条运行态快照(无 hb_seq): 保留窗内终态返回终态快照; 无台账返回 None。只读。"""
+        try:
+            with self._lock:
+                rec = self._records.get(task_key)
+                if rec is None:
+                    return None
+            return self._runtime_state(rec)
+        except Exception as exc:
+            logger.warning(f"[TaskHub] current 治理故障: {task_key} {exc!r}")
+            return None
+
+    def describe(self, task_key: str) -> Optional[Dict[str, Any]]:
+        """单条公开投影(与快照同口径), 供只读端点取 base 字段。"""
+        try:
+            with self._lock:
+                rec = self._records.get(task_key)
+                return rec.to_public_dict() if rec is not None else None
+        except Exception as exc:
+            logger.warning(f"[TaskHub] describe 治理故障: {task_key} {exc!r}")
+            return None
+
+    def _start_heartbeat(self) -> None:
+        try:
+            # 2026-12-08 小欧 改走 spawn_bg: 常驻协程持强引用, 防裸 create_task 被 GC 中途销毁
+            spawn_bg(self._heartbeat_runner())
+        except Exception as exc:
+            logger.warning(f"[TaskHub] 心跳循环启动失败: {exc!r}")
+
+    async def _heartbeat_runner(self) -> None:
+        """每秒只做时间比较; 心跳量由每任务相位与间隔控制, 不新造无约束定时器。"""
+        while True:
+            await asyncio.sleep(1.0)
+            self._heartbeat_once()
+
     # ── 内部: 台账辅助 ─────────────────────────────────────────
 
     def _has_cancel_intent(self, rec: TaskRecord) -> bool:
@@ -540,24 +717,25 @@ class TaskHub:
         data.update(rec.event_fields.get(event_type, {}))
         return data
 
-    def _started_data(self, rec: TaskRecord) -> Dict[str, Any]:
-        return self._event_data(rec, "task_started", {
-            "kind": rec.kind, "task_key": rec.task_key,
-            "owner_task_id": rec.owner_task_id,
+    def _started_data(self, rec: TaskRecord, heartbeat_interval_s: float) -> Dict[str, Any]:
+        return self._event_data(rec, EVENT_TASK_STARTED, {
+            "kind": rec.kind, "task_id": rec.local_id,
+            "owner_task_id": rec.owner_task_id, "state": rec.state,
             "started_at_iso": rec.started_at_iso,
+            "heartbeat_interval_s": heartbeat_interval_s,
         })
 
     def _status_data(self, rec: TaskRecord, state: str) -> Dict[str, Any]:
-        return self._event_data(rec, "task_status_changed", {
-            "kind": rec.kind, "task_key": rec.task_key,
+        return self._event_data(rec, EVENT_TASK_STATUS_CHANGED, {
+            "kind": rec.kind, "task_id": rec.local_id,
             "owner_task_id": rec.owner_task_id, "state": state,
         })
 
     def _ended_data(self, rec: TaskRecord, state: str, reason: str) -> Dict[str, Any]:
-        return self._event_data(rec, "task_ended", {
-            "kind": rec.kind, "task_key": rec.task_key, "owner_task_id": rec.owner_task_id,
+        return self._event_data(rec, EVENT_TASK_ENDED, {
+            "kind": rec.kind, "task_id": rec.local_id, "owner_task_id": rec.owner_task_id,
             "state": state, "reason": reason, "finished_at": rec.finished_at_iso or "",
-            "result_ref": rec.result_ref,
+            "result": dict(rec.result),
         })
 
     # ── 内部: 播报 ─────────────────────────────────────────────
@@ -711,6 +889,7 @@ class TaskHub:
             if state == "cancelled":
                 rec.cancel_requested = True
             rec.cancel = None
+            rec.sample = None      # 收敛即断开采样闭包(与 finish 一致), 防持引用泄漏 — 小欧 2026-12-07
             kind = rec.kind
             if keep_slot:
                 # 僵尸持槽: 执行体可能还在跑, 配额绝不能被新任务重用
@@ -730,7 +909,7 @@ class TaskHub:
             session_id = rec.session_id
         if release_slot_now and kind in (KIND_SHELL, KIND_DELEGATE):
             self.release_slot(kind)
-        self._emit("task_ended", data, session_id)
+        self._emit(EVENT_TASK_ENDED, data, session_id)
         return True
 
     def _should_settle_owner_hitl(self, key: str, owner_task_id: Optional[str]) -> bool:
@@ -918,10 +1097,25 @@ class TaskHub:
         self._metric(name, value, **dims)
 
 
+def chat_status_payload(task_id: str, state: str) -> Dict[str, Any]:
+    """chat 状态事件的规范载荷: 与 _status_data 同 schema 的单一真源。
+
+    台账已登记时走 hub.set_state 统一播报; 排队期/治理降级无台账时由各回退路径调用本函数,
+    保证 task_status_changed 无论走哪条路径都是同一份契约(kind/task_id/owner_task_id/state),
+    不在回退路径冒出第二套字段名(status/task_key), 前端单点消费无需兼容双 schema。
+    """
+    return {
+        "kind": KIND_CHAT,
+        "task_id": task_id,
+        "owner_task_id": task_id,
+        "state": state,
+    }
+
+
 hub = TaskHub()   # 模块级单例
 
 __all__ = [
-    "TaskHub", "TaskRecord", "hub",
+    "TaskHub", "TaskRecord", "hub", "chat_status_payload",
     "KIND_CHAT", "KIND_SHELL", "KIND_DELEGATE", "KINDS",
     "STATES", "TERMINAL",
 ]

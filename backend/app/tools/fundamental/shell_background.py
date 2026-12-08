@@ -58,6 +58,11 @@
 # 2026-12-06 16:33 小欧 - 三堂会审整改: _read_output_tail/_read_output_summary 合并为 _read_output_notice 一次 open;
 #   开头段只返回展示用前300字符(扫描仍用全文, 防8MB全文塞进通知的回归); 超8MB行数标"≥N 行"下界不冒充精确值;
 #   关键行仅失败分支展示(避免成功命令"0 errors"类噪音); 开头被尾部覆盖时不重复展示。
+# 2026-12-07 小欧 - 运行期采样: 登记时挂采样回调, 输出尾部限长采样 + 退出码;
+#   只短暂持注册表锁拷贝句柄, 文件读取在锁外, 采样失败返回空不造假。
+# 2026-12-07 小欧 - 结果入口对齐设计 6.3: 终态上报改 result{ref: 输出文件, summary: ""}, 取代扁平 result_ref
+# 2026-12-07 小欧 - 缺口③: shell 启动返回的 shell_id/output_file 由错塞 llm_data.metrics 改为归 data
+#   (定位指针, 与 delegate 的 delegate_id 同范式); metrics 只留统计, 结束"内部 id 当标签画"噪音。
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -79,6 +84,11 @@ from app.config import get_config
 from app.logger import logger
 from app.proc import client
 from app.proc.workers import WorkerPool
+from app.services.task.event_bus import (
+    EVENT_TASK_ENDED,
+    EVENT_TASK_STARTED,
+    EVENT_TASK_STATUS_CHANGED,
+)
 from app.tools.tool_constants import ERR_SHELL_EXCEPTION, EXIT_CODE_MEANING
 from app.tools.tool_response import build_error, build_success
 
@@ -222,7 +232,7 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                           session_id: Optional[str] = None) -> Dict[str, Any]:
     """启动后台命令并立即返回。argv_factory: 调用方注入的"纯装配"(返回 (argv, env)),
     Popen 与 Job 收编在宿主侧完成, 主进程不再 CreateProcessW — 小欧-2026-11-27
-    返回 build_success 标准格式, data={}(启动无结果本体; shell_id/output_file 在 llm_data.metrics)。
+    返回 build_success 标准格式, data={shell_id, output_file}(定位指针; metrics 只放统计)。
 
     duration_ms 为"本次启动动作"的真实墙钟耗时(进程起完即返回, 不等于命令运行时长),
     按规范 2.2 由 t0 计时, 不得硬编码 0 — 小欧-2026-11-21
@@ -324,10 +334,11 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
             _rec.cancel = functools.partial(_cancel_shell, shell_id)
             # kind 专属事件字段由 adapter 填(Hub 零 if kind, 新 kind 零改动)
             _rec.event_fields = {
-                "task_started": {"shell_id": shell_id, "command": cmd_short[:200]},
-                "task_status_changed": {"shell_id": shell_id},
-                "task_ended": {"shell_id": shell_id},   # rc 在 finish 时经 event_extra 补
+                EVENT_TASK_STARTED: {"shell_id": shell_id, "command": cmd_short[:200]},
+                EVENT_TASK_STATUS_CHANGED: {"shell_id": shell_id},
+                EVENT_TASK_ENDED: {"shell_id": shell_id},   # rc 在 finish 时经 event_extra 补
             }
+            _rec.sample = functools.partial(_sample_shell_runtime, shell_id)
             if not _TASK_HUB.register(_rec, handle=None):
                 with _BG_LOCK:
                     _info = _BG_REGISTRY.get(shell_id)
@@ -368,9 +379,9 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
         logger.info(f"[bg_shell] task_key=shell:{shell_id} 后台已启动 (task={task_id}, type={shell_type}, "
                     f"timeout={timeout}, out={output_file})")
         return build_success(
-            # 异步启动没有"结果本体": shell_id/output_file 只是指针, 已进 llm_data.metrics,
-            # data 留空防与统计段重复(原三键与 metrics 完全重复, LLM 看到两遍) — 小欧-2026-11-21
-            data={},
+            # 后台启动无"结果本体": shell_id/output_file 是定位指针, 归 data(与 delegate 的
+            # delegate_id 同范式); metrics 只放统计, 不放指针(原指针错塞 metrics 被前端当标签画)
+            data={"shell_id": shell_id, "output_file": output_file},
             llm_data={
                 "summary": f"后台执行Shell命令{cmd_short}",
                 "action": {"tool": "bash", "tool_zh": "执行",
@@ -379,9 +390,7 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
                            "code": "", "detail": "",
                            "hint": "完成时会自动收到系统通知并自动继续处理, 不要轮询等待; "
                                    "期间可继续其他工作或直接结束回答"},
-                "duration_ms": _dur(),
-                "metrics": {"shell_id": {"value": shell_id, "text": f"后台ID {shell_id}"},
-                            "output_file": {"value": output_file, "text": "输出文件"}}})
+                "duration_ms": _dur()})
     except Exception as e:
         # 启动中途异常: 已提交到宿主的任务必须终止(否则成孤儿), 且信号量只还一次
         with _BG_LOCK:
@@ -638,7 +647,7 @@ async def _finish_and_notify(shell_id: str, info: dict, rc: int, outcome: str,
         _st, _rs = _HUB_STATE.get(outcome, ("failed", ""))
         if _st != "cancelled":
             _TASK_HUB.finish(f"{_KIND_SHELL}:{shell_id}", _st, reason=_rs,
-                             result_ref=info.get("output_file", ""), rc=rc)
+                             result={"ref": info.get("output_file", ""), "summary": ""}, rc=rc)
 
     text = _build_notice_text(shell_id, info, rc, outcome)
     logger.info(f"[bg_shell] task_key=shell:{shell_id} 后台已结束 outcome={outcome} rc={rc} "
@@ -672,6 +681,49 @@ async def _wait_and_notify(shell_id: str) -> None:
     finally:
         _release_slot(shell_id)
         _schedule_result_cleanup()
+
+
+_SAMPLE_TAIL_BYTES = 4096
+_SAMPLE_TAIL_CHARS = 600
+
+
+def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
+    """运行期采样: 输出大小/行数/尾部(限长) + 退出码(运行中为空)。
+
+    只短暂持注册表锁拷贝句柄, 文件读取在锁外; 同步、不改状态;
+    采样失败或条目缺失返回空, 前端不画输出区、不造假。
+    尾部截断时行数只是采样段的行数(下界), 前端不显示精确行数。
+    """
+    try:
+        with _BG_LOCK:
+            info = _BG_REGISTRY.get(shell_id)
+            if info is None:
+                return None
+            output_file = str(info.get("output_file") or "")
+            rc = info.get("returncode")
+        payload: Dict[str, Any] = {
+            "output_bytes": 0, "output_lines": 0, "tail": "",
+            "truncated": False,
+            "exit_code": int(rc) if isinstance(rc, int) else None,
+        }
+        if not output_file:
+            return payload
+        try:
+            size = os.path.getsize(output_file)
+            with open(output_file, "rb") as fh:
+                fh.seek(max(0, size - _SAMPLE_TAIL_BYTES))
+                raw = fh.read(_SAMPLE_TAIL_BYTES)
+            text = raw.decode("utf-8", errors="replace")
+            payload["output_bytes"] = size
+            payload["truncated"] = size > _SAMPLE_TAIL_BYTES
+            payload["output_lines"] = (text.count("\n")
+                                      + (1 if text and not text.endswith("\n") else 0))
+            payload["tail"] = text[-_SAMPLE_TAIL_CHARS:]
+        except OSError:
+            pass
+        return payload
+    except Exception:
+        return None
 
 
 def _read_output_notice(path: str) -> Tuple[str, str, bool, str, list]:

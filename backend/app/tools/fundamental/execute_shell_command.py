@@ -1108,8 +1108,8 @@ def _looks_like_cmd(command: str) -> bool:
         r'\bbcdedit\b',                # 启动配置
         r'\becho\s+%',                 # 输出环境变量: echo %PATH%
         r'\bset\s+\w+=',              # 变量定义: set MYVAR=value
-        r'\bpushd\b\|\bpopd\b',       # 目录栈操作
-        r'\bassoc\b\|\bftype\b',       # 文件关联: assoc, ftype
+        r'\b(?:pushd|popd)\b',         # 目录栈操作
+        r'\b(?:assoc|ftype)\b',        # 文件关联: assoc, ftype
         r'\btype\s+\S+[.\/\\]\S+',     # 文件内容显示(CMD type=cat; 仅当带文件路径时判CMD, 避免bash/python type误判) — 小沈 2026-07-29, 小欧 2026-08-06 修复
         r'\bfindstr\b',                # 字符串搜索
         r'\bcmd\.exe\b',               # CMD入口点
@@ -1186,7 +1186,7 @@ def shell(
     返回:
         build_success / build_error / build_warning 标准格式
         data: {stdout, stderr}（原始输出; returncode/shell_type/duration_ms 在 llm_data, 不在 data）
-        background=true 时: data 为空(启动无结果本体; shell_id 与输出文件在 llm_data.metrics)
+        background=true 时: data={shell_id, output_file}(定位指针; metrics 只放统计)
         llm_data: 完整 status/metrics/summary（含 returncode/exit_code、shell_type、duration_ms）
     """
     # 2026-11-22 小欧 - 消费沙箱预检纯静态结果(sandbox_resolve 经 ContextVar 注入): 预检只做静态检查
