@@ -10,14 +10,33 @@
  *
  * 编辑历史: 2026-12-05 小欧 - 新建: 统一事件/快照数据入口, 幂等增量 + 会话范围快照对账
  * 编辑历史: 2026-12-05 小欧 - reconcile 按会话分槽单飞(原全局单飞吞掉跨会话请求);
- *   对账后清理非本会话终态项(防 byKey 长期缓慢增长) — 小欧-2026-12-05
+ *   对账后清理非本会话终态项(防 byKey 长期缓慢增长)
  * 编辑历史: 2026-12-06 小欧 - 字段名统一: applyEvent 读事件 state(原 status), 与 TaskRecord/快照同名;
  *   事件载荷已无 status, 不再做 status→state 转换
+ * 编辑历史: 2026-12-07 小欧 - 视图补 base 显示字段与二级三样; 更新一律替换对象供单条订阅判变;
+ *   reconcile 保留旧项二级; 新增单条订阅与终态项消费口
+ * 编辑历史: 2026-12-07 小欧 - 未知任务的 status_changed/ended 不再新建占位项(原会伪造无 label 空壳图标):
+ *   图标只在 task_started 诞生, 允许丢事件造成的缺口一律交给快照对账兜底
+ * 编辑历史: 2026-12-07 小欧 - state 以事件事实为准: 开始事件已携带后端 state, 前端不再默认 'running' 猜;
+ *   开始事件缺 state 视为契约违约不建视图, 其余事件缺则沿用旧值
+ * 编辑历史: 2026-12-07 小欧 - 补运行期心跳消费: applyHeartbeat 落 hb_seq/elapsed_s/payload/最近心跳时刻,
+ *   收到即清 stale; sweepStale 在通道健康时按 K 拍缺失标 stale(通道断不误标), reconcile 重建自然清标;
+ *   BgTaskView 增运行期字段供图标灰化与浮层读取
+ * 编辑历史: 2026-12-07 小欧 - 失联阈值改用事件下发的 heartbeat_interval_s(start/心跳/current 均带),
+ *   配置热更后随下一拍即时校正, 不再硬编码 20s
+ * 编辑历史: 2026-12-08 小欧 - 终态清理改按 finishedAt 保留窗(60s): 原全量对账把重建的终态项全删, 现保留窗内保留、窗外清理, 终态图标/aria/淡出恢复正常且防增长
  */
 import { useSyncExternalStore } from 'react';
 
-import { bgTaskApi, type BgTaskItem } from '@/services/api/task.api';
-import type { LifecycleEvent } from './sessionEventsStore';
+import {
+  bgTaskApi,
+  type BgTaskItem,
+  type BgTaskRuntimeState,
+} from '@/services/api/task.api';
+import { isChannelHealthy, type LifecycleEvent } from './sessionEventsStore';
+
+/** 台账复合键: 后端事件/快照只给 task_id(本地 id)+kind, 前端按 kind+id 组内部键(与后端台账键同构) */
+const taskKeyOf = (kind: string, taskId: string): string => `${kind}:${taskId}`;
 
 /** 一条后台任务的前端口径视图（胶囊消费） */
 export interface BgTaskView {
@@ -27,6 +46,25 @@ export interface BgTaskView {
   label: string;
   startedAt: string;
   sessionId: string | null;
+  ownerTaskId: string | null;
+  reason: string;
+  /** 结果入口: ref 定位符(shell 输出文件) / summary 一句话摘要(delegate 结论) */
+  result: { ref: string; summary: string };
+  finishedAt: string | null;
+  /** 二级三样(仅 delegate, 只随 task_ended 事件给; 快照不带) */
+  llmCallCount?: number;
+  toolChain?: string[];
+  artifacts?: string[];
+  /** 运行期遥测（心跳增量；快照不带，重连对账重建后清标） */
+  hbSeq?: number;
+  elapsedS?: number;
+  runtimePayload?: BgTaskRuntimeState['payload'];
+  /** 后端心跳间隔(秒), 随 start/心跳下发; 用于失联阈值, 缺省回落 DEFAULT_HEARTBEAT_INTERVAL_S */
+  heartbeatIntervalS?: number;
+  /** 疑似失联：通道健康下连续 K 拍无心跳（本地判定，非后端字段） */
+  stale?: boolean;
+  /** 本地最近心跳到达时刻（ms），仅用于失联计时，不上报 */
+  lastBeatAt?: number;
 }
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
@@ -43,6 +81,19 @@ const seen = new Set<string>();
 const seenOrder: string[] = [];
 const SEEN_MAX = 512;
 
+/** 疑似失联判定阈值 = 心跳间隔 × 容忍拍数。
+ *  间隔改由事件下发的 heartbeat_interval_s 决定(start/心跳/current 均带, 后端配置唯一真源),
+ *  前端据实校正并随配置热更即时生效; 事件未带时回落代码缺省 20s(与后端 _heartbeat_interval 一致)。
+ *  连续 3 拍未收到心跳才判疑似失联, 避免单拍丢失/网络抖动误报。 */
+const DEFAULT_HEARTBEAT_INTERVAL_S = 20;
+const STALE_CYCLES = 3;
+/** 终态项在 store 的保留窗(ms): 覆盖图标 8s 淡出与 aria 播报; 窗外由对账清理, 防 byKey 无界增长 */
+const TERMINAL_RETENTION_MS = 60_000;
+
+/** 校验事件下发的心跳间隔: 仅接受正的有限数值, 非法值视为未带(回落缺省) */
+const parseIntervalS = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
+
 const isTerminal = (state: string): boolean => TERMINAL.has(state);
 
 const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
@@ -54,11 +105,24 @@ const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
       v.state === b[i].state &&
       v.label === b[i].label &&
       v.startedAt === b[i].startedAt &&
-      v.sessionId === b[i].sessionId
+      v.sessionId === b[i].sessionId &&
+      v.ownerTaskId === b[i].ownerTaskId &&
+      v.reason === b[i].reason &&
+      v.result.ref === b[i].result.ref &&
+      v.result.summary === b[i].result.summary &&
+      v.finishedAt === b[i].finishedAt &&
+      v.llmCallCount === b[i].llmCallCount &&
+      v.toolChain === b[i].toolChain &&
+      v.artifacts === b[i].artifacts &&
+      v.hbSeq === b[i].hbSeq &&
+      v.elapsedS === b[i].elapsedS &&
+      v.heartbeatIntervalS === b[i].heartbeatIntervalS &&
+      v.stale === b[i].stale
   );
 
 /** 活跃视图 = 非终态项；内容不变返回旧引用（useSyncExternalStore 不无谓重渲） */
 function recompute(): void {
+  terminalCache = null;
   const next = [...byKey.values()]
     .filter((v) => !isTerminal(v.state))
     .sort((a, b) =>
@@ -80,7 +144,8 @@ function remember(id: string): boolean {
   return true;
 }
 
-/** 事件增量（幂等）。非后台任务事件一律忽略；kind 缺失按 chat 处理（旧信封兜底）。 */
+/** 事件增量（幂等）。非后台任务事件一律忽略；kind 缺失按 chat 处理（旧信封兜底）。
+ *  更新一律替换对象(不原地改值) —— 单条订阅靠引用变化触发重渲。 */
 export function applyEvent(ev: LifecycleEvent): void {
   if (
     ev.type !== 'task_started' &&
@@ -90,21 +155,33 @@ export function applyEvent(ev: LifecycleEvent): void {
     return;
   }
   const d = ev.data as {
-    task_key?: unknown;
+    task_id?: unknown;
     kind?: unknown;
     state?: unknown;
     command?: unknown;
     prompt?: unknown;
     started_at_iso?: unknown;
+    owner_task_id?: unknown;
+    reason?: unknown;
+    result?: unknown;
+    finished_at?: unknown;
+    llm_call_count?: unknown;
+    tool_chain?: unknown;
+    artifacts?: unknown;
+    heartbeat_interval_s?: unknown;
   };
-  const taskKey = typeof d.task_key === 'string' ? d.task_key : '';
+  const taskId = typeof d.task_id === 'string' ? d.task_id : '';
   const kind = d.kind === 'shell' || d.kind === 'delegate' ? d.kind : null;
-  if (!taskKey || kind === null) return;
+  if (!taskId || kind === null) return;
+  const taskKey = taskKeyOf(kind, taskId);
   if (!remember(`${taskKey}:${ev.event_id}`)) return;
 
-  const state = typeof d.state === 'string' ? d.state : 'running';
+  // 状态一律取后端事实: 开始/状态变化/结束三类事件都带 state, 前端不再用默认值"猜"。
+  // 开始事件缺 state 属契约违约, 不凭空造视图; 其余事件缺则沿用台账旧值(不乱写)。
+  const incomingState = typeof d.state === 'string' ? d.state : null;
   const existing = byKey.get(taskKey);
   if (ev.type === 'task_started') {
+    if (incomingState === null) return;
     const label =
       typeof d.command === 'string'
         ? d.command
@@ -114,31 +191,123 @@ export function applyEvent(ev: LifecycleEvent): void {
     byKey.set(taskKey, {
       taskKey,
       kind,
-      state,
+      state: incomingState,
       label,
       startedAt: typeof d.started_at_iso === 'string' ? d.started_at_iso : '',
       sessionId: ev.session_id,
+      ownerTaskId: typeof d.owner_task_id === 'string' ? d.owner_task_id : null,
+      reason: '',
+      result: { ref: '', summary: '' },
+      finishedAt: null,
+      heartbeatIntervalS: parseIntervalS(d.heartbeat_interval_s),
     });
   } else if (existing) {
-    existing.state = state;
+    const next: BgTaskView = {
+      ...existing,
+      state: incomingState ?? existing.state,
+    };
+    if (ev.type === 'task_ended') {
+      if (typeof d.reason === 'string') next.reason = d.reason;
+      if (d.result && typeof d.result === 'object') {
+        const r = d.result as { ref?: unknown; summary?: unknown };
+        next.result = {
+          ref: typeof r.ref === 'string' ? r.ref : '',
+          summary: typeof r.summary === 'string' ? r.summary : '',
+        };
+      }
+      if (typeof d.finished_at === 'string' && d.finished_at)
+        next.finishedAt = d.finished_at;
+      if (kind === 'delegate') {
+        if (typeof d.llm_call_count === 'number')
+          next.llmCallCount = d.llm_call_count;
+        if (Array.isArray(d.tool_chain))
+          next.toolChain = d.tool_chain.filter(
+            (t): t is string => typeof t === 'string'
+          );
+        if (Array.isArray(d.artifacts))
+          next.artifacts = d.artifacts.filter(
+            (t): t is string => typeof t === 'string'
+          );
+      }
+    }
+    byKey.set(taskKey, next);
   } else {
-    // 增量先于 started 到达/断线缺口：先占位，随后由 reconcile 补全字段
-    byKey.set(taskKey, {
-      taskKey,
-      kind,
-      state,
-      label: '',
-      startedAt: '',
-      sessionId: ev.session_id,
-    });
+    // 图标只在 task_started 诞生(开始态是静态锚点)。status_changed/ended 落到未知任务,
+    //   说明 task_started 在允许丢的事件通道里被丢了: 此处绝不新建占位——否则凭空冒出一个
+    //   无 label 的幽灵图标, 违背"只改状态、不新建"。真相交给快照对账兜底(task_ended 触发 reconcile)。
+    return;
   }
   recompute();
+}
+
+/** 心跳增量：只更新运行期字段，不新建视图（图标由 task_started 诞生）。
+ *  双订阅会各调一次，按 (taskKey, hb_seq) 去重——心跳 event_id 恒为 0(不入库不占游标)，
+ *  不能用 event_id 去重否则只认第一拍；收到新鲜心跳即清 stale。
+ *  开始事件若丢 → 绝不凭空造图标，由生命周期 Journal 回放/快照对账补齐。 */
+export function applyHeartbeat(ev: LifecycleEvent): void {
+  if (ev.type !== 'task_heartbeat') return;
+  const d = ev.data as {
+    task_id?: unknown;
+    kind?: unknown;
+    state?: unknown;
+    hb_seq?: unknown;
+    elapsed_s?: unknown;
+    payload?: unknown;
+    heartbeat_interval_s?: unknown;
+  };
+  const taskId = typeof d.task_id === 'string' ? d.task_id : '';
+  const kind = d.kind === 'shell' || d.kind === 'delegate' ? d.kind : null;
+  if (!taskId || kind === null) return;
+  const taskKey = taskKeyOf(kind, taskId);
+  // 心跳 event_id 恒为 0(可再生不入库), 去重必须用 hb_seq; 缺 hb_seq 视为契约违约不消费
+  const hbSeq = typeof d.hb_seq === 'number' ? d.hb_seq : null;
+  if (hbSeq === null || !remember(`${taskKey}:hb:${hbSeq}`)) return;
+  const existing = byKey.get(taskKey);
+  if (!existing) return;
+  const next: BgTaskView = {
+    ...existing,
+    state: typeof d.state === 'string' ? d.state : existing.state,
+    hbSeq: typeof d.hb_seq === 'number' ? d.hb_seq : existing.hbSeq,
+    elapsedS: typeof d.elapsed_s === 'number' ? d.elapsed_s : existing.elapsedS,
+    runtimePayload:
+      d.payload === null || typeof d.payload === 'object'
+        ? (d.payload as BgTaskRuntimeState['payload'])
+        : existing.runtimePayload,
+    heartbeatIntervalS:
+      parseIntervalS(d.heartbeat_interval_s) ?? existing.heartbeatIntervalS,
+    stale: false,
+    lastBeatAt: Date.now(),
+  };
+  byKey.set(taskKey, next);
+  recompute();
+}
+
+/** 失联 sweep（壳层定时驱动）：通道健康时，运行中且超过 K 拍无心跳 → stale；
+ *  通道断时清所有 stale（不误标），真相交给重连对账。 */
+export function sweepStale(): void {
+  const healthy = isChannelHealthy();
+  const now = Date.now();
+  let changed = false;
+  for (const [k, v] of byKey) {
+    if (isTerminal(v.state)) continue;
+    let stale = false;
+    if (healthy && v.lastBeatAt !== undefined) {
+      const intervalS = v.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
+      stale = now - v.lastBeatAt > STALE_CYCLES * intervalS * 1000;
+    }
+    if (stale !== !!v.stale) {
+      byKey.set(k, { ...v, stale });
+      changed = true;
+    }
+  }
+  if (changed) recompute();
 }
 
 /**
  * 快照对账（整体替换，不是累加）。
  * 传 sessionId 时只替换该会话范围（其他会话的增量项保留），不传则全量替换。
- * 单飞按会话分槽：不同会话并发对账互不吞并。 — 小欧-2026-12-05
+ * 单飞按会话分槽：不同会话并发对账互不吞并。
+ * 替换时保留旧项二级(二级只随 task_ended 事件给, 快照没有)。
  */
 export function reconcile(sessionId?: string): Promise<void> {
   const scope = sessionId ?? '';
@@ -147,6 +316,21 @@ export function reconcile(sessionId?: string): Promise<void> {
   const task = bgTaskApi
     .getBgTasks(sessionId, true)
     .then((r) => {
+      // 先按内部复合键留存旧项二级(二级只随事件给, 快照没有), 再清会话范围;
+      // 若先清后读, 旧项已被删除, 重连后浮层二级必丢。
+      const oldLevel2 = new Map<
+        string,
+        Pick<BgTaskView, 'llmCallCount' | 'toolChain' | 'artifacts'>
+      >();
+      for (const [k, v] of byKey) {
+        if (sessionId === undefined || v.sessionId === sessionId) {
+          oldLevel2.set(k, {
+            llmCallCount: v.llmCallCount,
+            toolChain: v.toolChain,
+            artifacts: v.artifacts,
+          });
+        }
+      }
       if (!sessionId) {
         byKey.clear();
       } else {
@@ -156,24 +340,39 @@ export function reconcile(sessionId?: string): Promise<void> {
       }
       for (const it of (r.items ?? []) as BgTaskItem[]) {
         if (it.kind !== 'shell' && it.kind !== 'delegate') continue;
-        byKey.set(it.task_key, {
-          taskKey: it.task_key,
+        const key = taskKeyOf(it.kind, it.task_id);
+        const old = oldLevel2.get(key);
+        byKey.set(key, {
+          taskKey: key,
           kind: it.kind,
           state: it.state,
           label: it.label ?? '',
           startedAt: it.started_at_iso ?? '',
           sessionId: it.session_id ?? null,
+          ownerTaskId: it.owner_task_id ?? null,
+          reason: it.reason ?? '',
+          result: {
+            ref: it.result?.ref ?? '',
+            summary: it.result?.summary ?? '',
+          },
+          finishedAt: it.finished_at_iso ?? null,
+          llmCallCount: old?.llmCallCount,
+          toolChain: old?.toolChain,
+          artifacts: old?.artifacts,
         });
       }
-      // 终态项只保留本次对账范围（本会话）的；其他会话/全量口一律清掉，防 byKey 缓慢增长 — 小欧-2026-12-05
+      // 2026-12-08 小欧 终态清理改为按 finishedAt 保留窗: 原条件全量对账(sessionId===undefined)恒真,
+      //   会把刚由快照重建的终态项全部删除 → 终态图标/aria 播报/8s 淡出即时消失。保留窗内保留,
+      //   窗外才清, 既保既有语义又防 byKey 无界增长。
+      const cutoff = Date.now() - TERMINAL_RETENTION_MS;
       for (const [k, v] of byKey) {
         if (!isTerminal(v.state)) continue;
-        if (sessionId === undefined || v.sessionId !== sessionId) byKey.delete(k);
+        const end = v.finishedAt ? Date.parse(v.finishedAt) : NaN;
+        if (Number.isFinite(end) && end < cutoff) byKey.delete(k);
       }
       recompute();
     })
     .catch((e) => {
-      // 快照失败保留增量结果（对账是兜底，不是唯一真相）
       console.warn('[bgTasks] 快照对账失败(保留增量):', e);
     })
     .finally(() => {
@@ -197,5 +396,29 @@ export function useBgTasks(): BgTaskView[] {
   return useSyncExternalStore(subscribe, read, read);
 }
 
-/** 命名空间出口：调用点按 store 语义使用（与 bgTasksStore.applyEvent 对齐） — 小欧-2026-12-05 */
-export const bgTasksStore = { applyEvent, reconcile, useBgTasks };
+/** 单条订阅口（含终态项）—— 工具行/浮层按 taskKey 消费,
+ *  getSnapshot 做 Map 查找返回稳定引用; applyEvent 替换对象保证引用变化可判。 */
+export function useBgTaskByKey(taskKey: string): BgTaskView | null {
+  const getSnapshot = (): BgTaskView | null => byKey.get(taskKey) ?? null;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** 终态项消费口（非活动态灰化图标用, 只读）——
+ *  从 byKey 里 state∈终态 的项构造; 保留窗外项已由 reconcile 清理。 */
+let terminalCache: BgTaskView[] | null = null;
+export function useTerminalTasks(): BgTaskView[] {
+  const getSnapshot = (): BgTaskView[] =>
+    terminalCache ??
+    (terminalCache = [...byKey.values()].filter((v) => isTerminal(v.state)));
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export const bgTasksStore = {
+  applyEvent,
+  applyHeartbeat,
+  sweepStale,
+  reconcile,
+  useBgTasks,
+  useBgTaskByKey,
+  useTerminalTasks,
+};

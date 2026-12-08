@@ -80,7 +80,7 @@
  * @date 2026-08-26
  */
 
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Empty, Skeleton, Tag, Typography } from 'antd';
 import {
   CopyOutlined,
@@ -102,6 +102,7 @@ import { copyTextToClipboard } from '@/utils/clipboard';
 import { showSuccess, handleError } from '@/services/error/handler';
 // 2026-10-21 小杨 - 推荐行 + 引用台账行
 import { chatStreamStore } from '../../streams/chatStreamStore';
+import { useBgTasks } from '../../streams/bgTasksStore';
 // 2026-10-22 小欧 - 引用入口统一（选区走 quoteSelection，与文件页口径一致）
 import { quoteWithToast } from '@/features/refs/quoteToast';
 import { labelOf, refKeyOf } from '@/features/refs/identity';
@@ -147,6 +148,45 @@ interface TaskListPanelProps {
 // 2026-11-16 小欧 - [45] P0: 从 TaskListPanel 的 tasks.map 内抽离, 包 React.memo +
 //   字段级自定义比较; SSE 流式/父级高频重渲时既得任务不再全量重建 DOM — 小欧-2026-11-16
 // ──────────────────────────────────────────────────────────────
+/** 后台任务终态集(与 store 口径一致; 仅用于徽标计数过滤) */
+const BG_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+
+/** 任务行后台任务数徽标(命令+代理合计一个 ●N): 0 不渲染; 归零短暂延时淡出; 点击不误选任务 */
+const BgCountBadge: React.FC<{ count: number }> = ({ count }) => {
+  const [shown, setShown] = useState(count);
+  const [visible, setVisible] = useState(count > 0);
+  useEffect(() => {
+    if (count > 0) {
+      setShown(count);
+      setVisible(true);
+      return;
+    }
+    const t = setTimeout(() => setVisible(false), 160);
+    return () => clearTimeout(t);
+  }, [count]);
+  if (!visible) return null;
+  return (
+    <span
+      data-testid="bg-task-badge"
+      aria-label={`后台任务 ${shown} 个`}
+      onClick={(e) => e.stopPropagation()}
+      style={{
+        fontSize: FontSize.CAPTION,
+        color: Colors.INFO,
+        backgroundColor: '#f0f7ff',
+        padding: '1px 5px',
+        borderRadius: 3,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 2,
+      }}
+    >
+      <span style={{ fontSize: 6 }}>●</span>
+      {shown}
+    </span>
+  );
+};
+
 interface TaskItemProps {
   task: SessionTaskItem;
   active: boolean;
@@ -161,6 +201,8 @@ interface TaskItemProps {
   // 推荐行与台账行: 由外层预计算后传入(避免每个 TaskItem 都调 hook/store)
   recommendTags?: React.ReactNode;
   ledgerTags?: React.ReactNode;
+  /** 本任务所属非终态后台任务数(命令+代理合计; 0=不渲染徽标) */
+  bgCount: number;
 }
 
 const TaskItem: React.FC<TaskItemProps> = ({
@@ -176,6 +218,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
   anchorRef,
   recommendTags,
   ledgerTags,
+  bgCount,
 }) => {
   return (
     <div
@@ -263,6 +306,9 @@ const TaskItem: React.FC<TaskItemProps> = ({
             </span>
           );
         })()}
+
+        {/* 所属后台任务数(命令+代理合计一个 ●N) */}
+        <BgCountBadge count={bgCount} />
 
         {/* 上下文链接链号徽标(仅链长>1时显示, 独立任务不成链不贴标) */}
         {(() => {
@@ -497,6 +543,7 @@ const TaskItemMemo = React.memo(TaskItem, (prev, next) => {
   if (prev.expanded !== next.expanded) return false;
   if (prev.recommendTags !== next.recommendTags) return false;
   if (prev.ledgerTags !== next.ledgerTags) return false;
+  if (prev.bgCount !== next.bgCount) return false;
   if (prev.onToggleExpanded !== next.onToggleExpanded) return false;
   if (prev.onSelect !== next.onSelect) return false;
   if (prev.onCopy !== next.onCopy) return false;
@@ -524,6 +571,17 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
   //   ① roundHits = 本轮 steps 里工具动过的 path 计数（tools[].params.path）
   //   ② 推荐 = 被动过 ≥2 次 且 preview 可预览 的文件，取最近 3 条（与足迹面板同一数据源，走共享 hook）
   const { files: recentFiles } = useRecentFiles(sessionId);
+  // 按发起任务聚合非终态后台任务数(命令+代理合计)
+  const bgTasks = useBgTasks();
+  const bgCountByOwner = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const b of bgTasks) {
+      if (b.ownerTaskId && !BG_TERMINAL.has(b.state)) {
+        m.set(b.ownerTaskId, (m.get(b.ownerTaskId) ?? 0) + 1);
+      }
+    }
+    return m;
+  }, [bgTasks]);
   // 2026-10-21 小杨 - 修复（高危）：**键口径必须与后端一致**
   //   roundHits 原用 tool.params.path 原样值（Windows 上多为 "F:\proj\a.py" 或 "backend\a.py"），
   //   而 recentFiles[].path 是后端归一后的**相对 posix 路径** → 键对不上 → roundHits 恒 miss
@@ -832,6 +890,7 @@ const TaskListPanel: React.FC<TaskListPanelProps> = ({
               isLatestTaskId(t.task_id) ? recommendNode : undefined
             }
             ledgerTags={ledgerByTask.get(t.task_id)}
+            bgCount={bgCountByOwner.get(t.task_id) ?? 0}
           />
         );
       })}

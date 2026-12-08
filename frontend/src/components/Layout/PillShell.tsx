@@ -9,8 +9,10 @@
 //   抽出外壳后三处只留内容 — 小欧-2026-11-03
 // 编辑历史: 2026-11-03 小欧 - 容器收口字号12/行高16px/nowrap: 原继承顶栏 64px 行高致色块高 72px(字的6倍);
 //   16+pad8=24 与顶栏 Button/Select 同高, 三胶囊不再各自声明字号 — 小欧-2026-11-03
+// 编辑历史: 2026-12-07 小欧 - 新增可选键盘 prop 与 Popover 受控分支(承载交互式浮层); 不传保持原行为
+// 编辑历史: 2026-12-08 小欧 - 交互浮层键盘可达: trigger 加 focus(Tab 聚焦即开)、补 aria-expanded — 小欧-2026-12-08
 import React, { type CSSProperties, type ReactNode } from 'react';
-import { Tooltip } from 'antd';
+import { Popover, Tooltip } from 'antd';
 import type { TooltipProps } from 'antd';
 import {
   Colors,
@@ -63,6 +65,17 @@ interface PillShellProps {
   className?: string;
   /** 浮层开合回调(服务胶囊打开即静默重检) */
   onTooltipOpenChange?: (open: boolean) => void;
+  /** 键盘可达(图标胶囊用; 不传=原行为) */
+  tabIndex?: number;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLSpanElement>) => void;
+  /** 有交互式浮层时表达可展开语义(不传=原行为) */
+  ariaHaspopup?: boolean;
+  /** 交互式浮层分支(antd Popover 受控); 不传=纯展示胶囊维持 Tooltip 不变 */
+  popover?: {
+    open: boolean;
+    content: ReactNode;
+    onOpenChange?: (open: boolean) => void;
+  };
   children: ReactNode;
 }
 
@@ -74,18 +87,23 @@ export const PillShell: React.FC<PillShellProps> = ({
   busy,
   className,
   onTooltipOpenChange,
+  tabIndex,
+  onKeyDown,
+  ariaHaspopup,
+  popover,
   children,
-}) => (
-  <Tooltip
-    {...TOOLTIP_PROPS}
-    onOpenChange={onTooltipOpenChange}
-    title={tooltip}
-  >
+}) => {
+  // 交互式浮层走 Popover(受控 open, 键盘可进内容); 纯展示胶囊维持 Tooltip 不变, 其余胶囊零变化
+  const inner = (
     <span
       role={role}
       aria-label={ariaLabel}
       className={className}
       onClick={onClick}
+      tabIndex={tabIndex}
+      onKeyDown={onKeyDown}
+      aria-haspopup={ariaHaspopup ? 'dialog' : undefined}
+      aria-expanded={popover ? popover.open : undefined}
       style={{
         ...SHELL_STYLE,
         cursor: busy ? 'default' : onClick ? 'pointer' : 'help',
@@ -99,5 +117,35 @@ export const PillShell: React.FC<PillShellProps> = ({
     >
       {children}
     </span>
-  </Tooltip>
-);
+  );
+  if (popover) {
+    return (
+      <Popover
+        open={popover.open}
+        onOpenChange={popover.onOpenChange}
+        content={popover.content}
+        trigger={['hover', 'focus']}
+        color={Colors.BG.PRIMARY}
+        styles={{
+          root: { maxWidth: PILL_TIP_ROOT_MAX_W },
+          body: {
+            padding: `${Spacing.MD}px ${Spacing.LG}px`,
+            border: `${BorderWidth.THIN}px solid ${Colors.BORDER.VERTICAL}`,
+            borderRadius: Radius.LG,
+          },
+        }}
+      >
+        {inner}
+      </Popover>
+    );
+  }
+  return (
+    <Tooltip
+      {...TOOLTIP_PROPS}
+      onOpenChange={onTooltipOpenChange}
+      title={tooltip}
+    >
+      {inner}
+    </Tooltip>
+  );
+};

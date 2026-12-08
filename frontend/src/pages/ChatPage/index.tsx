@@ -67,6 +67,8 @@
 // 编辑历史: 2026-12-05 小欧 - 事件先按 kind 分流: 后台任务交给后台台账 store(会话 ID 为空也不丢), 会话任务
 //   沿用原锚定与对账路径; 去掉已删除的后台完成信封类型 — 小欧-2026-12-05
 // 编辑历史: 2026-12-05 小欧 - 挂载/切会话补一次后台任务快照对账, 断线缺口有权威兜底 — 小欧-2026-12-05
+// 编辑历史: 2026-12-07 小欧 - 后台任务浮层定位信号与读屏播报: 页面层持有定位状态,
+//   经 Provider 下发打开回调, 常驻挂载 aria-live 节点, 与图标/浮层生命周期解耦
 
 import React, {
   useState,
@@ -104,6 +106,9 @@ import {
 } from '../../features/chat/services/foregroundSessionStore';
 import type { SendOpts } from '../../types/chat'; // 2026-10-07 小欧 - 对象参数
 import { SessionLayout } from '../../features/chat/components/layout/SessionLayout';
+import { BgFloatProvider } from '../../features/chat/components/layout/BgFloatContext';
+import { BgTaskAriaLive } from '../../features/chat/components/layout/BgTaskAriaLive';
+import type { BgFloatSignal } from '../../features/chat/components/ChatToolbar';
 import AuthorizationModal from '../../components/AuthorizationModal';
 import { Colors } from '@/utils/stepStyles';
 
@@ -114,6 +119,22 @@ const ChatPage: React.FC = () => {
   const urlSessionId = searchParams.get('session_id');
   const [liveError, setLiveError] = useState<LiveError | null>(null); // 2026-09-08 小欧 - 对象形态(位置2 类型+分层字段)
   const [rightOpen, setRightOpen] = useState(true);
+  // 工具行→顶部图标浮层的页面层定位信号(非数据 store)
+  const [bgFloatSignal, setBgFloatSignal] = useState<BgFloatSignal | null>(
+    null
+  );
+  const handleOpenBgFloat = useCallback((taskKey: string) => {
+    setBgFloatSignal({ taskKey, nonce: Date.now() });
+  }, []);
+  // 浮层「定位」: 滚到对应工具行(容器带 data-task-key)
+  const handleLocateBgTask = useCallback((taskKey: string) => {
+    const el = document.querySelector(
+      `[data-task-key="${CSS.escape(taskKey)}"]`
+    );
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, []);
   // 2026-11-02 小欧 - 左列最新任务锚点 ref（传入 useChatPanels → TaskListPanel 滚动定位）
   const latestTaskRef = useRef<HTMLDivElement | null>(null);
   // 2026-10-08 小欧 - refreshTasks 在本组件下方(useSessionTasks)才声明, 而 onTasksChanged
@@ -241,16 +262,17 @@ const ChatPage: React.FC = () => {
         : null;
       if (isTaskEv && kind !== 'chat') {
         bgTasksStore.applyEvent(ev); // store 幂等(双订阅不重复计数) — 小欧-2026-12-05
-        if (ev.type === 'task_ended') void bgTasksStore.reconcile(sessionId);
+        // 2026-12-08 小欧 去重: 后台任务快照对账统一由壳层 Layout 全量口负责(task_ended/重连/挂载),
+        //   本页不再各调一次 session 域对账, 消除同一事件发两次 GET /chat/bg-tasks。
         return;
       }
       // 非本会话的新任务/完成由壳层 Layout 刷新顶栏, 本页只对账自己会话
       if (isTaskEv && ev.session_id !== sessionId) return;
       if (ev.type === 'task_started') {
-        const d = ev.data as { task_id?: unknown; created_at?: unknown };
+        const d = ev.data as { task_id?: unknown; started_at_iso?: unknown };
         const taskId = typeof d.task_id === 'string' ? d.task_id : '';
-        const createdAt = typeof d.created_at === 'string' ? d.created_at : '';
-        if (taskId) chatStreamStore.onTaskStarted(sessionId, taskId, createdAt);
+        const startedAt = typeof d.started_at_iso === 'string' ? d.started_at_iso : '';
+        if (taskId) chatStreamStore.onTaskStarted(sessionId, taskId, startedAt);
         return;
       }
       // task_ended / task_status_changed: 叫醒即 DB 对账, 终态与新任务由对账裁决
@@ -263,7 +285,7 @@ const ChatPage: React.FC = () => {
       void chatStreamStore.reconcileSession(sessionId);
     });
     void chatStreamStore.reconcileSession(sessionId); // 挂载/切会话即对账一次
-    void bgTasksStore.reconcile(sessionId); // 后台任务快照首轮对账(补事件缺口) — 小欧-2026-12-05
+    // 2026-12-08 小欧 后台任务快照统一由壳层 Layout 全量对账维护, 会话页不再首轮重复请求
     return () => {
       removeReconcile();
       unsubscribe();
@@ -403,6 +425,8 @@ const ChatPage: React.FC = () => {
     latestTaskId, // 2026-09-01 小欧 方案C: 左列最新任务锚点透传
     latestTaskRef, // 2026-09-01 小欧 方案C: 滚动定位ref透传
     rightOpen, // 2026-09-09 小欧: 右侧展开状态透传TaskListPanel
+    bgFloatSignal,
+    onLocateBgTask: handleLocateBgTask,
   });
 
   return (
@@ -418,11 +442,14 @@ const ChatPage: React.FC = () => {
         overflow: 'hidden',
       }}
     >
-      <SessionLayout
-        panels={panels}
-        rightOpen={rightOpen}
-        onToggleRight={() => setRightOpen((v) => !v)}
-      />
+      <BgFloatProvider onOpen={handleOpenBgFloat}>
+        <BgTaskAriaLive />
+        <SessionLayout
+          panels={panels}
+          rightOpen={rightOpen}
+          onToggleRight={() => setRightOpen((v) => !v)}
+        />
+      </BgFloatProvider>
       <AuthorizationModal
         key={authorizationPending?.confirmId ?? 'none'}
         visible={!!authorizationPending}

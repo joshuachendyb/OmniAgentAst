@@ -5,12 +5,12 @@
  *   驱动前端即时接流，替代 ChatPage 查库轮询发现"续跑新任务"。
  *
  * 与 chatStreamTransport 的分工（不可合并）：
- *   本文件        = 变更通知：无 seq、不落库、**允许丢**、不承载 AI 正文；
+ *   本文件        = 生命周期事件：不可再生者(task 起停/状态/HITL)已落库, 凭全局 id **精确续传、不丢**；
  *   chatStream*   = 任务内容：seq + Journal + after_seq 续传，不许丢。
- *   可靠性模型 = 信封可丢 + 重连对账（onReconnected 回调里拉权威快照比对锚点）。
+ *   可靠性模型 = 落库为真源 + 断点续传（断线/重启后按 lastEventId 回放补齐）；
+ *   重连对账保留为额外兜底, 不再是唯一可靠性来源。
  *
- * 无 seq 依赖的原因：信封只是"变了"的信号，真相永远在 DB/内容流里；
- *   故断线最多导致"晚一点知道"，不会导致数据缺失。
+ * 心跳(task_heartbeat)可再生、不入库, 后端给 event_id=0 不占游标, 故不推进续传游标。
  *
  * 编辑历史: 2026-11-24 商量 - 新建: 全局生命周期事件流 store, 订阅 SSE 信封 + 即时对账兜底
  * 编辑历史: 2026-12-04 小欧 - 新增 bg_shell_done: 后台完成无条件播报, 收到即触发对账
@@ -27,6 +27,7 @@ export type LifecycleEventType =
   | 'task_started'
   | 'task_ended'
   | 'task_status_changed'
+  | 'task_heartbeat'
   | 'hitl_pending'
   | 'hitl_settled';
 
@@ -57,9 +58,9 @@ const reconcileHandlers = new Set<() => void>();
 let controller: AbortController | null = null;
 let running = false;
 let attempt = 0;
-/** 已处理的最大 event_id（重连补发起点）；0 = 从 ring 最旧开始 */
+/** 已处理的最大 event_id（续传起点）；0 = 从头回放 */
 let lastEventId = 0;
-/** 总线纪元：后端进程重启后变化，变化即丢弃 lastEventId（旧 id 对新总线无意义） */
+/** 后端总线纪元：仅用于观测/诊断; id 已持久化跨重启连续, 不再据此清零游标 */
 let epoch: number | null = null;
 let lastRecvAt = 0;
 let watchdogTimer: number | null = null;
@@ -104,11 +105,13 @@ function handleFrame(ev: LifecycleEvent): void {
   lastRecvAt = Date.now();
   if (ev.type === 'ready') {
     const be = Number((ev.data as { epoch?: unknown }).epoch ?? 0);
-    if (epoch !== null && be !== epoch) {
-      // 后端进程重启 → 旧 event_id 对新总线无意义，从头收；对账会补齐断线期间事实
-      lastEventId = 0;
-    }
+    const maxId = Number(
+      (ev.data as { max_event_id?: unknown }).max_event_id ?? 0
+    );
     epoch = be;
+    // id 持久化且跨重启连续: 正常保留 lastEventId 精确续传(不因进程重启清零、避免整段重放)。
+    // 仅当手里游标越过后端最大 id(库被重置/清空)才归零, 否则下一次连接会跳过全部新事件。
+    if (lastEventId > maxId) lastEventId = 0;
     return; // ready 不下发业务消费者
   }
   if (ev.type === 'ping') return; // 纯传输层保活
@@ -252,6 +255,12 @@ export function addReconcileHandler(fn: () => void): () => void {
   return () => {
     reconcileHandlers.delete(fn);
   };
+}
+
+/** 通道健康：仍在运行且最近超时窗口内收到过任何帧（含 ping）。
+ *  失联判定的前置条件——通道断时不标任务失联，等重连对账。 */
+export function isChannelHealthy(): boolean {
+  return running && Date.now() - lastRecvAt <= HEARTBEAT_TIMEOUT_MS;
 }
 
 /** 页面从后台切回可见时调用：浏览器会节流后台定时器，切回后立即复核连接健康 */

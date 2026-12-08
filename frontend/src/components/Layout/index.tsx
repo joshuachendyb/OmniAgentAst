@@ -56,6 +56,8 @@
 // 编辑历史: 2026-11-24 商量 - 接入生命周期事件流与 HITL 待处理项: 订阅 sessionEventsStore + hitlPendingStore, 顶栏角标即时感知任务起停与待确认项
 // 编辑历史: 2026-12-05 小欧 - 生命周期事件按 kind 分流: 后台任务交给后台台账 store, 会话任务才刷新在跑任务列表 - 小欧-2026-12-05
 // 编辑历史: 2026-12-05 小欧 - 壳层挂载/重连补后台任务全量快照对账, 非会话页也能收敛 - 小欧-2026-12-05
+// 编辑历史: 2026-12-07 小欧 - 非会话页后台 task_ended 也触发快照对账: 未知终态(开始事件被丢)不建占位, 靠对账补齐 - 小欧-2026-12-07
+// 编辑历史: 2026-12-07 小欧 - 订阅 task_heartbeat 交 bgTasksStore.applyHeartbeat, 并 5s 巡检 sweepStale: 通道健康下缺心跳 K 拍灰化(通道断不误标) - 小欧-2026-12-07
 /**
  * Layout组件 - 应用主布局（响应式版）
  *
@@ -192,6 +194,12 @@ const AppLayout: React.FC<LayoutProps> = ({
   //   会话页另有自己的订阅(接流), 两者共享同一条 SSE 连接(store 引用计数, 全站仍只 1 条)。
   useEffect(() => {
     const unsubscribe = subscribeLifecycle((ev) => {
+      // 运行期心跳不进 applyEvent(那是生命周期); 后台任务心跳落运行期字段, chat 无消费方
+      if (ev.type === 'task_heartbeat') {
+        const hbKind = (ev.data as { kind?: string }).kind ?? 'chat';
+        if (hbKind !== 'chat') bgTasksStore.applyHeartbeat(ev);
+        return;
+      }
       if (
         ev.type === 'task_started' ||
         ev.type === 'task_ended' ||
@@ -201,6 +209,8 @@ const AppLayout: React.FC<LayoutProps> = ({
         const kind = (ev.data as { kind?: string }).kind ?? 'chat';
         if (kind !== 'chat') {
           bgTasksStore.applyEvent(ev);
+          // 未知终态(开始事件被丢)应用侧不建占位, 靠快照对账补齐; 非会话页也须在此触发, 否则终态永不显 — 小欧-2026-12-07
+          if (ev.type === 'task_ended') void bgTasksStore.reconcile();
           return;
         }
         void refreshRunningTasks(); // 单飞去重, 多事件叠加也只会发一次请求
@@ -236,7 +246,10 @@ const AppLayout: React.FC<LayoutProps> = ({
       void bgTasksStore.reconcile(); // 后台任务全量快照(非会话页也能收敛) — 小欧-2026-12-05
     });
     void bgTasksStore.reconcile(); // 壳层挂载首轮对账 — 小欧-2026-12-05
+    // 运行期失联巡检: 5s 一拍, 通道健康且任务缺心跳 K 拍则灰化(通道断不误标) — 小欧-2026-12-07
+    const staleTimer = window.setInterval(() => bgTasksStore.sweepStale(), 5000);
     return () => {
+      window.clearInterval(staleTimer);
       removeReconcile();
       unsubscribe();
     };

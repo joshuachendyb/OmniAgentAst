@@ -140,6 +140,10 @@ interface UseChatPanelsOptions {
   rightOpen?: boolean;
   // 2026-11-06 小欧 - 附件上传前确保会话存在(纯透传 ChatInput) — 小欧-2026-11-06
   ensureSession?: () => Promise<string | null>;
+  /** 工具行→图标浮层定位信号(页面层 UI state, 非数据 store) */
+  bgFloatSignal?: { taskKey: string; nonce: number } | null;
+  /** 浮层定位回调(滚到对应工具行) */
+  onLocateBgTask?: (taskKey: string) => void;
 }
 
 /**
@@ -177,6 +181,8 @@ export function useChatPanels(opts: UseChatPanelsOptions): SessionPanel[] {
     latestTaskRef, // 2026-09-01 小欧 方案C: 透传挂最新任务的ref
     rightOpen, // 2026-09-09 小欧: 右侧展开状态, 透传TaskListPanel控制模型标签provider显示
     ensureSession, // 2026-11-06 小欧 - 附件建会话
+    bgFloatSignal,
+    onLocateBgTask,
   } = opts;
 
   const {
@@ -399,7 +405,14 @@ export function useChatPanels(opts: UseChatPanelsOptions): SessionPanel[] {
       {
         slot: 'topbar',
         key: 'topbar.toolbar',
-        component: <ChatToolbar onNewSession={handleNewSession} />,
+        component: (
+          <ChatToolbar
+            onNewSession={handleNewSession}
+            sessionId={sessionId}
+            bgFloatSignal={bgFloatSignal}
+            onLocateBgTask={onLocateBgTask}
+          />
+        ),
         defaultVisible: true,
       },
       taskListPanel,
@@ -570,6 +583,8 @@ export function useChatPanels(opts: UseChatPanelsOptions): SessionPanel[] {
       routingMode, // 2026-11-16 小欧 [23]阶段D: 模式变化需重算面板(透传 ChatInput/选择器) — 小欧-2026-11-16
       handleSwitchModel,
       modelPickerSlot, // 2026-11-17 小欧 - 插槽独立 memo 结果引用(引用不变则 ChatInput memo 命中) — 小欧-2026-11-17
+      bgFloatSignal,
+      onLocateBgTask,
     ]
   );
 }

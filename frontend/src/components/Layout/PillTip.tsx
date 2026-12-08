@@ -1,6 +1,7 @@
 /** PillTip - 顶栏胶囊 Tooltip 骨架: 状态点+标题/副说明/分隔线/对齐键值/明细条目/动作出路(三胶囊共用)。 @author 小欧 @date 2026-11-02 */
 // 编辑历史: 2026-11-02 小欧 - 新建: 两胶囊 Tip 统一骨架(北京老陈令: 按高级设计师水准重做视觉), 全令牌零硬编码色值 — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 版式定稿: 白色卡片浮层(浅底文字令牌), 字号收14/12两档, 键值行改栅格40px对齐 — 小欧-2026-11-02
+// 编辑历史: 2026-12-07 小欧 - 新增可选 sections 分区列表变体(作 Popover 内容), 不传保持原行为
 import React, { type CSSProperties } from 'react';
 import {
   Spacing,
@@ -45,12 +46,19 @@ export interface PillTipAction {
   onAction: () => void;
 }
 
+/** 分区列表变体(作 Popover 内容): 每区带小标题 + 键值行, 供一二级分区卡片 */
+export interface PillTipSection {
+  title: string;
+  rows: PillTipRow[];
+}
+
 interface PillTipProps {
   tone: Tone;
   title: string;
   subtitle?: string;
   rows?: PillTipRow[];
   items?: PillTipItem[];
+  sections?: PillTipSection[];
   action?: PillTipAction;
 }
 
@@ -72,6 +80,7 @@ export const PillTip: React.FC<PillTipProps> = ({
   subtitle,
   rows,
   items,
+  sections,
   action,
 }) => (
   <div style={{ minWidth: TIP_MIN_W, maxWidth: PILL_TIP_MAX_W }}>
@@ -191,6 +200,48 @@ export const PillTip: React.FC<PillTipProps> = ({
         ))}
       </>
     )}
+
+    {!!sections?.length &&
+      sections.map((sec) => (
+        <React.Fragment key={sec.title}>
+          <div style={RULE_STYLE} />
+          <div
+            style={{
+              fontSize: FontSize.SECONDARY,
+              color: Colors.TEXT.PRIMARY,
+              letterSpacing: 0.4,
+              marginBottom: Spacing.XS / 2,
+            }}
+          >
+            {sec.title}
+          </div>
+          {sec.rows.map((row) => (
+            <div
+              key={row.label}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: `${LABEL_COL_W}px 1fr`,
+                alignItems: 'baseline',
+                lineHeight: LINE_HEIGHT,
+              }}
+            >
+              <span style={LABEL_STYLE}>{row.label}</span>
+              <span
+                style={{
+                  fontSize: row.mono ? FontSize.CODE : FontSize.SECONDARY,
+                  fontFamily: row.mono ? FontFamily.MONO : undefined,
+                  color: row.tone ? TONE_COLOR[row.tone] : Colors.TEXT.STRONG,
+                  fontVariantNumeric: 'tabular-nums',
+                  overflowWrap: 'anywhere',
+                  userSelect: 'text',
+                }}
+              >
+                {row.value}
+              </span>
+            </div>
+          ))}
+        </React.Fragment>
+      ))}
 
     {action && (
       <>

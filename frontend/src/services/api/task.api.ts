@@ -309,20 +309,81 @@ export const sessionTaskApi = {
 
 /** GET /chat/bg-tasks 的快照项 = Hub TaskRecord 公开投影（不含 cancel/handle） */
 export interface BgTaskItem {
-  task_key: string;
+  task_id: string;
   kind: string;
   state: string;
   label: string;
   started_at_iso: string;
+  finished_at_iso?: string | null;
   session_id: string | null;
   owner_task_id?: string | null;
   reason?: string;
-  result_ref?: string;
+  result?: { ref?: string; summary?: string };
 }
 
 export interface BgTasksResponse {
   success: boolean;
   items: BgTaskItem[];
+}
+
+/** shell 运行期采样: 输出大小/行数/尾部 + 退出码(运行中为空) */
+export interface BgTaskRuntimePayloadShell {
+  output_bytes: number;
+  output_lines: number;
+  tail: string;
+  truncated: boolean;
+  exit_code: number | null;
+}
+
+/** delegate 运行期二级采样 */
+export interface BgTaskRuntimePayloadDelegate {
+  llm_call_count: number;
+  tool_calls: number;
+  tool_chain: string[];
+  current: { type: string; tool: string; summary: string } | null;
+  artifacts?: string[];
+  status: string;
+}
+
+/** 统一运行态外壳: 恒定字段 + 单一 payload(判别键=kind); 采不到时 payload=null */
+export interface BgTaskRuntimeState {
+  task_id: string;
+  kind: string;
+  owner_task_id: string | null;
+  session_id: string | null;
+  state: string;
+  elapsed_s: number;
+  /** 后端当前心跳间隔(秒): 随 start/心跳/current 下发, 前端据此校正失联阈值并随配置热更即时生效 */
+  heartbeat_interval_s?: number;
+  payload: BgTaskRuntimePayloadShell | BgTaskRuntimePayloadDelegate | null;
+}
+
+/** 展开态输出投影: shell 给 tail/exit_code, delegate 给 summary; 前端按 kind 取, 不假设统一 output 字段 */
+export interface BgTaskOutput {
+  task_id: string;
+  kind: string;
+  state: string;
+  exit_code?: number | null;
+  tail?: string;
+  output_bytes?: number;
+  output_lines?: number;
+  truncated?: boolean;
+  summary?: string;
+}
+
+/** 输出端点响应: 有台账时 state 为字符串, 无台账时 state=null; 其余字段按 kind 可选。
+ *  2026-12-08 小欧 独立类型取代 `{state?: null} & Partial<BgTaskOutput>` 交叉导致的 state 类型坍缩。 */
+export interface BgTaskOutputResponse {
+  success: boolean;
+  state: string | null;
+  task_id?: string;
+  kind?: string;
+  exit_code?: number | null;
+  tail?: string;
+  output_bytes?: number;
+  output_lines?: number;
+  truncated?: boolean;
+  summary?: string;
 }
 
 export const bgTaskApi = {
@@ -338,6 +399,20 @@ export const bgTaskApi = {
       .get(`/chat/bg-tasks?${params.toString()}`, cfg)
       .then((r) => r.data);
   },
+  getBgTaskCurrent: (
+    taskKey: string
+  ): Promise<{ success: boolean; state: BgTaskRuntimeState | null }> =>
+    api
+      .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/current`, {
+        _silent: true,
+      } as ApiRequestConfig)
+      .then((r) => r.data),
+  getBgTaskOutput: (taskKey: string): Promise<BgTaskOutputResponse> =>
+    api
+      .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/output`, {
+        _silent: true,
+      } as ApiRequestConfig)
+      .then((r) => r.data),
 };
 
 export const executionApi = {

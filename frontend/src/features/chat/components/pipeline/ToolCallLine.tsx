@@ -71,6 +71,9 @@
 // 编辑历史: 2026-11-21 小欧 - 新增 history prop(冷历史回放)门控生成产物卡片: 实时任务显示、历史回放不显示;
 //   与 replay 区分(replay 含刚完成的当前任务, 用它门控会让产物在完成瞬间消失) — 小欧-2026-11-21
 // 编辑历史: 2026-11-21 小欧 - 参数浮层撤销 centered, 恢复贴按钮弹出(浮层跑到页面中间属退化, 仅本浮层撤) — 小欧-2026-11-21
+
+// 编辑历史: 2026-12-07 小欧 - 缺口③联动: 后台任务键改从 tool_result.data 取(shell_id/delegate_id), 指针由后端归 data、metrics 不再含指针 — 小欧-2026-12-07
+
 /**
  * ToolCallLine - 工具调用内联弱化行 + HITL 高亮边框
  *
@@ -85,6 +88,8 @@
 import React, { useEffect, useState } from 'react';
 import type { ExecutionStep } from '../../../../types/execution';
 import { CollapsibleText } from './CollapsibleText';
+import { useBgTaskByKey } from '../../streams/bgTasksStore';
+import { useBgFloat } from '../layout/BgFloatContext';
 import ToolResultRenderer from '../ToolResultRenderer';
 // 2026-10-13 小欧 - 新增两组件与浮层壳/尺寸令牌 — 小欧 2026-10-13
 import { ParamsTree } from './ParamsTree';
@@ -127,6 +132,41 @@ const GENERATION_TOOLS: ReadonlySet<string> = new Set([
   'generate_image',
   'generate_video',
 ]);
+
+const BG_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+
+/** 从工具结果 raw_data 层拼后台任务键(shell:/delegate:); 拼不出返回空。
+ *  tool_result 元素键是 raw_data(原始 data), 不是 data —— 2026-12-08 小欧 修正取值键 */
+function deriveBgTaskKey(results: readonly unknown[]): string | null {
+  for (const r of results) {
+    const data = (r as Record<string, unknown> | null)?.raw_data as
+      | Record<string, unknown>
+      | undefined;
+    const shellId = data?.shell_id;
+    const delegateId = data?.delegate_id;
+    if (typeof shellId === 'string' && shellId) return `shell:${shellId}`;
+    if (typeof delegateId === 'string' && delegateId)
+      return `delegate:${delegateId}`;
+  }
+  return null;
+}
+
+/** 状态点颜色(五态; 未知态灰) */
+function bgDotColor(state: string): string {
+  if (state === 'running' || state === 'started') return Colors.SUCCESS;
+  if (state === 'failed') return Colors.ERROR;
+  return Colors.TEXT.WEAK;
+}
+
+/** 状态点文案(命令=后台运行中 / 代理=后台委托中; 终态中文) */
+function bgDotLabel(state: string, kind: string): string {
+  if (state === 'running' || state === 'started')
+    return kind === 'delegate' ? '后台委托中' : '后台运行中';
+  if (state === 'completed') return '已完成';
+  if (state === 'failed') return '失败';
+  if (state === 'cancelled') return '已取消';
+  return state;
+}
 
 interface ToolCallLineProps {
   action: ExecutionStep; // type=action
@@ -268,11 +308,24 @@ const ToolCallLine: React.FC<ToolCallLineProps> = ({
     return raw as GenerationArtifact | undefined;
   };
   const retryCount = action.action_retry_count;
+  const bgTaskKey = deriveBgTaskKey(results);
+  const bgTask = useBgTaskByKey(bgTaskKey ?? '');
+  const bgState = bgTask?.state;
+  const openBgFloat = useBgFloat();
+  const [bgDotHidden, setBgDotHidden] = useState(false);
+  useEffect(() => {
+    setBgDotHidden(false);
+    if (!bgState || !BG_TERMINAL.has(bgState)) return;
+    const t = setTimeout(() => setBgDotHidden(true), 1500);
+    return () => clearTimeout(t);
+  }, [bgTaskKey, bgState]);
+  const showBgDot = !!bgTask && !!bgTaskKey && !bgDotHidden;
   const attemptLabel =
     retryCount != null && retryCount > 0 ? `(重试${retryCount})` : '';
 
   return (
     <div
+      data-task-key={bgTaskKey ?? undefined}
       className={highlight ? 'hitl-border' : undefined}
       style={{
         fontSize: FontSize.PRIMARY,
@@ -304,6 +357,36 @@ const ToolCallLine: React.FC<ToolCallLineProps> = ({
         >
           <GearIcon />
           {firstLine} {attemptLabel}
+          {showBgDot && bgTask && bgTaskKey && (
+            <span
+              data-testid="bg-task-dot"
+              role="button"
+              tabIndex={0}
+              aria-label={`${bgDotLabel(bgTask.state, bgTask.kind)}，打开后台任务浮层`}
+              title="打开后台任务浮层"
+              onClick={(e) => {
+                e.stopPropagation();
+                openBgFloat(bgTaskKey);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openBgFloat(bgTaskKey);
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 2,
+                cursor: 'pointer',
+                fontSize: FontSize.SECONDARY,
+                color: bgDotColor(bgTask.state),
+              }}
+            >
+              ● {bgDotLabel(bgTask.state, bgTask.kind)}
+            </span>
+          )}
           {/* 2026-11-03 小欧 - 步骤级计时落首行右端(北京老陈定案: 齿轮位置/动画不动, 计时用文字数码):
               门控与下方齿轮一致 —— 已出结果/被拦截/回放均不挂, 不给已结束的步骤留计时 — 小欧-2026-11-03 */}
           {!hasResult &&
@@ -522,7 +605,9 @@ const ToolCallLine: React.FC<ToolCallLineProps> = ({
                       放在 role="button" 之外(点缩略图不误折叠整行), 默认可见——用户思考完即见工具行+产物, 不再藏展开区。
                       文字信息(工具名/参数/状态/耗时/摘要)由上面通用行呈现, 此处只放产物, 无产物不渲染 — 小欧-2026-11-20
                       2026-11-21 小欧 - 冷历史回放不挂(history): 历史以看过程为主, 产物走浮层 TOOL结果 标签 — 小欧-2026-11-21 */}
-                  {!history && <GenerationResultCard artifact={getGenerationArtifact(i)} />}
+                  {!history && (
+                    <GenerationResultCard artifact={getGenerationArtifact(i)} />
+                  )}
                   {/* 2026-10-13 小欧 - 文档[29]§4.6.7/§2.7 I1 + D-1: 参数区**移出** role="button",
                       点节点不再误折叠整行(B1 结构性根治), 故无需 stopPropagation 补丁;
                       顶层键默认折叠 → 高度恒 (键数+1)×16px(C1/C2 根治) — 小欧 2026-10-13 */}
