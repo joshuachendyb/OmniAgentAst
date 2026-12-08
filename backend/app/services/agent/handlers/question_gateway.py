@@ -7,6 +7,7 @@
 # 2026-11-19 小欧 - question_required/resolved 升格为通用双向交互事件 interact:
 #   question 为第一个使用者; 经统一发射器 emit_interact 发出(SSE-only 不落库); 阻塞语义(SUSPENDED+Future+兜底)不变
 # 2026-11-19 小欧 - event 叶子语义(ask/answered/cancelled/expired): 收口结果即事件类型, 去掉 phase/outcome 两字段
+# 2026-12-08 小欧 - 到期捞已选: payload.backend_timeout 仍是前端展示倒计时窗口; 后端实际等待由 wait_for_question_result 内加 QUESTION_SUBMIT_GRACE, 给前端归零自动提交留兜底窗口 — 小欧-2026-12-08
 """
 question_gateway — question 工具阻塞问询业务流程(create→emit interact(ask)→wait→emit interact(收口结果))
 """
@@ -32,6 +33,7 @@ async def ask_question(
     """
     question_id = await create_question(agent.task_id, questions)
     # question 特殊性(questions/倒计时)塞 payload, 通用 interact 框架不认识这些字段
+    # backend_timeout = 前端展示倒计时窗口(不含宽限); 后端实际等待另加 QUESTION_SUBMIT_GRACE(见 wait_for_question_result) — 小欧-2026-12-08
     await agent._step_emitter.emit_interact(
         interaction_id=question_id, kind="question", event="ask",
         content=f"需要你回答 {len(questions)} 个问题",

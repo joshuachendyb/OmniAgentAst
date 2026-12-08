@@ -3,6 +3,7 @@
 // 2026-11-18 商量 - 新增倒计时: 读快照 backendTimeout 每秒递减纯展示(到点清窗由后端 question_resolved 收口, 单一权威源)
 // 2026-11-19 小欧 - multiple→single 语义反转: 自定义答案追加判据/选中切换逻辑同步(single 默认true单选) — 小欧-2026-11-19
 // 2026-11-19 小欧 - single 缺省判据统一: 仅明确 false 才追加自定义答案, 与选中逻辑(single!==false)同口径 — 小欧-2026-11-19
+// 2026-12-08 小欧 - 到期捞已选: 倒计时归零且 canSubmit 时自动提交已勾选(每题一次); 后端实际等待=展示倒计时+QUESTION_SUBMIT_GRACE, 提交落正常作答路径 — 小欧-2026-12-08
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
@@ -47,17 +48,21 @@ export function useQuestionDock(sessionId: string | null) {
   // 2026-11-18 商量 - 换题重置改为 ref 门控: 原写法在 setRequest 的更新函数内调 setState,
   //   更新函数须为纯函数(严格模式下会被调用两次 → 重置执行两次); 用 ref 记录已见 id 后同一处只做一件事
   const lastQuestionIdRef = useRef<string | null>(null);
+  // 2026-12-08 小欧 - 自动提交去重标记(按 questionId): 保证每题倒计时归零只自动提交一次
+  const autoSubmittedRef = useRef<string | null>(null);
 
   // 快照 → 请求态(同 id 去重, 新问询重置分页/答案/自定义)
   useEffect(() => {
     const id = pendingQuestion?.question_id ?? null;
     if (!id) {
       lastQuestionIdRef.current = null;
+      autoSubmittedRef.current = null;
       setRequest(null);
       return;
     }
     if (lastQuestionIdRef.current === id) return;
     lastQuestionIdRef.current = id;
+    autoSubmittedRef.current = null;
     setState(EMPTY_STATE);
     setRequest({
       questionId: id,
@@ -69,7 +74,8 @@ export function useQuestionDock(sessionId: string | null) {
     });
   }, [pendingQuestion]);
 
-  // 2026-11-18 商量 - 倒计时纯展示: 到点动作不在前端做 —— 后端窗口收口发 question_resolved(expired) 清窗, 单一权威源
+  // 2026-11-18 商量 - 倒计时: 空选择到点仍由后端 question_resolved(expired) 收口清窗(单一权威源);
+  //   2026-12-08 小欧 - 已勾选则由下方 effect 在归零时自动提交已选, 后端 grace 窗口兜底
   const countdown = useCountdown(
     request?.backendTimeout ?? 0,
     request?.questionId
@@ -143,6 +149,17 @@ export function useQuestionDock(sessionId: string | null) {
         submittingRef.current = false;
       });
   }, [request, state.answers, state.customs, canSubmit, close]);
+
+  // 2026-12-08 小欧 - 倒计时归零自动提交已勾选(仅 canSubmit): 后端实际等待=展示倒计时+QUESTION_SUBMIT_GRACE,
+  //   前端归零提交落在后端正常作答路径(部分作答→warning+推断), 不再被 expired 全量兜底覆盖; 每题仅自动提交一次
+  useEffect(() => {
+    if (!request || !canSubmit) return;
+    if ((request.backendTimeout ?? 0) <= 0) return;
+    if (countdown > 0) return;
+    if (autoSubmittedRef.current === request.questionId) return;
+    autoSubmittedRef.current = request.questionId;
+    submit();
+  }, [request, canSubmit, countdown, submit]);
 
   const cancel = useCallback(() => {
     if (!request || submittingRef.current) return;

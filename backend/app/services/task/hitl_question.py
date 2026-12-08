@@ -5,6 +5,8 @@
 # 2026-11-24 商量 - 新增问询待处理广播: create_question/resolve_question 经 event_bus 播报 hitl_pending/hitl_settled 信封; 新增 list_pending_questions 供前端对账(只返回 id+定位, 不含题目正文)
 # 2026-11-29 18:28:29 小欧 - hitl_settled 广播补齐定位信息: 改走 publish_for_task 与 pending 同路径,
 #   信封补齐 session_id 与 task_id(原 publish_event 传 None 使 session_id 恒缺失) — 小欧-2026-11-29
+# 2026-12-08 小欧 - 到期捞已选: wait_for_question_result 实际等待 = 展示窗口 timeout + QUESTION_SUBMIT_GRACE,
+#   _cleanup_stale_questions 清理阈值同步 + GRACE(防宽限期内 pending 被提前摘除致提交失效); 配合前端倒计时归零自动提交 — 小欧-2026-12-08
 """
 hitl_question — question 工具阻塞问询三原语(业务逻辑层)
 
@@ -20,6 +22,7 @@ from uuid import uuid4
 from app.config import get_config
 from app.constants import HITL_TIMEOUT as _D_HITL_TIMEOUT
 from app.constants import MAX_PENDING_CONFIRMATIONS as _D_MAX_CONFIRM
+from app.constants import QUESTION_SUBMIT_GRACE
 from app.logger import logger
 from app.services.task.event_bus import (  # 商量 2026-11-24: 问询待处理广播
     EVENT_HITL_PENDING,
@@ -55,6 +58,7 @@ def _cleanup_stale_questions():
         timeout = int(float(get_config().get("security.hitl.timeout", _D_HITL_TIMEOUT)))
     except (TypeError, ValueError):
         timeout = _D_HITL_TIMEOUT
+    timeout += QUESTION_SUBMIT_GRACE  # 2026-12-08 小欧 - 清理阈值与后端实际等待窗口对齐(+宽限), 防宽限期内 pending 被提前摘除致提交失效
     with _pending_lock:
         stale = [k for k, v in _pending_questions.items()
                  if v.future.done() or now - v.created_at > timeout]
@@ -88,7 +92,10 @@ async def create_question(task_id: str, questions: List[Dict[str, Any]]) -> str:
 
 
 async def wait_for_question_result(question_id: str, timeout: int = 120) -> Dict[str, Any]:
-    """阻塞等待用户答案 — 商量 2026-11-18; 返回 answers/cancelled/expired/reason"""
+    """阻塞等待用户答案 — 商量 2026-11-18; 返回 answers/cancelled/expired/reason
+    2026-12-08 小欧: 实际等待 = 展示窗口 timeout + QUESTION_SUBMIT_GRACE —— 前端倒计时按 timeout 归零后自动提交已勾选,
+    后端多等宽限秒数兜住网络往返与到期竞态, 使部分作答落在正常作答路径而非 expired 全量兜底。"""
+    effective_timeout = timeout + QUESTION_SUBMIT_GRACE
     with _pending_lock:
         entry = _pending_questions.get(question_id)
     if entry is None:
@@ -100,8 +107,8 @@ async def wait_for_question_result(question_id: str, timeout: int = 120) -> Dict
     try:
         task_id = question_id.split(":")[0] if ":" in question_id else ""
         elapsed = 0
-        while elapsed < timeout:
-            wait_time = min(_CHECK_INTERVAL, timeout - elapsed)
+        while elapsed < effective_timeout:
+            wait_time = min(_CHECK_INTERVAL, effective_timeout - elapsed)
             try:
                 result = await asyncio.wait_for(
                     asyncio.shield(entry.future), timeout=wait_time,
@@ -112,7 +119,7 @@ async def wait_for_question_result(question_id: str, timeout: int = 120) -> Dict
                 if task_id and await check_cancelled(task_id):
                     logger.info(f"[question] 任务已取消, 终止等待: question_id={question_id}")
                     return {"answers": [], "cancelled": True, "expired": False, "reason": "task_cancelled"}
-        logger.info(f"[question] 问询窗口已关闭(未获回答): question_id={question_id}, timeout={timeout}s")
+        logger.info(f"[question] 问询窗口已关闭(未获回答): question_id={question_id}, timeout={effective_timeout}s")
         return {"answers": [], "cancelled": False, "expired": True, "reason": "timeout"}
     finally:
         with _pending_lock:

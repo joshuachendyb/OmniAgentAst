@@ -81,6 +81,8 @@
     2026-11-20 小欧 三堂会审常量归位: 新增第10节(媒体生成与连接池) —— PUBLIC_IMAGE_UPLOAD_URL/PUBLIC_IMAGE_PROXY
                          (原散落 public_image.py, 被 settings_registry 跨模块引用当配置默认值)、SOFT_POOL_HEADROOM
                          (原 client_sdk.py 私有)、ERR_TYPE_POOL_FULL(原 error_classifier.py, 跨模块协议标记) 集中至此单一真源 — 小欧-2026-11-20
+    2026-12-08 小欧 新增 QUESTION_SUBMIT_GRACE=5(HITL 段): question 工具后端实际等待=前端展示倒计时窗口+该宽限秒数,
+                        给"倒计时到点前端自动提交已勾选"留兜底窗口, 消除前后端到期竞态; 仅 question 消费 — 小欧-2026-12-08
 
 """
 
@@ -240,6 +242,7 @@ HITL_TIMEOUT = 120  # 【系统级】使用对象: HITL 确认超时(秒), 可�
 HITL_CONFIRM_LEAD = 10  # v1.5.13(2026-09-02 小欧): 真HITL 前端倒计时比后端 HITL_TIMEOUT 提前的秒数(后端120→前端110)
 BYPASS_AUTO_LEAD = 2  # v1.5.13(2026-09-02 小欧): bypass 前端倒计时比后端 S1 提前的秒数(后端5→前端3)
 HITL_MIN_CONFIRM_TIMEOUT = 3  # 2026-09-03 小欧/北京老陈: 前端倒计时最小值(后端窗口-LEAD钳制下限, 改前硬编码5→现常量3)
+QUESTION_SUBMIT_GRACE = 5  # 2026-12-08 小欧: question 工具后端实际等待 = 展示倒计时窗口 + 本宽限秒数; 给前端倒计时到点自动提交已勾选留兜底窗口, 消除到期竞态(仅 question 消费)
 PAUSE_AUTO_RESUME_TIMEOUT = 300.0  # 2026-11-19 小欧: 任务暂停后自动恢复兜底秒数(可被 config tuning.hitl.pause_auto_resume_timeout 覆盖); 防忘点继续致任务永久挂起
 
 # HITL最大待确认数（从 hitl_confirmation.py 集中迁移 2026-07-14 小欧）

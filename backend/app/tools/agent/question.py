@@ -28,6 +28,7 @@ question — 阻塞式人机问答(执行中收集偏好 / 澄清歧义 / 获取
   成功(success): 全题作答 且 无参数截断。
   警告(warning): 部分题未答(三思三省做最佳决策继续) 或 参数超限截断(按截断后内容继续) 或 两者叠加;
     有截断则必不 success, detail 放截断说明+未答数, hint 放截断提示+未答决策指引(两处都说明)。
+  detail 三态统一带等待时长语义说明(见下), 裸指标数字无从判断含义。
   失败(error): 用户取消(停下推进) / 参数结构错(非数组/缺字段/未知字段/类型错/label重复, 拒绝) /
     问询通道未注入 / 回调异常(后两者让 LLM 自行决策继续)。
   全题未答不单独设档: 前端 canSubmit 保证至少一题有答案, 正常链路不可达。
@@ -36,8 +37,11 @@ question — 阻塞式人机问答(执行中收集偏好 / 澄清歧义 / 获取
 【铁规1】helper 只返回 raw dict, build_* 与 llm_data 在 main 函数构建。
 【铁规2】工具返回原始 data, 不调用 truncate_data_for_frontend。
 【铁规3】计时(duration_ms/wait_ms)只在 main 函数。
+【指标语义】metrics 裸数字不自解释, 等待时长等值必须在 detail 附语义说明("等待用户作答耗时 Nms")。
 """
 # 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 未答/截断原因进入detail/hint
+# 2026-12-08 小欧 - metrics.wait_ms 改结构化 {value, text}: 与其余工具 metrics 结构一致, text 供前端直接展示
+# 2026-12-08 小欧 - 等待时长语义说明拼进 detail(三态统一带): "等待用户作答耗时 Nms", 让裸指标可读
 import time as _time_mod
 from typing import Any, Dict, List, Tuple
 
@@ -209,6 +213,7 @@ def _build_question_llm_data(
 ) -> Dict[str, Any]:
     """question 的 llm_data 构建(helper 只返 raw dict) — 商量 2026-11-18; auto_note 非空=到点自动兜底作答
     answered=实际作答题数; warnings=参数截断警告; 截断说明进 detail(警告行)+hint(建议行)两处 — 小欧-2026-11-19
+    detail 三态统一带等待时长语义说明 — 小欧-2026-12-08
     """
     answers = answers or []
     questions = questions or []
@@ -217,11 +222,13 @@ def _build_question_llm_data(
     # 截断说明(两处复用): detail 放警告行, hint 放建议行 — 小欧 2026-11-19
     trunc_detail = "参数超限已截断: " + "; ".join(warnings) if warnings else ""
     trunc_hint = "提交的参数已按上限截断处理(见警告), 请基于截断后的内容继续; " if warnings else ""
+    # 等待时长语义说明拼进 detail: 裸指标数字无从判断含义, 前端详情行同源展示 — 小欧-2026-12-08
+    wait_note = f"等待用户作答耗时 {wait_ms}ms"
     if exec_code == "error":
         summary = f"提问失败: {detail}"
         status = {
             "exec_code": "error", "message": "失败", "code": ERR_QUESTION,
-            "detail": detail, "hint": hint,
+            "detail": "; ".join(filter(None, [detail, wait_note])), "hint": hint,
         }
     elif exec_code == "warning":
         pairs = []
@@ -237,10 +244,11 @@ def _build_question_llm_data(
             summary = f"{summary}。{AUTO_FALLBACK_DIRECTIVE}"
         else:
             summary = f"用户回答 {answered}/{total} 个问题: " + "; ".join(pairs)
-        # detail 叠加: 截断说明 + 未答数; hint 叠加: 截断提示 + 未答决策指引 — 小欧-2026-11-19
+        # detail 叠加: 截断说明 + 未答数 + 等待时长; hint 叠加: 截断提示 + 未答决策指引
         detail_parts = ([trunc_detail] if trunc_detail else [])
         if answered < total:
             detail_parts.append(f"{total - answered} 个问题未作答")
+        detail_parts.append(wait_note)
         hint_parts = ([trunc_hint] if trunc_hint else [])
         if answered < total:
             hint_parts.append(UNANSWERED_HINT)
@@ -269,14 +277,14 @@ def _build_question_llm_data(
             summary = f"{summary}。{AUTO_FALLBACK_DIRECTIVE}"
         status = {
             "exec_code": "success", "message": "成功", "code": "",
-            "detail": "", "hint": "",
+            "detail": wait_note, "hint": "",
         }
     return {
         "summary": summary,
         "action": {"tool": "question", "tool_zh": "提问", "params": {"questions": questions}},
         "status": status,
         "duration_ms": duration_ms,
-        "metrics": {"wait_ms": wait_ms},
+        "metrics": {"wait_ms": {"value": wait_ms, "text": f"{wait_ms}ms"}},
     }
 
 
