@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-11-20
 **制定人**: 小欧
-**更新时间**: 2026-12-06 00:20:35
+**更新时间**: 2026-12-08 09:35:41
 **更新人**: 小欧
 **适用范围**: OmniAgentAs 后端所有 tool（`backend/app/tools/**`）
 **总结来源**: `write_text_file` / `read_text_file` / `read_media_file` / `query_sql` / `search_web` / `question` / `schedule` 七个代表工具的实际代码
@@ -13,6 +13,7 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V2.2 | 2026-12-08 09:35:41 | 小欧 | 修正 3.2.3 与 3.2.1 自相矛盾：message 恒为三态词只表状态；细分不取消而是全部移到 status.detail 分类详述。同步订正三态表、code/detail 归一表述、字段→消费者表、3.4.2 builder 范本 warning 分支、第五章自查清单；并修全文一致性 5 处（版本历史顺序、3.5 code= 误传、自查清单漏 artifacts、builder 范本 summary 口径、code 单码澄清） |
 | V2.1 | 2026-12-06 00:20:35 | 小欧 | 新增 3.2.3 `status` 五字段填写铁律（**适用所有 tool**）：code 与 detail 严格同源一一对应；code 不进 LLM 文本（LLM 看不懂英文码）、detail 必须进（错误/警告行）；message 是 LLM 与前端共用细分通道；附字段→消费者核对表（防"字段存在≠给到"）；同步订正 3.2.2：summary 改短状态行、data 按完成/失败/running 四态区分 |
 | V2.0 | 2026-11-30 13:10:00 | 小欧 | 3.2/3.2.1 `status.hint` 语义扩至成功态：失败/警告给纠错方向、成功给后续可做动作，无建议留空串；formatter `_format_llm_data` 三态均渲染非空 hint（空串不渲染）。memory 五工具按此落地：summary 只留结论、建议入 hint、write/update 补 metrics（content_chars/change_type）；`_TARGET_KEYS_BY_TOOL` 补 memory_* 处理对象取键 |
 | V1.9 | 2026-11-29 08:18:50 | 小欧 | 3.2.2 订正入参策略：长度阈值已删，`prompt`/`description`/`context` 不设上限不告警，仅 context 键数超限记 warning；单一真源改为 SUBAGENT_SUMMARY_MAX_CHARS + SUBAGENT_CONTEXT_MAX_KEYS；Schema 四字段为裸字段 |
@@ -271,7 +272,7 @@ tool 返回 {data, llm_data, other_data}
 | `status.exec_code` | 三态之一；驱动 `is_success/is_error` 与前端状态水滴图标 |
 | `status.message` | 严格用状态词：`成功` / `完成但有警告` / `失败`；不得写长句 |
 | `status.code` | 失败/警告填错误码常量，成功填空串 `""` |
-| `status.detail` | 失败/警告的具体原因（写进前端「✖错误」「⚠警告」行）；成功填空串 |
+| `status.detail` | **失败/警告的分类细分详述**（按类别写真实原因，如「参数错误: …」「写入失败: …」；写进前端「✖错误」「⚠警告」行）；成功填空串 |
 | `status.hint` | 给 LLM/用户的下一步可执行建议：失败/警告写纠错方向，成功写后续可做动作（如读全文/改/弃）；无建议留空串，formatter 对空串不渲染 |
 | `duration_ms` | 整数毫秒，三态都要 |
 | `metrics` | 关键量（行数/字节数/条数/model）的 `{value, text}` 或直接数值；无量时空 `{}` |
@@ -311,15 +312,15 @@ tool 返回 {data, llm_data, other_data}
 | 态 | `exec_code` | `status.message` | `status.code` | `status.detail` |
 |---|---|---|---|---|
 | 成功 | `success` | `成功` | `""` | `""` |
-| 失败 | `error` | 按失败原因给细分短词（如「参数错误」「限流失败」「超时失败」） | 对应域内 `ERR_*` 常量 | 真实原因 |
+| 失败 | `error` | `失败`（三态状态词，只表状态） | 对应域内 `ERR_*` 常量 | **分类细分详述真实原因**（如「参数错误: 第N项字段类型错」「写入失败: 文件: 原因」）——**细分全部体现在此字段** |
 | 警告 | `warning` | `完成但有警告` | `""`（或对应 `ERR_*`） | 具体警告原因 |
 
 **填写铁律：**
 
-- **`code` 与 `detail` 必须严格一一对应，且同源**：两者必须描述同一个失败原因——错误码是哪类，detail 就写哪类的具体原因（如 `ERR_TIMEOUT` 对应超时原因、`ERR_RATE_LIMIT` 对应限流原因），禁止出现 `code` 说超时而 `detail` 写限流、或 `code` 被外层状态覆盖成泛化码导致与 `detail` 不符。工具若做了错误类型归一（如从 `reason` 补 `error_type`），归一后 code/detail/message 三者必须同步取自同一来源。
+- **`code` 与 `detail` 必须严格一一对应，且同源**：两者必须描述同一个失败原因——错误码是哪类，detail 就写哪类的具体原因（如 `ERR_TIMEOUT` 对应超时原因、`ERR_RATE_LIMIT` 对应限流原因），禁止出现 `code` 说超时而 `detail` 写限流、或 `code` 被外层状态覆盖成泛化码导致与 `detail` 不符。工具若做了错误类型归一（如从 `reason` 补 `error_type`），归一后 `code`/`detail` 两者必须同步取自同一来源；`message` 恒为三态词，不参与归一。**域级单码合法**：file 类工具惯用单一域级码（如 `ERR_FILE_EDIT_FAILED`）+ detail 分类详述（「参数错误: …」「写入失败: …」），这不叫"被覆盖成泛化码"——码是编辑失败类、detail 写具体哪类编辑失败，仍然同源；本条禁止的是**跨类矛盾**（code 说超时而 detail 写限流），不是要求一因一码，也不要求新增错误码。
 - **`code` 不进 LLM 文本**：`format_llm_observation` / `_format_llm_data` 只渲染 `summary`、`status.detail`、`status.hint`、`metrics.text`、`data` 详情；`status.code` 仅由程序消费（`is_error`/前端调试/`ERR_*` 分类），**LLM 读不懂英文错误码，format 时不渲染它**——不要因为细分了 `code` 就把它拼进给 LLM 的文本。
 - **`detail` 必须进 LLM 文本**：失败/警告的具体原因只能放 `status.detail`，formatter 渲染成「✖ 错误:」/「⚠ 警告:」行（`observation_formatter.py:747-751`）。禁止把原因只写进 `code` 或只留在 `data`——`data` 在失败态为 `{}`，`code` 不渲染，那样 LLM 什么都看不到。
-- **`message` 是 LLM 与前端共用的失败细分通道**：LLM 在「观察:」行前缀读它（`_format_llm_data:740`），前端 `sseParser.ts:980` 把它写成 `step.error_message`、水滴图标据 `exec_code` 着色。故 `message` 用短词（`限流失败`/`配额不足`/`超时失败`/`委托失败`），不得写长句、也不得退回一律「失败」。
+- **`message` 恒为三态词，只表状态；分类细分全部在 `status.detail`**：`message` 取值只有 `成功` / `完成但有警告` / `失败`（与 3.2.1 一致，与全项目实际代码一致）。LLM 在「观察:」行前缀读它（`_format_llm_data:740`），前端 `sseParser.ts:980` 把它写成 `step.error_message`、水滴图标据 `exec_code` 着色——它承载的是**状态**，不是原因。**失败/警告必须细分，细分全部体现在 `status.detail`：按类别详述真实原因**（如「参数错误: 第N项字段类型错」「写入冲突: 文件正被任务占用」「写入失败: 文件: 原因」），由 formatter 渲染成「✖ 错误:」/「⚠ 警告:」行。禁止把原因塞进 `message`（如 `message=f"写入成功但有警告：{detail}"`），那会破坏三态口径、与 `detail` 重复。V2.1 曾写「message 用细分短词」与 3.2.1 冲突，**细分不是取消，而是从 message 移到 detail**，以本条为准。
 - **成功态 `code`/`detail` 留空串**：与全项目 3.2.1 一致；警告态 `code` 也留空、原因进 `detail`。
 
 **字段→消费者核对表（防止"字段存在 ≠ 信息给到"）：**
@@ -328,7 +329,7 @@ tool 返回 {data, llm_data, other_data}
 |---|---|---|---|---|
 | `llm_data.summary` | ✅ 观察行 | ✅ 结论区/空态 | — | 结论文字，不进 data |
 | `status.exec_code` | ✅ 结果行 | ✅ 水滴颜色 | — | 驱动三态判断 |
-| `status.message` | ✅ 观察行前缀 | ✅ `step.error_message` | — | 失败细分通道 |
+| `status.message` | ✅ 观察行前缀 | ✅ `step.error_message` | — | 三态状态词（成功/完成但有警告/失败），不承载原因；原因在 `status.detail` |
 | `status.code` | ❌ 不渲染 | ❌ 不显示 | — | 程序分类用，勿 format 给 LLM |
 | `status.detail` | ✅ 错误/警告行 | ✅ 详情行 | — | **必须 format** |
 | `status.hint` | ✅ 建议行 | ✅ 提示行 | — | 可执行建议 |
@@ -490,7 +491,7 @@ def _build_write_text_file_llm_data(
         _act_params["append"] = user_append
     if exec_code == "error":
         return {
-            "summary": f"写文件{file_path}，失败",
+            "summary": f"写文件{file_path}，失败：{detail}",
             "action": {"tool": "write", "tool_zh": "写文件", "params": _act_params},
             "status": {"exec_code": "error", "message": "失败", "code": ERR_FILE_WRITE_FAILED,
                        "detail": detail, "hint": hint if hint else "请检查路径和写入权限"},
@@ -501,15 +502,15 @@ def _build_write_text_file_llm_data(
         if mtime_warning:
             hint = ("；".join([hint, mtime_warning]) if hint else mtime_warning)
         return {
-            "summary": f"写文件{file_path}，成功",
+            "summary": f"写文件{file_path}，完成但有警告：写入{bytes_written}字节",
             "action": {"tool": "write", "tool_zh": "写文件", "params": _act_params},
-            "status": {"exec_code": "warning", "message": f"写入成功但有警告：{detail or mtime_warning}",
+            "status": {"exec_code": "warning", "message": "完成但有警告",
                        "code": "", "detail": detail or mtime_warning, "hint": hint or "请确认编码是否正确"},
             "duration_ms": duration_ms,
             "metrics": {"bytes_written": {"value": bytes_written, "text": f"{bytes_written}字节"}},
         }
     return {
-        "summary": f"写文件{file_path}，成功",
+        "summary": f"写文件{file_path}，成功：写入{bytes_written}字节",
         "action": {"tool": "write", "tool_zh": "写文件", "params": _act_params},
         "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
@@ -541,7 +542,7 @@ if <前置校验失败>:
 try:
     result = <执行>
 except <预期异常>:
-    return build_error(data={}, llm_data=_build_<tool>_llm_data("error", ..., code=..., detail=..., hint=...))
+    return build_error(data={}, llm_data=_build_<tool>_llm_data("error", ..., detail=..., hint=...))
 if <结果需警告>:
     return build_warning(data=<部分产出>, llm_data=_build_<tool>_llm_data("warning", ..., detail=..., hint=...))
 return build_success(data=<执行结果的输出>, llm_data=_build_<tool>_llm_data("success", ...))
@@ -595,10 +596,10 @@ return build_success(data=<执行结果的输出>, llm_data=_build_<tool>_llm_da
 - [ ] `summary` 用 `{tool_zh}，{状态}：{结果}` 口径（委托类工具按 3.2.2 例外截断）
 - [ ] 委托类工具按 3.2.2 特殊处理：`llm_data.summary` 按上限截断+省略号，`data` 的 final.response 全文不截，`usage` 三字段归 `metrics.usage.value`
 - [ ] `action` 有 tool/tool_zh，入参有意义时带 params
-- [ ] `status` 五字段齐全（exec_code/message/code/detail/hint）；`code` 复用 `tool_constants.ERR_*` 常量，不自造字符串
+- [ ] `status` 五字段齐全（exec_code/message/code/detail/hint）；`message` 恒为三态词（成功/完成但有警告/失败），只表状态、不塞原因；**细分必须做，全部体现在 `status.detail` 的分类详述中**（如「参数错误: …」「写入失败: …」）；`code` 复用 `tool_constants.ERR_*` 常量，不自造字符串
 - [ ] `duration_ms` 三态都有；`metrics` 无量时为 `{}`
 - [ ] tool 执行结果的输出放 `data`（url/路径/字节）；产出型工具用 `declare_artifact_file` / `declare_artifacts` / `artifact_from_url` 声明到 `other_data["artifacts"]`（五字段契约，产物声明 ≠ data 结果输出，别混）
-- [ ] `other_data` 只放有明确消费方的键（当前 `attachment`/`usage`），不塞编排无关内容（见 3.6）
+- [ ] `other_data` 只放有明确消费方的键（当前 `attachment`/`usage`/`artifacts`，见 3.6 结论），不塞编排无关内容
 - [ ] `hide_from_steps` 仅 `schedule`/`question` 声明；普通工具默认可见
 - [ ] 失败原因只在 status.detail + summary，不在 data 重复
 - [ ] 异常分支给 hint 出路
