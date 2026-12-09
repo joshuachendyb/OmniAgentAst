@@ -73,7 +73,7 @@ def _build_rename_file_llm_data(
     return {
         "summary": _summary,
         "action": {"tool": "rename", "tool_zh": "重命名", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": ("成功：名称相同，无需重命名" if not new_name else f"成功：{source} → {new_name}"), "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": _metrics,
     }

@@ -109,7 +109,7 @@ def _build_search_files_llm_data(
         return {
             "summary": f"搜文件{search_dir} {{{user_pattern}}}，成功：共 {total} 个匹配项，结果已截断{_timeout_str}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(搜文件), 成功替代完成 — 小欧-2026-10-14
             "action": {"tool": "find", "tool_zh": "搜文件", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": warning_detail, "hint": hint if hint else _default_hint},
+            "status": {"exec_code": "warning", "message": "完成但有警告：结果不完整", "code": "", "detail": warning_detail, "hint": hint if hint else _default_hint},
             "duration_ms": duration_ms,
             "metrics": {
                 "total": {"value": total, "text": f"{total}个匹配"},

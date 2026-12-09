@@ -589,7 +589,7 @@ def _build_fetch_webpage_llm_data(
         return {
             "summary": base_msg,
             "action": {"tool": "fetchpage", "tool_zh": "读网页", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": detail, "hint": hint},
+            "status": {"exec_code": "warning", "message": (f"完成但有警告：{mime_type}，HTTP {status_code}" if mime_type else f"完成但有警告：{extract_format}格式，HTTP {status_code}"), "code": "", "detail": detail, "hint": hint},
             "duration_ms": duration_ms,
             "metrics": {"status_code": {"value": status_code, "text": f"HTTP {status_code}"}} if status_code else {},
         }

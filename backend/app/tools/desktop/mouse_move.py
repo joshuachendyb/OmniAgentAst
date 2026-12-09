@@ -34,7 +34,7 @@ def _build_mouse_move_llm_data(exec_code: str, duration_ms: int, x: int, y: int,
     return {
         "summary": f"移动鼠标到({x},{y})，成功",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(移动鼠标) — 小欧-2026-10-14
         "action": {"tool": "mouse_move", "tool_zh": "移动鼠标", "params": {"x": x, "y": y}},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：({x},{y})", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": {},
     }
 

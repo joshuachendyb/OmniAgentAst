@@ -93,7 +93,7 @@ def _build_set_window_state_llm_data(exec_code: str, duration_ms: int, action: s
     return {
         "summary": summary,
         "action": {"tool": "set_window_state", "tool_zh": "设窗口状态", "params": _act_params},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：{action}", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": metrics,
     }
 

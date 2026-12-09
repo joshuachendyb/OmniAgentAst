@@ -45,7 +45,7 @@ def _build_mouse_click_llm_data(exec_code: str, duration_ms: int, x, y, button: 
     return {
         "summary": f"{click_type_text}({x_str},{y_str})，成功",
         "action": {"tool": "mouse_click", "tool_zh": "点击鼠标", "params": {"x": x, "y": y, "button": button, "clicks": clicks}},
-        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": f"成功：({x_str},{y_str})", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": {"x": {"value": x, "text": f"X={x_str}"}, "y": {"value": y, "text": f"Y={y_str}"}, "button": {"value": button, "text": button_cn}, "click_type": {"value": click_type, "text": click_type_text}},
     }
