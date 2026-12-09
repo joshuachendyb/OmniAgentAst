@@ -7,6 +7,9 @@
 # 2026-12-07 小欧 - 三堂会审整改: 评分化简为"两档硬权重+一个坏证据桶", 删跨族疑义冗余规则与无用常量。
 # 2026-12-07 小欧 - 名副实整改: 文件名 text_encoding.py → text_codec.py, decode_bytes → decode_text_normalized,
 #   resolve_text_encoding → resolve_encoding, detect_file_encoding → detect_encoding; 模块产出归一化文本, 名字如实表达。
+# 2026-12-09 小欧 - 修采样边界误报可疑: _trim_partial_tail 判据改用 exc.end 是否触及采样末尾
+#   (旧 exc.start+1 逻辑在不完整序列恰好位于末尾时放弃裁剪, 合法 UTF-8 被补出替换符误判 suspect/lossy);
+#   detect_encoding 采样后续读到下一换行(上限 _SAMPLE_EXTEND_MAX), 行边界不切断多字节序列, 判定更稳。
 """text_codec — 文本编码判定与解码的唯一入口
 
 纯逻辑模块: 输入字节, 输出判定/归一化文本。不做文件 IO, 不依赖 chardet。
@@ -29,6 +32,8 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from app.logger import logger
 
 DEFAULT_SAMPLE_BYTES = 64 * 1024
+_SAMPLE_EXTEND_MAX = 8 * 1024  # 采样尾部续读至换行的读取上限, 防单行超大文件无限读
+_MAX_CHAR_BYTES = 8  # 无行边界时只补一个字符最大宽度(UTF-8/GB18030/UTF-16 最长 4 字节, 留余量)
 _SCORE_SAMPLE_CHARS = 8192
 
 _UTF8_BOM = b"\xef\xbb\xbf"
@@ -98,7 +103,15 @@ def _normalize_newlines(text: str) -> str:
 
 
 def _trim_partial_tail(data: bytes, encoding: str) -> bytes:
-    """只回退采样尾部的不完整多字节序列; 相对偏移编码需补偿 BOM 长度。"""
+    """只回退采样尾部的不完整多字节序列; 相对偏移编码需补偿 BOM 长度。
+
+    判据: 错误原因为截断且 exc.end 触及末尾, 再满足其一才裁剪:
+    ①截断序列已含续字节(exc.end-exc.start>=2, 如 b'\\xe4\\xb8')——完整文件尾部的
+      单字节不可能是这种形态, 必为采样切断;
+    ②样本级长度(>=DEFAULT_SAMPLE_BYTES)——单字节尾巴在小数据上与 latin-1 高字节
+      (如 Caf\\xe9)本地不可区分, 不得静默裁剪; 在采样级长度上必为切断点。
+    文件中间的真实损坏保留原样由调用方如实上报。
+    """
     bom_off = _BOM_OFFSET.get(encoding, 0)
     for _ in range(3):
         try:
@@ -107,11 +120,11 @@ def _trim_partial_tail(data: bytes, encoding: str) -> bytes:
         except LookupError:
             return data
         except UnicodeDecodeError as exc:
-            if exc.start < len(data) - bom_off - 4:
-                return data
             if "end" not in exc.reason and "truncat" not in exc.reason:
                 return data
-            if exc.start + 1 >= len(data) - bom_off:
+            if exc.end < len(data) - bom_off:
+                return data
+            if exc.end - exc.start < 2 and len(data) < DEFAULT_SAMPLE_BYTES:
                 return data
             data = data[:exc.start + bom_off]
     return data
@@ -383,7 +396,17 @@ def resolve_encoding(data: bytes) -> TextEncodingVerdict:
 
 def detect_encoding(path: Path) -> TextEncodingVerdict:
     with Path(path).open("rb") as fh:
-        verdict = resolve_encoding(fh.read(DEFAULT_SAMPLE_BYTES + 8))
+        sample = fh.read(DEFAULT_SAMPLE_BYTES)
+        # 采样点常落在多字节字符或行中间: 续读到下一个换行(最多 _SAMPLE_EXTEND_MAX),
+        # 行边界不切断多字节序列(UTF-8/GBK/Big5 多字节内均不含 0x0A), 判定更稳
+        if len(sample) == DEFAULT_SAMPLE_BYTES:
+            extra = fh.read(_SAMPLE_EXTEND_MAX)
+            nl = extra.find(b"\n")
+            # 有行边界: 续读到换行, 采样完整落在行内;
+            # 无行边界(单行超大文件): 只补一个字符最大宽度, 既补齐被切断的多字节序列,
+            # 又不把采样外的尾部坏字节拉入判定
+            sample += extra[:nl + 1] if nl >= 0 else extra[:_MAX_CHAR_BYTES]
+        verdict = resolve_encoding(sample)
     logger.debug(f"[text_codec] 文件 {path} -> {verdict.encoding} conf={verdict.confidence} "
                  f"suspect={verdict.suspect} lossy={verdict.lossy}")
     return verdict

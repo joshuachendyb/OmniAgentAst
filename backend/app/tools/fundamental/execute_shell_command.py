@@ -1225,13 +1225,10 @@ def shell(
             timeout=timeout, cwd=cwd or "", hint="请检查timeout参数", cmd_short=cmd_short)
         return build_error(data={}, llm_data=llm)
 
-    if shell_type not in ("ps7", "ps5", "cmd", "bash", None):
-        d = int((_time_mod.perf_counter() - t0) * 1000)
-        llm = _build_execute_shell_command_llm_data("error", d, command, -1,
-            shell_type, ERR_PARAMETER_INVALID, "shell_type仅支持ps7/ps5/cmd/bash",
-            timeout=timeout, cwd=cwd or "", hint="shell_type仅支持ps7/ps5/cmd/bash", cmd_short=cmd_short)
-        return build_error(data={}, llm_data=llm)
-    # shell_type=None 保留到阶段 1.1 做自动校正; 显式传的类型全程不改。
+    # shell_type 已由调用层 tools_alias_mapper.normalize_params 归一(执行前); 此处仅兜底:
+    #   任何非标准值一律按 None 处理走阶段 1.1 三路自动检测, 绝不落入 else 分支被当成 bash 静默执行。
+    if shell_type not in ("ps7", "ps5", "cmd", "bash"):
+        shell_type = None
 
     stripped_command = command.strip() if command else ""
     processed_command = stripped_command

@@ -61,7 +61,7 @@
 """
 
 import re
-from typing import Any, Dict, Set, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 from app.logger import logger
 
@@ -395,6 +395,37 @@ PARAM_ALIASES = {
 PARAM_VALUE_ALIASES = {
     "grep": {},
 }
+
+
+# shell_type 值归一: 空/空白/常见别名/含线索名称 → ps7/ps5/cmd/bash; 无法识别 → None(自动检测) — 小欧 2026-12-09
+_SHELL_TYPE_ALIAS = {
+    "": None, "none": None, "null": None, "auto": None, "default": None,
+    "powershell": "ps7", "pwsh": "ps7", "ps": "ps7", "powershell7": "ps7", "ps7": "ps7",
+    "powershell5": "ps5", "ps5": "ps5", "ps5.1": "ps5", "windows powershell": "ps5",
+    "cmd": "cmd", "cmd.exe": "cmd", "command": "ps7",
+    "bash": "bash", "sh": "bash", "shell": "bash", "git bash": "bash",
+}
+
+
+def _normalize_shell_type_value(shell_type: Any) -> Optional[str]:
+    """shell_type 归一化: null/空/大小写/别名/含线索名称 → 标准值; 无法识别一律 None 走三路自动检测。"""
+    if shell_type is None:
+        return None
+    st = str(shell_type).strip().lower()
+    if st in _SHELL_TYPE_ALIAS:
+        return _SHELL_TYPE_ALIAS[st]
+    # 含线索的名称(如 "PowerShell Core"/"Microsoft.PowerShell"/"GNU bash"/"cmd 命令")
+    if "bash" in st:
+        return "bash"
+    if "cmd" in st:
+        return "cmd"
+    # 版本号按主版本判定(避免 "powershell 7.5" 因含 '5' 被误判 ps5)
+    _m = re.search(r"(?:powershell|pwsh|ps)\s*v?(\d+)", st)
+    if _m:
+        return "ps5" if int(_m.group(1)) <= 5 else "ps7"
+    if "powershell" in st or "pwsh" in st or st.startswith("ps"):
+        return "ps7"
+    return None  # 无法识别: 不报错, 交给 shell() 按命令特征自动校正
 
 
 # 容错丢弃: LLM 按其它产品(Claude/Grep)习惯传入、本系统无对应语义的参数键 —
@@ -750,6 +781,16 @@ def normalize_params(tool_name: str, params: Dict[str, Any]) -> Tuple[Dict[str, 
             logger.info(
                 f"[param_alias] {tool_name}: 参数值映射 {mapped_values}"
             )
+
+    # bash 工具的 shell_type 值归一(执行前): null/空/大小写/别名/含线索名称 → 标准值;
+    #   无法识别一律 None 走 shell() 三路自动检测, 不因名称奇怪而拒绝执行 — 小欧 2026-12-09
+    if normalize_tool_name(tool_name) == "bash" and "shell_type" in normalized:
+        raw_st = normalized["shell_type"]
+        norm_st = _normalize_shell_type_value(raw_st)
+        if norm_st != raw_st:
+            normalized["shell_type"] = norm_st
+            has_mapping = True
+            logger.info(f"[param_alias] {tool_name}: shell_type 值归一 {raw_st!r}→{norm_st!r}")
 
     return normalized, has_mapping
 
