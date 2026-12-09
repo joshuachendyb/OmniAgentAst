@@ -681,6 +681,15 @@ location /api/ {
 
 > 前后端不同源且无反代时，改为设 `VITE_API_BASE_URL=http://<后端地址>:8100` 显式直连（此时需后端 CORS 白名单含前端来源，见 `backend/app/constants.py` `DEFAULT_CORS_ORIGINS`）。
 
+#### 7.6.3 部署形态：只支持单 worker，禁止多进程共享同一 DB（⚠️ 必读）
+
+生命周期事件（任务起停/状态/HITL 信封）的全局单调 `id` 由进程内计数器分配、启动时播种自 DB 最大值（`event_bus.start_persistence` → `lifecycle_journal.max_id`），落库用 `INSERT OR IGNORE` 防重复投递。**同一程序起多个 worker 进程共享同一 DB 时，各进程会播种到同一 max_id 后并行自增、id 撞号，后写入的事件被静默忽略而丢失**（前端凭游标续传会跳过该事件）。
+
+- **只以单 worker 部署**：`run_server.py` 编程式启动 uvicorn，未传 `workers` 参数即单进程；不要用 `--workers N`、`WEB_CONCURRENCY`、`UVICORN_WORKERS`、`GUNICORN_WORKERS`、`WORKERS` 等把 worker 数设为 >1，也不要双击/多开两个实例指向同一数据目录。
+- **启动期 fail-fast**：`event_bus.assert_single_worker()` 在持久通道启动前检查上述环境变量，任一 >1 直接抛 `RuntimeError` 拒绝启动（把口头约束升级为可检测断言）。
+- **落库告警兜底**：`lifecycle_journal.append` 检查 `rowcount`，`INSERT OR IGNORE` 未插入（重复 id/撞号）时记 WARNING 日志 `[Lifecycle] 事件未落库...`，不再静默丢事件；日志出现该告警即说明部署形态违规或 id 异常，须按单 worker 排查。
+- 多进程部署须先改由 DB 分配 id（独立高水位/自增），当前版本不支持，禁止以多 worker 扩容。
+
 ### 7.7 `tuning` — 调优参数（43 键，9 子组 + 3 直属键）
 
 | 子组 | 键前缀 | 数量 | 说明 |

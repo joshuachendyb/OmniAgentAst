@@ -4,11 +4,13 @@
 # 编辑历史: 2026-12-07 小欧 - 新建: 生命周期事件由"可丢信封"升为"持久可靠流"。
 #   只收不可再生事件(task_started/ended/status_changed/hitl_pending/settled),
 #   心跳等可再生遥测不入库(见 event_bus.PERSISTED_EVENT_TYPES) — 小欧-2026-12-07
+# 2026-12-09 小欧 - P1-2过渡: append检查rowcount, INSERT OR IGNORE未插入时warning防静默丢事件; 仍单worker部署
 import json
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
 from app.db import db
+from app.logger import logger
 from app.utils.json_utils import (
     safe_json_dumps,  # 复用 SafeJSONEncoder: 裸 json.dumps 遇不可序列化值会整帧丢失
 )
@@ -20,13 +22,23 @@ PAGE_SIZE = 500
 async def append(event_id: int, session_id: Optional[str], event_type: str, payload: dict) -> None:
     """单事件落库。id 由 event_bus 统一分配并播种自 DB 最大值, 跨重启连续;
     INSERT OR IGNORE 防重复投递(同一 id 只认一行)。retry_locked=3 抗并发写锁 —
-    与 chat_stream_events 同款口径(5 会话并发实测撞锁)。"""
+    与 chat_stream_events 同款口径(5 会话并发实测撞锁)。
+    rowcount==0 表示未插入(重复id/撞号/约束忽略), 记warning防静默丢事件。"""
     payload_json = safe_json_dumps(payload, ensure_ascii=False)
     created_at = get_local_iso_timestamp()
-    await db.atxn("chat", lambda conn: conn.execute(
-        "INSERT OR IGNORE INTO lifecycle_events"
-        "(id, session_id, event_type, payload_json, created_at) VALUES (?,?,?,?,?)",
-        (event_id, session_id, event_type, payload_json, created_at)), retry_locked=3)
+
+    def _insert(conn):
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO lifecycle_events"
+            "(id, session_id, event_type, payload_json, created_at) VALUES (?,?,?,?,?)",
+            (event_id, session_id, event_type, payload_json, created_at))
+        return cur.rowcount
+
+    affected = await db.atxn("chat", _insert, retry_locked=3)
+    if affected == 0:
+        logger.warning(
+            f"[Lifecycle] 事件未落库(INSERT OR IGNORE忽略) id={event_id} "
+            f"type={event_type} session={session_id} (重复id/撞号, 请查单worker约束)")
 
 
 async def read_after(after_id: int, limit: int = PAGE_SIZE) -> List[Tuple[int, str, Optional[str], dict]]:
