@@ -1085,6 +1085,11 @@ def _looks_like_cmd(command: str) -> bool:
       (注: systeminfo 已于 2026-08-07 移出CMD特征, 改走PS7引擎 — 小欧)
     - CMD特有入口点: cmd.exe /c
     - CMD特有文件操作: copy, del, rd
+    已知局限(2026-12-10 记录, 出问题时凭此修改): 触发词为全串关键词搜索而非命令名解析,
+    无引号参数恰为 copy/del/rd 时(echo copy/Write-Host copy)会误判 CMD, 仅 shell_type=None
+    自动模式受影响, 显式指定不受影响(引号内容先剥离不参与判定); xcopy/robocopy 因 copy 前
+    无词边界不在覆盖内, 回落默认 ps7(普通调用在 PS 下亦可执行, 混 %VAR% 等 CMD 语法时由
+    其他模式纠正) — 小欧 2026-12-10
 
     Args:
         command: 要检查的命令字符串
@@ -1117,7 +1122,7 @@ def _looks_like_cmd(command: str) -> bool:
         r'\btype\s+\S+[.\/\\]\S+',     # 文件内容显示(CMD type=cat; 仅当带文件路径时判CMD, 避免bash/python type误判) — 小沈 2026-07-29, 小欧 2026-08-06 修复
         r'\bfindstr\b',                # 字符串搜索
         r'\bcmd\.exe\b',               # CMD入口点
-        r'\b(copy|del|rd)\b(?!-)',     # 文件操作
+        r'\b(copy|del|rd)\b(?!-)',     # 文件操作(xcopy/robocopy 无词边界不覆盖, 局限见函数 docstring) — 小欧 2026-12-10
     ]
 
     for pattern in cmd_patterns:
