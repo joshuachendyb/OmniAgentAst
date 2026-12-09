@@ -13,14 +13,14 @@ clipboard_control — 剪贴板操作(read/write)
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-07-30 - 小欧 - #15:函数签名content:str→Optional[str],补充import; #17:llm_data params补content
-# 2026-07-30 - 小欧 - #31/#36:ctypes写编码GBK→UTF-16LE统一对齐读端CF_UNICODETEXT; #32:pyperclip.copy失败加warning日志
-# 2026-07-30 - 小欧 - #1:修复GMEM_MOVEABLE未定义导致ctypes fallback路径NameError崩溃
-# 2026-07-31 - 小欧 - 三堂会审修复B15:OpenClipboard返回值未检查(read/write两路径),失败返回错误而非静默空文本/误报成功
-# 2026-07-31 - 小欧 - 三堂会审修复B4:SetClipboardData成功后剪贴板接管内存,owned=False防CloseClipboard异常时double-free
-# 2026-07-31 - 小欧 - 三堂会审修复B10:截断后char_count原为截断长度+标记,改报原始长度original_len
-# 2026-07-31 - 小欧 - 三堂会审修复B26:read路径pyperclip.paste失败补warning日志与write路径对齐
-# 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 剪贴板→剪贴读写
+# 2026-07-30 小欧 - 函数签名content:str→Optional[str],补充import; llm_data params补content
+# 2026-07-30 小欧 - ctypes写编码GBK→UTF-16LE统一对齐读端CF_UNICODETEXT; pyperclip.copy失败加warning日志
+# 2026-07-30 小欧 - 修复GMEM_MOVEABLE未定义导致ctypes fallback路径NameError崩溃
+# 2026-07-31 小欧 - OpenClipboard返回值未检查(read/write两路径),失败返回错误而非静默空文本/误报成功
+# 2026-07-31 小欧 - SetClipboardData成功后剪贴板接管内存,owned=False防CloseClipboard异常时double-free
+# 2026-07-31 小欧 - 截断后char_count原为截断长度+标记,改报原始长度original_len
+# 2026-07-31 小欧 - read路径pyperclip.paste失败补warning日志与write路径对齐
+# 2026-10-12 小欧 - tool_zh改短名词: 剪贴板→剪贴读写
 # 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import ctypes
 import time as _time_mod
@@ -36,7 +36,7 @@ def _build_clipboard_control_llm_data(exec_code: str, duration_ms: int, action: 
                                        err_code: str = "", detail: str = "", hint: str = "") -> dict:
     """clipboard_control的llm_data构建函数 — 小健 2026-06-22 — 小欧 2026-07-05 加hint参数"""
     _act_params = {"action": action}
-    _action_zh = {"read": "读", "write": "写"}.get(action, action)  # message中文动作词（北京老陈令）— 小欧 2026-10-12
+    _action_zh = {"read": "读", "write": "写"}.get(action, action)  # message中文动作词 — 小欧 2026-10-12
     if content:
         _act_params["content"] = content
     if exec_code == "error":

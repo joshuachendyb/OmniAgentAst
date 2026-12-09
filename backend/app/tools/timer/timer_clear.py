@@ -5,7 +5,7 @@
 #   logger.error 提级留痕(带 timer_id+失败后果说明), 内存取消行为零改动, 仅补可追溯性
 # 2026-08-21 - 小欧 - 任务计数单口径(按文档 diff设计落地): db.get_conn("operations")→db.get_conn("timers"),
 #   定时器查询切换到 timers.db 独立库(SRP) — 小欧 2026-08-21
-# 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 清除定时器→清定时器
+# 2026-10-12 小欧 - tool_zh改短名词: 清除定时器→清定时器
 """
 timer_clear — 清除定时器
 【2026-06-22 小健】从 timer_tools.py 拆分为独立文件

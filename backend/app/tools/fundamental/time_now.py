@@ -8,7 +8,7 @@ time_now — 获取当前系统时间
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 获取时间→取时间
+# 2026-10-12 小欧 - tool_zh改短名词: 获取时间→取时间
 # 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import time as _time_mod
 from datetime import datetime
@@ -29,7 +29,7 @@ def _build_time_now_llm_data(exec_code: str, duration_ms: int, iso: str, formatt
             "metrics": {},
         }
     return {
-        "summary": f"取时间，成功：{formatted}，{weekday}",  # 2026-10-14 小欧 - summary 统一口径(北京老陈定案): 动词用 tool_zh(取时间) — 小欧-2026-10-14
+        "summary": f"取时间，成功：{formatted}，{weekday}",  # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh(取时间)
         "action": {"tool": "timenow", "tool_zh": "取时间", "params": {}},
         "status": {"exec_code": "success", "message": f"成功：{formatted}，{weekday}", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,

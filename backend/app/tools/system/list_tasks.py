@@ -9,9 +9,9 @@ list_tasks — 列出Windows计划任务
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 列出任务→列任务
+# 2026-10-12 小欧 - tool_zh改短名词: 列出任务→列任务
 # 2026-12-08 小欧 - 补漏: status.message 三态词尾部补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
-# 2026-12-08 小欧 - no-loss: 失败原因为空时补默认失败原因, 原message信息进入detail
+# 2026-12-08 小欧 - 失败原因为空时补默认失败原因, 原message信息进入detail
 # 2026-12-08 小欧 - 去重: summary 去与 detail/metrics 绝对重复的内容
 import platform
 import subprocess

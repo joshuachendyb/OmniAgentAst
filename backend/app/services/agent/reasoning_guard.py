@@ -5,7 +5,7 @@
 # 2026-11-10 小欧 语义扩展: 被拒/空名action轮=无进展(handle_action侧改调note_reasoning_only计入连击, 真实执行才归零); STAGNATION_WARNING补出路, 防"必须行动"把想收场的模型推回假动作(实证beam-free被推回5次)
 # 2026-12-09 小欧 无进展守卫统一: 新增note_no_progress/notify_no_progress, 空响应与工具后短答提前收尾纳入守卫(阈值200字符, 上限连续3轮同REASONING_ONLY口径)
 # 2026-12-09 小欧 同日整改: _retry_count写权归还react_loop(本模块不再写重试域计数, 统计与行为门禁拆分见react_loop双限); 无进展连击改分kind(empty/short_final独立计数, 消除混合序列分流突变); 短答门槛改工具轮数>=2
-# 2026-12-09 小欧 提醒取数修正: _first_user_text 改取当前任务文本(agent._current_task_text, initialize 留存), 长会话扫历史首条会拼上最早任务致模型答错任务 — 北京老陈实测提醒串味修正
+# 2026-12-09 小欧 提醒取数修正: _first_user_text 改取当前任务文本(agent._current_task_text, initialize 留存), 长会话扫历史首条会拼上最早任务致模型答错任务 — 实测提醒串味修正
 # 2026-12-09 小欧 去重撤销: notify_no_progress 不再查历史存量, 空响应/短答每轮 append 新提醒(与 notify_stagnation 同口径)
 # 2026-12-09 小欧 提醒清除机制: 新增 _purge_reminders, 两 notify append 前清旧条只留最新, note_progress 有连击残留时归零并清除残留提醒
 """reasoning_guard — reasoning-only 空转防御（计数单一写者）
@@ -92,7 +92,7 @@ def note_tool_round(agent):
 def _first_user_text(agent) -> str:
     """取当前任务文本（提醒拼接用） — 小欧 2026-12-09 抽取共用（notify_stagnation/notify_no_progress 同源）；
     优先 agent._current_task_text（initialize_run_state 每任务留存），长会话历史首条 user 是最早任务不可用；
-    该属性缺失（测试替身/旧实例）回落扫历史首条兜底 — 北京老陈实测提醒串味修正"""
+    该属性缺失（测试替身/旧实例）回落扫历史首条兜底 — 实测提醒串味修正"""
     _cur = getattr(agent, "_current_task_text", "")
     if isinstance(_cur, str) and _cur:
         return _cur

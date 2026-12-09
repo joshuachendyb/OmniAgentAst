@@ -8,11 +8,11 @@ window_info — 列出所有窗口
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-07-30 - 小欧 - #17:get_window_rect返回None时补默认值防前端报错
-# 2026-07-30 - 小欧 - #14:删除check_win32_platform()重复日志,只保留模块加载时一次
+# 2026-07-30 小欧 - get_window_rect返回None时补默认值防前端报错
+# 2026-07-30 小欧 - 删除check_win32_platform()重复日志,只保留模块加载时一次
 # 2026-07-30 - 小欧 - hint区分非Windows平台vs缺pywin32库
-# 2026-08-05 - 小欧 - 三堂会审修复#3: find_windows_by_title 加 IsWindowVisible 过滤, 与 window_focus/window_resize 枚举口径统一, 避免 set_window_state 操作隐藏窗口
-# 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 获取→取窗口信息
+# 2026-08-05 小欧 - find_windows_by_title 加 IsWindowVisible 过滤, 与 window_focus/window_resize 枚举口径统一, 避免 set_window_state 操作隐藏窗口
+# 2026-10-12 小欧 - tool_zh改短名词: 获取→取窗口信息
 # 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import platform
 import time as _time_mod
