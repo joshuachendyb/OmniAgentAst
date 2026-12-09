@@ -220,6 +220,7 @@
 # 2026-12-10 小欧 - PS 分支命令前置 UTF-8 输出编码(管道按 cp936 解码原生命令 utf-8 输出致中文损坏, 实测坏字22→0);
 #   编码告警加占比门槛: 坏字节个位数且占比≤1% 只记注记不降级(无损歧义仍降级) — 小欧-2026-12-10
 # 2026-12-09 小欧 - shell_type=sh 显式拒绝, 避免无法识别值走自动检测, 引导使用 bash
+# 2026-12-10 小欧 - 删除 sh/linux 硬拒绝块回归容错语义: 非标准值统一走下方兜底归一为 None 自动检测(与 Dec09 容错归一定案一致), 不再为个别值报错 — 小欧-2026-12-10
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -1254,13 +1255,6 @@ def shell(
         llm = _build_execute_shell_command_llm_data("error", 0, command, -1,
             shell_type, ERR_PARAMETER_INVALID, timeout_err,
             timeout=timeout, cwd=cwd or "", hint="请检查timeout参数", cmd_short=cmd_short)
-        return build_error(data={}, llm_data=llm)
-
-    if shell_type == "sh":
-        d = int((_time_mod.perf_counter() - t0) * 1000)
-        llm = _build_execute_shell_command_llm_data("error", d, command, -1,
-            shell_type, ERR_PARAMETER_INVALID, "shell_type不支持sh,请使用bash",
-            timeout=timeout, cwd=cwd or "", hint="shell_type不支持sh,请使用bash", cmd_short=cmd_short)
         return build_error(data={}, llm_data=llm)
 
     # shell_type 已由调用层 tools_alias_mapper.normalize_params 归一(执行前); 此处仅兜底:
