@@ -10,6 +10,8 @@
 # 2026-12-09 小欧 - 修采样边界误报可疑: _trim_partial_tail 判据改用 exc.end 是否触及采样末尾
 #   (旧 exc.start+1 逻辑在不完整序列恰好位于末尾时放弃裁剪, 合法 UTF-8 被补出替换符误判 suspect/lossy);
 #   detect_encoding 采样后续读到下一换行(上限 _SAMPLE_EXTEND_MAX), 行边界不切断多字节序列, 判定更稳。
+# 2026-12-10 小欧 - TextEncodingVerdict 新增 damaged 字段(无法解码字节计数, 尾部带默认0不变旧构造):
+#   供 shell 输出按坏字节占比决定是否降级(个位数低占比只记注记) — 小欧-2026-12-10
 """text_codec — 文本编码判定与解码的唯一入口
 
 纯逻辑模块: 输入字节, 输出判定/归一化文本。不做文件 IO, 不依赖 chardet。
@@ -76,6 +78,7 @@ class TextEncodingVerdict(NamedTuple):
     alternatives: Tuple[str, ...] = ()
     bom: bool = False
     lossy: bool = False
+    damaged: int = 0  # 无法解码字节计数(按判定编码严格解码) — 小欧 2026-12-10
 
 
 def _is_cjk(code: int) -> bool:
@@ -164,7 +167,7 @@ def decode_text_normalized(raw: bytes) -> Tuple[str, TextEncodingVerdict]:
         extra = f"含{damaged}处无法解码字节"
         reason = verdict.reason if extra in verdict.reason else "; ".join(
             p for p in (verdict.reason, extra) if p)
-        verdict = verdict._replace(suspect=True, lossy=True, reason=reason)
+        verdict = verdict._replace(suspect=True, lossy=True, reason=reason, damaged=damaged)
     return _normalize_newlines(text), verdict
 
 
@@ -392,7 +395,7 @@ def resolve_encoding(data: bytes) -> TextEncodingVerdict:
     logger.debug(f"[text_codec] 判定 {best_enc} conf={confidence} suspect={suspect} "
                  f"gap={gap:.2f} alternatives={alternatives}")
     return TextEncodingVerdict(best_enc, confidence, suspect, "; ".join(reasons),
-                               alternatives, False, bool(best_damaged))
+                               alternatives, False, bool(best_damaged), best_damaged)
 
 def detect_encoding(path: Path) -> TextEncodingVerdict:
     with Path(path).open("rb") as fh:

@@ -217,6 +217,9 @@
 #   同步删 _build 与 _host_error_result 的 requested 形参及全部调用实参, _requested_shell_type 变量随之删除
 # 2026-12-08 小欧 - error 分支 summary 补 _switch_suffix: 与 warning/success 对齐, 路由切换留痕三态一致
 # 2026-12-09 小欧 - _looks_like_cmd 的 copy/del/rd 匹配排除连字符动词, 避免 Copy-Item 误路由 CMD
+# 2026-12-10 小欧 - PS 分支命令前置 UTF-8 输出编码(管道按 cp936 解码原生命令 utf-8 输出致中文损坏, 实测坏字22→0);
+#   编码告警加占比门槛: 坏字节个位数且占比≤1% 只记注记不降级(无损歧义仍降级) — 小欧-2026-12-10
+# 2026-12-09 小欧 - shell_type=sh 显式拒绝, 避免无法识别值走自动检测, 引导使用 bash
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -1159,6 +1162,28 @@ def _host_error_result(e, t0, processed_command, shell_type, timeout, cwd,
     return build_error(data={}, llm_data=llm)
 
 
+_PS_UTF8_PREFIX = (
+    "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); "
+    "$OutputEncoding=[System.Text.UTF8Encoding]::new($false); "
+)  # PS 输出编码前置(2026-12-10 实测: git 管道输出坏字22→0)
+
+
+def _with_utf8_output_encoding(command: str) -> str:
+    """PS 命令前置 UTF-8 设置: 管道默认按 cp936 解码原生命令 utf-8 输出, 中文在管道环节损坏 — 小欧 2026-12-10
+
+    param()/using 语句必须居首, 这类命令跳过前缀原样执行。
+    """
+    if command.lstrip().lower().startswith(("param(", "using ")):
+        return command
+    return _PS_UTF8_PREFIX + command
+
+
+def _is_minor_encoding_damage(verdict: Any, text: str) -> bool:
+    """坏字节是否个位数且占比≤1%(只记注记不降级); 无损歧义(damaged=0)返回 False 仍降级 — 小欧 2026-12-10"""
+    damaged = getattr(verdict, "damaged", 0) or 0
+    return 0 < damaged < 10 and damaged * 100 <= max(len(text), 1)
+
+
 def _run_in_host(argv, cwd, env, remaining):
     """前台经进程宿主执行一条命令, 返回解码后的
     (stdout_str, stderr_str, stdout_verdict, stderr_verdict, timed_out, truncated, returncode)。
@@ -1229,6 +1254,13 @@ def shell(
         llm = _build_execute_shell_command_llm_data("error", 0, command, -1,
             shell_type, ERR_PARAMETER_INVALID, timeout_err,
             timeout=timeout, cwd=cwd or "", hint="请检查timeout参数", cmd_short=cmd_short)
+        return build_error(data={}, llm_data=llm)
+
+    if shell_type == "sh":
+        d = int((_time_mod.perf_counter() - t0) * 1000)
+        llm = _build_execute_shell_command_llm_data("error", d, command, -1,
+            shell_type, ERR_PARAMETER_INVALID, "shell_type不支持sh,请使用bash",
+            timeout=timeout, cwd=cwd or "", hint="shell_type不支持sh,请使用bash", cmd_short=cmd_short)
         return build_error(data={}, llm_data=llm)
 
     # shell_type 已由调用层 tools_alias_mapper.normalize_params 归一(执行前); 此处仅兜底:
@@ -1415,7 +1447,7 @@ def shell(
             #   一命令一连接 + 独立 Job 杀整树; 宿主不可用按 error 返回, 不保留本地回退路径。
             try:
                 stdout_str, stderr_str, stdout_v, stderr_v, timed_out, truncated, returncode = _run_in_host(
-                    [pwsh_exe, "-NoProfile", "-Command", processed_command],
+                    [pwsh_exe, "-NoProfile", "-Command", _with_utf8_output_encoding(processed_command)],
                     cwd, _sanitize_env(), _remaining)
             except client.HostError as e:
                 return _host_error_result(
@@ -1552,14 +1584,18 @@ def shell(
                      or "请检查命令语法和参数")
 
         # 控制台输出编码可疑/有损必须显性告知, 不得静默返回乱码 — 小欧 2026-12-07
+        # 2026-12-10: 个位数坏字节且占比≤1% 只记注记不降级(整条成功不因3个坏字变黄灯), 歧义无损仍降级
         _enc_notes = []
-        for _label, _v in (("stdout", stdout_v), ("stderr", stderr_v)):
+        _enc_major = False
+        for _label, _v, _text in (("stdout", stdout_v, stdout_str), ("stderr", stderr_v, stderr_str)):
             if _v is not None and (_v.suspect or _v.lossy):
                 _enc_notes.append(f"{_label} 编码可疑/有损({_v.encoding}: {_v.reason or '解码损坏'})")
+                if not _is_minor_encoding_damage(_v, _text):
+                    _enc_major = True
         if _enc_notes:
             _note = "；".join(_enc_notes)
             data["_encoding_warning"] = _note
-            if _exec_code == "success":
+            if _exec_code == "success" and _enc_major:
                 _exec_code = "warning"
                 _detail = _note
             else:
