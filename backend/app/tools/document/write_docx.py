@@ -25,8 +25,8 @@ D5: write_docx — 写入Word文档
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
-# 2026-12-08 小欧 - Phase3: summary 去与 detail/metrics 绝对重复的内容
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 去重: summary 去与 detail/metrics 绝对重复的内容
 
 import re
 import time as _time_mod
@@ -37,10 +37,10 @@ from app.tools.document.md_inline_utils import _parse_inline_md
 from app.tools.tool_constants import ERR_WRITE_DOCX
 from app.tools.tool_fc_helper import _check_module
 from app.tools.tool_response import build_error, build_success
-from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
 from app.tools.toolhelper.error_hints import hint_for_write_error, permission_error_hint
 from app.tools.validate.content_safety import check_content_safety
 from app.tools.validate.file_type_checker import check_office_file
+from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
 from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性总入口, with_artifact_file
     OpCategory,
     check_path_four_level,

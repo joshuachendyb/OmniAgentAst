@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
+# 2026-10-04 小欧 - obs 调整: 删action.target(params承载目标)+document params file_path→path
 """
 mouse_move — 移动鼠标到指定位置
 【2026-06-22 小健】从 desktop_tools.py/desktop_gui_tools.py 拆分为独立文件
@@ -10,7 +10,7 @@ mouse_move — 移动鼠标到指定位置
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-07-30 - 小欧 - 运行时异常hint去掉"或pyautogui库是否可用"(pyautogui已通过检查)
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 鼠标移动→移动鼠标
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; 坐标不放入message
+# 2026-12-08 小欧 - status.message 收敛为三态词; 坐标不放入message
 
 import time as _time_mod
 from typing import Any, Dict

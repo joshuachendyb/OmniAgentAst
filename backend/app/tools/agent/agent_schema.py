@@ -44,8 +44,8 @@
 # 2026-12-02 小沈 - 记忆工具收敛为两件套: 删除 GetMemoryInput/UpdateMemoryInput/DeleteMemoryInput 三个入参模型及 __all__ 引用,
 #   SearchMemoryInput/CreateMemoryInput 去掉对已删工具的文案引用。
 # 2026-12-02 小沈 - 复核整改: SearchMemoryInput/CreateMemoryInput docstring 移除无消费者的 mem_handle 返回项。
-# 2026-12-02 小沈 - P1-1 描述归位: QuestionInput/ScheduleInput 能力详情主体(适用场景/阻塞行为/status/plan_stage 约束)
-#   从 agent_register 描述迁到类 docstring(P0-1 已让 docstring 入检索索引), register 收敛为一句话路由; 字段描述不动。
+# 2026-12-02 小沈 - 描述归位: QuestionInput/ScheduleInput 能力详情主体(适用场景/阻塞行为/status/plan_stage 约束)
+#   从 agent_register 描述迁到类 docstring(检索索引可见), register 收敛为一句话路由; 字段描述不动。
 # 2026-12-03 00:47 小欧 - subagent 入参完全隐藏 model: LLM 不再可选择模型(实测照抄 schema 示例产生 deepseek-chat 幻觉参数); 后端 run_delegate 保留 model 入参供内部/未来模型池使用
 
 

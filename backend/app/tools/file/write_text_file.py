@@ -65,8 +65,8 @@ F2: write — 写文本文件
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
-# 2026-12-08 小欧 - Phase4: [1] 3.4.2 最小样板; warning/success summary 带写入字节, syntax warning 补 artifacts
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 最小样板; warning/success summary 带写入字节, syntax warning 补 artifacts
 
 import asyncio
 import codecs
@@ -347,7 +347,7 @@ async def write(
         encoding, _enc_err = _resolve_write_encoding(file_path, append)
         if _enc_err:
             duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
-            # 提示必须可执行: 混编/判定可疑无单一编码可追加, 不能再让用户"指定 encoding" — 三堂会审 P1 整改
+            # 提示必须可执行: 混编/判定可疑无单一编码可追加, 不能再让用户"指定 encoding"
             _enc_hint = ("请读取全文后整文件重写；混编文件没有单一编码可安全追加"
                          if append and get_file_encoding(file_path).get("data", {}).get("suspect")
                          else "请用 encoding 参数显式指定编码后追加，或读取全文后整文件重写")

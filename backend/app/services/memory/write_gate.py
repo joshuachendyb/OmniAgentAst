@@ -59,15 +59,15 @@
 #   每类附确认原因与确认错的风险说明。状态机与门控落点不变, 仅收敛人工确认面。
 # 2026-12-02 老杨 - 复核整改: 安全门控拦截壳标题改"[安全拦截]", 与用户删除条目的"[已移除]"区分,
 #   避免不可恢复的安全壳被误认为可恢复删除项; 仅展示文案, 门控与状态机不变。
-# 2026-12-02 小欧 - 三堂会审整改: 删除无调用方的 revise_item/forget_item 及三个专属 helper(YAGNI);
+# 2026-12-02 小欧 - 删除无调用方的 revise_item/forget_item 及三个专属 helper(YAGNI);
 #   保留 confirm_items 仍用的 _supersede_revised_target 与 review_plan 的覆写风险分支(处理存量 revises 数据)。
 # 2026-12-03 小欧 - 找回 revise_item/_plan_revision/_revise_identity/_revise_annotations(2026-12-02 因无
 #   调用方按 YAGNI 删除), 供管理页人工修正: 正文/类型变更走候选新版本+revises 链, 撞活条目报 conflict_with
 #   不静默合并, 标注就地 amend; 术语正名: 反馈降权由"纠正"改称"有误"(质量反馈非内容修正), 门控落点不变。
-# 2026-12-03 opencode - 三堂会审落实: revise_item 加原状态白名单(仅 active/candidate 可编辑,
+# 2026-12-03 opencode - revise_item 加原状态白名单(仅 active/candidate 可编辑,
 #   rejected/superseded/archived 不再可借编辑复活或改标注绕过治理); 候选编辑取消 auto-supersede,
 #   与 active 统一为确认时经 revises 链替换旧条目, 修复新候选被拒后旧候选卡 superseded 不可恢复的死链。
-# 2026-12-03 opencode - 三堂会审修正: (1) 编辑契约收敛为标题/正文/主题, 移除路由不可达的 kind/importance
+# 2026-12-03 opencode - (1) 编辑契约收敛为标题/正文/主题, 移除路由不可达的 kind/importance
 #   分支(importance 唯一写口为 feedback 加减分, kind 重分类非编辑职责, 消除半截未接线能力);
 #   (2) 修正候选再编辑时继承原 revises 目标并作废中间候选, 杜绝确认后原活条目与修正版双生效的断链。
 

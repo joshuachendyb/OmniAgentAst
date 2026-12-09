@@ -1,11 +1,11 @@
 // 编辑历史: 2026-12-04 小欧 - 新建: 后台续跑新任务前端自动渲染 E2E。验证 task_started 推送 +
 //   DB 权威对账(reconcileSession)让前端自动锚定"别处发起"的新任务, 无需手动点任务/刷新 — 小欧-2026-12-04
-// 编辑历史: 2026-12-04 小欧 - 三堂会审整改: ①判据③改浏览器实际 GET /chat/stream/{B} 且 RES 200 的硬证据
+// 编辑历史: 2026-12-04 小欧 - 整改: ①判据③改浏览器实际 GET /chat/stream/{B} 且 RES 200 的硬证据
 //   (原靠 console 帧计数且 statusB==='executing' 才判, 任务跑完即静默跳过 = 漏判"没接流");
 //   ②判据④改断言发送钮可见/停止钮不可见(直接判 UI 解锁, 原只看 textarea 可见可输);
 //   ③直连发起的响应体改后台 drain(不读会 TCP 背压卡死后端 agent 的 SSE 写);
 //   ④超时预算 900s→1500s(最坏累计约 1230s, 原值必超时); ⑤探针产物 afterEach 清理 — 小欧-2026-12-04
-// 编辑历史: 2026-12-04 小欧 - 三堂会审整改(二轮): 探针路径单源化(PROBE_DIR/PROBE_FILE → 提示词与清理
+// 编辑历史: 2026-12-04 小欧 - 整改(二轮): 探针路径单源化(PROBE_DIR/PROBE_FILE → 提示词与清理
 //   共用, 消除三处字面量各自漂移; 去掉与 backend/frontend 父子重叠的项目根重复项) — 小欧-2026-12-04
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';

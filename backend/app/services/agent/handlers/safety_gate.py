@@ -64,7 +64,7 @@
 #   _group_ref 收敛到目录 + _group_size 同源计数(同目录不同文件不再各弹一次) — 小欧-2026-11-27
 # 2026-11-27 12:00:19 小欧 - 多目标一次点击全授: 四处 grant 改 _grant_all_auth_paths 循环授齐 auth_paths,
 #   不再逐个弹窗; 单路径仍由 auth_path 兜底 — 小欧-2026-11-27
-# 2026-12-09 小欧 - multi_edit 三堂会审整改: (1)循环入口注入 _current_call_id(call_id 分键登记防同批串扰);
+# 2026-12-09 小欧 - multi_edit 整改: (1)循环入口注入 _current_call_id(call_id 分键登记防同批串扰);
 #   (2)_drop_pending 先 peek 不消费 pending, 匹配为空不丢 pending; (3)部分剔除后免沙箱直通(剩余项已全放行,
 #   沙箱不支持 multi_edit 类型会二次弹窗破坏隔离); (4)信任豁免后清 pending 防残留。
 # 2026-11-27 小欧 - 二次收敛真 bug 修复(探针实证 E:\dir.v1 → E:\): 授权根只在安全层产出点收敛一次,
@@ -507,7 +507,7 @@ async def check_safety_and_confirm(agent, all_calls: List[Dict], step: int, _out
                         _rejection_cache_of(agent)[_group_key] = _rej_text
                         # multi_edit: 未获批只剔除待确认子集, 其余项继续执行。此分支必须在 rejected 事件与
                         #   _denied 登记之前, 否则整 call 被 _out 过滤掉, "其余项继续"形同虚设
-                        #   (缓存拒/超时两分支同理, 见上) — 小欧 2026-12-08 三堂会审修正
+                        #   (缓存拒/超时两分支同理, 见上) — 小欧 2026-12-08 修正
                         _steps = await _continue_after_partial_drop(agent, step, call, _cn, _cp, safety_result, _denied, "待确认路径未获用户确认, 本轮跳过执行")
                         if _steps is not None:
                             _events.extend(_steps)

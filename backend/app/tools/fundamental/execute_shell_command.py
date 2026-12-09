@@ -326,8 +326,8 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
 # 2026-11-27 - 小欧 - 阶段七: 后台装配由 _popen_factory(Popen)改为 _argv_factory(只算 argv/env),
 #   进程创建交给宿主 submit; 打开输出文件/句柄继承/脱离控制台由宿主完成, 主进程不再 CreateProcessW。
 # 2026-12-07 小欧 - _run_in_host 上抛 stdout/stderr 编码判定, 可疑/有损转 warning 显性告知, 不再静默乱码;
-#   三堂会审整改: import 排序 I001、E701 多语句、W293 空行空白全部清零。
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; warning 用完成但有警告
+#   import 排序 I001、E701 多语句、W293 空行空白全部清零。
+# 2026-12-08 小欧 - status.message 收敛为三态词; warning 用完成但有警告
 # 2026-12-08 小欧 - warning detail 复用 _warn_msg(与 summary 同源); summary 保持原文
 import locale
 import os
@@ -663,7 +663,7 @@ def _convert_redirect_to_utf8(command: str, cwd: Optional[str] = None) -> None:
     if encoding in ("", "utf-8", "utf-8-sig", "ascii"):
         return
     try:
-        # 本函数承诺"写回保持原换行符", 必须关闭内部 LF 归一 — 三堂会审 P1 整改
+        # 本函数承诺"写回保持原换行符", 必须关闭内部 LF 归一
         text, damaged = decode_with_encoding(target.read_bytes(), encoding, normalize=False)
         if text is None or damaged:
             logger.warning(f"[Shell] 重定向文件按 {encoding} 解码有损, 跳过自动转UTF-8: {target}")

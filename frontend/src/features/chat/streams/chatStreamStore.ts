@@ -75,7 +75,7 @@
 //   比当前锚点更早的信封不得抢锚点(否则清掉在跑任务 steps/lastSeq 并停在已终态任务), 用 serverTaskStartedAt 判定 — 小欧-2026-11-25
 // 编辑历史: 2026-12-04 小欧 - 根治后台完成前端卡死: 新增 reconcileSession(DB 权威对账)+settle(终态唯一出口),
 //   task_started 走直接锚定(事件自带 task_id/DB 落库无关), 其余信封走 DB 对账兜底; 并发信号合并尾部(dirty+150ms 再查) — 小欧-2026-12-04
-// 编辑历史: 2026-12-04 小欧 - 三堂会审整改(终态写权/接流权全链路收敛):
+// 编辑历史: 2026-12-04 小欧 - 终态写权/接流权全链路收敛:
 //   ①接流唯一闸门 attachTaskStream(断旧流→重锚→等旧泵与在飞续传真退出→再复位→接新流), 换锚复位唯一真源
 //     resetTaskStreamState(补 scheduleList, 与 clearSteps 同口径), attachActiveTask/resume 锚点纠正共用;
 //   ②续传单飞由 resumeDone 句柄承载(替代 resumeInFlight 布尔, 一事实一字段), 供接流闸门确定性等待;
@@ -87,7 +87,7 @@
 // 编辑历史: 2026-12-04 小欧 - 历史归属订正: 上文 11-18/11-24 两条所记 attachOrphanTask 是当时事实(该薄包装
 //   直到 12-04 才删), 依据「编辑历史只追加不改写」恢复原文, 现状由本条与上条说明: 对账走 reconcileSession,
 //   换锚统一到 attachTaskStream, reanchorToTask 由 attachActiveTask/resume 锚点纠正共用 — 小欧-2026-12-04
-// 编辑历史: 2026-12-04 小欧 - 三堂会审整改(并发正确性与单一出口):
+// 编辑历史: 2026-12-04 小欧 - 并发正确性与单一出口:
 //   ①kickStream 补换锚代次守卫 anchorSeq: 等旧泵/在飞续传期间若又换锚, 旧代次的 then 不得再复位
 //     ——原会二次 resetTaskStreamState 清掉新代次已收的 seq/steps(步骤重复渲染);
 //   ②resumeStreamRequest 早退不建句柄: 抽 precheckResume 前置判定, 早退(pending_draft/recovering)直接返回,

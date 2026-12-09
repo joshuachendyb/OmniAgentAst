@@ -14,7 +14,7 @@
 # 2026-07-31 - 小欧 - 三堂会审增强:MouseClickInput加clicks(Literal[1,2],默认1=单击/2=双击);KeyboardControlInput docstring补单键示例(shortcut支持enter/esc等单键)
 # 2026-08-05 - 小欧 - 三堂会审修复#7/#11: WindowResizeInput width/height 加 ge=0(防负数尺寸); WindowFocus/WindowResize/SetWindowState window_title 加 min_length=1(防空串过schema); MouseMove x/y 保持不约束(多显示器负坐标合法,避免退化)
 # 2026-08-05 - 小欧 - 三堂会审复核: SetWindowStateInput.window_title description补",不能为空", 与WindowFocusInput/WindowResizeInput描述口径一致
-# 2026-12-02 - 小沈 - P1-1 描述归位: MouseClickInput 补类 docstring 承载"x/y同时传或同时不传(validator兜底)/不传则当前位置点击/clicks=2双击用途"
+# 2026-12-02 - 小沈 - 描述归位: MouseClickInput 补类 docstring 承载"x/y同时传或同时不传(validator兜底)/不传则当前位置点击/clicks=2双击用途"
 #   增强信息(符合本文件 docstring 规范例外第3条); desktop_register 描述收敛为一句话路由。
 # 2026-12-02 - 小沈 - 候补注入整改: ScreenCaptureInput docstring 补全三种模式(全屏/指定区域/多显示器)+display与region/dest互斥警告, 承载原 register 的重复互斥说明。
 """

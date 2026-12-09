@@ -18,12 +18,12 @@ from app.tools.registry import tool_registry
 from app.tools.tool_types import ToolCategory
 
 MEDIA_TOOL_DESCRIPTIONS = {
-    # 2026-12-02 小沈 P1-1 描述归位: 能力详情主体迁到 GenerateImageInput 类 docstring(入检索索引), register 仅留一句话路由。
+    # 2026-12-02 小沈 描述归位: 能力详情主体迁到 GenerateImageInput 类 docstring(入检索索引), register 仅留一句话路由。
     "generate_image": (
         "适用: 用户要求生成/画一张图片, 或基于已有图片编辑(改色/换风格等)时。"
         "模式(文生图/图生图/多图合成)由参考图决定, 模型与参数详见 schema。"
     ),
-    # 2026-12-02 小沈 P1-1 描述归位: 能力详情主体迁到 GenerateVideoInput 类 docstring(入检索索引), register 仅留一句话路由。
+    # 2026-12-02 小沈 描述归位: 能力详情主体迁到 GenerateVideoInput 类 docstring(入检索索引), register 仅留一句话路由。
     "generate_video": (
         "适用: 用户要求生成/制作视频、让图动起来、按首/尾帧控制、或多模态参考生成时。"
         "异步任务常需数分钟, 勿中途重复提交(会重复扣费); 模式(t2v/keyframe/reference)与参数详见 schema。"

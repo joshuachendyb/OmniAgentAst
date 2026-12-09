@@ -39,9 +39,9 @@
 #   供 shell 消费(原来只有 agent 链路注入, API 直调丢静态检查结果); ③注释去 sandbox_gate.py 行号引用(易过期) — 小欧-2026-11-23
 # 2026-11-27 11:15:24 小欧 - 授权改走 grant_temp_auth_scoped(目录级收敛): 与 agent 链路同口径, 同目录换文件免重复授权 — 小欧-2026-11-27
 # 2026-11-27 12:00:19 小欧 - 多目标一次点击全授: auth_paths 逐个 grant, 不逐个弹窗 — 小欧-2026-11-27
-# 2026-12-08 小欧 - P2 信息变薄修复: status.message 归一化为三态词后 /tool/execute 失败响应 error 字段
+# 2026-12-08 小欧 - 信息变薄修复: status.message 归一化为三态词后 /tool/execute 失败响应 error 字段
 #   只剩"失败"二字; _safe_status_message 改 detail 优先(detail 非空取 detail, 否则取 message),
-#   与 Phase1 三态词收敛(全工具 message→detail)对齐, 失败原因不丢。
+#   与三态词收敛(全工具 message→detail)对齐, 失败原因不丢。
 
 
 """

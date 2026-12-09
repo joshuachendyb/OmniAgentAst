@@ -17,14 +17,14 @@
 # 2026-12-03 小欧 - 新增 POST /memory/items/{mem_handle}/edit: 人工编辑正文/标题/主体, 走
 #   write_gate.revise_item 候选制修正(正文/类型变更生成修正候选经 revises 链替换、撞活条目报 conflict
 #   不静默合并、纯标注就地 amend); 敏感内容由 revise 内部门控同口径拦截。
-# 2026-12-03 opencode - 三堂会审落实: edit 仅 active/candidate 可编辑(其它状态 reason=invalid_status);
+# 2026-12-03 opencode - edit 仅 active/candidate 可编辑(其它状态 reason=invalid_status);
 #   正文/类型变更统一为确认后经 revises 链替换旧条目(候选不再编辑时提前作废)。
 # 2026-12-03 opencode - 管理端彻底删除: 新增 POST /memory/items/{mem_handle}/purge(store.purge_item 物理移除
 #   条目+审计链+向量行, FTS 触发器自清, 不可恢复), 与 DELETE(丢弃=软删可恢复)语义相反; DELETE 仅注释补"丢弃"。
-# 2026-12-03 opencode - 三堂会审修正: edit 契约明确为标题/正文/主题(不含 kind/importance), 修正候选再编辑
+# 2026-12-03 opencode - edit 契约明确为标题/正文/主题(不含 kind/importance), 修正候选再编辑
 #   时后端继承原 revises 目标准确替换原活条目; 补 rejected 结果的 dangerous 兜底, 不把门控拒绝误报为 revised。
-# 2026-12-03 opencode - 三堂会审核实整改: 反馈术语统一为"加分/减分", FeedbackIn.accepted 描述与
-#   submit_feedback docstring 对齐前端及 [70] 文档; accepted 语义与升降权行为不变。
+# 2026-12-03 opencode - 反馈术语统一为"加分/减分", FeedbackIn.accepted 描述与
+#   submit_feedback docstring 对齐前端; accepted 语义与升降权行为不变。
 
 """记忆管理路由：管理页候选批量操作与反馈回写的薄壳入口。"""
 import logging

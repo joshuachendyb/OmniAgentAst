@@ -30,7 +30,7 @@
 # 2026-11-24 商量 - SEARCH_PARALLEL_MERGE 默认关→开(False→True): 用户确认默认行为为并行合并(前3家并发+串行尾兜底), 同步 network_schema.py docstring 如实描述默认并行 — 商量-2026-11-24
 # 2026-11-24 商量 - SEARCH_PARALLEL_MERGE 常量删除(改设置项 tool_websearch_parallel_merge, bool 默认开):
 #   开关改由设置页可配(热读 get_config), 代码常量不再承担开关职责; SEARCH_PARALLEL_WIDTH 保留(纯代码常量) — 商量-2026-11-24
-# 2026-12-02 小欧 - 三堂会审整改: 删除随记忆工具收敛已无引用 ERR_MEMORY_GET/NOT_FOUND/UPDATE/DELETE 四常量(YAGNI); 订正 OBS_MEMORY_SEARCH_ROW_LINES 注释对已删除 get_memory 的失实引用。
+# 2026-12-02 小欧 - 删除随记忆工具收敛已无引用 ERR_MEMORY_GET/NOT_FOUND/UPDATE/DELETE 四常量(YAGNI); 订正 OBS_MEMORY_SEARCH_ROW_LINES 注释对已删除 get_memory 的失实引用。
 # 2026-12-09 小欧 - multi_edit 闸门复核: 删 MULTI_EDIT_INPUT_MAX_FILES/EDITS_PER_FILE/TOTAL_BYTES 三道入参硬闸(入参已被 LLM 输出长度天然封顶, 裁剪/拒执行白费一次调用, 超限不拒只执行); 失败表两常量改名 MULTI_EDIT_OUTLIMIT_FAILURES_MAX/REASON_MAX_CHARS 归输出截断类(与 GREP_OUTLIMIT 同族, 非入参闸门); EDIT_INPUT_MAX_BYTES 语义改超限警告照常执行(单 edit/multi_edit 同步, 不再拒绝)。
 # 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名): 超时表/保险丝/FILE_OPERATION_TOOLS/WRITE_PATH_TOOLS 键同步改; 旧名经 TOOL_NAME_ALIASES 归一, 常量前缀 MULTI_EDIT_* 不动(内部命名)
 # 2026-12-09 23:42 小欧 - SKIP_DIRS 补缓存目录(.ruff_cache/.pytest_cache/.mypy_cache), 新增 SKIP_DIR_PREFIXES=(.venv-,) 与 is_skip_dir() 单源助手: 全仓 grep 曾被改名 venv 三万七千文件与 ruff 缓存淹没致超时漏报; grep/listdir/find 遍历剪枝统一走 is_skip_dir — 小欧-2026-12-09

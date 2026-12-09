@@ -25,14 +25,11 @@
 #   不可用的工具既不该被搜到, 也不该被承诺。
 # 2026-11-27 小欧 description 改读 ToolMetadata.resolved_description(): 描述允许 callable(注册表快照动态生成),
 #   BM25 索引与结果回填两处直接取字段会得到函数对象(callable 拼接抛 TypeError)
-# 2026-12-02 小沈 落地searchtool改进方案v1.8四项P0(召回与可控性):
-#   P0-1 _schema_index_text: schema docstring(能力详情主体)+参数名/描述(末位补充)入BM25索引。
-#     原索引只吃register一句话描述,承载核心能力的docstring整体缺席——搜"五种模式"命中5个全错工具而read自己不在列。
-#   P0-4 _stem_en: 英文词形归一(轻量后缀剥离)接入_tokenize 4处英文token产出点,索引/查询双端统一。
-#     writing files/searching files/listing directories等合法英文表达原全部零召回。
-#   P0-2 searchtool增limit参数(建议返回量非硬截断): _apply_category_floor改limit仅约束分数填充名额、
-#     分类代表reps全保留(原(reps+rest)[:top_n]在limit<分类数时会饿死低分分类);ToolSearchInput加limit字段暴露给LLM。
-#   P0-3 warning分支detail附当前可搜能力面(11分类中文名),避免把检索失败误判为无此能力(业界Hermes available_sources同思路)。
+# 2026-12-02 小沈 - searchtool 检索改进(召回与可控性):
+#   schema docstring(能力详情主体)+参数名/描述(末位补充)入BM25索引, 修复核心能力词缺席导致误召回。
+#   英文词形归一(轻量后缀剥离)接入_tokenize 索引/查询双端统一, 修复英文表达零召回。
+#   searchtool 增 limit 参数(建议返回量非硬截断): 分类代表全保留, limit 仅约束分数填充名额。
+#   warning 分支 detail 附当前可搜能力面(11分类中文名), 避免把检索失败误判为无此能力。
 """
 searchtool — BM25 全文检索搜索工具
 【2026-06-22 小健】从 fundamental_tools.py 拆分为独立文件
@@ -41,7 +38,7 @@ searchtool — BM25 全文检索搜索工具
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import math
 import time
 from collections import Counter

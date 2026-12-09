@@ -68,9 +68,9 @@ N3: fetchpage — 获取和处理网页内容
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
-# 2026-12-08 小欧 - Phase2: warning summary 状态词统一完成但有警告
-# 2026-12-08 小欧 - Phase3: success detail 保留(summary 之外仍有独立说明, 旧测试亦依赖)
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: warning summary 状态词统一完成但有警告
+# 2026-12-08 小欧 - 去重: success detail 保留(summary 之外仍有独立说明, 旧测试亦依赖)
 import asyncio
 import base64
 import codecs

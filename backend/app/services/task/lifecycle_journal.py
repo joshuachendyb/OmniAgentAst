@@ -4,7 +4,7 @@
 # 编辑历史: 2026-12-07 小欧 - 新建: 生命周期事件由"可丢信封"升为"持久可靠流"。
 #   只收不可再生事件(task_started/ended/status_changed/hitl_pending/settled),
 #   心跳等可再生遥测不入库(见 event_bus.PERSISTED_EVENT_TYPES) — 小欧-2026-12-07
-# 2026-12-09 小欧 - P1-2过渡: append检查rowcount, INSERT OR IGNORE未插入时warning防静默丢事件; 仍单worker部署
+# 2026-12-09 小欧 - append检查rowcount, INSERT OR IGNORE未插入时warning防静默丢事件; 仍单worker部署
 import json
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple

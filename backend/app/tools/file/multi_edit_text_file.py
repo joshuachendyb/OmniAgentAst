@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-12-08 小欧 - 新建: multi_edit 批量编辑工具。依 [1]Omni系统Tool编写规范: 结构化列表参数走扁平
-#   List[Dict]+json_schema_extra(§2.4), 出口私有 builder 三态复用(§3.2), 错误码取 ERR_*(§3.2.1),
+# 2026-12-08 小欧 - 新建: multi_edit 批量编辑工具。依 Omni 系统 Tool 编写规范: 结构化列表参数走扁平
+#   List[Dict]+json_schema_extra, 出口私有 builder 三态复用, 错误码取 ERR_*,
 #   helper 只返 raw dict / 计时仅主函数(铁规1/3)。
 # 2026-12-09 小欧 - 修正失败计数: detail/hint 的失败项数改用 records 真实计数(failure_count 参数), 不再用截断后 failures 列表长度, 与 metrics.failures 口径一致。
 # 2026-12-09 小欧 - 归一化改逐项隔离: 文件级/编辑级结构错误只跳过该项并记入失败表, 仅 files 本身非法才整批失败, 避免一项结构错浪费整批已通过项。
 # 2026-12-09 小欧 - edit_index 对齐原始序号: 归一化给干净 edit 带原始 1 基序号 idx, _build_plans 打标用 e["idx"], 不再用清洗后 enumerate 序号, 防剔除后错位。
 # 2026-12-09 小欧 - 循环奇点整改(仅 multi_edit, 不动单 edit): old_string 同步 LF 归一防 CRLF 文件多行匹配失败; 三引号拒绝前置到替换前防误报未找到; before/after 空文件文案对齐; new_string 字面 \r 改义注释明示。
-# 2026-12-09 小欧 - 出口三态拆分(依 [1] 规范 §3.2.3/§3.2.4/§3.4.2 范本): _build_multi_edit_llm_data 改显式三分支(error 全部失败/warning 部分成功/success 全部成功), 判态移至调用方显式传入, 不再在 builder 内由 success 推导 warning; message 两段组装(第1段三态短语+第2段关键结果), success 态 code/detail 恒空串, warning 态 detail 三源拼接不丢信息。设计说明书 5.5/4.7 旧写法与现行规范不符, 以规范为准。
+# 2026-12-09 小欧 - 出口三态拆分(依 Tool 编写规范范本): _build_multi_edit_llm_data 改显式三分支(error 全部失败/warning 部分成功/success 全部成功), 判态移至调用方显式传入, 不再在 builder 内由 success 推导 warning; message 两段组装(第1段三态短语+第2段关键结果), success 态 code/detail 恒空串, warning 态 detail 三源拼接不丢信息。
 # 2026-12-09 小欧 - 三态文案整改: error 的 message 只放分类要点不再整段复制 detail; summary 文件数统一为尝试数(error)/已落盘数(success/warning 并明示成功编辑); warning 的未替换处数明示属已成功编辑范围, 与失败项分开计数; error 缺省 hint 改中性重试提示, 不再对内部错误误指参数。
-# 2026-12-09 小欧 - 出口承载整改(依 [1] §3.2.3/§3.2.4 与 formatter 已支持类型): data 按分发顺序定形状(success/warning 只带 diff 留 data 不进 llm_data 同单 edit :747-748 命中 #24; error 只带 rows+columns 命中 #5 rows, 同带两键必丢 diff); 失败全表进 status.detail(error 概要+逐条行/warning 逐条行); action.params 补 files 计数摘要供处理对象派生; error 态 metrics 补 files/failures 带 text 计数。
-# 2026-12-09 小欧 - 三堂会审整改(全局KISS/10规范, 功能增强不退化): 阶段2逐文件try隔离+原子写(同目录临时文件fsync后os.replace, 失败清理临时文件不留半成品; hook路径备份由execute_with_safety提供, 无hook路径靠原子写保完整); 归一化补总量字节闸门+逐项裁剪记失败+sorted(key=repr)/resolve捕获ValueError+normcase去重; CRLF探测改open().read(8192)且读失败记文件级失败不静默按LF; 阶段1整文件处理下沉to_thread防阻塞事件循环; 失败翻转收敛单一_flip_file_records(异常分支翻转过不再双记); 全无操作判态明示未写盘; error metrics改真实计数; builder分类词显式传参category去冒号反解析+默认metrics补files键; 产物条目改artifact_from_file; _err_data/_fail_lines/_err_metrics提模块级。
+# 2026-12-09 小欧 - 出口承载整改(依 Tool 编写规范与 formatter 已支持类型): data 按分发顺序定形状(success/warning 只带 diff 留 data 不进 llm_data 同单 edit; error 只带 rows+columns, 同带两键必丢 diff); 失败全表进 status.detail(error 概要+逐条行/warning 逐条行); action.params 补 files 计数摘要供处理对象派生; error 态 metrics 补 files/failures 带 text 计数。
+# 2026-12-09 小欧 - 整改(全局KISS/10规范, 功能增强不退化): 阶段2逐文件try隔离+原子写(同目录临时文件fsync后os.replace, 失败清理临时文件不留半成品; hook路径备份由execute_with_safety提供, 无hook路径靠原子写保完整); 归一化补总量字节闸门+逐项裁剪记失败+sorted(key=repr)/resolve捕获ValueError+normcase去重; CRLF探测改open().read(8192)且读失败记文件级失败不静默按LF; 阶段1整文件处理下沉to_thread防阻塞事件循环; 失败翻转收敛单一_flip_file_records(异常分支翻转过不再双记); 全无操作判态明示未写盘; error metrics改真实计数; builder分类词显式传参category去冒号反解析+默认metrics补files键; 产物条目改artifact_from_file; _err_data/_fail_lines/_err_metrics提模块级。
 # 2026-12-09 小欧 - 闸门复核整改: 删文件数/单文件编辑数/new_string总量三道入参硬闸(入参已被LLM输出长度天然封顶, 裁剪/拒执行白费一次调用, 改为全部执行逐项隔离); 失败表两常量改名MULTI_EDIT_OUTLIMIT_*归输出截断类; 单文件超EDIT_INPUT_MAX_BYTES改警告照常执行不再整文件拒绝, 警告并入plan safety_hint走warning出口。
 # 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名): action.tool 同步改; 函数名 multi_edit 不动(内部调用)
 """
@@ -199,7 +199,7 @@ def _fail_lines(rows: List[Dict[str, Any]]) -> str:
 
 
 def _err_data(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """error 态 data 统一形状 {rows, columns}(命中 formatter #5 rows) — 模块级单一真源 — 小欧 2026-12-09"""
+    """error 态 data 统一形状 {rows, columns}(formatter rows 段) — 模块级单一真源 — 小欧 2026-12-09"""
     return {"rows": rows, "columns": ["path", "edit_index", "reason"]}
 
 
@@ -220,12 +220,12 @@ def _build_multi_edit_llm_data(
     metrics: Optional[Dict[str, Any]] = None,
     category: str = "",
 ) -> Dict[str, Any]:
-    """批量 llm_data 三态组装 — 依 [1] 规范 §3.2.3/§3.2.4/§3.4.2 范本(显式三分支, 判态由调用方传入):
+    """批量 llm_data 三态组装 — 依 Tool 编写规范范本(显式三分支, 判态由调用方传入):
     error=全部失败(code=ERR_FILE_EDIT_FAILED, detail 分类详述真因, message 两段: 失败：{分类要点}, 不整段复制 detail);
     warning=部分成功(code="", detail 多源拼接不丢信息, message 两段: 完成但有警告：{关键结果});
     success=全部成功(code/detail 恒空串, message 两段: 成功：{关键结果})。
     file_count 口径: error 为尝试文件数(0 时省略数字), warning/success 为已落盘文件数(summary 明示成功编辑)。
-    错误码公用 ERR_FILE_EDIT_FAILED(单码, 同 edit); files 为大型结构化数组, 入参快照省略(同 schedule, 依 §3.2.1)。
+    错误码公用 ERR_FILE_EDIT_FAILED(单码, 同 edit); files 为大型结构化数组, 入参快照省略(同 schedule)。
     失败计数用 records 真实数(failure_count), 不用截断后 failures 列表长度(超上限截断会少报) — 小欧 2026-12-09
     承载分工(2026-12-09 整改): diff 只进 data["diff"] 不进 llm_data(同单 edit); 失败全表进 status.detail
     (error 由调用方拼首条概要+指针, warning 由本函数拼逐条行); action.params 放 files 计数摘要字符串
@@ -290,7 +290,7 @@ def _build_multi_edit_llm_data(
             "duration_ms": duration_ms,
             "metrics": _metrics,
         }
-    # success 态: code/detail 恒空串(§3.2.3); hint 若非空说明调用方误传警告信号, 降级 warning 不静默吞 — 小欧 2026-12-09
+    # success 态: code/detail 恒空串; hint 若非空说明调用方误传警告信号, 降级 warning 不静默吞 — 小欧 2026-12-09
     if _hint:
         return {
             "summary": f"成功编辑{file_count}个文件，完成但有警告：替换 {applied}/{total_matches} 处；新增{added}行，删除{removed}行",
@@ -588,7 +588,7 @@ def _commit_plans(
 async def multi_edit(files: List[Dict[str, Any]]) -> Dict[str, Any]:
     """一次编辑多个文件的多处内容; 逐项隔离部分成功(全部成功success/部分成功warning/全部失败failure) — 2026-12-08 小欧"""
     t0 = _time_mod.perf_counter()   # 计时只在主函数(铁规3), 第一行
-    # data 形状按 formatter 分发顺序定(冒烟实测): #5 rows(:342) 先于 #24 diff(:411) 命中且只渲染一键,
+    # data 形状按 formatter 分发顺序定(冒烟实测): rows 段先于 diff 段命中且只渲染一键,
     #   故 success/warning 只带 diff(失败明细由 status.detail 承载)、error 只带 rows+columns(诊断补充段渲染);
     #   同带两键必丢 diff、detail 写 data.rows 指针会触发补充段键名过滤整表丢失 — 小欧 2026-12-09
     def _fc_of(_recs: List[Dict[str, Any]]) -> int:
@@ -671,7 +671,7 @@ async def multi_edit(files: List[Dict[str, Any]]) -> Dict[str, Any]:
                 hint="请按错误行逐项修正后重试；已写入文件有回收站备份",
                 metrics=_err_metrics(_fc_of(records), len(files) if isinstance(files, list) else 0), category="全部失败（成功0处）"))
 
-        # success/warning 的 data 只带 diff(同单 edit data["diff"] 口径, 命中 #24 行×列渲染):
+        # success/warning 的 data 只带 diff(同单 edit data["diff"] 口径, 按行×列渲染):
         #   只收 applied>0 且已落盘文件的 diff 按文件分段拼接; 逐文件 applied/total_matches 已在
         #   llm_data.metrics 汇总承载; 失败明细由 status.detail 逐条行承载, 不再单列 results/rows — 小欧 2026-12-09
         _diff_parts = [f"── {p['path']} ──\n{p['diff']}" for p in plans if p["applied"] > 0 and p["path"] in written]
@@ -706,7 +706,7 @@ async def multi_edit(files: List[Dict[str, Any]]) -> Dict[str, Any]:
         # 聚合后按上限再截断一次: 单文件各自截过, 但 20 文件聚合仍可数倍超长, hint 超长无益
         syntax_agg = "；".join(f"{p['path']}: {p['syntax_warning']}" for p in plans if p["path"] in _written_set and p["syntax_warning"])[:EDIT_OUTPARM_LIMIT_SAFETY]
         safety_agg = "；".join(f"{p['path']}: {p['safety_hint']}" for p in plans if p["path"] in _written_set and p["safety_hint"])[:EDIT_OUTPARM_LIMIT_SAFETY]
-        # 判态在调用方(依 [1] §3.4.2 范本): 有任一警告信号即 warning(部分成功), 否则 success(全部成功); error 已在上方全灭分支返回 — 小欧 2026-12-09
+        # 判态在调用方(依 Tool 编写规范范本): 有任一警告信号即 warning(部分成功), 否则 success(全部成功); error 已在上方全灭分支返回 — 小欧 2026-12-09
         _is_warning = bool(failures or warnings or safety_agg or syntax_agg or _total_matches > _applied_total)
         llm_data = _build_multi_edit_llm_data(
             "warning" if _is_warning else "success", int((_time_mod.perf_counter() - t0) * 1000), len(written),
@@ -714,7 +714,7 @@ async def multi_edit(files: List[Dict[str, Any]]) -> Dict[str, Any]:
             added=_added, removed=_removed, safety_hint=safety_agg,
             syntax_warning=syntax_agg, batch_warnings=warnings, failures=failures,
             failure_count=_failure_count, metrics=metrics)
-        # 多条目用 declare_artifacts 基座入口(规范 §3.3.2), 条目由 artifact_from_file 规范化(禁手搓 dict) — 小欧 2026-12-09
+        # 多条目用 declare_artifacts 基座入口, 条目由 artifact_from_file 规范化(禁手搓 dict) — 小欧 2026-12-09
         other_data = declare_artifacts({}, [
             artifact_from_file(p["path"])
             for p in plans if p["path"] in _written_set   # 只声明已落盘文件为产物(同单edit成功后声明口径)

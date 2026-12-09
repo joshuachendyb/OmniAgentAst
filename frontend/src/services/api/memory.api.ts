@@ -15,12 +15,12 @@
 // 2026-12-02 22:58:17 小欧 - 删 MemoryListParams.expiring_days 死字段, getStats 注释去过期/临期措辞。
 // 2026-12-03 小欧 - 新增 editItem: 人工编辑走 write_gate.revise_item 候选制修正(正文/类型变更生成修正
 //   候选待确认、纯标注就地更新、撞活条目报 conflict), 返回 change_type/reason 供前端如实提示。
-// 2026-12-03 opencode - 三堂会审落实: 反馈降权文案统一"有误"; 删 auto_superseded 字段, 修正候选一律
+// 2026-12-03 opencode - 反馈降权文案统一"有误"; 删 auto_superseded 字段, 修正候选一律
 //   确认后经 revises 链替换旧条目; reason 契约补 invalid_status(非 active/candidate 不可编辑)。
 // 2026-12-03 opencode - 管理端彻底删除: 新增 purgeItem(POST .../purge, 物理移除条目+审计+向量, 不可恢复),
 //   与 deleteItem(丢弃=软删可恢复)并存; deleteItem 注释改"丢弃"。
 // 2026-12-03 opencode - 术语精简: purgeItem 注释"彻底删除"→"删除"(物理移除语义/接口不变)。
-// 2026-12-03 opencode - 三堂会审核实整改: 后端编辑契约已收敛为标题/正文/主题(删 kind/importance), 历史条目中
+// 2026-12-03 opencode - 后端编辑契约已收敛为标题/正文/主题(删 kind/importance), 历史条目中
 //   "类型变更"措辞为当时设计记录不删; 当前契约以 MemoryEditBody 三字段为准。
 
 import api from './client';

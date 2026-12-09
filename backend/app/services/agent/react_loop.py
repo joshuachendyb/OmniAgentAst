@@ -362,12 +362,12 @@ async def run_react_cycle(
             except Exception as _step_err:
                 if _is_recoverable_error(_step_err):
                     if tool_rounds(agent) > _tool_rounds_before:
-                        agent._consecutive_retry_errors = 0  # 三堂P2整改：本轮已真实执行后异常，连胜先归零再计本错（上方try内归零被异常跳过时在此补正）
+                        agent._consecutive_retry_errors = 0  # 本轮已真实执行后异常，连胜先归零再计本错（上方try内归零被异常跳过时在此补正）
                     agent._retry_count = getattr(agent, '_retry_count', 0) + 1  # 统计总计（永不清零，落库读数）— 小欧 2026-12-09 与连续门禁拆分
                     agent._consecutive_retry_errors = getattr(agent, '_consecutive_retry_errors', 0) + 1  # 连续门禁（进展轮上方归零）
                     if agent._consecutive_retry_errors > 3 or agent._retry_count > 10:
                         logger.error(f"[run_react_cycle] 可恢复错误重试超限: {_step_err}")
-                        _limit_text = "连续可恢复错误重试已达上限(3次)" if agent._consecutive_retry_errors > 3 else "累计可恢复错误重试已达上限(10次)"  # 2026-12-09 小欧 三堂P2整改：文案区分双限触发源
+                        _limit_text = "连续可恢复错误重试已达上限(3次)" if agent._consecutive_retry_errors > 3 else "累计可恢复错误重试已达上限(10次)"  # 2026-12-09 小欧：文案区分双限触发源
                         _fs = agent._step_emitter.emit_final_with_stats(FinalStep(
                             step=agent.llm_call_count,
                             response=f"{_limit_text}: {_step_err}",

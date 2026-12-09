@@ -23,7 +23,7 @@
 #   让 LLM 事前知道归约行为, 减少无效重试
 # 2026-12-03 17:12:50 小欧 - ReadmediaInput docstring 去重(删与 register 重复的 Base64 句), 保留格式清单与 URL/PDF→fetchpage 边界 — 小欧-2026-12-03
 # 2026-12-09 小欧 - MultiEditInput docstring 改 schedule/question 分工: 能力详情(适用/逐项隔离/字段清单)归 docstring, 参数细节归字段 description; register 描述改一句话路由不再拼接整段参数描述
-# 2026-12-09 小欧 - 三堂会审整改: EditInput.mode 改 Literal[EDIT_MODES] 真单源(原裸 str 与常量漂移静默); MultiEditInput.files 补 minItems=1 与文案 1~N 一致; docstring 删字段清单句(与 description 双写去重)。
+# 2026-12-09 小欧 - 整改: EditInput.mode 改 Literal[EDIT_MODES] 真单源(原裸 str 与常量漂移静默); MultiEditInput.files 补 minItems=1 与文案 1~N 一致; docstring 删字段清单句(与 description 双写去重)。
 """
 File Schema - 文件工具参数模型
 
@@ -47,8 +47,8 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from app.tools.tool_constants import (
-    MULTI_EDIT_FILES_PARAM_DESC,
     MULTI_EDIT_FILE_ITEM_SCHEMA,
+    MULTI_EDIT_FILES_PARAM_DESC,
     OBS_READ_MAX_ROWS,
 )
 

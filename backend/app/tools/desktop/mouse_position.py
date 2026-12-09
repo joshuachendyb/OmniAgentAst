@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
+# 2026-10-04 小欧 - 删action.target(params承载目标)+document params file_path→path
 """
 mouse_position — 获取鼠标当前位置
 【2026-06-22 小健】从 desktop_tools.py 拆分为独立文件
@@ -12,7 +12,7 @@ mouse_position — 获取鼠标当前位置
 # 2026-07-30 - 小欧 - error_detail/hint修正:不提win32api/pywin32(实际用ctypes标准库)
 # 2026-07-31 - 小欧 - 三堂会审修复B19:补import ctypes.wintypes,原ctypes主路径因未导入该子模块抛AttributeError成为死代码,始终走pyautogui fallback
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 获取鼠标位置→鼠标位置
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import ctypes
 import ctypes.wintypes
 import time as _time_mod

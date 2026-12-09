@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
+# 2026-10-04 小欧 - 删action.target(params承载目标)+document params file_path→path
 """
 window_info — 列出所有窗口
 【2026-06-22 小健】从 desktop_tools.py 拆分为独立文件
@@ -13,7 +13,7 @@ window_info — 列出所有窗口
 # 2026-07-30 - 小欧 - hint区分非Windows平台vs缺pywin32库
 # 2026-08-05 - 小欧 - 三堂会审修复#3: find_windows_by_title 加 IsWindowVisible 过滤, 与 window_focus/window_resize 枚举口径统一, 避免 set_window_state 操作隐藏窗口
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 获取→取窗口信息
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import platform
 import time as _time_mod
 from typing import Any, Dict, List, Optional

@@ -1,6 +1,6 @@
 
 # -*- coding: utf-8 -*-
-# 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
+# 2026-10-04 小欧 - 删action.target(params承载目标)+document params file_path→path
 """
 query_calendar — 节日/日期查询
 【2026-06-22 小健】从 time_tools.py 拆分为独立文件
@@ -10,7 +10,7 @@ query_calendar — 节日/日期查询
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 日历查询→查日历
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import time as _time_mod
 from datetime import datetime

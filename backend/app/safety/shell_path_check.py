@@ -53,7 +53,7 @@
 # 2026-11-27 小欧 - 合并结果补全: ①文案追加"同批动作共 N 项 + 一并授权的全部路径"(原只留首个动作说明,
 #   用户看不出同时授了写目录); ②auth_paths 统一走 all_auth_paths() 单源(原手写 auth_paths or auth_path 双份兜底);
 #   ③sandbox_required 取任一(原只取首个, 多动作时可能漏走沙箱预检) — 小欧-2026-11-27
-# 2026-12-03 15:55:55 小欧 - 依北京老陈令, 读线移除系统源外泄拦截: 权限矩阵禁区·系统 读=PASS,
+# 2026-12-03 15:55:55 小欧 - 读线移除系统源外泄拦截: 权限矩阵禁区·系统 读=PASS,
 #   bash 通道读系统目录按矩阵放行(装打印机需查看 spool\drivers / Program Files\Canon);
 #   删/写线判定零改动, SCOPE_FORBIDDEN_SYSTEM 仍用于 cwd 禁止执行。
 """
@@ -155,7 +155,7 @@ def _judge_actions(actions: List[PathAction], command: str) -> Optional[SafetyRe
                            f"path={action.path}, command={command.strip()[:200]}")
             return SafetyResult(blocked=True, safety_level=SafetyLevel.BLOCK_COMMAND,
                                 message=f"路径含非法 shell 元字符, 拒绝执行: {action.path}")
-        # 2026-12-03 15:55:55 小欧 - 依北京老陈令移除系统源外泄拦截: 权限矩阵禁区·系统 读=PASS,
+        # 2026-12-03 15:55:55 小欧 - 移除系统源外泄拦截: 权限矩阵禁区·系统 读=PASS,
         #   bash 通道读系统目录按矩阵放行(cat/Get-ChildItem 等只读探查不再硬拦)。
         #   危险外带由命令层/写线/删线判定, 读线不另立一道; dual_path_check 仍保留同口径拦截。
         _ok, _msg, _ = read_path_check.validate_read(action.path)

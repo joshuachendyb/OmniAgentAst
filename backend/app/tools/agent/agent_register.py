@@ -36,7 +36,7 @@
 #   的注册/入参模型/examples/实现引用; 去掉 ×5 重复的 _MEMORY_TOOL_ORDER_HINT; 两工具随 memory.enabled 显隐。
 # 2026-12-02 小沈 - 复核整改: 描述字典前注释"三件套"→"记忆工具"、_register_agent_tools docstring 补 subagent 与记忆工具, 消除与两件套实现的矛盾。
 # 2026-12-02 14:17:53 小欧 - subagent 可用类型列表按 deny_agents 过滤，禁止类型不进工具描述；静态描述与 examples 保持原口径不动。
-# 2026-12-02 小欧 - 三堂会审整改: import 块按 ruff I001 收口(services 组前移)。
+# 2026-12-02 小欧 - import 块按 ruff I001 收口(services 组前移)。
 # 2026-12-03 00:47 小欧 - subagent 工具描述去掉 model 参数说明, 与 DelegateAgentInput 隐藏保持一致(LLM 不可再指定模型)
 """
 agent_register — 智能体交互工具注册点(question / schedule / subagent)
@@ -65,13 +65,13 @@ from app.tools.tool_types import ToolCategory
 
 # 描述仅作一句话路由/适用场景说明, 能力详情写在 Schema 类 description(会进 JSON Schema 发给 LLM)。
 AGENT_TOOL_DESCRIPTIONS = {
-    # 2026-11-19 小欧: 工具级路由描述; 2026-12-02 小沈 P1-1 能力详情迁到 QuestionInput 类 docstring, register 收敛一句话路由
+    # 2026-11-19 小欧: 工具级路由描述; 2026-12-02 小沈 能力详情迁到 QuestionInput 类 docstring, register 收敛一句话路由
     "question": (
         "适用于:任务中有不确认的处理方法的时候邀请用户决策发问的场景"
         "（有歧义、指令理解不准确、处理有多个方案，需用户进一步给出准确答复）。"
         "阻塞等待用户回答后继续; questions 字段结构见 schema。"
     ),
-    # 2026-11-19 小欧: 工具级路由描述; 2026-12-02 小沈 P1-1 能力详情迁到 ScheduleInput 类 docstring, register 收敛一句话路由
+    # 2026-11-19 小欧: 工具级路由描述; 2026-12-02 小沈 能力详情迁到 ScheduleInput 类 docstring, register 收敛一句话路由
     "schedule": (
         "适用: 任务含多步骤(≥3)或用户索要计划时创建/更新/结束用户可见执行计划清单, 长任务中实时更新及时通知; 单一简单步骤严禁使用。"
         "items/plan_stage 字段结构见 schema。"

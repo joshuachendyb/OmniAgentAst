@@ -12,7 +12,7 @@
 # 2026-10-20 小欧 - find 搜索根类型校验: EXISTS→LIST_DIR(must_be=dir), 文件当搜索根原空匹配误报成功, 现报"不是目录"
 # 2026-11-13 商量 - 文件名匹配模式支持花括号多扩展名: fnmatch 不认 {a,b}, LLM 写 "*.{py,ts,tsx}"
 #   必然 0 命中; 改走单源 expand_braces 展开后任一模式命中即算命中(与 grep 工具同一单源, 不重复实现)
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 # 2026-12-09 23:42 小欧 - 遍历剪枝收敛公用 is_skip_dir 单源(缓存目录+改名venv前缀), 删除私有 _SKIP_DIRS 重复名单(其成员已全量并入公用名单), 仅额外保留 find 专属 site-packages 剪枝 — 小欧-2026-12-09
 
 import asyncio

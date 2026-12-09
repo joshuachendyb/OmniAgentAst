@@ -4,7 +4,7 @@
 # 2026-12-06 小欧 - 多次迭代: 签名层+评分层、候选单源解码、BOM/UTF16/混合编码场景覆盖
 # 2026-12-07 小欧 - 重写判定核心: 证据分层(字节确定性>损坏率>文本可信度>编码先验), 取消散落启发式罚分;
 #   解码出口统一归一 LF 并剥离 BOM; BOM 相对偏移补偿; 无 BOM UTF-16 与 CJK 歧义标 suspect。
-# 2026-12-07 小欧 - 三堂会审整改: 评分化简为"两档硬权重+一个坏证据桶", 删跨族疑义冗余规则与无用常量。
+# 2026-12-07 小欧 - 评分化简为"两档硬权重+一个坏证据桶", 删跨族疑义冗余规则与无用常量。
 # 2026-12-07 小欧 - 名副实整改: 文件名 text_encoding.py → text_codec.py, decode_bytes → decode_text_normalized,
 #   resolve_text_encoding → resolve_encoding, detect_file_encoding → detect_encoding; 模块产出归一化文本, 名字如实表达。
 # 2026-12-09 小欧 - 修采样边界误报可疑: _trim_partial_tail 判据改用 exc.end 是否触及采样末尾
@@ -101,7 +101,7 @@ def _mix_script(code: int) -> Optional[str]:
 
 def _normalize_newlines(text: str) -> str:
     """内部文本唯一形态: LF, 无 BOM — 小欧 2026-12-07"""
-    # 只剥一个 BOM: 正文合法开头的 U+FEFF(零宽不换行空格)不得误删 — 三堂会审 P2 整改
+    # 只剥一个 BOM: 正文合法开头的 U+FEFF(零宽不换行空格)不得误删
     return text.replace("\r\n", "\n").replace("\r", "\n").removeprefix("\ufeff")
 
 

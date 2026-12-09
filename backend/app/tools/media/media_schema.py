@@ -9,8 +9,8 @@
   prompt 引导用 <Picture N>/<Audio N>/<Video N> 指代素材 — 小欧-2026-11-20
 编辑历史: 2026-11-20 小欧 按厂商文档(agnes-image-2.1/2.5-flash)补全生图全能力: GenerateImageInput 加 images(多图合成)/
   size(1K~4K档位)/ratio(8种宽高比); 实测 agnes 档位+ratio、sensenova WIDTHxHEIGHT 由后端按 provider 翻译 — 小欧-2026-11-20
-编辑历史: 2026-12-02 小沈 P1-1 描述归位: 能力详情主体(适用场景/mode语义/model防传错/产物呈现规则)从 register 迁到
-  GenerateImageInput/GenerateVideoInput 类 docstring(P0-1 已让 docstring 入检索索引), register 收敛为一句话路由; 字段级描述不动。
+编辑历史: 2026-12-02 小沈 描述归位: 能力详情主体(适用场景/mode语义/model防传错/产物呈现规则)从 register 迁到
+  GenerateImageInput/GenerateVideoInput 类 docstring(检索索引可见), register 收敛为一句话路由; 字段级描述不动。
 """
 from typing import Any, Dict, List, Optional
 

@@ -94,7 +94,7 @@ DESKTOP_TOOL_DESCRIPTIONS = {
     # 2026-12-02 小沈 候补注入整改: action 5个枚举的中文含义已由 SetWindowStateInput 类 docstring 详列, register 去掉重复的枚举展开, 仅留一句话路由。
     "set_window_state": """窗口状态操作,action决定操作类型(maximize/minimize/restore/topmost/unpin,各操作含义见schema)。window_title支持大小写不敏感的子串匹配。适用场景:需要控制窗口显示状态时使用。""",
 
-    # 2026-12-02 小沈 P1-1 描述归位: 点击行为详情(x/y同时传或同时不传/不传则当前位置/clicks=2双击)迁到 MouseClickInput 类 docstring, register 仅留一句话路由。
+    # 2026-12-02 小沈 描述归位: 点击行为详情(x/y同时传或同时不传/不传则当前位置/clicks=2双击)迁到 MouseClickInput 类 docstring, register 仅留一句话路由。
     "mouse_click": """在指定位置进行鼠标单击/双击。x/y为屏幕绝对坐标(可选,不传则在当前位置点击),button为left/right/middle(默认left),clicks为点击次数(1=单击/2=双击,默认1)。适用场景:需要模拟点击按钮、选择菜单项、双击打开文件或单元格时使用。""",
 
     "mouse_move": """移动鼠标到指定屏幕坐标位置。x/y为屏幕绝对坐标(像素,左上角为原点)。适用场景:需要将鼠标移动到特定位置进行后续操作时使用。""",

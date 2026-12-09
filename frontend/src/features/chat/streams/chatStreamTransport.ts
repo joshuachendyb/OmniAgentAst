@@ -69,7 +69,7 @@
 // 编辑历史: 2026-12-04 小欧 - 续传单飞改"句柄制": resumeStreamRequest 拆为单飞包装 + runResume 主体,
 //   在飞态由 s.resumeDone 承载(替代 resumeInFlight 布尔, 一事实一字段); 句柄供 store 接流闸门
 //   等待旧续传真正退出, 根治"新任务已锚定但被单飞守卫弹回 → 无人接流" — 小欧-2026-12-04
-// 编辑历史: 2026-12-04 小欧 - 三堂会审整改: 两道早退守卫(pending_draft/recovering)+pollSignal 复位抽为
+// 编辑历史: 2026-12-04 小欧 - 整改: 两道早退守卫(pending_draft/recovering)+pollSignal 复位抽为
 //   precheckResume 单点, 由包装层在建句柄**之前**调用——原主体内早退时句柄已置位, 会留一个微任务的
 //   有效期让 hasInflightWork/对账活流闸误判"续传在飞"而跳过恢复 — 小欧-2026-12-04
 

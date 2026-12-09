@@ -48,7 +48,7 @@ from app.tools.timer.timer_set import timer_set
 # 能力详情与默认支持的能力只写在对应 Schema 类的 docstring 里(会进入 JSON Schema 发给 LLM);
 # 本字典仅作一句话路由/适用场景说明,严禁重复 schema docstring 内容。
 TIMER_TOOL_DESCRIPTIONS = {
-    # 2026-12-02 小沈 P1-1 描述归位: 触发分支详情(会话内自动发起任务 vs 无会话走文本/URL回调)迁到 TimerSetInput 类 docstring, register 仅留一句话路由。
+    # 2026-12-02 小沈 描述归位: 触发分支详情(会话内自动发起任务 vs 无会话走文本/URL回调)迁到 TimerSetInput 类 docstring, register 仅留一句话路由。
     "timer_set": """设置一个定时器,在指定的延迟后触发。delay为延迟秒数(1~86400,最长24小时),callback为触发时的内容。适用场景:需要延迟执行、定时通知用户或到点自动发起任务时使用。到点的触发路径(会话内自动执行/无会话走文本或URL回调)见 schema。""",
 
     "timer_clear": """清除(取消)一个已设置的定时器。timer_id为必填参数,由timer_set返回的完整ID。适用场景:需要取消已设置的定时器时使用。""",

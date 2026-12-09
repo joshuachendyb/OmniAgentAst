@@ -108,7 +108,7 @@
 #   payload, 以覆盖"会话 link 开关值随消息携带"这条新链路(默认 None=不携带, 后端沿用会话现值,
 #   故其余 76 个 case 行为不变) — 小欧-2026-10-03
 # 2026-11-14 商量 - _fetch_injected_messages 随 list_session_tasks.merged_inputs 契约升级 {content,msg_kind}[] 同步取 content(禁 backward 双读) — 商量-2026-11-14
-# 2026-12-04 小欧 - 共享会话串行在一会话硬保证(P0/P1 等非PAR case): 复用前核对 session 仍存在(失效清空重建, 不硬失败);
+# 2026-12-04 小欧 - 共享会话串行在一会话硬保证(非PAR case): 复用前核对 session 仍存在(失效清空重建, 不硬失败);
 #   _wait_shared_session_idle 由"查询异常视空闲放行"改 fail-closed(无法确认空闲则有界等待, 防 session_busy 串行破坏); 仅测试辅助不提交
 """
 E2E测试核心测试脚本和代码

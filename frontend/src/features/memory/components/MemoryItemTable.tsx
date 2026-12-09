@@ -20,7 +20,7 @@
 //   移除本表 onConfirm/onReject, 由 MemoryItemActions 的 allowCandidateDecision=false 控制, 治理动作(采纳/纠正/删除/恢复)不变。
 // 2026-12-03 小欧 - 语义澄清: 采纳/纠正补 title 说明其"质量反馈/调权"语义(非再次确认); 批量纠正补二次确认, 与单条一致。
 // 2026-12-03 小欧 - 接入编辑: 新增 onEdit 透传 MemoryItemActions, active/candidate 可编辑(正文变更生成修正候选)。
-// 2026-12-03 opencode - 三堂会审落实: 批量降权按钮/确认文案由"纠正"统一为"有误", 行为不变。
+// 2026-12-03 opencode - 批量降权按钮/确认文案由"纠正"统一为"有误", 行为不变。
 // 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 批量删除文案改"批量丢弃"(软删可恢复); 接 onPurge 逐行彻底删除
 //   (物理移除、不可恢复), 与 MemoryItemActions 共用。
 // 2026-12-03 opencode - 列间留白压到最小+正文加宽: 内容列去固定宽改唯一弹性列吃满容器剩余空间,

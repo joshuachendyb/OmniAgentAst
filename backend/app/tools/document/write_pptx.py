@@ -29,7 +29,7 @@ D8: write_pptx — 写入PPT文档
 # 2026-07-31 - 小欧 - CRITICAL: _add_pptx_table 中 Inches 导入在使用之后(NameError崩溃)。移动 import 到函数顶部，确保 Inches(2) fallback 可用
 # 2026-07-31 - 小欧 - Bug④/⑥/⑭修复: 正文占位符按类型(BODY/OBJECT/VERTICAL_BODY)选择, 防封面SUBTITLE被content覆盖; falsy-zero改is not None; 表高超版心时跳过防负高度
 # 2026-08-13 - 小欧 - A5职责拆分: permission_error_hint/hint_for_write_error 导入源从 app.tools.validate.file_path_checker 改为 app.tools.toolhelper.error_hints
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import time as _time_mod
 from pathlib import Path

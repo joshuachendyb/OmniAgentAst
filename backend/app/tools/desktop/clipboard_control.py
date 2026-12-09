@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
+# 2026-10-04 小欧 - 删action.target(params承载目标)+document params file_path→path
 """
 clipboard_control — 剪贴板操作(read/write)
 【2026-06-22 小健】合并clipboard_read+clipboard_write为统一入口
@@ -21,7 +21,7 @@ clipboard_control — 剪贴板操作(read/write)
 # 2026-07-31 - 小欧 - 三堂会审修复B10:截断后char_count原为截断长度+标记,改报原始长度original_len
 # 2026-07-31 - 小欧 - 三堂会审修复B26:read路径pyperclip.paste失败补warning日志与write路径对齐
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 剪贴板→剪贴读写
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import ctypes
 import time as _time_mod
 from typing import Any, Dict, Literal, Optional

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
+# 2026-10-04 小欧 - obs 调整: 删action.target(params承载目标)+document params file_path→path
 """
 keyboard_control — 键盘控制
 【2026-06-22 小健】从 desktop_tools.py/desktop_gui_tools.py 拆分为独立文件
@@ -12,7 +12,7 @@ keyboard_control — 键盘控制
 # 2026-07-30 - 小欧 - llm_data error status.message从"无效的键盘操作"改为"键盘操作失败"(action实际有效)
 # 2026-07-30 - 小欧 - 删除未使用的List/ERR_KEY_COMBO import;helper error_detail去掉冗余安装提示(主函数hint已有)
 # 2026-07-30 - 小欧 - 删除未使用的_key_combo函数(内嵌List[str]但List import已删,会NameError)
-# 2026-12-08 小欧 - Phase1: status.message 收敛为成功/完成但有警告/失败三态; 失败原因保留在detail/hint
+# 2026-12-08 小欧 - status.message 收敛为成功/完成但有警告/失败三态; 失败原因保留在detail/hint
 import time as _time_mod
 from typing import Any, Dict, Literal
 

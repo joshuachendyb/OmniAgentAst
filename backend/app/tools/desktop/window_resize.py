@@ -33,7 +33,7 @@ window_resize — 调整窗口大小
 #   缩小请求完全失败(MoveWindow无效, 实际尺寸=旧尺寸>目标)时恒真误判成功; 改"精确达目标(容差2) 或
 #   尺寸确实发生变化"双条件, 保留钳制容忍的同时检出缩小失败(模拟8场景实证: 修复OLD两处X!无新退化)
 # 2026-10-12 小欧 - tool_zh改短名词: 窗口调整→窗口缩放
-# 2026-12-08 小欧 - Phase1: success status.message 收敛为成功; 失败态保持三态词
+# 2026-12-08 小欧 - success status.message 收敛为成功; 失败态保持三态词
 # 【铁规1】helper/被调函数(以下划线_开头的函数)只返回raw dict，严禁调用build_success/build_error/build_warning和构建llm_data。
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。

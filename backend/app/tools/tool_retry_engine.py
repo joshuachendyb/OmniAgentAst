@@ -102,7 +102,7 @@
 #   越界容错下沉各工具自行 clamp+warning; 上两条中间方案被本条覆盖, 引擎只保留非法字段/必需参数/类型校验。
 # 2026-12-03 01:05 小欧 - 自管超时工具(subagent/question)父层保险丝作废: _compute_fuse 返回 None, _execute_tool_once 不套 wait_for;
 #   超时完全由工具自己控制(subagent 墙钟 / question 等待窗), 原 question 取 HITL_TIMEOUT+缓冲 的特判收口至此
-# 2026-12-03 07:03 小欧 - 三堂会审收尾: 自管超时拒绝同步函数(线程不可取消, 做不到自管超时), fail-fast 取代 asyncio.to_thread
+# 2026-12-03 07:03 小欧 - 收尾: 自管超时拒绝同步函数(线程不可取消, 做不到自管超时), fail-fast 取代 asyncio.to_thread
 #   (避免绕开有界执行器 8100 僵死事故); 顶部设计块补第三类工具说明
 # 2026-12-03 08:10 小欧 - 文档/代码一致性整改: docstring 两处过期保险丝公式 max(inner,CEILING)+BUFFER 更新为现行
 #   inner×(max_retries+1)+BUFFER; _validate_params 类型校验支持数组型 type(如 ["integer","null"])并显式排除 bool 冒充 integer/number。
@@ -123,7 +123,7 @@ Author: 小沈 - 2026-05-27
   (grep 单行灾难回溯 20+分钟致 HTTP 全无响应); 改走独立有界执行器(16 槽位), 不侵蚀默认 executor
 """
 
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import asyncio
 import inspect
 from typing import Any, Callable, Dict, Optional

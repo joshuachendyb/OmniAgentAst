@@ -27,7 +27,7 @@
 //   标题与内容及设计一致; 内容/默认Tab/pickQuick 切 items 逻辑均不变。
 // 2026-12-03 小欧 - 接入编辑弹窗: MemoryEditModal 走 revise 候选制修正, 成功后刷新并按 change_type 提示;
 //   正文变更生成修正候选待确认、仅改标注就地更新、撞活条目报冲突, 结果全按后端返回如实提示。
-// 2026-12-03 opencode - 三堂会审落实: 编辑结果统一"确认后替换"提示(候选/生效同口径); 补 invalid_status
+// 2026-12-03 opencode - 编辑结果统一"确认后替换"提示(候选/生效同口径); 补 invalid_status
 //   提示(仅 active/candidate 可编辑); 批量降权提示文案由"纠正"改"标记有误"。
 // 2026-12-03 opencode - 删除→丢弃 + 彻底删除: 新增 purgeIds(逐条 memoryApi.purgeItem 物理不可恢复, 无撤销,
 //   成功后刷新并关闭被删条目详情抽屉), 接 onPurge 到条目表/确认队列/详情抽屉; 丢弃 undo toast 文案改"已丢弃"。

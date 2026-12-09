@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-12-04 小欧 - 新建 e2etests 根 conftest: 真实LLM全链路E2E(P0/P1...)统一 timeout=2900 + 收集后一次性后端就绪探活 fail-closed;
-#   原仅 tests/conftest.py 有此逻辑, e2etests 不在其祖先路径下被加载 -> P0/P1 落回 pytest.ini timeout=120 被误杀; 不做数据/配置隔离(P0/P1无隔离必要); 仅测试辅助不提交
+# 2026-12-04 小欧 - 新建 e2etests 根 conftest: 真实LLM全链路E2E 统一 timeout=2900 + 收集后一次性后端就绪探活 fail-closed;
+#   原仅 tests/conftest.py 有此逻辑, e2etests 不在其祖先路径下被加载 -> 落回 pytest.ini timeout=120 被误杀; 不做数据/配置隔离(无隔离必要); 仅测试辅助不提交
 """e2etests 全链路E2E 共享夹具(非隔离; 仅超时+就绪探活)"""
 import pytest
 

@@ -62,15 +62,15 @@
  2026-12-06 08:00 小欧 - 命名对称整改: _start_background_delegate→_execute_background_delegate, 与前台 _execute_delegate 对称; docstring 与编辑历史旧名同步订正
  2026-12-06 08:47 小欧 - 后台配额文案去空格: "后台子智能体 数已达上限"→"后台子智能体数已达上限"(术语替换副作用)
  2026-12-06 08:52 小欧 - 5处error返回补结构化 error_type(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled/background_quota_exceeded), 供工具层按类型分派而非匹配文案
- 2026-12-06 08:57 小欧 - 全局三堂会审整改: 术语残留空格(子智能体+空格)清理; 修 register 竞态——先登记台账再 create_task, register 失败不建协程(原 create_task 早于 register, 失败时协程已启动无处取消); 用单元素 list 桥接 cancel 回调
+ 2026-12-06 08:57 小欧 - 术语残留空格(子智能体+空格)清理; 修 register 竞态——先登记台账再 create_task, register 失败不建协程(原 create_task 早于 register, 失败时协程已启动无处取消); 用单元素 list 桥接 cancel 回调
  2026-12-06 11:27 小欧 - 前台执行流程审查整改: 删 _execute_delegate 中 _resolve_child_env 死分支(该函数恒返回 None 错误位); 前台4处error补结构化 error_type(construct_failed/blocked_tools/timeout/execution_error), 与后台对称可细分
- 2026-12-06 11:48 小欧 - 后台两种完成场景全局整改 C+B+P3: C-无会话归属降级前台(不启动无法通知的后台); B-父终态/通知失败时结果落库到会话保证可追溯; P3-shield保护inbox通知不被取消传播中断; session_id改由run_delegate传参不再重复查
- 2026-12-06 12:10 小欧 - 三堂会审修复P3双投递: asyncio.shield只保内部coroutine外层仍抛CancelledError, 导致B兜底与被保护通知双投递(实测证实); 改为取消传播期直接跳过通知与兜底(父主动取消不需被告知, Hub看护已收敛), 去掉shield
+ 2026-12-06 11:48 小欧 - 后台两种完成场景整改: 无会话归属降级前台(不启动无法通知的后台); 父终态/通知失败时结果落库到会话保证可追溯; 保护inbox通知不被取消传播中断; session_id改由run_delegate传参不再重复查
+ 2026-12-06 12:10 小欧 - 修复双投递: asyncio.shield只保内部coroutine外层仍抛CancelledError, 导致兜底与被保护通知双投递(实测证实); 改为取消传播期直接跳过通知与兜底(父主动取消不需被告知, Hub看护已收敛), 去掉shield
  2026-12-06 13:15 小欧 - 会话归属统一: subagent session_id 改从DB反查(get_task_session_id, 与shell bg_shell_notifier同款), DB是权威任务清理后仍可查; 删死import get_task_field
  2026-12-06 13:40 小欧 - 后台完成通知改走统一路由 route_background_notice(shell/subagent共用): 会话活跃投inbox/空闲唤醒新轮次(wake-on-idle, 对齐opencode/Claude业界模式), 失败才B落库兜底; 删死import inject_system_notice
  2026-12-06 13:47 小欧 - 全系统一致性: 统一路由已适配 inject_system_notice 结构化返回(delivered/persisted), inbox 满已落库不再触发 B 兜底重复落库
  2026-12-06 13:58 小欧 - 命名整改(与shell对称): 后台完成投递内联段抽成独立函数 handle_delegate_completion, 与 shell handle_shell_completion 对称; 通用投递函数改名 deliver_background_result
- 2026-12-06 14:03 小欧 - 三堂会审清理: 删 handle_delegate_completion 死参数 cancel_requested(从未传入恒False, 取消已由 except CancelledError 覆盖, YAGNI)
+ 2026-12-06 14:03 小欧 - 清理: 删 handle_delegate_completion 死参数 cancel_requested(从未传入恒False, 取消已由 except CancelledError 覆盖, YAGNI)
   2026-12-06 16:52 小欧 - 语义整改: _execute_delegate 返回键 steps→llm_call_count(值本就是LLM调用轮数, 非业务步数 step_count); 消除工具层把轮数渲染成"N步"的失实
   2026-12-06 17:53 小欧 - 结束端 base 齐备: 失败 reason 归一到 Hub 白名单(timeout/error), 细分 error_type 经 hub.finish(event_extra) 送前端; 原 error_type 原样传被白名单归一为空致失败原因丢失
   2026-12-07 小欧 - 子任务步骤持久化: 子作用域挂落库桥, 步骤按子任务ID落库, 终态回收内存后仍可查;

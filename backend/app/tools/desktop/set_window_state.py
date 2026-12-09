@@ -19,7 +19,7 @@ set_window_state — 窗口状态操作(maximize/minimize/restore/topmost/unpin)
 # 2026-08-05 - 小欧 - 复核#1: restore验证由并查IsZoomed+IsIconic改只查not IsIconic(最小化前若处于最大化,restore会恢复为最大化,IsZoomed=True是正确结果,原判断产生假失败)
 # 2026-08-09 - 小欧 - 修复COM05 E2E暴露bug: 当前pywin32 build的win32gui缺失IsZoomed属性, maximize验证改GetWindowPlacement检测SW_SHOWMAXIMIZED(IsIconic仍存在,minimize/restore不受影响)
 # 2026-10-12 小欧 - tool_zh改短名词: 窗口状态→设窗口状态
-# 2026-12-08 小欧 - Phase1: status.message 收敛为三态词; action/窗口标题/匹配数不放入message
+# 2026-12-08 小欧 - status.message 收敛为三态词; action/窗口标题/匹配数不放入message
 
 import time as _time_mod
 from typing import Any, Dict

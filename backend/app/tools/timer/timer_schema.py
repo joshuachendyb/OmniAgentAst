@@ -5,7 +5,7 @@
 # 2026-07-25 - 小欧 - Field格式统一: callback/timer_id多余空格清理
 # 2026-07-31 - 小欧 - timer_set.callback加min_length=1防空字符串; time_add.delta加范围指引; query_calendar.year加ge/le约束
 # 2026-08-05 - 小欧 - 修复: time_add.delta补范围指引description(与文档对齐); delay描述错别字"最24小时"→"最多24小时"
-# 2026-12-02 - 小沈 - P1-1 描述归位: TimerSetInput 补类 docstring 承载"会话内自动发起任务 vs 无会话走文本/URL回调"触发分支
+# 2026-12-02 - 小沈 - 描述归位: TimerSetInput 补类 docstring 承载"会话内自动发起任务 vs 无会话走文本/URL回调"触发分支
 #   (register 有、字段描述无的增强信息, 符合本文件 docstring 规范例外第3条); timer_register 描述收敛为一句话路由。
 """
 Timer Schema - 定时器工具参数模型

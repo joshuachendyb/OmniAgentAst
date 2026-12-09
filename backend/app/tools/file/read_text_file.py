@@ -65,7 +65,7 @@ F1: read — 读取文本文件
 #   同步将各错误/警告 hint 改为可复制的动作指引(点名参数+正确写法+替代路径)。
 # 2026-12-06 小欧 - 读取结果改接 ReadOutcome(可疑/有损/原因): 判定可疑与内容有损分开表述,
 #   告警文案带上判定原因, 不再只给一句"可能乱码"。
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import time as _time_mod
 from pathlib import Path

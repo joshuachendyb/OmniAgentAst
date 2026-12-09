@@ -69,7 +69,7 @@ def initialize_run_state(
     agent.llm_call_count = 0
     agent._consecutive_truncations = 0
     agent._retry_count = 0
-    agent._consecutive_reasoning_only = 0  # 2026-12-09 小欧 三堂P2整改：与新三计数对齐每任务清零（原仅base_agent初始化，agent跨任务复用时连击残留）
+    agent._consecutive_reasoning_only = 0  # 2026-12-09 小欧：与新三计数对齐每任务清零（原仅base_agent初始化，agent跨任务复用时连击残留）
     agent._consecutive_empty = 0  # 2026-12-09 小欧 - 空响应无进展连击每任务清零(防agent跨任务复用残留)
     agent._consecutive_short_final = 0  # 2026-12-09 小欧 - 短答收尾无进展连击每任务清零
     agent._task_tool_rounds = 0  # 2026-12-09 小欧 - 工具执行轮数每任务清零(短答防御门槛)

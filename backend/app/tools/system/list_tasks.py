@@ -1,6 +1,6 @@
 
 # -*- coding: utf-8 -*-
-# 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
+# 2026-10-04 小欧 - 删action.target(params承载目标)+document params file_path→path
 """
 list_tasks — 列出Windows计划任务
 【2026-06-22 小健】从 system_tools.py 拆分为独立文件
@@ -10,15 +10,18 @@ list_tasks — 列出Windows计划任务
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 列出任务→列任务
-# 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
-# 2026-12-08 小欧 - P1 no-loss: 失败原因为空时补默认失败原因, 原message信息进入detail
-# 2026-12-08 小欧 - Phase3: summary 去与 detail/metrics 绝对重复的内容
+# 2026-12-08 小欧 - 补漏: status.message 三态词尾部补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-08 小欧 - no-loss: 失败原因为空时补默认失败原因, 原message信息进入detail
+# 2026-12-08 小欧 - 去重: summary 去与 detail/metrics 绝对重复的内容
 import platform
 import subprocess
 import time as _time_mod
 from typing import Dict, List, Optional, Tuple
 
 from app.logger import logger
+from app.proc.proc_io import (
+    run as proc_run,  # 零线程读管道(取代 subprocess.run 的 _readerthread) — 2026-11-04 小欧
+)
 from app.tools.tool_constants import (
     ERR_DESKTOP_PLATFORM_NOT_SUPPORTED,
     ERR_SHELL_COMMAND_NOT_FOUND,
@@ -28,9 +31,6 @@ from app.tools.tool_constants import (
     TOOL_TIMEOUTS,
 )
 from app.tools.tool_response import build_error, build_success
-from app.proc.proc_io import (
-    run as proc_run,  # 零线程读管道(取代 subprocess.run 的 _readerthread) — 2026-11-04 小欧
-)
 
 
 def _run_schtasks_query() -> str:
