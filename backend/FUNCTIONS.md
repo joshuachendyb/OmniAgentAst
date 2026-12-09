@@ -839,6 +839,14 @@ edit 与 MultiEdit(工具注册名; 实现函数 multi_edit)共用同一份纯�
 | `_build_one_plan_sync` | 单文件阶段1同步段(线程池执行, 编码/编辑/语法/diff) | fe, outcome | Tuple |
 | `_commit_plans` | 阶段2写盘(排序加锁+CAS+逐文件隔离+原子写) | plans, records, task_id | Tuple |
 
+### 4.9 遍历跳过目录判定（app/tools/tool_constants.py）— 小欧 2026-12-09
+
+| 函数/常量 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `SKIP_DIRS` | 精确跳过目录名集合（含 `.ruff_cache/.pytest_cache/.mypy_cache` 缓存目录） | — | frozenset |
+| `SKIP_DIR_PREFIXES` | 改名前缀名单（`.venv-`，覆盖 `.venv-kb` 等改名虚拟环境） | — | tuple[str, ...] |
+| `is_skip_dir` | 目录名是否跳过（精确名单或前缀命中）：grep/listdir/find 遍历剪枝唯一判定口 | name: str | bool |
+
 ---
 
 ## 五、LLM核心层（app/llm/）
@@ -1107,6 +1115,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
+| v5.58 | 2026-12-09 23:42:12 | **§4.9 新登记遍历跳过目录判定**: `tool_constants.is_skip_dir`（`SKIP_DIRS` 补 `.ruff_cache/.pytest_cache/.mypy_cache` + `SKIP_DIR_PREFIXES` 的 `.venv-` 前缀），grep/listdir/find 遍历剪枝统一走该助手；grep 同批修无后缀二进制内容探测、正文替换符分桶与 UTF-16 豁免收紧（见 `test_grep_suspect_realworld.py` r01–r07） | 小欧 |
 | v5.57 | 2026-12-06 12:13:48 | **文本编码判定/解码单源整改**: 新增 §1.28 `text_encoding.py`(`resolve_text_encoding` 评分制判定 / `decode_bytes` / `decode_with_encoding` / `detect_file_encoding` / `TextEncodingVerdict`, BOM 签名优先、suspect 与 lossy 解耦)与 §4.7 `file_encoding.py`(`ReadOutcome`/`LinesOutcome`/单次判定单次解码, safe_read_lines 增 error 通道)；§4.1 移除误挂的 4 个 file_encoding 条目并同步 `_decode_bytes_safe` 单源口径 | 小欧 |
 | v5.56 | 2026-12-02 10:52:32 | **记忆系统整改与术语统一**: 四类记忆、删除/恢复/待确认/移除口语化, 工具错误码 READ→GET/WRITE→CREATE/FORGET→DELETE, 函数说明同步; 签名与行为不变 | opencode |
 | v5.55 | 2026-11-27 07:28:20 | **§3.13 分层整改**: `vendor_spec.py` 是纯映射逻辑(零 I/O 零配置), 从 `services/generation/` 迁中立层 `app/utils/`, 供 tools 与 services 共用; generate_image/generate_video/media_generate 三处 import 同步改 `app.utils.vendor_spec`, 消除 tools→services 越层(架构边界测试违规项), 业务逻辑逐字未改 | 小欧 |

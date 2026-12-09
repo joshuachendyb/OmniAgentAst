@@ -13,6 +13,7 @@
 # 2026-11-13 商量 - 文件名匹配模式支持花括号多扩展名: fnmatch 不认 {a,b}, LLM 写 "*.{py,ts,tsx}"
 #   必然 0 命中; 改走单源 expand_braces 展开后任一模式命中即算命中(与 grep 工具同一单源, 不重复实现)
 # 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-09 23:42 小欧 - 遍历剪枝收敛公用 is_skip_dir 单源(缓存目录+改名venv前缀), 删除私有 _SKIP_DIRS 重复名单(其成员已全量并入公用名单), 仅额外保留 find 专属 site-packages 剪枝 — 小欧-2026-12-09
 
 import asyncio
 import fnmatch
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from app.logger import logger
-from app.tools.tool_constants import ERR_FILE_SEARCH_FAILED, TOOL_TIMEOUTS
+from app.tools.tool_constants import ERR_FILE_SEARCH_FAILED, TOOL_TIMEOUTS, is_skip_dir
 from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.toolhelper.error_hints import hint_for_read_error
 from app.utils.glob_pattern import expand_braces  # 2026-11-13 商量 - 花括号展开(单源)
@@ -30,12 +31,6 @@ from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性�
     OpCategory,
     check_path_four_level,
 )
-
-_SKIP_DIRS = frozenset({
-    "node_modules", ".git", "__pycache__", ".venv", "venv", "dist", "build",
-    ".idea", ".vscode", ".svn", ".hg", ".pytest_cache", "site-packages",
-})  # find剪枝跳过大目录 — 小欧 2026-08-06
-
 
 def _match_fnmatch(name: str, pattern: str, ignore_case: bool) -> bool:
     """统一封装fnmatch(含花括号展开) — 小健 2026-05-25 — 小欧 2026-06-22 — 商量 2026-11-13 补花括号
@@ -169,7 +164,7 @@ async def find(
                 break
             # 剪枝跳过大目录, 避免 node_modules/.git 等拖慢搜索 — 小欧 2026-08-06
             if dirs:
-                dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+                dirs[:] = [d for d in dirs if d != "site-packages" and not is_skip_dir(d)]  # site-packages 为 find 专属大目录 — 小欧 2026-12-09
             if type != "file":
                 for d in dirs:
                     if not _match_fnmatch(d, pattern, ignore_case):

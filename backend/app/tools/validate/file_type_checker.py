@@ -2,6 +2,7 @@
 # 编辑历史:
 # 2026-10-02 - 小欧 - 注册名归位: 4处 LLM 引导语 read→read(含建议工具名返回值), 与新注册名同源
 # 2026-10-16 - 小欧 - tool去检查化: 删 4 处内部 validate_path 合法性检查(归 SA1)与 op_category 形参, 只做类型检查。
+# 2026-12-09 23:42 小欧 - _detect_binary_content 的 UTF-16 豁免收紧为「判定不 suspect 才豁免」: 字体/TTF 与静态库二进制头常被评分误判 utf-16-be 且 suspect=True, 旧豁免无条件信任编码名致其逃逸被 grep 误报编码可疑 — 小欧-2026-12-09
 """
 文件类型检查器 - 共享函数 - 小健 2026-06-24
 
@@ -338,7 +339,8 @@ def _detect_binary_content(path: Path) -> Tuple[bool, str]:
     2026-12-06 小欧 - 旧判据"任何 0x00 即二进制"把 UTF-16/32 文本一律拒之门外
       (记事本/PowerShell 另存的 Unicode 文本全是 0x00 间隔)。现改为:
       BOM 签名优先(签名即文本, 不再以 NUL 否决); 无 BOM 时看编码判定结论能否
-      识别为 UTF-16; 两者都不成立且含 NUL/控制符密集, 才算二进制。
+      识别为 UTF-16 且判定不 suspect(2026-12-09 收紧: suspect 的 utf-16 名多为二进制头误判);
+      两者都不成立且含 NUL/控制符密集, 才算二进制。
     """
     try:
         with open(path, 'rb') as f:
@@ -350,7 +352,9 @@ def _detect_binary_content(path: Path) -> Tuple[bool, str]:
         if verdict.bom:
             return False, ""
         if b'\x00' in chunk:
-            if verdict.encoding in ("utf-16", "utf-16-le", "utf-16-be", "utf-32"):
+            # UTF-16 豁免只认判定干净者: suspect 的 utf-16 名多为二进制头误判(TTF 字体头 00 01 00 00…),
+            # 无条件信任编码名会放行二进制 — 小欧 2026-12-09
+            if verdict.encoding in ("utf-16", "utf-16-le", "utf-16-be", "utf-32") and not verdict.suspect:
                 return False, ""
             return True, "文件包含空字节(0x00)，疑似二进制文件"
 

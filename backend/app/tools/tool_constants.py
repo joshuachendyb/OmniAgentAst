@@ -33,6 +33,7 @@
 # 2026-12-02 小欧 - 三堂会审整改: 删除随记忆工具收敛已无引用 ERR_MEMORY_GET/NOT_FOUND/UPDATE/DELETE 四常量(YAGNI); 订正 OBS_MEMORY_SEARCH_ROW_LINES 注释对已删除 get_memory 的失实引用。
 # 2026-12-09 小欧 - multi_edit 闸门复核: 删 MULTI_EDIT_INPUT_MAX_FILES/EDITS_PER_FILE/TOTAL_BYTES 三道入参硬闸(入参已被 LLM 输出长度天然封顶, 裁剪/拒执行白费一次调用, 超限不拒只执行); 失败表两常量改名 MULTI_EDIT_OUTLIMIT_FAILURES_MAX/REASON_MAX_CHARS 归输出截断类(与 GREP_OUTLIMIT 同族, 非入参闸门); EDIT_INPUT_MAX_BYTES 语义改超限警告照常执行(单 edit/multi_edit 同步, 不再拒绝)。
 # 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名): 超时表/保险丝/FILE_OPERATION_TOOLS/WRITE_PATH_TOOLS 键同步改; 旧名经 TOOL_NAME_ALIASES 归一, 常量前缀 MULTI_EDIT_* 不动(内部命名)
+# 2026-12-09 23:42 小欧 - SKIP_DIRS 补缓存目录(.ruff_cache/.pytest_cache/.mypy_cache), 新增 SKIP_DIR_PREFIXES=(.venv-,) 与 is_skip_dir() 单源助手: 全仓 grep 曾被改名 venv 三万七千文件与 ruff 缓存淹没致超时漏报; grep/listdir/find 遍历剪枝统一走 is_skip_dir — 小欧-2026-12-09
 
 # 编辑历史:
 # 2026-10-21 - 小欧 - 新增两个读入内存闸门常量：READ_INPUT_MAX_BYTES(5MiB, read 工具读前截断)、
@@ -555,7 +556,16 @@ SKIP_DIRS: frozenset[str] = frozenset({
     'vendor', '.venv', 'venv', '.env', 'env',
     '.idea', '.vscode', '.yarn', '.pnp', 'coverage',
     '.terraform', '.serverless',
-})  # 【tool 级】使用对象: grep/list_directory 遍历时跳过目录集合 — 小欧 2026-07-19
+    '.ruff_cache', '.pytest_cache', '.mypy_cache',
+})  # 【tool 级】使用对象: grep/list_directory/find 遍历时跳过目录集合 — 小欧 2026-07-19
+
+# 改名虚拟环境目录前缀(.venv-kb/.venv39 等, 精确名单覆盖不到): 按前缀剪枝 — 小欧 2026-12-09
+SKIP_DIR_PREFIXES: tuple[str, ...] = (".venv-",)
+
+
+def is_skip_dir(name: str) -> bool:
+    """目录名是否在遍历跳过名单内(精确名单 + 改名 venv 前缀) — 小欧 2026-12-09"""
+    return name in SKIP_DIRS or name.startswith(SKIP_DIR_PREFIXES)
 
 # ============================================================
 # 🕐 7. 工具注册模块映射(从 lazy_loader.py 迁移) — 【工具层】

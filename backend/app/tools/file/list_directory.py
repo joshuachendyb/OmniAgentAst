@@ -8,6 +8,7 @@
 # 2026-10-12 小欧 - tool_zh改短名词: 列出目录→列文件
 # 2026-10-16 - 小欧 - tool去检查化: 删 validate_path 合法性检查(归 路径安全层), 工具只执行。
 # 2026-10-17 小欧 - 接入 path_utils.check_path_four_level 四级合法性总入口(读类用 EXISTS)
+# 2026-12-09 23:42 小欧 - 遍历剪枝改走 is_skip_dir 单源助手(精确名单+改名venv前缀), 替代直查 SKIP_DIRS — 小欧-2026-12-09
 """
 F5: list_directory — 列出目录内容
 
@@ -29,8 +30,8 @@ from app.logger import logger
 from app.tools.tool_constants import (
     ERR_FILE_LIST_DIR_FAILED,
     OBS_LISTDIR_MAX_ROWS,
-    SKIP_DIRS,
     TOOL_TIMEOUTS,
+    is_skip_dir,
 )
 from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.toolhelper.error_hints import hint_for_read_error
@@ -86,7 +87,7 @@ def _scan_directory_sync(
                 try:
                     if not include_hidden and item.name.startswith('.'):
                         continue
-                    if item.name in SKIP_DIRS:
+                    if is_skip_dir(item.name):
                         continue
                     st = item.stat()
                     entry = _build_entry(item, st)
@@ -114,7 +115,7 @@ def _scan_directory_sync(
             try:
                 if not include_hidden and item.name.startswith('.'):
                     continue
-                if item.name in SKIP_DIRS:
+                if is_skip_dir(item.name):
                     continue
                 st = item.stat()
                 entry = _build_entry(item, st)

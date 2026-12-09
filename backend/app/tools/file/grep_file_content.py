@@ -47,6 +47,7 @@
 # 2026-12-06 00:52 小欧 - 正文替换符超阈值纳入 suspect_files, 覆盖采样外内容损坏的静默盲区
 # 2026-12-06 小欧 - 读不了的文件(safe_read_lines 返回 error)不再静默跳过: 收进 unreadable_files
 #   并在 llm_data.warning 显性列出(旧实现 return 无声, 用户以为"没有匹配"其实是没读成)。
+# 2026-12-09 23:42 小欧 - 三修(全仓404可疑拆解驱动): ①无后缀/未知后缀统一内容级二进制探测(is_binary_file纯扩展名对无后缀恒False, ruff缓存哈希文件曾逃逸误报编码可疑); ②正文替换符分桶 replacement_files(判定干净且整体strict可解码者=正文字面损坏, 更换encoding无用; 采样外真损坏仍入suspect_files); ③遍历剪枝改走 is_skip_dir(精确名单+改名venv前缀) — 小欧-2026-12-09
 """
 F7: grep_file_content — 搜索文件内容
 
@@ -59,6 +60,7 @@ F7: grep_file_content — 搜索文件内容
 # 2026-12-08 小欧 - Phase1补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import asyncio
+import codecs
 import fnmatch as fnm
 import os
 import time as _time_mod
@@ -75,15 +77,14 @@ from app.tools.tool_constants import (
     GREP_OUTLIMIT_MATCH_CONTENT_CHARS,
     GREP_OUTLIMIT_MATCHED_CHARS,
     GREP_OUTLIMIT_MATCHES_MAX,
-    SKIP_DIRS,
     TOOL_TIMEOUTS,
+    is_skip_dir,
 )
 from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.toolhelper.error_hints import hint_for_read_error
 from app.tools.validate.file_type_checker import (
     TEXT_EXTENSIONS,
     _detect_binary_content,
-    is_binary_file,
 )
 from app.utils.glob_pattern import expand_braces  # 2026-11-13 商量 - 花括号展开(单源)
 from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性总入口
@@ -93,7 +94,7 @@ from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性�
 
 
 class GrepSyncResult(NamedTuple):
-    """_grep_files_sync 返回值 — 小沈 2026-07-05 — 小欧 2026-07-07 加truncated_by_deadline — 小欧 2026-12-06 加suspect_files/unreadable_files"""
+    """_grep_files_sync 返回值 — 小沈 2026-07-05 — 小欧 2026-07-07 加truncated_by_deadline — 小欧 2026-12-06 加suspect_files/unreadable_files — 小欧 2026-12-09 加replacement_files(正文字面替换符, 与编码可疑分桶)"""
     results: List[Dict]
     total_files: int
     total_matches: int
@@ -101,6 +102,7 @@ class GrepSyncResult(NamedTuple):
     truncated_by_deadline: bool
     skipped_binaries: List[str]
     suspect_files: List[str]
+    replacement_files: List[str]  # 判定干净且整体strict可解码、正文含字面替换符的文件 — 小欧 2026-12-09
     unreadable_files: List[str]  # 读不了的文件(权限/占用/编码不支持), 必须显性列出 — 小欧 2026-12-06
 
 
@@ -113,9 +115,10 @@ def _build_grep_file_content_llm_data(
     truncated_by_deadline: bool = False,
     user_context: Optional[int] = None,
     suspect_files: Optional[List[str]] = None,
+    replacement_files: Optional[List[str]] = None,
     unreadable_files: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """grep_file_content的llm_data构建函数 — 小健 2026-06-21 — 小欧 2026-06-22 — 小健 2026-06-23 添加结果数量限制提示 — 小欧 2026-07-07 超时秒数 — 小欧 2026-12-06 加可疑/不可读文件告警"""
+    """grep_file_content的llm_data构建函数 — 小健 2026-06-21 — 小欧 2026-06-22 — 小健 2026-06-23 添加结果数量限制提示 — 小欧 2026-07-07 超时秒数 — 小欧 2026-12-06 加可疑/不可读文件告警 — 小欧 2026-12-09 加正文替换符分桶告警"""
     _timeout_sec = TOOL_TIMEOUTS.get("grep", TOOL_TIMEOUTS["default"])
     _act_params = {"pattern": pattern, "path": path}
     if user_glob:
@@ -148,6 +151,10 @@ def _build_grep_file_content_llm_data(
             summary_suffix += f"（{len(suspect_files)}个文件编码判定可疑，内容可能乱码）"
             _detail_parts.append(f"编码判定可疑文件: {', '.join(suspect_files[:3])}")
             _hint_parts.append("可疑文件内容可能乱码, 请用 read 工具指定 encoding 参数复核")
+        if replacement_files:
+            summary_suffix += f"（{len(replacement_files)}个文件正文含替换符）"
+            _detail_parts.append(f"正文含替换符的文件: {', '.join(replacement_files[:3])}")
+            _hint_parts.append("正文替换符已写入文件内容, 更换 encoding 无法修复, 请按原文损坏处理")
         if unreadable_files:
             summary_suffix += f"（{len(unreadable_files)}个文件无法读取，未参与搜索）"
             _detail_parts.append(f"无法读取的文件: {', '.join(unreadable_files[:3])}")
@@ -176,6 +183,29 @@ def _build_grep_file_content_llm_data(
     }
 
 
+def _strict_decodable(fpath: Path, encoding: str) -> bool:
+    """文件能否按判定编码整体严格解码(流式分块, 只在正文替换符跨阈值时调用一次) — 小欧 2026-12-09
+
+    用于区分两种替换符来源: 整体可严格解码 → 正文里写着字面替换符(内容损坏);
+    不可严格解码 → 采样外存在判定编码解不动的字节(编码可疑)。编码不存在/读失败按不可解码处理。
+    """
+    try:
+        decoder = codecs.getincrementaldecoder(encoding)()
+    except LookupError:
+        return False
+    try:
+        with open(fpath, "rb") as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                decoder.decode(chunk)
+        decoder.decode(b"", final=True)
+    except (UnicodeDecodeError, OSError):
+        return False
+    return True
+
+
 def _grep_files_sync(
     path: Path,
     regex: _regex_mod.Pattern,
@@ -189,6 +219,7 @@ def _grep_files_sync(
     total_files = 0
     skipped_binary_files = []  # 记录跳过的二进制文件
     suspect_files = []  # 编码判定可疑的文件, 收口时显性告知用户
+    replacement_files = []  # 正文含字面替换符(判定干净且整体严格可解码), 与编码可疑分桶 — 小欧 2026-12-09
     unreadable_files = []  # 读不了的文件(权限/占用/编码不支持), 收口时显性列出 — 小欧 2026-12-06
     _deadline_exceeded = False
     # 2026-11-13 商量 - glob 花括号展开(单源 expand_braces): fnmatch 不认 {a,b}, LLM 常写
@@ -206,13 +237,9 @@ def _grep_files_sync(
         if suffix in BINARY_EXTENSIONS:
             skipped_binary_files.append(str(fpath))
             return
-        # 无后缀或未知后缀:内容探测是否二进制(覆盖Makefile/README等无后缀二进制文件)
-        if (not suffix or suffix not in TEXT_EXTENSIONS) and is_binary_file(str(fpath)):
-            skipped_binary_files.append(str(fpath))
-            return
-        # 灰区后缀(未知扩展名):复用_detect_binary_content做内容级探测 — 小沈 2026-07-18
-        # (仅判断后缀会误判日志轮转文件如 .log.1 等常见文本)
-        if suffix and suffix not in TEXT_EXTENSIONS:
+        # 无后缀/未知/灰区后缀:统一内容级探测是否二进制(覆盖日志轮转 .log.1 与无后缀缓存哈希文件;
+        # 旧实现对无后缀只查纯扩展名的 is_binary_file 恒False, 无后缀二进制曾逃逸被误报编码可疑) — 小欧 2026-12-09
+        if not suffix or suffix not in TEXT_EXTENSIONS:
             is_bin, _ = _detect_binary_content(fpath)
             if is_bin:
                 skipped_binary_files.append(str(fpath))
@@ -230,11 +257,16 @@ def _grep_files_sync(
         #   否则流式逐行消费, 内存 O(行), G级 log 可查
         lines = list(lines_iter) if context > 0 else lines_iter
         file_matched = False
-        file_suspect = False
+        file_flagged = False
         for line_no, line in enumerate(lines, 1):
-            if not file_suspect and line.count("\ufffd") >= 2:
-                file_suspect = True
-                suspect_files.append(str(fpath))
+            if not file_flagged and line.count("\ufffd") >= 2:
+                file_flagged = True
+                # 分桶: 判定可疑或整体不可严格解码 → 编码可疑(采样外真损坏);
+                # 判定干净且整体可严格解码 → 正文已写入的字面替换符(内容损坏, 非编码问题) — 小欧 2026-12-09
+                if _verdict.suspect or not _strict_decodable(fpath, _verdict.encoding):
+                    suspect_files.append(str(fpath))
+                else:
+                    replacement_files.append(str(fpath))
             if _time_mod.monotonic() > deadline:
                 _deadline_exceeded = True
                 break
@@ -280,7 +312,7 @@ def _grep_files_sync(
             _deadline_exceeded = True
     elif path.is_dir():
         for root, dirs, files in os.walk(path):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            dirs[:] = [d for d in dirs if not is_skip_dir(d)]
             if _time_mod.monotonic() > deadline:
                 _deadline_exceeded = True
                 break
@@ -295,7 +327,8 @@ def _grep_files_sync(
 
     truncated = _deadline_exceeded
     return GrepSyncResult(results, total_files, total_matches, truncated, _deadline_exceeded,
-                          skipped_binary_files, list(dict.fromkeys(suspect_files)), unreadable_files)
+                          skipped_binary_files, list(dict.fromkeys(suspect_files)),
+                          list(dict.fromkeys(replacement_files)), unreadable_files)
 
 
 def _sort_grep_results_by_mtime(results: List[Dict]) -> None:
@@ -431,7 +464,7 @@ async def grep(
     gr = GrepSyncResult(
         _truncated_results, _real_files, _real_total_matches,
         gr.truncated, gr.truncated_by_deadline, gr.skipped_binaries, gr.suspect_files,
-        gr.unreadable_files,
+        gr.replacement_files, gr.unreadable_files,
     )
 
     # P06优化: 过滤已被删除/重命名的文件(截断后最终结果上做,避免双重GrepSyncResult重建), 重算files/matches — 小欧 2026-08-07
@@ -443,7 +476,7 @@ async def grep(
                 len({m["file"] for m in _alive}),
                 sum(len(m.get("matched", [])) for m in _alive),
                 gr.truncated, gr.truncated_by_deadline, gr.skipped_binaries, gr.suspect_files,
-                gr.unreadable_files)
+                gr.replacement_files, gr.unreadable_files)
 
     # =============================================================================
     # 数据设计：total_matches/total_files 既留在 data 中（供前端/断言读取），
@@ -463,7 +496,7 @@ async def grep(
 
     duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
 
-    exec_code = "warning" if (gr.truncated or gr.suspect_files or gr.unreadable_files) else "success"
+    exec_code = "warning" if (gr.truncated or gr.suspect_files or gr.replacement_files or gr.unreadable_files) else "success"
     llm_data = _build_grep_file_content_llm_data(
         exec_code, duration_ms, pattern=pattern, path=path,
         total_files=gr.total_files, total_matches=gr.total_matches, truncated=gr.truncated,
@@ -471,6 +504,7 @@ async def grep(
         truncated_by_deadline=gr.truncated_by_deadline,
         user_context=context,
         suspect_files=gr.suspect_files,
+        replacement_files=gr.replacement_files,
         unreadable_files=gr.unreadable_files,
     )
 
