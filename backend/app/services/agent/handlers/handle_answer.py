@@ -64,6 +64,7 @@
 #   下轮首 chunk/response 由 react_step._clear_active_notices 发 done 清除(消除位置2残留); dispatch 据 notice 置 RETRYING 保编排重试
 
 # 2026-11-30 小欧 - 记忆候选收尾提示: 正常答复末尾按本任务未确认候选追加一句轻量确认, 受记忆总开关保护。
+# 2026-12-09 小欧 - 无进展统一守卫: 真空分支改计入统一连击+注入续跑提醒+超限失败终态(删add_assistant_message("")落空消息); 新增短答提前收尾防御(工具史+<200字符拦截续跑, 超限放行); 计数归口reasoning_guard — 北京老陈拍板
 
 """
 answer_handler — 统一处理所有"说"类型(action以外的答案/错误/未知)
@@ -82,9 +83,14 @@ from typing import Dict
 
 from app.logger import log_and_print, logger
 from app.services.agent.reasoning_guard import (  # 小健 2026-09-05：空转计数唯一写者收口；2026-10-09 小欧 北京老陈裁定加 notify_stagnation
+    PREMATURE_FINAL_MAX_LEN,
+    PREMATURE_FINAL_MIN_TOOL_ROUNDS,
+    note_no_progress,
     note_progress,
     note_reasoning_only,
+    notify_no_progress,
     notify_stagnation,
+    tool_rounds,
 )
 from app.services.agent.steps import (  # 2026-09-07 小欧: 4.4.2 时序根治删除ThoughtStartStep导入(全分支已移走) — 2026-08-18 小欧 ThoughtStartStep新增
     FinalStep,
@@ -164,10 +170,17 @@ async def handle_answer(agent, parsed: Dict) -> dict:
     reasoning = format_tool_call_markup(parsed.get("reasoning", ""))
 
     # 真·空：content和reasoning都空 → 系统重试通知(MetaStep.retrying)，由 RETRYING 态驱动编排层重试 — 小欧 2026-07-13 删 recoverable
+    # 2026-12-09 小欧 无进展统一守卫: 空响应计入统一连击(不再note_progress归零放水), 注入续跑提醒盲重试改带提醒重试, 超限走失败终态; 不再add_assistant_message("")落空消息进持久历史
     if not content and not reasoning:
-        logger.warning(f"[handle_answer] LLM返回空内容(step={step}), 触发系统重试")
-        note_progress(agent)  # 小健 2026-09-05：空转计数唯一写者收口(原注解 2026-07-17 小欧 真空非reasoning空转 归零防残留误累计 缀回行尾，语义不变)
-        agent.message_builder.add_assistant_message("")
+        if note_no_progress(agent, "empty"):
+            logger.warning(f"[handle_answer] 连续{agent._consecutive_empty}轮空响应无进展(step={step}), 终止任务")
+            _events.extend(agent._step_emitter.emit_failed_final(
+                step=step,
+                response="模型连续多轮返回空内容，任务已终止（疑似陷入无效循环）",
+            ))  # 小健 2026-09-05：error_type/message 缺省空串，set_failed 取 response 兜底(补09-03顺序); 4A: yield转发→extend — 小欧-2026-09-06
+            return {"events": _events, "type": parsed_type}
+        notify_no_progress(agent, "empty")
+        logger.warning(f"[handle_answer] LLM返回空内容(step={step}), 触发系统重试(连续无进展={agent._consecutive_empty})")
         # 2026-11-24 小欧 统一进 notice 信封: 原独立 MetaStep(retrying) 无 done, 位置2 残留不清;
         #   改 notice(retrying,start), 下轮首 chunk/response 由 react_step._clear_active_notices 发 done 清除;
         #   dispatch 据本 notice(kind=retrying,phase=start) 置 RETRYING, 编排层重试语义不变
@@ -209,6 +222,21 @@ async def handle_answer(agent, parsed: Dict) -> dict:
         _events.append(agent._step_emitter.emit(ThoughtStep(
             step=step, content=_deduped, reasoning=_deduped,
         )))  # 4A(5.5): yield→append — 小欧-2026-09-06
+        return {"events": _events, "type": parsed_type}
+
+    # ── 短答提前收尾防御（premature final）— 小欧 2026-12-09（北京老陈拍板：阈值200字符/连续计数/复用notify注入通道）
+    # 已真实执行>=2轮工具的任务正文过短 → 疑似浅推理提前收尾，原文进历史留痕+注入续跑提醒不发终态；
+    # 连续无进展超限则条件为假、落下方 note_progress 归零后放行最终答复（有内容优先于失败终态，与空响应超限走失败终态按kind分流；复核case验证超限归零不残留）。工具轮不足2轮的
+    # 简单任务合法短确认直接豁免，纯问答轮天然豁免，零退化。
+    if (tool_rounds(agent) >= PREMATURE_FINAL_MIN_TOOL_ROUNDS
+            and len(content) < PREMATURE_FINAL_MAX_LEN
+            and not note_no_progress(agent, "short_final")):
+        agent.message_builder.add_assistant_message(content)  # 留痕：短答原文进历史，下一轮模型可见（common 三堂复核整改）
+        notify_no_progress(agent, "short_final")
+        logger.warning(f"[handle_answer] step={step} 工具后短答收尾(len={len(content)})，已注入续跑提醒(连续无进展={agent._consecutive_short_final})")
+        _events.append(agent._step_emitter.emit(ThoughtStep(
+            step=step, content=content, reasoning=reasoning,
+        )))
         return {"events": _events, "type": parsed_type}
 
     note_progress(agent)  # 小健 2026-09-05：空转计数唯一写者收口(原注解 2026-07-17 小欧 正常final answer 归零空转计数 缀回行尾，语义不变)

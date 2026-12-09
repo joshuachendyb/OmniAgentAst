@@ -83,6 +83,9 @@ class BaseAgent(ABC):
         self._last_error: Optional[tuple] = None  # 2026-08-18 - 小欧 - error全仅SSE: step_emitter.emit统一出口记录(error_type,error_message), 守卫读此填充final
         self._usage_events: List[Dict] = []  # 2026-08-18 - 小欧 - usage剔step_json: 每轮emit时append明细, agent_runner终态insert_token改读此处
         self._consecutive_reasoning_only = 0  # 2026-07-17 - 小欧 - 连续reasoning-only计数(空转检测): reasoning-only分支累加, 调工具/正常answer/真空归零, 达上限终止
+        self._consecutive_empty = 0  # 2026-12-09 - 小欧 - 空响应无进展连击计数(reasoning_guard唯一写者; 每任务在initialize_run_state清零)
+        self._consecutive_short_final = 0  # 2026-12-09 - 小欧 - 短答提前收尾无进展连击计数(与empty分kind独立防混合突变)
+        self._task_tool_rounds = 0  # 2026-12-09 - 小欧 - 本任务真实工具执行轮数(短答防御门槛计数; handle_action真实执行递增, 每任务清零)
         self.accumulated_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}  # 2026-07-22 - 小欧 - 累积消耗统计: 逐次LLM调用累加, FinalStep终态输出
         # 11.1 token 四层同构：任务级/会话级/链级实时累计(跨轮/跨任务保持, 不在 initialize_run_state 重置) — 小欧 2026-08-20
         self.task_accumulated_tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}

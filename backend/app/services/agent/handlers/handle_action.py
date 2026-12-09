@@ -112,6 +112,7 @@
 # 2026-11-10 小欧 - 认领拒绝定性分性: 官方5件套禁用名单(question/skill/subagent/patch/execute)命中→"禁止使用", 其余→"未注册"; 前端rejected事件与LLM反馈同源共用_rej
 # 2026-11-10 小欧 - 禁用名单配置化: 判定改经 is_disabled_tool(读 config tuning.agent.disabled_tools, 缺键回落内置五件套), 措辞逻辑不变
 # 2026-11-11 小欧 - 禁用工具拒绝文案改版: "禁止使用"→"已禁用"(带新omniAgent系统品牌前缀), 未注册文案不变
+# 2026-12-09 小欧 - 无进展统一守卫: 真实执行点(_exec_calls非空)递增_task_tool_rounds(短答提前收尾防御的工具轮计数, 全拒轮不计)
 """
 handle_action — action编排处理(门禁已拆出)
 
@@ -156,6 +157,7 @@ from app.services.agent.observation_builder import (  # 2026-09-04 小健 下沉
 from app.services.agent.reasoning_guard import (  # 2026-09-05 小健 8.3: 归零收口reasoning_guard; 2026-11-10 小欧 增note_reasoning_only(被拒/空名轮计入无进展连击)
     note_progress,
     note_reasoning_only,
+    note_tool_round,
 )
 from app.services.agent.steps import (  # 小欧 2026-07-13: 移除 ChunkStep; 2026-08-18 ThoughtStartStep新增; 2026-08-18 ErrorStep→MetaStep(type="error")
     ActionStep,
@@ -328,6 +330,7 @@ async def handle_action(agent, parsed: Dict) -> dict:
     #   原无条件归零使假动作(未注册工具)反复清哨兵, REASONING_ONLY_MAX_ROUNDS 永不可达(实证beam-free 19轮)
     if _exec_calls:
         note_progress(agent)
+        note_tool_round(agent)  # 2026-12-09 小欧 短答防御门槛计数: 真实执行轮递增(全拒轮不计, 唯一写者guard)
     elif note_reasoning_only(agent):
         logger.warning(f"[handle_action] 连续{agent._consecutive_reasoning_only}轮无进展(全拒/未注册工具, step={step}), 终止任务")
         _events.extend(agent._step_emitter.emit_failed_final(

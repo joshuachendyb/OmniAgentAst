@@ -68,6 +68,11 @@ def initialize_run_state(
     agent.llm_call_count = 0
     agent._consecutive_truncations = 0
     agent._retry_count = 0
+    agent._consecutive_reasoning_only = 0  # 2026-12-09 小欧 三堂P2整改：与新三计数对齐每任务清零（原仅base_agent初始化，agent跨任务复用时连击残留）
+    agent._consecutive_empty = 0  # 2026-12-09 小欧 - 空响应无进展连击每任务清零(防agent跨任务复用残留)
+    agent._consecutive_short_final = 0  # 2026-12-09 小欧 - 短答收尾无进展连击每任务清零
+    agent._task_tool_rounds = 0  # 2026-12-09 小欧 - 工具执行轮数每任务清零(短答防御门槛)
+    agent._consecutive_retry_errors = 0  # 2026-12-09 小欧 - 连续异常门禁计数每任务清零(统计总计数_retry_count在上方按任务清零)
     # 2026-08-08 - 小欧 - 相同工具调用死循环检测状态初始化(防跨任务残留): 连续相同工具签名计数+上次签名+纠偏幂等标记
     agent._consecutive_same_tool_calls = 0
     agent._last_tool_call_sig = None

@@ -101,6 +101,7 @@ from app.services.agent.capability import profile
 from app.services.agent.initialize_run_state import initialize_run_state
 from app.services.agent.react_inference import _is_recoverable_error, handle_react_error
 from app.services.agent.react_step import _process_single_step
+from app.services.agent.reasoning_guard import tool_rounds  # 2026-12-09 小欧 工具轮次单点读（进展信号，写者为 handle_action）
 from app.services.agent.start_step import (
     _build_injected_msgs,  # 2026-10-29 北京老陈令: 装配段注入件决策唯一真源(start_step 共用, DRY) — 小欧-2026-10-29
 )
@@ -350,24 +351,32 @@ async def run_react_cycle(
             # 轮次边界 flush: 上一轮事件已全部入队, 等落库完成再进本轮 LLM 请求 — 小欧 2026-10-02
             if _flush is not None:
                 await _flush()
+            _tool_rounds_before = tool_rounds(agent)  # 2026-12-09 小欧 连续异常计数归零信号（步前轮次快照，单点读）
             try:
                 # 4C(5.8.3/5.8.2): _process_single_step 普通 async 返 list, 逐条 publish(事件直写 event_log, 订阅端消费) — 小欧-2026-09-06
                 for event in await _process_single_step(agent, chunk_buffer):
                     await _publish(event.to_dict())
+                # 2026-12-09 小欧 连续异常门禁归零（本模块所有）：本轮真实工具执行即连胜清零；统计总计数 _retry_count 不清（落库保真）
+                if tool_rounds(agent) > _tool_rounds_before:
+                    agent._consecutive_retry_errors = 0
             except Exception as _step_err:
                 if _is_recoverable_error(_step_err):
-                    agent._retry_count = getattr(agent, '_retry_count', 0) + 1
-                    if agent._retry_count > 3:
+                    if tool_rounds(agent) > _tool_rounds_before:
+                        agent._consecutive_retry_errors = 0  # 三堂P2整改：本轮已真实执行后异常，连胜先归零再计本错（上方try内归零被异常跳过时在此补正）
+                    agent._retry_count = getattr(agent, '_retry_count', 0) + 1  # 统计总计（永不清零，落库读数）— 小欧 2026-12-09 与连续门禁拆分
+                    agent._consecutive_retry_errors = getattr(agent, '_consecutive_retry_errors', 0) + 1  # 连续门禁（进展轮上方归零）
+                    if agent._consecutive_retry_errors > 3 or agent._retry_count > 10:
                         logger.error(f"[run_react_cycle] 可恢复错误重试超限: {_step_err}")
+                        _limit_text = "连续可恢复错误重试已达上限(3次)" if agent._consecutive_retry_errors > 3 else "累计可恢复错误重试已达上限(10次)"  # 2026-12-09 小欧 三堂P2整改：文案区分双限触发源
                         _fs = agent._step_emitter.emit_final_with_stats(FinalStep(
                             step=agent.llm_call_count,
-                            response=f"可恢复错误重试已达上限(3次): {_step_err}",
+                            response=f"{_limit_text}: {_step_err}",
                             outcome="failed",
                             error_type="recoverable_retry_exhausted",
-                            error_message=f"可恢复错误重试已达上限(3次): {_step_err}",
+                            error_message=f"{_limit_text}: {_step_err}",
                         ))
                         await _publish(_fs[0].to_dict())
-                        set_failed(agent, f"可恢复错误重试已达上限(3次): {_step_err}")  # task007: 明确上限值 — 小欧 2026-07-23
+                        set_failed(agent, f"{_limit_text}: {_step_err}")  # task007: 明确上限值 — 小欧 2026-07-23
                         break
                     logger.warning(f"[run_react_cycle] 可恢复异常, 第{agent._retry_count}次重试: {_step_err}")
                     # 2026-11-07 小欧 改用 notice 通道(有 done 终态清除): 原 MetaStep(retrying) 无 done,
@@ -389,17 +398,17 @@ async def run_react_cycle(
             # 与 tool_retry_engine 的"工具级重试"（同工具重执行）及 base_service 的
             # HTTP请求重试是两套独立机制，勿混淆。 — 小欧 2026-07-12 修正矛盾注释
             if agent.status == AgentStatus.RETRYING:
-                agent._retry_count = getattr(agent, '_retry_count', 0) + 1
-                if agent._retry_count > 3:
+                agent._retry_count = getattr(agent, '_retry_count', 0) + 1  # 仅统计总计（小欧 2026-12-09）：空响应行为门禁归 reasoning_guard 的 no_progress、传输异常归上方连续门禁，本路径不重复设门禁
+                if agent._retry_count > 10:
                     _fs = agent._step_emitter.emit_final_with_stats(FinalStep(
                         step=agent.llm_call_count,
-                        response="可恢复错误重试已达上限(3次)",
+                        response="累计可恢复错误重试已达上限(10次)",
                         outcome="failed",
                         error_type="recoverable_retry_exhausted",
-                        error_message="可恢复错误重试已达上限(3次)",
+                        error_message="累计可恢复错误重试已达上限(10次)",
                     ))
                     await _publish(_fs[0].to_dict())
-                    set_failed(agent, "可恢复错误重试已达上限(3次)")  # task007: 明确上限值 — 小欧 2026-07-23
+                    set_failed(agent, "累计可恢复错误重试已达上限(10次)")  # task007: 明确上限值 — 小欧 2026-07-23
                     break
                 set_status(agent, AgentStatus.THINKING, f"第{agent._retry_count}次重试")
             elif agent.status == AgentStatus.EXECUTING:
