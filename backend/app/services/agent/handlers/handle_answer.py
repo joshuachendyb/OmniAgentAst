@@ -107,12 +107,12 @@ from app.utils.text_utils import (  # 小健 2026-09-05：去重函数归位文�
 
 async def handle_answer(agent, parsed: Dict) -> dict:
     """统一处理所有非action的LLM返回类型（answer/error/unknown）
-    
+
     由 _dispatch_handler(react_cycle.py) 分派，接收 llm_stream.py 构建的 type：
     - type="answer" → 正常终态流程（最终答复）
     - type="error"  → LLM 流式异常 → FinalStep(outcome="failed") → set_failed
     - 其他未知 type → 按 error 处理（兜底）
-    
+
     type 产生于 llm_stream.py（见该模块头部），不由 LLM 输出，是 agent 推断。
     4A(5.5) 纯函数化: 事件统一收集_events返回dict、由5.7驱动yield; 本函数不产paused/resumed(单走publish) — 小欧-2026-09-06"""
     _events = []  # 4A(5.5): 事件收集载体 — 小欧-2026-09-06

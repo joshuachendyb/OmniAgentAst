@@ -149,7 +149,9 @@ from app.safety.path_legality_router import (
 from app.safety.path_legality_router import (
     check_tool_path_permission as _check_tool_path_permission,  # 2026-10-17 小欧 - C5 正名(原 validate_tool_path as _validate_tool_path)
 )
-from app.safety.path_precheck import extract_multi_edit_paths  # multi_edit files[] 共享提取(见 path_precheck) — 小欧 2026-12-08
+from app.safety.path_precheck import (
+    extract_multi_edit_paths,  # multi_edit files[] 共享提取(见 path_precheck) — 小欧 2026-12-08
+)
 from app.safety.safety_result import SafetyLevel, SafetyResult  # 契约: 安全层单源
 from app.safety.safety_switch import (  # 2026-10-20 小欧 - 总闸 + 各独立开关唯一读取口
     safety_enabled,
@@ -299,7 +301,11 @@ def _format_tool_paths(tool_name: str, params: Optional[Dict]) -> None:
         params[key] = format_path(absolutize_path(value, base))
 
     # multi_edit 适配: 路径在 files[].path 内嵌套, 逐项绝对化+统一格式(与上方 path/dest 同一对原子) — 小欧 2026-12-08
-    if tool_name == "MultiEdit":
+    # 2026-12-10 小欧 - 改走 normalize_tool_name 归一判定(与 trust/conflict/safety_gate 同口径): 别名 multi_edit 到此不再漏绝对化
+    from app.tools.tools_alias_mapper import (
+        normalize_tool_name,  # 延迟导入(同 _get_needs_confirmation 模式, 防别名漏判)
+    )
+    if normalize_tool_name(tool_name) == "MultiEdit":
         for _i, _v in extract_multi_edit_paths(params):
             if not _v.strip():
                 continue

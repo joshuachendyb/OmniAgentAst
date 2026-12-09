@@ -26,10 +26,21 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.db.models.operation_models import OperationType
 from app.logger import logger
-from app.tools.context import _current_task_id, get_current_hooks_or_noop, take_multi_edit_excluded, take_multi_edit_pending
+from app.tools.context import (
+    _current_task_id,
+    get_current_hooks_or_noop,
+    take_multi_edit_excluded,
+    take_multi_edit_pending,
+)
 from app.tools.file.edit_text_file import (
-    anchor_signature_hint, apply_replacement, check_anchor_overlap, count_anchor_matches,
-    count_skip_matches, is_dangerous_anchor, safety_short_old, safety_structure_loss,
+    anchor_signature_hint,
+    apply_replacement,
+    check_anchor_overlap,
+    count_anchor_matches,
+    count_skip_matches,
+    is_dangerous_anchor,
+    safety_short_old,
+    safety_structure_loss,
     safety_wide_replace,
 )
 from app.tools.file.file_state import (
@@ -41,10 +52,10 @@ from app.tools.file.file_text_reader import read_file_with_encodings
 from app.tools.file.file_write_arbiter import acquire_write, release_write
 from app.tools.file.fuzzy_match import fuzzy_find_replace
 from app.tools.tool_constants import (
-    EDIT_INPUT_MAX_BYTES,      # 与 edit 同一真源(10MB 参考上限), 直接复用不另定义
-    EDIT_MODES,               # 与 edit 共用模式枚举单一真源
-    EDIT_OUTPARM_LIMIT_SAFETY, # safety_hint 并入编码回退后的截断上限(同 edit :710)
-    ERR_FILE_EDIT_FAILED,   # 公用 edit 单码, 不新增错误码
+    EDIT_INPUT_MAX_BYTES,  # 与 edit 同一真源(10MB 参考上限), 直接复用不另定义
+    EDIT_MODES,  # 与 edit 共用模式枚举单一真源
+    EDIT_OUTPARM_LIMIT_SAFETY,  # safety_hint 并入编码回退后的截断上限(同 edit :710)
+    ERR_FILE_EDIT_FAILED,  # 公用 edit 单码, 不新增错误码
     MULTI_EDIT_EDIT_KEYS,
     MULTI_EDIT_FILE_KEYS,
     MULTI_EDIT_OUTLIMIT_FAILURES_MAX,
@@ -54,7 +65,12 @@ from app.tools.tool_response import build_error, build_success, build_warning
 from app.tools.toolhelper.syntax_validator import detect_language, validate_syntax
 from app.tools.validate.file_type_checker import check_for_text_tool
 from app.utils.artifacts import artifact_from_file, declare_artifacts
-from app.utils.path_utils import OpCategory, check_path_four_level, to_win_long_path, validate_path_for_write
+from app.utils.path_utils import (
+    OpCategory,
+    check_path_four_level,
+    to_win_long_path,
+    validate_path_for_write,
+)
 
 # 文件大小参考上限 EDIT_INPUT_MAX_BYTES 由 tool_constants 单一定义并 import（与 edit 同一真源，10MB，超则警告照常执行），本文件不另定义本地常量
 
@@ -357,7 +373,8 @@ def _build_one_plan_sync(fe: Dict[str, Any], outcome: Any) -> Tuple[Optional[Dic
                 records.append({"path": p, "edit_index": e["idx"], "status": "failed", "reason": _overlap, "applied": 0, "total_matches": _tm})
                 continue
             _ah = anchor_signature_hint(e["old_string"])
-            if _ah: safety_hints.append(_ah)
+            if _ah:
+                safety_hints.append(_ah)
         if e["old_string"] == e["new_string"] and e["mode"] in ("once", "all"):
             _skip_total = count_skip_matches(result, e["old_string"], e["mode"])
             total_matches += _skip_total
@@ -384,7 +401,8 @@ def _build_one_plan_sync(fe: Dict[str, Any], outcome: Any) -> Tuple[Optional[Dic
             records.append({"path": p, "edit_index": e["idx"], "status": "failed", "reason": _reason, "applied": 0, "total_matches": total})
             continue
         for _h in (safety_structure_loss(result, new_result), safety_short_old(e["old_string"], e["mode"], total), safety_wide_replace(e["old_string"], e["mode"], total)):
-            if _h: safety_hints.append(_h)
+            if _h:
+                safety_hints.append(_h)
         applied += count
         total_matches += total
         records.append({"path": p, "edit_index": e["idx"], "status": "passed", "reason": "", "applied": count, "total_matches": total})
