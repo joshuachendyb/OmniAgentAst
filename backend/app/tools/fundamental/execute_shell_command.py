@@ -224,6 +224,8 @@
 # 2026-12-09 小欧 - shell_type=sh 显式拒绝, 避免无法识别值走自动检测, 引导使用 bash
 # 2026-12-10 小欧 - 删除 sh/linux 硬拒绝块回归容错语义: 非标准值统一走下方兜底归一为 None 自动检测(与 Dec09 容错归一定案一致), 不再为个别值报错 — 小欧-2026-12-10
 # 2026-12-10 小欧 - shell_type=sh/linux 显式拒绝, 仅支持 ps7/ps5/cmd/bash
+# 2026-12-10 小欧 - timeout 超上限容错: >600 秒钳制为 600 继续执行并报 warning(不再整单拒绝, 浪费一整轮调用) — 小欧-2026-12-10
+# 2026-12-10 小欧 - 撤销 sh/linux 显式拒绝(7c887b843): 删除硬拒绝块, 恢复非标准值兜底归一 None 自动检测的容错语义, 与 Dec09 容错归一定案一致 — 小欧-2026-12-10
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -372,7 +374,7 @@ from app.tools.tool_constants import (
 )
 from app.tools.tool_fc_helper import _decode_text_with_verdict
 from app.tools.tool_response import build_error, build_success, build_warning
-from app.tools.validate.timeout_validator import validate_timeout
+from app.tools.validate.timeout_validator import TIMEOUT_RANGES_SECONDS, validate_timeout
 from app.utils.path_utils import get_tool_dir  # 2026-11-20 小欧: .bat 中间脚本落会话 temp 目录
 from app.utils.text_codec import decode_with_encoding  # 重定向转码严格解码单源 — 小欧 2026-12-06
 
@@ -1221,7 +1223,7 @@ def shell(
     参数:
         command:     命令字符串
         shell_type:  "ps7"/"ps5"/"cmd"/"bash" 显式指定则严格使用; None(默认)=按命令特征自动校正
-        timeout:     超时秒数, 范围 1-600; None=未显式传(前台兜底60秒, 后台无超时) — 商量-2026-11-13
+        timeout:     超时秒数, 范围 1-600(超上限钳制为600继续执行并报warning); None=未显式传(前台兜底60秒, 后台无超时) — 商量-2026-11-13, 小欧-2026-12-10
         cwd:         工作目录绝对路径
         background:  True=后台运行并立即返回(默认无超时, 显式 timeout 才生效)
 
@@ -1245,6 +1247,13 @@ def shell(
     _timeout_explicit = timeout is not None
     if not _timeout_explicit:
         timeout = 60   # 前台默认(后台分支按 _timeout_explicit 判定无超时)
+    # 2026-12-10 小欧 - 超上限容错: 钳制到上限继续执行, 结果报 warning(旧: 整单拒绝浪费一轮调用)
+    _timeout_note = ""
+    _max_timeout = TIMEOUT_RANGES_SECONDS["bash"][1]
+    if isinstance(timeout, int) and timeout > _max_timeout:
+        _timeout_note = f"timeout {timeout}秒超过上限{_max_timeout}秒, 已按{_max_timeout}秒执行"
+        logger.warning(f"[Shell] {_timeout_note}")
+        timeout = _max_timeout
     timeout_valid, timeout_err, _ = validate_timeout(timeout, "bash")
     t0 = _time_mod.perf_counter()
     _cmd_limit = EXECUTE_SHELL_OUTPARM_LIMIT_CMD
@@ -1262,13 +1271,6 @@ def shell(
         llm = _build_execute_shell_command_llm_data("error", 0, command, -1,
             shell_type, ERR_PARAMETER_INVALID, timeout_err,
             timeout=timeout, cwd=cwd or "", hint="请检查timeout参数", cmd_short=cmd_short)
-        return build_error(data={}, llm_data=llm)
-
-    if shell_type in ("sh", "linux"):
-        d = int((_time_mod.perf_counter() - t0) * 1000)
-        llm = _build_execute_shell_command_llm_data("error", d, command, -1,
-            shell_type, ERR_PARAMETER_INVALID, "shell_type仅支持ps7/ps5/cmd/bash",
-            timeout=timeout, cwd=cwd or "", hint="shell_type仅支持ps7/ps5/cmd/bash", cmd_short=cmd_short)
         return build_error(data={}, llm_data=llm)
 
     # shell_type 已由调用层 tools_alias_mapper.normalize_params 归一(执行前); 此处仅兜底:
@@ -1607,6 +1609,12 @@ def shell(
                 _detail = _note
             else:
                 _detail = "; ".join(p for p in (_detail, _note) if p)
+
+        # timeout 超上限钳制留痕: 显性报 warning(成功降级/已有详情追加), 不静默生效 — 小欧 2026-12-10
+        if _timeout_note:
+            _detail = "; ".join(p for p in (_detail, _timeout_note) if p)
+            if _exec_code == "success":
+                _exec_code = "warning"
 
         # 只调 1 次 _build_..._llm_data
         llm = _build_execute_shell_command_llm_data(
