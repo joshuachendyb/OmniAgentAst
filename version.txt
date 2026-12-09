@@ -1,3 +1,17 @@
+1.18.5
+发布时间: 2026-12-09 11:17:58 - OmniAgent-2026-12-09
+
+## 1.18.5汇总 从上一个 tag v1.18.4(2026-12-08)以来全部 8 个 commit(fix 5 / docs 2 / refactor 1); 本批主线: ①无进展守卫统一(空响应/短答提前收尾分kind计数, 重试双限拆分)与 shell_type 容错归一; ②文本编码采样边界修复(消除合法 UTF-8 误报可疑); ③app/tools 与 agent message 三态词收尾、status.message 关键信息补齐; ④规范文档迁移更名; ⑤[17]批量编辑 patch 设计说明书 v2.11 审查整改; ⑥event_bus 屏障写协程崩溃守卫 + 前端首连 maxId 播种防历史重放
+### 1.18.5.1 缺陷修复
+[fix] fix:agent 无进展守卫统一与重试双限拆分 - 小欧-2026-12-09
+[fix] fix:shell shell_type容错归一与编码采样边界修复 - 小欧-2026-12-09
+[fix] fix:tools status.message补第2段关键信息 - 小欧-2026-12-09
+[fix] fix:app/tools message三态尾部按diff补回丢失信息(前端observation行不退化) - 小欧-2026-12-08
+[fix] fix:event_bus屏障set_result加done守卫(flush超时cancel致写协程InvalidStateError崩溃)+前端首连maxId播种防历史整段重放+edit warning summary三态词统一 - 小欧-2026-12-08
+### 1.18.5.2 文档与重构
+[docs] docs:规范文档迁移更名与message两段组装统一 - 小欧-2026-12-09
+[docs] docs:[17]批量编辑patch工具设计说明书 v2.11审查整改(安全线/异常隔离/出口口径/事实订正) - 小欧-2026-12-08
+[refactor] refactor:注释措辞清理 去文档号/阶段号/裁定措辞保留技术逻辑(edit_text_file 5处+sessionEventsStore 1处) - 小欧-2026-12-08
 1.18.4
 发布时间: 2026-12-08 19:53:52 - OmniAgent-2026-12-08
 
