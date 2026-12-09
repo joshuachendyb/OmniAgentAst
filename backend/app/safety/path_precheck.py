@@ -91,7 +91,7 @@ def precheck_path_legality(tool_name: str, params: Dict[str, Any]) -> Optional[s
         #   非法项登记剔除并从 files 移除(原因由 tool 合并 warning), 余项继续, 恒返回 None 不整call拒绝 — 小欧 2026-12-08
         # 2026-12-09: 畸形项(files 非 list/项非 dict/path 非 str)同样登记剔除删除, 不再静默跳过依赖工具层兜底;
         #   同批分键后不再清空登记(按 call_id 取走清理, 见 context.py) — 小欧 2026-12-09
-        if normal_name == "multi_edit":
+        if normal_name == "MultiEdit":
             from app.tools.context import add_multi_edit_excluded
             _excluded: List[Dict[str, Any]] = []
             _drop_idx: List[int] = []

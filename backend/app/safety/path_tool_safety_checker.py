@@ -299,7 +299,7 @@ def _format_tool_paths(tool_name: str, params: Optional[Dict]) -> None:
         params[key] = format_path(absolutize_path(value, base))
 
     # multi_edit 适配: 路径在 files[].path 内嵌套, 逐项绝对化+统一格式(与上方 path/dest 同一对原子) — 小欧 2026-12-08
-    if tool_name == "multi_edit":
+    if tool_name == "MultiEdit":
         for _i, _v in extract_multi_edit_paths(params):
             if not _v.strip():
                 continue

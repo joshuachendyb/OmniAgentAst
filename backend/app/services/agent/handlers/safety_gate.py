@@ -122,7 +122,7 @@ async def _continue_after_partial_drop(agent, step, call, _cn, _cp, safety_resul
     2026-12-09: 部分剔除后免沙箱直通——剩余项已全放行, 沙箱执行器不支持 multi_edit 类型
     (needs_ruling/unsupported)会迫使剩余安全项二次 HITL 弹窗, 用户拒绝即整余集被拒, 破坏逐项隔离;
     剩余为空时工具层自会报全部失败, 不进沙箱 — 小欧 2026-12-09"""
-    if _cn != "multi_edit" or not _drop_pending_multi_edit_items(_cp, _reason):
+    if _cn != "MultiEdit" or not _drop_pending_multi_edit_items(_cp, _reason):
         return None
     return []
 
@@ -354,7 +354,7 @@ async def check_safety_and_confirm(agent, all_calls: List[Dict], step: int, _out
                     _rej_cache = _rejection_cache_of(agent)
                     _rej_cache.pop(refusal_key(_cn, _cp, safety_result), None)
                     # 2026-12-09 小欧 - multi_edit 信任豁免后清 pending(全集已授权, 防残留被后续拒分支误消费) — 小欧 2026-12-09
-                    if _cn == "multi_edit":
+                    if _cn == "MultiEdit":
                         from app.tools.context import take_multi_edit_pending as _take_pend
                         _take_pend()
                     # 会话信任豁免: 免弹窗, 仍 grant auth_path 收口授权, 直通沙箱(trusted=True)

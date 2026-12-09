@@ -8,6 +8,7 @@
 # 2026-11-13 商量 - grep 示例补花括号用法({"glob": "*.{py,ts,tsx}"}), 让 LLM 从示例学到多扩展名过滤能力
 # 2026-12-03 17:12:50 小欧 - readmedia 描述改"直接传本地路径 + 已注入附件无需再读", 去掉空泛的"适用场景"句 — 小欧-2026-12-03
 # 2026-12-09 小欧 - multi_edit 描述改一句话路由(能力详情归 schema docstring), 示例补 before 插入例与单 edit 四例对齐
+# 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名, 模型先验最强): 字典键/依赖表/注册名同步改, 旧名经 TOOL_NAME_ALIASES 归一; 函数名 multi_edit 不动
 """
 File Register - 文件工具注册点 v3.0
 
@@ -32,7 +33,7 @@ F10 move          — 移动文件
 F11 copy          — 复制文件
 F12 delete        — 删除文件
 F13 rename        — 重命名文件
-F14 multi_edit    — 批量编辑多个文件的多处内容 — 小欧 2026-12-08
+F14 MultiEdit    — 批量编辑多个文件的多处内容 — 小欧 2026-12-08
 
 
 创建时间: 2026-04-26
@@ -82,7 +83,7 @@ from app.tools.tool_types import ToolCategory
 # compress的pyzipper是可选依赖(仅加密ZIP时需要) — 小健 2026-06-19
 FILE_TOOL_DEPENDENCIES = {
     tool_name: [] for tool_name in [
-        "read", "write", "readmedia", "edit", "multi_edit",
+        "read", "write", "readmedia", "edit", "MultiEdit",
         "listdir", "tree", "find", "grep",
         "extract", "move", "copy", "delete", "rename",
     ]
@@ -128,7 +129,7 @@ FILE_TOOL_DESCRIPTIONS = {
 
     # 参数描述文案单一真源(规范 §2.4.1): 直接 import 常量, 不另写一份 — 小欧 2026-12-08
     # 2026-12-09 小欧 - 描述改一句话路由(能力详情归 schema docstring, 参数细节归字段 description, 同 schedule/question 分工), 不再拼接整段参数描述
-    "multi_edit": "一次调用编辑多个文件的多处内容(逐项隔离部分成功)。适用场景:需同时修改多个文件或同一文件多处内容时使用; 仅一处修改请用 edit。",
+    "MultiEdit": "一次调用编辑多个文件的多处内容(逐项隔离部分成功)。适用场景:需同时修改多个文件或同一文件多处内容时使用; 仅一处修改请用 edit。",
 }
 
 
@@ -199,7 +200,7 @@ FILE_TOOL_EXAMPLES = {
         {"path": "D:/old.txt", "dest": "new.txt"},
         {"path": "D:/conflict.txt", "dest": "existing.txt", "overwrite": True},
     ],
-    "multi_edit": [
+    "MultiEdit": [
         {"files": [
             {"path": "D:/p/a.py", "edits": [
                 {"old_string": "def old():", "new_string": "def new():"},
@@ -238,7 +239,7 @@ TOOL_INPUT_MODELS = {
     "copy": CopyInput,
     "delete": DeleteInput,
     "rename": RenameInput,
-    "multi_edit": MultiEditInput,   # 第15个 — 小欧 2026-12-08
+    "MultiEdit": MultiEditInput,   # 第15个 — 小欧 2026-12-08
 }
 
 
@@ -248,7 +249,7 @@ TOOL_INPUT_MODELS = {
 
 def _register_file_tools():
     """
-    注册15个文件工具 — 小健 2026-06-18 函数式设计重构 — 小沈 2026-07-03 拆分list_directory — 小欧 2026-12-08 增 multi_edit
+    注册15个文件工具 — 小健 2026-06-18 函数式设计重构 — 小沈 2026-07-03 拆分list_directory — 小欧 2026-12-08 增 MultiEdit
     """
 
     tool_methods = {
@@ -266,7 +267,7 @@ def _register_file_tools():
         "copy": copy,
         "delete": delete,
         "rename": rename,
-        "multi_edit": multi_edit,
+        "MultiEdit": multi_edit,
     }
 
     # 2026-10-17 小欧 - delete 确认唯一由删线封装口 check_delete_permission(R3-R6)产出,

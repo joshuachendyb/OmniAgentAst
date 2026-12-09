@@ -32,6 +32,7 @@
 #   开关改由设置页可配(热读 get_config), 代码常量不再承担开关职责; SEARCH_PARALLEL_WIDTH 保留(纯代码常量) — 商量-2026-11-24
 # 2026-12-02 小欧 - 三堂会审整改: 删除随记忆工具收敛已无引用 ERR_MEMORY_GET/NOT_FOUND/UPDATE/DELETE 四常量(YAGNI); 订正 OBS_MEMORY_SEARCH_ROW_LINES 注释对已删除 get_memory 的失实引用。
 # 2026-12-09 小欧 - multi_edit 闸门复核: 删 MULTI_EDIT_INPUT_MAX_FILES/EDITS_PER_FILE/TOTAL_BYTES 三道入参硬闸(入参已被 LLM 输出长度天然封顶, 裁剪/拒执行白费一次调用, 超限不拒只执行); 失败表两常量改名 MULTI_EDIT_OUTLIMIT_FAILURES_MAX/REASON_MAX_CHARS 归输出截断类(与 GREP_OUTLIMIT 同族, 非入参闸门); EDIT_INPUT_MAX_BYTES 语义改超限警告照常执行(单 edit/multi_edit 同步, 不再拒绝)。
+# 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名): 超时表/保险丝/FILE_OPERATION_TOOLS/WRITE_PATH_TOOLS 键同步改; 旧名经 TOOL_NAME_ALIASES 归一, 常量前缀 MULTI_EDIT_* 不动(内部命名)
 
 # 编辑历史:
 # 2026-10-21 - 小欧 - 新增两个读入内存闸门常量：READ_INPUT_MAX_BYTES(5MiB, read 工具读前截断)、
@@ -169,7 +170,7 @@ TOOL_TIMEOUT_HINTS = {  # tool 超时时的 LLM hint，指引 LLM 缩小范围�
     # 2026-10-09 - 小欧 - compress hint改写: 原「①增大timeout参数」列首位属反向引导(与bash hint同源),
     #   改为问题侧解法优先(排除大文件/分批), 调大timeout降末位并加前置条件; 详见文件头编辑历史
     "compress": "压缩超时,目标目录可能过大或包含超大文件。建议: 1. 添加 exclude_patterns 排除无关/大文件 2. 将大目录分批压缩,缩小单次范围 3. 确认文件规模合理、非IO瓶颈后, 再考虑增大 timeout 参数",
-    "multi_edit": "批量编辑超时，部分文件可能已写入。建议缩小 files 范围分批重试；重试前先 read 核对已写文件内容，避免重复替换。",  # 2026-12-08 小欧 / 2026-12-09 订正: data.results 已删除, 改核对指引
+    "MultiEdit": "批量编辑超时，部分文件可能已写入。建议缩小 files 范围分批重试；重试前先 read 核对已写文件内容，避免重复替换。",  # 2026-12-08 小欧 / 2026-12-09 订正: data.results 已删除, 改核对指引
 }
 
 # 自管超时工具(subagent/question) — 父层通用工具保险丝对这些工具作废 — 小欧 2026-12-03
@@ -211,7 +212,7 @@ TOOL_TIMEOUTS = {  # 【tool 级】使用对象: 保险丝超时（ToolRetryEngi
     "timer_clear": 10,
     "timer_list": 10,
     "delete": 120,
-    "multi_edit": 120,   # 2026-12-08 小欧 - 批量读写+逐文件语法校验, 默认 60 偏紧
+    "MultiEdit": 120,   # 2026-12-08 小欧 - 批量读写+逐文件语法校验, 默认 60 偏紧
     "default": 60,
 }
 
@@ -512,7 +513,7 @@ FILE_OPERATION_TOOLS: set[str] = {  # 【tool 级】使用对象: 文件操作�
     "read", "write", "edit",
     "move", "copy", "delete", "rename",
     "compress", "extract",
-    "multi_edit",  # 2026-12-08 小欧 - 同批冲突检测: files[].path 须参与 _has_conflict 并组
+    "MultiEdit",  # 2026-12-08 小欧 - 同批冲突检测: files[].path 须参与 _has_conflict 并组
     # office 8工具(读写) — 小欧 2026-08-13: 与文本文件工具同机制参与路径冲突检测, 消除并行读写竞态
     "read_xlsx", "read_docx", "read_pdf", "read_pptx",
     "write_xlsx", "write_docx", "write_pdf", "write_pptx",
@@ -933,7 +934,7 @@ WRITE_PATH_TOOLS = frozenset({
     "write", "edit", "write_docx", "write_pdf",
     "write_pptx", "write_xlsx",
     "execute_sql", "screen_capture",
-    "download", "multi_edit",
+    "download", "MultiEdit",
 })
 
 # ── 删除(1 个) ──

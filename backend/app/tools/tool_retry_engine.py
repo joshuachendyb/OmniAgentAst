@@ -259,7 +259,7 @@ _MISSING_PARAM_HINTS = {
     ("copy", "path"): "copy 须提供 path(源文件绝对路径)",
     ("copy", "dest"): "copy 须提供 dest(目标绝对路径)",
     ("fetchpage", "url"): "fetchpage 须提供 url(要抓取的网页地址，含 http/https 协议头)",
-    ("multi_edit", "files"): "multi_edit 须提供 files(文件数组, 每项含 path 与 edits)",
+    ("MultiEdit", "files"): "MultiEdit 须提供 files(文件数组, 每项含 path 与 edits)",
 }
 
 

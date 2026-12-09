@@ -47,6 +47,8 @@
 # 2026-12-02 小沈 - 现状描述订正: 禁用命中措辞已随 2026-11-11 改为"已禁用", 同步 get_disabled/UNAVAILABLE 的注释与 is_disabled_tool docstring(原写"禁止使用"与实现漂移)
 # 2026-12-04 07:38:03 小欧 - normalize_params 补 bash 的 shell_type 显式性标记: 键缺失注入 None
 #   供 shell() 走"未指定→自动校正", 显式写了原样保留; 判据是键出现性, schema 默认值保持 ps7 不动。 — 小欧-2026-12-04
+# 2026-12-09 小欧 - 批量编辑工具注册名由 multi_edit 改为 MultiEdit(Claude Code 原名, 模型先验最强): TOOL_NAME_ALIASES 增 multi_edit/multiedit/multiEdit→MultiEdit 归一(仅入参归一化, 注册名单一真源, 非 backward 别名注册)
+# 2026-12-09 小欧 - MultiEdit 嵌套参数映射: PARAM_ALIASES["MultiEdit"] 顶层收编 Claude 单文件形态(file_path+edits→files单项, normalize_params 特判组装); normalize_params 递归逐项归一 files[].file_path/filePath→path、edits[].oldString/newString→old_string/new_string、replaceAll→mode(同 edit 跨键口径), 规范键已存在不覆盖
 """
 参数名别名映射 - 解决LLM返回参数名不匹配问题
 
@@ -104,6 +106,12 @@ PARAM_ALIASES = {
         "newString": "new_string",
         "$text": "new_string",  # 2026-11-13 商量: LLM幻觉键(嵌套dict内$text=替换后文本), 经PARAM_ALIASES统一映射无特判
         "model": "mode",  # 键名混淆实证: session 12b317fe 6连发全废(model:"once"), 语义唯一指向mode — 2026-11-04 小欧
+    },
+    # 2026-12-09 小欧 - MultiEdit 顶层收编 Claude 单文件形态: file_path/filePath→path(组装 files 时消费), edits 原样透传(嵌套变体由 _normalize_files 逐项归一)
+    "MultiEdit": {
+        "file_path": "path",
+        "filepath": "path",
+        "filePath": "path",
     },
     "readmedia": {
         "file_path": "path",
@@ -501,6 +509,10 @@ TOOL_NAME_ALIASES = {
     "WebSearch": "searchweb",
     "WebFetch": "fetchpage",
     "View": "read",
+    # 2026-12-09 小欧 - 批量编辑注册名 MultiEdit(Claude Code 原名): 旧名/变体归一到注册名, 防模型按旧名调用被"工具未注册"误拦截
+    "multi_edit": "MultiEdit",
+    "multiedit": "MultiEdit",
+    "multiEdit": "MultiEdit",
 }
 
 # 官方13件套中禁用工具的回落名单: 无诚实对应能力不收编, 命中即反馈"已禁用"并点明全组, 防弱模型逐个试错 — 小欧-2026-11-10
@@ -766,6 +778,58 @@ def normalize_params(tool_name: str, params: Dict[str, Any]) -> Tuple[Dict[str, 
     if tool_name == "edit" and "replaceAll" in normalized:
         if normalized.pop("replaceAll"):
             normalized["mode"] = "all"
+
+    # 2026-12-09 小欧 - MultiEdit 收编 Claude 单文件形态: {file_path/filePath, edits} 无 files 时组装为 files 单项
+    #   (path 已由 PARAM_ALIASES 归一, edits 原样透传); 已有 files 时不组装(正式形态优先, path/edits 顶层键由 schema 校验处置)
+    if normalize_tool_name(tool_name) == "MultiEdit" and "files" not in normalized and "edits" in normalized:
+        _one = {"path": normalized.pop("path", ""), "edits": normalized.pop("edits")}
+        if "encoding" in normalized:
+            _one["encoding"] = normalized.pop("encoding")
+        normalized["files"] = [_one]
+        has_mapping = True
+        logger.info("[param_alias] MultiEdit: Claude 单文件形态 {path,edits} 组装为 files 单项")
+
+    # 2026-12-09 小欧 - MultiEdit 嵌套参数映射(归一化唯一权威递归): files[].file_path/filepath/filePath→path、
+    #   edits[].oldString→old_string、newString→new_string、replaceAll→mode(true→all/false→删键不设); 规范键已存在不覆盖。
+    #   必须先于安全层 path_precheck/_format_tool_paths/conflict_detector/trust(均只认 files[].path)与工具层 _normalize_files。
+    if normalize_tool_name(tool_name) == "MultiEdit":
+        _files = normalized.get("files")
+        if isinstance(_files, list):
+            _nfiles = []
+            for _item in _files:
+                if not isinstance(_item, dict):
+                    _nfiles.append(_item)
+                    continue
+                _item = dict(_item)
+                for _ak in ("file_path", "filepath", "filePath"):
+                    if _ak in _item:
+                        if "path" not in _item:
+                            _item["path"] = _item.pop(_ak)
+                        else:
+                            _item.pop(_ak)
+                _edits = _item.get("edits")
+                if isinstance(_edits, list):
+                    _nedits = []
+                    for _e in _edits:
+                        if not isinstance(_e, dict):
+                            _nedits.append(_e)
+                            continue
+                        _e = dict(_e)
+                        for _ak, _ck in (("oldString", "old_string"), ("newString", "new_string")):
+                            if _ak in _e:
+                                if _ck not in _e:
+                                    _e[_ck] = _e.pop(_ak)
+                                else:
+                                    _e.pop(_ak)
+                        if "replaceAll" in _e:
+                            _ra = _e.pop("replaceAll")
+                            if _ra and "mode" not in _e:
+                                _e["mode"] = "all"
+                        _nedits.append(_e)
+                    _item["edits"] = _nedits
+                _nfiles.append(_item)
+            normalized["files"] = _nfiles
+            has_mapping = True
 
     # 参数值别名映射(在名映射后、schema校验前) — 小欧 2026-07-11
     value_aliases = PARAM_VALUE_ALIASES.get(tool_name, {})

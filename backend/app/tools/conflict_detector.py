@@ -34,7 +34,7 @@ from app.logger import logger
 # 2026-10-14 小欧 - WINDOW_TARGET_TOOLS 归 tool_constants,
 #   _parse_paths 由 trust 迁入本文件(唯一消费方在此, 原挂 trust 属 SRP 债)。
 from app.tools.tool_constants import FILE_OPERATION_TOOLS, WINDOW_TARGET_TOOLS
-from app.tools.tools_alias_mapper import PARAM_ALIASES
+from app.tools.tools_alias_mapper import PARAM_ALIASES, normalize_tool_name
 
 # 工具文件读操作集合（冲突检测用）— 小欧 2026-08-13
 # 同路径多次调用判定: 读-读无竞态不冲突(仍并行), 仅需从写集合排除, 防 read_xlsx 等被误判写操作致并行退化串行
@@ -126,7 +126,7 @@ def _conflict_keys(name: str, params: Dict) -> Set[str]:
     sqlite 用 path(与文件工具同路径归一后天然同组); 远端库用 "db:" 前缀 + 身份键防与文件路径混淆。
     """
     keys = {_canonical_path(k) for k in _parse_paths(name, params or {})}
-    if name == "multi_edit":
+    if normalize_tool_name(name) == "MultiEdit":
         # 与 path_precheck.extract_multi_edit_paths 同形的最小提取(层边界内自守, 不反向 import safety);
         #   结构畸形跳过不抛错(同执行前层口径) — 小欧 2026-12-08
         _files = (params or {}).get("files")

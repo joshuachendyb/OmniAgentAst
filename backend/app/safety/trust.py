@@ -64,7 +64,7 @@ def extract_trust_path(name: str, params: Dict) -> Optional[str]:
     """
     # multi_edit: 路径在 files[].path 内嵌套, _parse_paths 看不见; 首个文件路径作信任锚
     # (拒绝记忆组键/信任落库/组大小三处同源, 防"工具级通配"把一次拒绝放大成跨调用全量静默剔除) — 小欧 2026-12-08
-    if name == "multi_edit":
+    if normalize_tool_name(name) == "MultiEdit":
         from app.safety.path_precheck import extract_multi_edit_paths
         _me = extract_multi_edit_paths(params or {})
         if _me:
@@ -101,7 +101,7 @@ async def resolve_skip(agent_task_id: str, tool_name: str, params: dict,
     from app.safety.trust_db import check_session_trust, get_session_id_by_task
     # multi_edit 全集判定: path_override 仅首项 auth_path, 只查首项会放大整批免确认;
     #   改逐项查全部 files[].path(temp_auth 或会话信任任一命中即该项过), 全部命中才跳过 — 小欧 2026-12-09
-    if normalize_tool_name(tool_name) == "multi_edit":
+    if normalize_tool_name(tool_name) == "MultiEdit":
         from app.safety.path_precheck import extract_multi_edit_paths
         _paths = [path_override] if path_override else []
         _paths += [_v for _i, _v in extract_multi_edit_paths(params or {}) if _v not in _paths]

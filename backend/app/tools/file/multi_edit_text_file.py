@@ -12,6 +12,7 @@
 # 2026-12-09 小欧 - 出口承载整改(依 [1] §3.2.3/§3.2.4 与 formatter 已支持类型): data 按分发顺序定形状(success/warning 只带 diff 留 data 不进 llm_data 同单 edit :747-748 命中 #24; error 只带 rows+columns 命中 #5 rows, 同带两键必丢 diff); 失败全表进 status.detail(error 概要+逐条行/warning 逐条行); action.params 补 files 计数摘要供处理对象派生; error 态 metrics 补 files/failures 带 text 计数。
 # 2026-12-09 小欧 - 三堂会审整改(全局KISS/10规范, 功能增强不退化): 阶段2逐文件try隔离+原子写(同目录临时文件fsync后os.replace, 失败清理临时文件不留半成品; hook路径备份由execute_with_safety提供, 无hook路径靠原子写保完整); 归一化补总量字节闸门+逐项裁剪记失败+sorted(key=repr)/resolve捕获ValueError+normcase去重; CRLF探测改open().read(8192)且读失败记文件级失败不静默按LF; 阶段1整文件处理下沉to_thread防阻塞事件循环; 失败翻转收敛单一_flip_file_records(异常分支翻转过不再双记); 全无操作判态明示未写盘; error metrics改真实计数; builder分类词显式传参category去冒号反解析+默认metrics补files键; 产物条目改artifact_from_file; _err_data/_fail_lines/_err_metrics提模块级。
 # 2026-12-09 小欧 - 闸门复核整改: 删文件数/单文件编辑数/new_string总量三道入参硬闸(入参已被LLM输出长度天然封顶, 裁剪/拒执行白费一次调用, 改为全部执行逐项隔离); 失败表两常量改名MULTI_EDIT_OUTLIMIT_*归输出截断类; 单文件超EDIT_INPUT_MAX_BYTES改警告照常执行不再整文件拒绝, 警告并入plan safety_hint走warning出口。
+# 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名): action.tool 同步改; 函数名 multi_edit 不动(内部调用)
 """
 F14: multi_edit — 一次调用编辑多个文件的多处内容(逐项隔离部分成功)
 """
@@ -213,7 +214,7 @@ def _build_multi_edit_llm_data(
     承载分工(2026-12-09 整改): diff 只进 data["diff"] 不进 llm_data(同单 edit); 失败全表进 status.detail
     (error 由调用方拼首条概要+指针, warning 由本函数拼逐条行); action.params 放 files 计数摘要字符串
     (list/dict 值会被观察行跳过, 字符串才渲染为处理对象); metrics 每项带 text 说明供 LLM/前端读 — 小欧 2026-12-09"""
-    _action = {"tool": "multi_edit", "tool_zh": "批量编辑",
+    _action = {"tool": "MultiEdit", "tool_zh": "批量编辑",
                "params": {"files": f"{file_count}个文件"} if file_count else {}}
     if exec_code == "error":
         # message 第2段只放分类要点(category 由调用方显式传, 不再冒号反解析防盘符/路径冒号截错), 真因全文归 detail 行 — 小欧 2026-12-09
