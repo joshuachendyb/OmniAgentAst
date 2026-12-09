@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
+# 2026-12-08 小欧 - multi_edit 公用化: 11 个成熟纯函数去下划线公开化 + 2 段内联计数提升(count_anchor_matches/count_skip_matches) + EDIT_MODES 单一真源, 逻辑零变化, 供 multi_edit 同模块复用
 # 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
 # 编辑历史:
 # 2026-07-16 - 小欧 - _precise_replace_in_file 返回值移除未消费的 operation_id(YAGNI, 调用方不读取)
 # 2026-07-17 - 小欧 - 新增护栏3项: 锚点重叠检查(before/after拒绝); 语法校验(all拒绝+增量warning); all宽匹配/边界拦截(拒绝+warning)
 # 2026-07-17 - 小欧 - before/after 自动补空行(默认生效,无参数): 新增 _blank_line_sep, before/after 插入时与锚点/后续均隔一个空行(PEP8)
-# 2026-07-17 - 小欧 - DRY重构: 抽出 _is_dangerous_anchor(old_string), _safety_wide_replace 仅保留宽匹配warning, 三引号拒绝统一走 _is_dangerous_anchor+内联
+# 2026-07-17 - 小欧 - DRY重构: 抽出 is_dangerous_anchor(old_string), _safety_wide_replace 仅保留宽匹配warning, 三引号拒绝统一走 _is_dangerous_anchor+内联
 # 2026-07-20 - 小欧 - MAX_READ_SIZE 依3.5改名 EDIT_INPUT_MAX_BYTES(edit 自有内部常量, 各 tool 独立不公用, INER_ 前缀; 3.4 硬安全网保留, 文件过大拒绝, 不截断)
 # 2026-07-20 - 小欧 - 门限复查: _build_edit_text_file_llm_data 移除顶层 "diff"(及 diff[:500] 截断, 违3.7); diff 统一经 data["diff"] → (已行×列收口+两态), 消除与 llm_data 段顶层 diff(:544)的重复渲染; 全/部分应用均置 data={"diff":...}
 # 2026-07-21 - 小欧 - 修字段语义错位(SLAP/KISS-DIRECT): 阻断写入的校验错误字段 encode_error→validation_error(原误将语法错误存入编码错误字段), 全文件6处同步
@@ -93,6 +94,7 @@ from app.tools.file.file_write_arbiter import (
 from app.tools.file.fuzzy_match import fuzzy_find_replace  # 小欧 2026-07-11
 from app.tools.tool_constants import (
     EDIT_INPUT_MAX_BYTES,
+    EDIT_MODES,  # 2026-12-08 小欧 - mode 枚举单一真源(edit 与 multi_edit 共用)
     EDIT_OUTPARM_LIMIT_NEW,
     EDIT_OUTPARM_LIMIT_OLD,
     EDIT_OUTPARM_LIMIT_SAFETY,
@@ -114,7 +116,19 @@ from app.utils.path_utils import (  # 2026-10-17 小欧 - 路径四级合法性�
 )
 
 
-def _insert_line_after(content: str, match_end: int, new_string: str) -> str:
+def count_anchor_matches(content: str, old_string: str, ignore_case: bool) -> int:
+    """before/after 唯一匹配计数 — 自 :464-468 内联段提取(逻辑零变化), edit 与 multi_edit 共用 — 小欧 2026-12-08"""
+    if ignore_case:
+        return len(re_mod.findall(re_mod.escape(old_string), content, re_mod.IGNORECASE))
+    return content.count(old_string)
+
+
+def count_skip_matches(content: str, old_string: str, mode: str) -> int:
+    """old==new 跳过条计数 — 自 :449-450 内联段提取(逻辑零变化), edit 与 multi_edit 共用 — 小欧 2026-12-08"""
+    return content.count(old_string) if mode == "all" else (1 if old_string in content else 0)
+
+
+def insert_line_after(content: str, match_end: int, new_string: str) -> str:
     """在 match_end 所在行的行尾之后插入 new_string 作为独立新行, 与锚点/后续均隔空行 - 小欧 2026-07-12 / 2026-07-17 空行分隔
 
     定位包含 match_end 的行的终止换行符:其后所有后续内容下移至新行之后,
@@ -127,17 +141,17 @@ def _insert_line_after(content: str, match_end: int, new_string: str) -> str:
     ins_pos = nl + 1
     if ins_pos < len(content):
         # 其后续内容:new_string 前后均补空行, 与锚点/后续内容分隔 — 小欧 2026-07-17 空行分隔
-        return content[:ins_pos] + '\n' + new_string + _blank_line_sep(new_string) + content[ins_pos:]
+        return content[:ins_pos] + '\n' + new_string + blank_line_sep(new_string) + content[ins_pos:]
     # 换行符即文件末尾:补空行后追加
     return content[:ins_pos] + '\n' + new_string
 
 
-def _blank_line_sep(text: str) -> str:
+def blank_line_sep(text: str) -> str:
     """返回 text 与后文之间的空行分隔符,确保恰好一个空行 — 小欧 2026-07-17"""
     return '\n' if text.endswith('\n') else '\n\n'
 
 
-def _apply_replacement(
+def apply_replacement(
     content: str, old_string: str, new_string: str,
     ignore_case: bool, mode: str,
 ) -> Tuple[str, int, int]:
@@ -156,7 +170,7 @@ def _apply_replacement(
                 # 行边界感知:在匹配行行首之前插入独立新行,前后均补空行 - 小欧 2026-07-12 - 2026-07-17 空行分隔
                 line_start = content.rfind('\n', 0, match.start()) + 1
                 _lead = '\n' if line_start > 0 else ''
-                content = content[:line_start] + _lead + new_string + _blank_line_sep(new_string) + content[line_start:]
+                content = content[:line_start] + _lead + new_string + blank_line_sep(new_string) + content[line_start:]
                 count = 1
         else:
             total_matches = content.count(old_string)
@@ -165,7 +179,7 @@ def _apply_replacement(
                 # 行边界感知:在匹配行行首之前插入独立新行,前后均补空行 - 小欧 2026-07-12 - 2026-07-17 空行分隔
                 line_start = content.rfind('\n', 0, idx) + 1
                 _lead = '\n' if line_start > 0 else ''
-                content = content[:line_start] + _lead + new_string + _blank_line_sep(new_string) + content[line_start:]
+                content = content[:line_start] + _lead + new_string + blank_line_sep(new_string) + content[line_start:]
                 count = 1
         return content, count, total_matches
 
@@ -176,14 +190,14 @@ def _apply_replacement(
             if total_matches == 1:
                 match = re_mod.search(pattern, content, re_mod.IGNORECASE)
                 # 行边界感知:在匹配行行尾之后插入独立新行,避免与原行拼接 - 小欧 2026-07-12
-                content = _insert_line_after(content, match.end(), new_string)
+                content = insert_line_after(content, match.end(), new_string)
                 count = 1
         else:
             total_matches = content.count(old_string)
             if total_matches == 1:
                 idx = content.find(old_string)
                 # 行边界感知:在匹配行行尾之后插入独立新行,避免与原行拼接 - 小欧 2026-07-12
-                content = _insert_line_after(content, idx + len(old_string), new_string)
+                content = insert_line_after(content, idx + len(old_string), new_string)
                 count = 1
         return content, count, total_matches
 
@@ -217,7 +231,7 @@ def _apply_replacement(
     return content, count, total_matches
 
 
-def _check_anchor_overlap(mode: str, old_string: str, new_string: str) -> str:
+def check_anchor_overlap(mode: str, old_string: str, new_string: str) -> str:
     """检测 before/after 下 new_string 首/尾行是否与锚点old_string整行相同
     before: new_string 尾行 == old_string → 锚点行将被重复保留
     after:  new_string 首行 == old_string → 锚点行将被重复保留
@@ -242,10 +256,10 @@ def _check_anchor_overlap(mode: str, old_string: str, new_string: str) -> str:
     return ""
 
 
-_SIG_ANCHOR_RE = re_mod.compile(r'^(?:async\s+)?(?:def|class)\s+\w+')
+SIG_ANCHOR_RE = re_mod.compile(r'^(?:async\s+)?(?:def|class)\s+\w+')
 
 
-def _anchor_signature_hint(old_string: str) -> str:
+def anchor_signature_hint(old_string: str) -> str:
     """检测 before/after 锚点是否为单行函数/类签名行(def/class), 返回引导提示或空串 — 小欧 2026-08-08
 
     场景: LLM 常以 'def sort_data(self):' 单行签名作 after 锚点, 本工具按"所在行"定位,
@@ -255,13 +269,13 @@ def _anchor_signature_hint(old_string: str) -> str:
     first = old_string.strip()
     if not first or '\n' in first:
         return ""
-    if _SIG_ANCHOR_RE.match(first):
+    if SIG_ANCHOR_RE.match(first):
         return (f"锚点是函数/类定义签名行({first[:40]}…)，before/after 按'匹配行'定位插入，"
                 f"以签名行作锚点会插到方法体之前。建议改用方法体末行(如 return 行)作锚点。")
     return ""
 
 
-def _safety_structure_loss(original: str, new_content: str) -> str:
+def safety_structure_loss(original: str, new_content: str) -> str:
     """检测替换是否导致函数/类定义丢失 — 小沈 2026-07-08"""
     orig_funcs = set(re_mod.findall(r'^\s*(?:async\s+)?def\s+(\w+)', original, re_mod.MULTILINE))
     new_funcs  = set(re_mod.findall(r'^\s*(?:async\s+)?def\s+(\w+)', new_content, re_mod.MULTILINE))
@@ -279,27 +293,27 @@ def _safety_structure_loss(original: str, new_content: str) -> str:
     return "替换将删除以下定义: " + "；".join(parts) if parts else ""
 
 
-def _safety_short_old(old_string: str, mode: str, total_matches: int) -> str:
+def safety_short_old(old_string: str, mode: str, total_matches: int) -> str:
     """检测过短old_string批量替换风险 — 小沈 2026-07-08 — 小欧 2026-07-11 replace_all→mode"""
     if mode == "all" and len(old_string) <= 2 and total_matches >= 5:
         return f"old_string仅{len(old_string)}字符，all模式匹配{total_matches}处，请确认"
     return ""
 
 
-_WIDE_REPLACE_MAX = 5
-_DANGEROUS_ANCHORS = ('"""', "'''")
+WIDE_REPLACE_MAX = 5
+DANGEROUS_ANCHORS = ('"""', "'''")
 
-def _is_dangerous_anchor(old_string: str) -> bool:
+def is_dangerous_anchor(old_string: str) -> bool:
     """old_string 是否命中 docstring 边界(三引号) — 小欧 2026-07-17"""
-    return old_string.strip() in _DANGEROUS_ANCHORS
+    return old_string.strip() in DANGEROUS_ANCHORS
 
 
-def _safety_wide_replace(old_string: str, mode: str, total_matches: int) -> str:
-    """all 模式宽匹配 warning — 小欧 2026-07-17 — 三引号拒绝见 _is_dangerous_anchor+内联"""
+def safety_wide_replace(old_string: str, mode: str, total_matches: int) -> str:
+    """all 模式宽匹配 warning — 小欧 2026-07-17 — 三引号拒绝见 is_dangerous_anchor+内联"""
     if mode != "all":
         return ""
-    if total_matches > _WIDE_REPLACE_MAX:
-        return f"all匹配{total_matches}处(>阈值{_WIDE_REPLACE_MAX}), 建议改用once/count或缩小old_string"
+    if total_matches > WIDE_REPLACE_MAX:
+        return f"all匹配{total_matches}处(>阈值{WIDE_REPLACE_MAX}), 建议改用once/count或缩小old_string"
     return ""
 
 
@@ -448,7 +462,7 @@ async def _precise_replace_in_file(
 
         # 无操作跳过（仅replace模式，插入模式即使内容相同也改变文件） — 小欧 2026-07-11
         if old_string == new_string and mode in ("once", "all"):
-            total_matches = content.count(old_string) if mode == "all" else (1 if old_string in content else 0)
+            total_matches = count_skip_matches(content, old_string, mode)
             return {
                 "file_path": str(path),
                 "applied_edits": 0, "total_edits": 0,
@@ -463,22 +477,19 @@ async def _precise_replace_in_file(
 
         # before/after 模式：校验唯一匹配 — 小欧 2026-07-11
         if mode in ("before", "after"):
-            if ignore_case:
-                total_matches = len(re_mod.findall(re_mod.escape(old_string), content, re_mod.IGNORECASE))
-            else:
-                total_matches = content.count(old_string)
+            total_matches = count_anchor_matches(content, old_string, ignore_case)
             if total_matches == 0:
                 return {"error_detail": f"未找到匹配内容：'{old_string}'（mode={mode}）"}
             if total_matches > 1:
                 return {"error_detail": f"before/after模式要求唯一匹配，old_string在文件中出现{total_matches}次，请提供更多上下文以精确定位"}
             # before/after 锚点重叠检查 — 小欧 2026-07-17
-            _overlap_err = _check_anchor_overlap(mode, old_string, new_string)
+            _overlap_err = check_anchor_overlap(mode, old_string, new_string)
             if _overlap_err:
                 return {"error_detail": _overlap_err}
 
             # 签名行锚点提示: def/class 单行签名作为 before/after 锚点时,
             # 插入位置为签名行后/前而非常规方法体之后, 易错位. 引导使用完整方法体末行锚点 — 小欧 2026-08-08
-            _anchor_hint = _anchor_signature_hint(old_string)
+            _anchor_hint = anchor_signature_hint(old_string)
 
         _hooks = get_current_hooks_or_noop()  # ContextVar 取安全 hooks(修复: _or_noop 兜底防 NPE) — 小沈 2026-08-13
         operation_id = _hooks.record_operation(
@@ -491,7 +502,7 @@ async def _precise_replace_in_file(
             replace_result['safety_hint'] = _anchor_hint
 
         def _replace_sync() -> bool:
-            new_content, count, total_matches = _apply_replacement(content, old_string, new_string, ignore_case, mode)
+            new_content, count, total_matches = apply_replacement(content, old_string, new_string, ignore_case, mode)
             # 模糊回退: mode=once精确匹配失败时尝试escape_normalized — 小欧 2026-07-11
             if count == 0 and mode == "once" and not ignore_case:
                 fuzzy_content, fuzzy_count, fuzzy_total, fuzzy_err = fuzzy_find_replace(
@@ -513,19 +524,19 @@ async def _precise_replace_in_file(
                 fromfile=str(path), tofile=str(path),
                 n=3,
             ))
-            sl_warn = _safety_structure_loss(content, new_content)
-            so_warn = _safety_short_old(old_string, mode, total_matches)
+            sl_warn = safety_structure_loss(content, new_content)
+            so_warn = safety_short_old(old_string, mode, total_matches)
             if sl_warn or so_warn:
                 # 与签名行锚点提示合并, 不覆盖 — 小欧 2026-08-08
                 replace_result['safety_hint'] = "；".join(filter(None, [_anchor_hint, sl_warn, so_warn]))
             # all 模式宽匹配/边界检查 — 小欧 2026-07-17
             if mode == "all":
-                wr_warn = _safety_wide_replace(old_string, mode, total_matches)
+                wr_warn = safety_wide_replace(old_string, mode, total_matches)
                 if wr_warn:
                     _cur_hint = replace_result.get('safety_hint', '')
                     replace_result['safety_hint'] = "；".join(filter(None, [_cur_hint, wr_warn]))
                 # 确定破坏(三引号) → 拒绝写入
-                if _is_dangerous_anchor(old_string):
+                if is_dangerous_anchor(old_string):
                     replace_result['validation_error'] = (
                         f"拒绝 all 模式对 docstring 边界('{old_string}')的替换——将破坏所有文档字符串。"
                         f"请用 mode='once'+含上下文的精确 old_string 替换目标行"
@@ -651,7 +662,7 @@ async def edit(
     _new_preview = new_string[:EDIT_OUTPARM_LIMIT_NEW]
 
     # mode 有效性检查 — 小欧 2026-07-11
-    if mode not in ("once", "all", "before", "after"):
+    if mode not in EDIT_MODES:
         duration_ms = int((_time_mod.perf_counter() - t0) * 1000)
         llm_data = _build_edit_text_file_llm_data("error", duration_ms, file_path=file_path, detail=f"无效mode：'{mode}'，可选值：once, all, before, after", user_old_string=_old_preview, user_new_string=_new_preview, user_mode=mode, user_ignore_case=ignore_case, user_encoding=encoding)
         return build_error(data={}, llm_data=llm_data)

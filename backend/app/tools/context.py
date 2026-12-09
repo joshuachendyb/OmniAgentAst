@@ -45,7 +45,7 @@ tools/context — 工具层运行上下文
 小欧 2026-08-12 A1下沉
 """
 from contextvars import ContextVar
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from app.tools.security_hooks import (  # 修复: NoOpHooks 兜底 — 小沈 2026-08-13
     NoOpHooks,
@@ -69,6 +69,36 @@ _current_precheck_info: ContextVar[Optional[dict]] = ContextVar("current_prechec
 # 2026-11-25 商量 - 发起会话ID: 入口层(tool_executor)持 agent._start_meta 注入, 工具(如 timer_set)
 #   经 get_current_session_id 消费——定时器触发时回到该会话创建任务; 未注入返回 None 自行降级
 _current_session_id: ContextVar[Optional[str]] = ContextVar("current_session_id", default=None)
+# multi_edit 执行前剔除登记: 安全适配把不可执行文件项登记于此, tool 入口一次性取走合并为 warning;
+#   待确认子集在弹窗裁决前暂存于 pending, 拒绝/超时由门禁转为剔除登记 — 小欧 2026-12-08
+_multi_edit_excluded: ContextVar[List[Dict[str, Any]]] = ContextVar("multi_edit_excluded", default=())  # 不可变默认防共享污染
+_multi_edit_pending: ContextVar[List[str]] = ContextVar("multi_edit_pending", default=())
+
+
+def add_multi_edit_excluded(items: List[Dict[str, Any]]) -> None:
+    """登记被剔除文件项(复制写) — 小欧 2026-12-08"""
+    if items:
+        _multi_edit_excluded.set(list(_multi_edit_excluded.get() or []) + list(items))
+
+
+def take_multi_edit_excluded() -> List[Dict[str, Any]]:
+    """tool 入口一次性取走并清空本轮剔除清单 — 小欧 2026-12-08"""
+    _items = list(_multi_edit_excluded.get() or [])
+    _multi_edit_excluded.set([])
+    return _items
+
+
+def set_multi_edit_pending(paths: List[str]) -> None:
+    """暂存待确认子集路径(弹窗裁决前), 由门禁拒绝分支转为剔除登记 — 小欧 2026-12-08"""
+    _multi_edit_pending.set(list(paths))
+
+
+def take_multi_edit_pending() -> List[str]:
+    """门禁取走并清空待确认子集 — 小欧 2026-12-08"""
+    _paths = list(_multi_edit_pending.get() or [])
+    _multi_edit_pending.set([])
+    return _paths
+
 
 def get_current_task_id() -> Optional[str]:
     """获取当前任务的 taskId — 小沈 2026-07-30(迁自 task_context)"""

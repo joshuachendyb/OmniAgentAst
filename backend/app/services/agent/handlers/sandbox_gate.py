@@ -112,7 +112,7 @@ async def sandbox_precheck(safety_result, tool_name, params):
 
 
 async def sandbox_resolve(agent, step, call, tool_name, params, pre, safety_result, denied_list,
-                          main_confirmed=False, trusted=False):
+                          main_confirmed=False, trusted=False, ignore_rejection_cache=False):
     """预检结果处置(DRY: 三处插入点共用)。返回(放行bool, 待下发steps列表)
     危险型失败→denied登记+error步骤; 未完成有效验证(超时/环境性)→复用HITL原语请用户裁决;
     杜绝LLM原样重发死循环。trusted(3.3): 受信且纯能力缺口直放不弹 — 小欧-2026-09-18"""
@@ -139,7 +139,7 @@ async def sandbox_resolve(agent, step, call, tool_name, params, pre, safety_resu
     _rc = _rejection_cache_of(agent)
     if trusted:
         _rc.pop(_rk, None)
-    if _rk in _rc and not (trusted or main_confirmed):
+    if _rk in _rc and not (trusted or main_confirmed or ignore_rejection_cache):
         logger.warning(f"[sandbox] 拒绝记忆命中直接拒绝: tool={tool_name} (本任务内已有拒绝记录, 不弹裁决窗)")
         denied_list.append((tool_name, _rc[_rk], call))
         return False, [agent._step_emitter.emit(MetaStep(
@@ -208,7 +208,8 @@ async def sandbox_resolve(agent, step, call, tool_name, params, pre, safety_resu
 # ════════════════════════════════════════════════════════════
 
 async def run_sandbox_gate(agent, step, call, tool_name, params,
-                           safety_result, denied, main_confirmed=False, trusted=False) -> tuple:
+                           safety_result, denied, main_confirmed=False, trusted=False,
+                           ignore_rejection_cache=False) -> tuple:
     """[6] 统一沙箱闸门: 预检+resolve, 返回 (ok, steps)
     上游: [4] 危险+权限总闸 → [5] 确认层(信任豁免/用户裁决) 后汇合到此, 预检通过才真执行。
     消除 check_safety_and_confirm 中 ①auto_confirm ②用户确认 ③循环体兜底 三处重复调用。
@@ -221,5 +222,6 @@ async def run_sandbox_gate(agent, step, call, tool_name, params,
     if pre is None:
         return True, []
     ok, steps = await sandbox_resolve(agent, step, call, tool_name, params,
-                                       pre, safety_result, denied, main_confirmed, trusted)
+                                       pre, safety_result, denied, main_confirmed, trusted,
+                                       ignore_rejection_cache)
     return ok, steps

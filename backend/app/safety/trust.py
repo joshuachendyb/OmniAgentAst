@@ -60,6 +60,13 @@ def extract_trust_path(name: str, params: Dict) -> Optional[str]:
       非路径别名, 防注册表值/数据污染信任路径; 不动 _parse_paths(保护 conflict_detector 并查集分组) — 小欧-2026-09-16
     完整复制自 action_handler.py:581-587，取首个非 window: 键的文件路径
     """
+    # multi_edit: 路径在 files[].path 内嵌套, _parse_paths 看不见; 首个文件路径作信任锚
+    # (拒绝记忆组键/信任落库/组大小三处同源, 防"工具级通配"把一次拒绝放大成跨调用全量静默剔除) — 小欧 2026-12-08
+    if name == "multi_edit":
+        from app.safety.path_precheck import extract_multi_edit_paths
+        _me = extract_multi_edit_paths(params or {})
+        if _me:
+            return _me[0][1]
     for p in _parse_paths(name, params or {}):
         if not p.startswith("window:"):
             return p

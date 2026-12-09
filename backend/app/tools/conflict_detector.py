@@ -126,6 +126,16 @@ def _conflict_keys(name: str, params: Dict) -> Set[str]:
     sqlite 用 path(与文件工具同路径归一后天然同组); 远端库用 "db:" 前缀 + 身份键防与文件路径混淆。
     """
     keys = {_canonical_path(k) for k in _parse_paths(name, params or {})}
+    if name == "multi_edit":
+        # 与 path_precheck.extract_multi_edit_paths 同形的最小提取(层边界内自守, 不反向 import safety);
+        #   结构畸形跳过不抛错(同执行前层口径) — 小欧 2026-12-08
+        _files = (params or {}).get("files")
+        if isinstance(_files, list):
+            for _item in _files:
+                if isinstance(_item, dict):
+                    _p = _item.get("path")
+                    if isinstance(_p, str):
+                        keys.add(_canonical_path(_p))
     if name not in _SQL_TOOLS:
         return keys
     _params = params or {}

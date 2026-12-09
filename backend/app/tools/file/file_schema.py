@@ -22,6 +22,7 @@
 # 2026-11-27 小欧 - ReadInput 互斥规则补说明: 同时传 tail 与 offset/limit 时按 tail 执行并忽略其余(返回警告),
 #   让 LLM 事前知道归约行为, 减少无效重试
 # 2026-12-03 17:12:50 小欧 - ReadmediaInput docstring 去重(删与 register 重复的 Base64 句), 保留格式清单与 URL/PDF→fetchpage 边界 — 小欧-2026-12-03
+# 2026-12-09 小欧 - MultiEditInput docstring 改 schedule/question 分工: 能力详情(适用/逐项隔离/字段清单)归 docstring, 参数细节归字段 description; register 描述改一句话路由不再拼接整段参数描述
 """
 File Schema - 文件工具参数模型
 
@@ -40,11 +41,16 @@ File Schema - 文件工具参数模型
 Author: 小沈 - 2026-03-21
 """
 
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from app.tools.tool_constants import OBS_READ_MAX_ROWS
+from app.tools.tool_constants import (
+    MULTI_EDIT_FILES_PARAM_DESC,
+    MULTI_EDIT_FILE_ITEM_SCHEMA,
+    MULTI_EDIT_INPUT_MAX_FILES,
+    OBS_READ_MAX_ROWS,
+)
 
 # ============================================================
 # F1: read — 读取文本文件
@@ -372,8 +378,30 @@ class RenameInput(BaseModel):
 
 
 # ============================================================
+# F14: multi_edit — 批量编辑多个文件的多处内容 — 小欧 2026-12-08
 # ============================================================
-# __all__ — 13个工具的Schema导出
+
+class MultiEditInput(BaseModel):
+    """批量编辑工具的能力详情主体 
+
+    适用: 一次调用需修改多个文件、或同一文件多处内容时; 仅一处修改请用 edit。
+    逐项校验、逐文件写盘: 单项失败或被安全检查剔除只跳过该项并记入失败表(data.failures), 其余文件/编辑照常执行; 全部失败才整批报错。
+    files 为文件数组, 每项含 path/edits(必填) 与 encoding(可选); 每条编辑含 old_string(必填) 与 new_string/mode/ignore_case(可选, 默认 once)。
+    files 字段结构与 item 内联约束见字段 description。
+    """
+    files: List[Dict[str, Any]] = Field(
+        ...,
+        description=MULTI_EDIT_FILES_PARAM_DESC,
+        # 约束前置参数层: item 内联 schema(enum/required/additionalProperties/maxItems)
+        #   + maxItems; 扁平 List[Dict] 不嵌套 BaseModel, 实测无 $ref/$defs, 严格 provider 兼容。
+        json_schema_extra={"items": MULTI_EDIT_FILE_ITEM_SCHEMA,
+                           "maxItems": MULTI_EDIT_INPUT_MAX_FILES},
+    )
+
+
+# ============================================================
+# ============================================================
+# __all__ — 15个工具的Schema导出
 # ============================================================
 
 __all__ = [
@@ -391,5 +419,6 @@ __all__ = [
     "CopyInput",
     "DeleteInput",
     "RenameInput",
+    "MultiEditInput",
 ]
 

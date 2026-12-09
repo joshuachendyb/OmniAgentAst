@@ -91,6 +91,35 @@ from app.services.agent.steps import MetaStep
 __all__ = ["check_safety_and_confirm"]
 
 
+def _drop_pending_multi_edit_items(_cp: dict, _reason: str) -> bool:
+    """multi_edit 确认子集未获批时只剔除该子集文件项并登记 excluded, 其余项继续执行(逐项隔离特殊原则)。
+    返回是否发生剔除; 无待确认子集返回 False 走原整call拒绝分支。延迟导入防环(同本文件惯例)。— 小欧 2026-12-08"""
+    from app.safety.path_precheck import extract_multi_edit_paths
+    from app.tools.context import add_multi_edit_excluded, take_multi_edit_pending
+    _pending = set(take_multi_edit_pending())
+    if not _pending:
+        return False
+    _drop_idx = [_i for _i, _v in extract_multi_edit_paths(_cp) if _v in _pending]
+    if not _drop_idx:
+        return False
+    _removed = [_v for _i, _v in extract_multi_edit_paths(_cp) if _v in _pending]
+    for _i in sorted(_drop_idx, reverse=True):
+        del _cp["files"][_i]
+    add_multi_edit_excluded([{"path": _v, "edit_index": None, "reason": _reason} for _v in _removed])
+    return True
+
+
+async def _continue_after_partial_drop(agent, step, call, _cn, _cp, safety_result, _denied, _reason: str):
+    """multi_edit 确认子集未获批: 剔除子集后其余项继续进沙箱; 非 multi_edit/无子集返回 None 走原整call分支。
+    三分支(缓存拒/超时/用户拒)共用, 消除重复调用序列(DRY)。— 小欧 2026-12-08"""
+    if _cn != "multi_edit" or not _drop_pending_multi_edit_items(_cp, _reason):
+        return None
+    # ignore_rejection_cache=True: 本轮拒绝记忆不得把剔除后的剩余项整 call 二次拦截(拒绝仍留记忆供后续调用)
+    _ok, _steps = await run_sandbox_gate(agent, step, call, _cn, _cp, safety_result, _denied, False, False,
+                                        ignore_rejection_cache=True)
+    return _steps
+
+
 def _group_ref(tool_name: str, params: dict, safety_result: Optional[SafetyResult] = None) -> Optional[str]:
     """同批分组身份: 只由调用参数决定, 与授权根 auth_path 解耦 — 小欧 2026-10-14 / 2026-11-27
 
@@ -346,6 +375,11 @@ async def check_safety_and_confirm(agent, all_calls: List[Dict], step: int, _out
                 #   信任清除记忆(用户已显式信任, 拒绝让位); bypass 全自动语义不受记忆约束
                 _rej_cache = _rejection_cache_of(agent)
                 if _group_key in _rej_cache and not _bypass:
+                    # multi_edit: 缓存拒=待确认子集此前未获批, 只剔除该子集继续其余项, 不整call拒绝 — 小欧 2026-12-08
+                    _steps = await _continue_after_partial_drop(agent, step, call, _cn, _cp, safety_result, _denied, "待确认路径此前已被拒绝, 本轮跳过执行")
+                    if _steps is not None:
+                        _events.extend(_steps)
+                        continue
                     _rej_content = _rej_cache[_group_key]
                     logger.warning(f"[action] step={step} rejected-cached: tool={_cn} (本任务内已有拒绝记录, 不再重复确认)")
                     _events.append(agent._step_emitter.emit(MetaStep(
@@ -411,6 +445,10 @@ async def check_safety_and_confirm(agent, all_calls: List[Dict], step: int, _out
                     if _verdict["expired"]:
                         # 修复: 超时与拒绝分流 — 小欧 2026-07-18
                         logger.warning(f"[action] step={step} timeout: tool={_cn}")
+                        _steps = await _continue_after_partial_drop(agent, step, call, _cn, _cp, safety_result, _denied, "待确认路径确认窗口已关闭未获授权, 本轮跳过执行")
+                        if _steps is not None:
+                            _events.extend(_steps)
+                            continue
                         # 2026-10-11 小欧 - 文案去歧义: 原写"工具执行确认超时: {_cn}"把
                         #   主语说成"执行"，LLM 读到即以为工具慢/文件大，改用 write 重写整个文件再试，
                         #   同一受保护路径连撞 3 次判死胡同。
@@ -450,14 +488,21 @@ async def check_safety_and_confirm(agent, all_calls: List[Dict], step: int, _out
                         # 2026-10-18 小欧 - 三处措辞归一 + 附被拒操作摘要(原三处各说一套, 且不说拒的是哪个操作)
                         _rej_text = (f"用户拒绝执行工具 {_cn}。"
                                      f"被拒操作: {_summarize_reject_target(_cn, _cp)}")
+                        # 记用户拒绝记忆(键与组键同口径), 同 (tool, path) 本任务内再派发不再弹
+                        _rejection_cache_of(agent)[_group_key] = _rej_text
+                        # multi_edit: 未获批只剔除待确认子集, 其余项继续执行。此分支必须在 rejected 事件与
+                        #   _denied 登记之前, 否则整 call 被 _out 过滤掉, "其余项继续"形同虚设
+                        #   (缓存拒/超时两分支同理, 见上) — 小欧 2026-12-08 三堂会审修正
+                        _steps = await _continue_after_partial_drop(agent, step, call, _cn, _cp, safety_result, _denied, "待确认路径未获用户确认, 本轮跳过执行")
+                        if _steps is not None:
+                            _events.extend(_steps)
+                            continue
                         _events.append(agent._step_emitter.emit(MetaStep(
                             step=step, type="rejected", content=_rej_text, reject_type="user",
                             tool_name=_cn,
                             confirm_id=_verdict.get("confirm_id")  # 2026-10-11 小欧 同 timeout 分支
                         )))
                         _denied.append((_cn, _rej_text, call))
-                        # 记用户拒绝记忆(键与组键同口径), 同 (tool, path) 本任务内再派发不再弹
-                        _rejection_cache_of(agent)[_group_key] = _rej_text
                     continue  # was: return  — 小欧 2026-07-18 修复
 
                 # 用户已确认: 仅凭auth_path授权(不设trust_session门), 每个调用各授自己的目标(删除线为精确目标, 非首调用也要授) — 小欧 2026-09-06/2026-11-27

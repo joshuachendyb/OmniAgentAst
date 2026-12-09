@@ -7,6 +7,7 @@
 # 2026-10-02 - 小欧 - 注册名收敛: write→write, edit→edit, read→read(仅对外注册名, 函数名/Schema类名不动)
 # 2026-11-13 商量 - grep 示例补花括号用法({"glob": "*.{py,ts,tsx}"}), 让 LLM 从示例学到多扩展名过滤能力
 # 2026-12-03 17:12:50 小欧 - readmedia 描述改"直接传本地路径 + 已注入附件无需再读", 去掉空泛的"适用场景"句 — 小欧-2026-12-03
+# 2026-12-09 小欧 - multi_edit 描述改一句话路由(能力详情归 schema docstring), 示例补 before 插入例与单 edit 四例对齐
 """
 File Register - 文件工具注册点 v3.0
 
@@ -16,7 +17,7 @@ File Register - 文件工具注册点 v3.0
 【拆分时间】2026-06-17 小欧 — data_file_format→2: read_config_file, write_config_file
 【删除时间】2026-06-24 小欧 — 删除read_config_file/write_config_file，text工具已覆盖
 
-14个工具清单(F1-F13):
+15个工具清单(F1-F14):
 F1  read        — 读取文本文件
 F2  write        — 写文本文件
 F3  readmedia    — 读媒体文件
@@ -31,6 +32,7 @@ F10 move          — 移动文件
 F11 copy          — 复制文件
 F12 delete        — 删除文件
 F13 rename        — 重命名文件
+F14 multi_edit    — 批量编辑多个文件的多处内容 — 小欧 2026-12-08
 
 
 创建时间: 2026-04-26
@@ -55,6 +57,7 @@ from app.tools.file.file_schema import (
     GrepInput,
     ListdirInput,
     MoveInput,
+    MultiEditInput,
     ReadInput,
     ReadmediaInput,
     RenameInput,
@@ -64,6 +67,7 @@ from app.tools.file.file_schema import (
 from app.tools.file.grep_file_content import grep
 from app.tools.file.list_directory import listdir
 from app.tools.file.move_file import move
+from app.tools.file.multi_edit_text_file import multi_edit  # 2026-12-08 小欧
 from app.tools.file.read_media_file import readmedia
 from app.tools.file.read_text_file import read
 from app.tools.file.rename_file import rename
@@ -71,7 +75,7 @@ from app.tools.file.search_files import find
 from app.tools.file.tree import tree
 from app.tools.file.write_text_file import write
 from app.tools.registry import tool_registry
-from app.tools.tool_constants import TOOL_CATEGORY_OVERRIDE  # 2026-10-02 小欧 - 归类覆盖表
+from app.tools.tool_constants import TOOL_CATEGORY_OVERRIDE  # 归类覆盖表 — 小欧 2026-12-08
 from app.tools.tool_types import ToolCategory
 
 # 文件工具依赖配置 — 小健 2026-06-18
@@ -87,7 +91,7 @@ FILE_TOOL_DEPENDENCIES["compress"] = ["pyzipper"]
 
 
 # ============================================================
-# 工具描述(14个)
+# 工具描述(15个)
 # ============================================================
 # 【描述规范】2026-07-20 北京老陈 — 工具描述(本 FILE_TOOL_DESCRIPTIONS 字典)保持简洁、不冗余:
 # 能力详情与默认支持的能力只写在对应 Schema 类的 docstring 里(会进入 JSON Schema 发给 LLM);
@@ -121,11 +125,15 @@ FILE_TOOL_DESCRIPTIONS = {
     "delete": """删除文件或目录(默认可恢复)。适用场景:需要清理临时文件、删除过期数据时使用。""",
 
     "rename": """重命名文件或目录。适用场景:需要修改文件名、规范化命名时使用。""",
+
+    # 参数描述文案单一真源(规范 §2.4.1): 直接 import 常量, 不另写一份 — 小欧 2026-12-08
+    # 2026-12-09 小欧 - 描述改一句话路由(能力详情归 schema docstring, 参数细节归字段 description, 同 schedule/question 分工), 不再拼接整段参数描述
+    "multi_edit": "一次调用编辑多个文件的多处内容(逐项隔离部分成功)。适用场景:需同时修改多个文件或同一文件多处内容时使用; 仅一处修改请用 edit。",
 }
 
 
 # ============================================================
-# 工具示例(14个)
+# 工具示例(15个)
 # ============================================================
 
 FILE_TOOL_EXAMPLES = {
@@ -191,12 +199,28 @@ FILE_TOOL_EXAMPLES = {
         {"path": "D:/old.txt", "dest": "new.txt"},
         {"path": "D:/conflict.txt", "dest": "existing.txt", "overwrite": True},
     ],
+    "multi_edit": [
+        {"files": [
+            {"path": "D:/p/a.py", "edits": [
+                {"old_string": "def old():", "new_string": "def new():"},
+                {"old_string": "import os", "new_string": "import sys", "mode": "all"},
+            ]},
+            {"path": "D:/p/b.py", "edits": [
+                {"old_string": "old()", "new_string": "new()"},
+            ]},
+        ]},
+        {"files": [
+            {"path": "D:/p/a.py", "edits": [
+                {"old_string": "def main():", "new_string": "# new function above main\ndef helper():\n    pass\n\n", "mode": "before"},
+            ]},
+        ]},
+    ],
 
 }
 
 
 # ============================================================
-# 工具名到Pydantic模型的映射(14个)
+# 工具名到Pydantic模型的映射(15个)
 # ============================================================
 
 TOOL_INPUT_MODELS = {
@@ -214,6 +238,7 @@ TOOL_INPUT_MODELS = {
     "copy": CopyInput,
     "delete": DeleteInput,
     "rename": RenameInput,
+    "multi_edit": MultiEditInput,   # 第15个 — 小欧 2026-12-08
 }
 
 
@@ -223,7 +248,7 @@ TOOL_INPUT_MODELS = {
 
 def _register_file_tools():
     """
-    注册14个文件工具 — 小健 2026-06-18 函数式设计重构 — 小沈 2026-07-03 拆分list_directory
+    注册15个文件工具 — 小健 2026-06-18 函数式设计重构 — 小沈 2026-07-03 拆分list_directory — 小欧 2026-12-08 增 multi_edit
     """
 
     tool_methods = {
@@ -241,6 +266,7 @@ def _register_file_tools():
         "copy": copy,
         "delete": delete,
         "rename": rename,
+        "multi_edit": multi_edit,
     }
 
     # 2026-10-17 小欧 - delete 确认唯一由删线封装口 check_delete_permission(R3-R6)产出,

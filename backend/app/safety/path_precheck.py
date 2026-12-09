@@ -25,7 +25,7 @@ path_precheck — [3] 门前合法性初查(仅第1层格式: 空值/盘符/保�
 """
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.tools.registry import tool_registry
 from app.tools.tool_constants import PATH_TOOLS  # 2026-10-20 小欧 - 范围门自守(上游名单门已删)
@@ -37,6 +37,29 @@ from app.utils.path_utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def extract_multi_edit_paths(params: Dict[str, Any]) -> List[Tuple[int, str]]:
+    """提取 multi_edit 的 files[].path 为 (项序0基, path) 列表 — 执行前三入口共用
+    (门前格式初查 / 入口格式化 / 写线判定), 单一真源防三处提取口径分叉。
+    仅收字符串值: files 非 list、项非 dict、path 非 str 一律跳过不抛错,
+    结构错误交 tool 内部归一化硬错误处置(执行前层不崩栈)。— 小欧 2026-12-08"""
+    _files = params.get("files") if isinstance(params, dict) else None
+    if not isinstance(_files, list):
+        return []
+    _out: List[Tuple[int, str]] = []
+    for _i, _item in enumerate(_files):
+        if isinstance(_item, dict):
+            _v = _item.get("path")
+            if isinstance(_v, str):
+                _out.append((_i, _v))
+    return _out
+
+
+def has_path_traversal_segment(path: str) -> bool:
+    """路径含 '..' 穿越段判定 — 单线 precheck 与 multi_edit 门前初查共用单一真源
+    (防手写复刻漂移); 逻辑与既有内联逐字一致 — 小欧 2026-12-08"""
+    return ".." in path.replace("\\", "/").split("/")
 
 
 def precheck_path_legality(tool_name: str, params: Dict[str, Any]) -> Optional[str]:
@@ -60,6 +83,35 @@ def precheck_path_legality(tool_name: str, params: Dict[str, Any]) -> Optional[s
         #   注册表键/任务参数等不会被误当文件路径做语法校验(与 checker 同一归线口径)
         meta = tool_registry.get_tool(normal_name)
         if meta is None or meta.name not in PATH_TOOLS:
+            return None
+
+        # multi_edit 适配(逐项隔离): 路径在 files[].path 内嵌套(单线取键看不见), 逐项复用同一格式原子;
+        #   非法项登记剔除并从 files 移除(原因由 tool 合并 warning), 余项继续, 恒返回 None 不整call拒绝 — 小欧 2026-12-08
+        if normal_name == "multi_edit":
+            from app.tools.context import add_multi_edit_excluded, take_multi_edit_excluded, take_multi_edit_pending
+            take_multi_edit_excluded()   # 清空上一轮残留(上轮被沙箱拒未进tool等), 本轮从零登记防串扰
+            take_multi_edit_pending()
+            _excluded: List[Dict[str, Any]] = []
+            _drop_idx: List[int] = []
+            for _i, _v in extract_multi_edit_paths(params):
+                _reason = ""
+                if has_path_traversal_segment(_v):
+                    _reason = f"路径参数包含'..'路径穿越段: files[{_i}].path={_v}"
+                else:
+                    _empty = reject_reason_empty_path(_v)
+                    if _empty:
+                        _reason = _empty
+                    else:
+                        _ok, _err = check_path_syntax_and_exists(OpCategory.WRITE, _v)
+                        if not _ok:
+                            _reason = _err
+                if _reason:
+                    _excluded.append({"path": _v, "edit_index": None, "reason": f"门前初查剔除: {_reason}"})
+                    _drop_idx.append(_i)
+            for _i in sorted(_drop_idx, reverse=True):
+                del params["files"][_i]
+            if _excluded:
+                add_multi_edit_excluded(_excluded)
             return None
 
         # 待查路径参数: dual 按声明表取全部路径键; 单线一调用只有一条路径(path 优先, download/screen_capture 缺则 dest)
@@ -88,7 +140,7 @@ def precheck_path_legality(tool_name: str, params: Dict[str, Any]) -> Optional[s
                 continue                                # 内容型(如 generate_chart.data 内联 dict/list): 非路径
             # 2026-10-20 小欧 - FIX: 规范化(realpath)会把 ".." 静默折叠成绝对路径, 晚到的口径检查
             #   看不到原始拼写, 只能按白名单外"确认"放行; 与删除线 ".." 硬拦口径统一为门前硬拦 — 小欧-2026-10-20
-            if ".." in value.replace("\\", "/").split("/"):
+            if has_path_traversal_segment(value):
                 return f"路径参数包含'..'路径穿越段: {key}={value}"
             # 空值交底层原子(唯一真源); 空串在此拦下(None=未提供, 上面已跳过)
             _empty = reject_reason_empty_path(value)

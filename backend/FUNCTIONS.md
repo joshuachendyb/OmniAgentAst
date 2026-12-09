@@ -816,6 +816,26 @@ LLM 工具名与参数名的别名归一层，schema 校验前执行（调用点
 
 ---
 
+### 4.8 批量编辑公用函数（app/tools/file/edit_text_file.py + multi_edit_text_file.py）— 小欧 2026-12-08
+
+edit 与 multi_edit 共用同一份纯函数（去下划线公开化，逻辑零变化）；multi_edit 只做策略编排（入口/出口/批次原子性），不另写匹配/护栏逻辑。
+
+| 函数名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `apply_replacement` | edit_text_file.py 公开化的 4 种 mode 替换核心（公用） | content, old_string, new_string, ignore_case, mode | Tuple[str,int,int] |
+| `insert_line_after` / `blank_line_sep` | before/after 独立行插入 + 空行分隔 | content, match_end, new_string / text | str |
+| `check_anchor_overlap` | before/after 锚点重复拒绝 | mode, old_string, new_string | str |
+| `anchor_signature_hint` | def/class 签名行锚点提示 | old_string | str |
+| `safety_structure_loss` | 函数/类定义丢失告警 | original, new_content | str |
+| `safety_short_old` / `safety_wide_replace` / `is_dangerous_anchor` | all 模式三道护栏 | old_string, mode, total_matches / old_string | str / bool |
+| `count_anchor_matches` | before/after 唯一匹配计数（自内联段提升，公用） | content, old_string, ignore_case | int |
+| `count_skip_matches` | old==new 跳过条计数（自内联段提升，公用） | content, old_string, mode | int |
+| `extract_multi_edit_paths` | 安全层共用提取: multi_edit `files[]` → (项序, path), 畸形跳过不抛错 | params | List[Tuple[int,str]] |
+| `has_path_traversal_segment` | `..` 穿越段判定(单线初查与 multi_edit 门前初查共用) | path | bool |
+| `multi_edit` | 工具入口: 一次编辑多个文件的多处内容, 逐项隔离部分成功 | files | Dict[str, Any] |
+
+---
+
 ## 五、LLM核心层（app/llm/）
 
 | 函数名 | 功能 | 参数 | 返回值 |

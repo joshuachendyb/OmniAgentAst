@@ -168,6 +168,7 @@ TOOL_TIMEOUT_HINTS = {  # tool 超时时的 LLM hint，指引 LLM 缩小范围�
     # 2026-10-09 - 小欧 - compress hint改写: 原「①增大timeout参数」列首位属反向引导(与bash hint同源),
     #   改为问题侧解法优先(排除大文件/分批), 调大timeout降末位并加前置条件; 详见文件头编辑历史
     "compress": "压缩超时,目标目录可能过大或包含超大文件。建议: 1. 添加 exclude_patterns 排除无关/大文件 2. 将大目录分批压缩,缩小单次范围 3. 确认文件规模合理、非IO瓶颈后, 再考虑增大 timeout 参数",
+    "multi_edit": "批量编辑超时，部分文件可能已写入。建议缩小 files 范围分批重试；已写入文件见 data.results。",  # 2026-12-08 小欧
 }
 
 # 自管超时工具(subagent/question) — 父层通用工具保险丝对这些工具作废 — 小欧 2026-12-03
@@ -209,6 +210,7 @@ TOOL_TIMEOUTS = {  # 【tool 级】使用对象: 保险丝超时（ToolRetryEngi
     "timer_clear": 10,
     "timer_list": 10,
     "delete": 120,
+    "multi_edit": 120,   # 2026-12-08 小欧 - 批量读写+逐文件语法校验, 默认 60 偏紧
     "default": 60,
 }
 
@@ -509,6 +511,7 @@ FILE_OPERATION_TOOLS: set[str] = {  # 【tool 级】使用对象: 文件操作�
     "read", "write", "edit",
     "move", "copy", "delete", "rename",
     "compress", "extract",
+    "multi_edit",  # 2026-12-08 小欧 - 同批冲突检测: files[].path 须参与 _has_conflict 并组
     # office 8工具(读写) — 小欧 2026-08-13: 与文本文件工具同机制参与路径冲突检测, 消除并行读写竞态
     "read_xlsx", "read_docx", "read_pdf", "read_pptx",
     "write_xlsx", "write_docx", "write_pdf", "write_pptx",
@@ -924,12 +927,12 @@ READ_PATH_TOOLS = frozenset({
     "analyze_data", "filter_data",
 })
 
-# ── 写入(9 个, 2026-10-18 小欧订正: generate_chart 移入双路径): download 有 dest(下载落盘路径)属写入目标必须走写线 ──
+# ── 写入(10 个, 2026-10-18 小欧订正: generate_chart 移入双路径; 2026-12-08 小欧增 multi_edit 与 edit 同走写线): download 有 dest(下载落盘路径)属写入目标必须走写线 ──
 WRITE_PATH_TOOLS = frozenset({
     "write", "edit", "write_docx", "write_pdf",
     "write_pptx", "write_xlsx",
     "execute_sql", "screen_capture",
-    "download",
+    "download", "multi_edit",
 })
 
 # ── 删除(1 个) ──
@@ -996,5 +999,55 @@ ERR_GENERATE_PERSIST_FAILED = "ERR_GENERATE_PERSIST_FAILED"  # 厂商已生成�
 # ====================================================================
 # 使用对象: tool_runner.execute_tools 计数并拒绝超出部分; 其它模块不得另定义同名常量。
 MAX_PARALLEL_SUB_AGENTS: int = 6
+
+
+# ====================================================================
+# 18. multi_edit 入参闸门 — 【工具层】（schema/归一化/失败hint 单一真源）— 小欧 2026-12-08
+# ====================================================================
+# 使用对象: file_schema.MultiEditInput / multi_edit_text_file; 文件大小闸门复用 EDIT_INPUT_MAX_BYTES(10MB, 本文件单一定义)。
+MULTI_EDIT_INPUT_MAX_FILES: int = 20                 # 单次最多文件数, 超则裁剪+warning
+MULTI_EDIT_INPUT_MAX_EDITS_PER_FILE: int = 50        # 单文件最多编辑条数, 超则裁剪+warning
+MULTI_EDIT_MAX_FAILURES: int = 50                     # failures 表最多条数(超出追加省略项)
+MULTI_EDIT_FAILURE_REASON_MAX_CHARS: int = 500        # 单条 failure 原因截断上限
+EDIT_MODES = ("once", "all", "before", "after")       # 与 EditInput.mode 逐字一致; edit 与 multi_edit 共用单一真源
+MULTI_EDIT_FILES_PARAM_DESC: str = (
+    f"文件数组(1~{MULTI_EDIT_INPUT_MAX_FILES}项, 超限裁剪+warning), 顶层唯一参数 files。每项为一个对象, 含三个字段: "
+    "path(目标文件绝对路径, 必填, 仅文本文件)、"
+    "encoding(该文件项内所有编辑共用的编码, 可选, 默认自动检测)、"
+    f"edits(编辑数组, 必填, 1~{MULTI_EDIT_INPUT_MAX_EDITS_PER_FILE}条, 超限裁剪+warning)。"
+    "每条编辑为一个对象, 含四个字段: "
+    "old_string(待替换/定位的旧文本, 必填且非空, 精确匹配含缩进和空格)、"
+    "new_string(替换/插入的新文本, 可选默认空串; 空串表示删除匹配内容)、"
+    "mode(操作模式, 可选默认 once: once=只替换第一处匹配(多处时提示剩余未替换) / all=替换全部匹配 / "
+    "before=在唯一锚点行前插入 / after=在唯一锚点行后插入; before/after 时 new_string 不要包含 old_string 整行, 否则插入后锚点行重复)、"
+    "ignore_case(是否忽略大小写, 可选默认 false)。"
+)
+MULTI_EDIT_EDIT_ITEM_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "old_string": {"type": "string", "minLength": 1, "description": "待替换/定位的旧文本, 精确匹配含缩进和空格"},
+        "new_string": {"type": "string", "description": "替换/插入的新文本; 空串表示删除匹配内容"},
+        "mode": {"type": "string", "enum": list(EDIT_MODES), "default": "once",
+                 "description": "once=只替换第一处匹配(多处时提示剩余未替换) / all=替换全部匹配 / before=在唯一锚点行前插入 / after=在唯一锚点行后插入; before/after 时 new_string 不要包含 old_string 整行"},
+        "ignore_case": {"type": "boolean", "default": False, "description": "是否忽略大小写"},
+    },
+    "required": ["old_string"],
+    "additionalProperties": False,
+}
+MULTI_EDIT_FILE_ITEM_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "minLength": 1, "description": "目标文件绝对路径(仅文本文件)"},
+        "encoding": {"type": "string", "description": "该文件项内所有编辑共用的编码, 默认自动检测"},
+        "edits": {"type": "array", "items": MULTI_EDIT_EDIT_ITEM_SCHEMA,
+                  "minItems": 1, "maxItems": MULTI_EDIT_INPUT_MAX_EDITS_PER_FILE,
+                  "description": "该文件的编辑列表"},
+    },
+    "required": ["path", "edits"],
+    "additionalProperties": False,
+}
+# 允许的字段: 从 schema properties 派生(归一化拒未知字段用), 与 schema 同源不硬编码
+MULTI_EDIT_FILE_KEYS = frozenset(MULTI_EDIT_FILE_ITEM_SCHEMA["properties"].keys())
+MULTI_EDIT_EDIT_KEYS = frozenset(MULTI_EDIT_EDIT_ITEM_SCHEMA["properties"].keys())
 
 

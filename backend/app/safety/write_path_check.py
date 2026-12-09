@@ -66,7 +66,7 @@ r"""write_path_check — 写操作路径检查(写线)
 """
 
 import logging  # 2026-10-20 小欧 - 需授权明细日志引入
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +80,10 @@ from app.safety.path_dir_lists import (  # 2026-10-19 小欧 - 目录名单收�
     classify_path,
     permission_of,
 )
+from app.safety.path_precheck import extract_multi_edit_paths  # multi_edit files[] 共享提取(见 5.6(2)) — 小欧 2026-12-08
 from app.safety.safety_result import SafetyLevel, SafetyResult  # 契约: 安全层单源
 from app.safety.temp_auth import is_grantable_root, is_temp_authorized
+from app.tools.context import add_multi_edit_excluded, set_multi_edit_pending  # multi_edit 剔除登记通道 — 小欧 2026-12-08
 from app.safety.trust_db import trust_scope_path  # auth_path 源头收敛到目录 — 小欧-2026-11-27
 from app.utils.path_utils import (  # 2026-10-17 小欧: 公共步骤从 path_check_common 迁 path_utils
     check_preconditions,
@@ -178,7 +180,40 @@ def check_write_permission(params: Dict[str, Any]) -> SafetyResult:
     其余历史名(source_path/directory/file_name/output_path/destination_path 等)仅作 LLM 别名,
     已由 L2 解析段(action_input_parser._claim 的 normalize_params)归一到 path/dest, 到此已是规范名。
     故此处只做 path/dest 二选一; schema 若出现第三种路径名 = 破坏契约(会静默漏检)。
+    multi_edit 例外: 路径在 files[].path 内嵌套数组, 不走下方单键逻辑, 按项序逐项裁决(见函数体首段)。— 小欧 2026-12-08
     """
+    # multi_edit 适配(逐项隔离): 逐项调 write_permission 裁决 — blocked 登记剔除并移除该项,
+    #   needs_confirm 暂存 pending 子集并汇总 auth_paths 弹窗(未获批由门禁转剔除, 见第(6)项),
+    #   其余放行继续; 全放行(无待确认)直接穿透下方单键逻辑(不命中) — 小欧 2026-12-08
+    _multi = extract_multi_edit_paths(params)
+    if _multi:
+        _excluded: List[Dict[str, Any]] = []
+        _drop_idx: List[int] = []
+        _pending_paths: List[str] = []
+        _confirm_paths: List[str] = []
+        _confirm_msgs: List[str] = []
+        _level = None
+        for _i, _p in _multi:
+            _r = write_permission(_p)
+            if _r.blocked:
+                _excluded.append({"path": _p, "edit_index": None, "reason": f"写线判定剔除: {_r.message}"})
+                _drop_idx.append(_i)
+            elif _r.needs_confirm:
+                _pending_paths.append(_p)
+                _confirm_paths.append(_r.auth_path or _p)
+                _confirm_msgs.append(f"files[{_i}].path: {_r.message}")
+                if _level is None:
+                    _level = _r.safety_level
+        if _excluded:
+            for _i in sorted(_drop_idx, reverse=True):
+                del params["files"][_i]
+            add_multi_edit_excluded(_excluded)
+        if _confirm_paths:
+            set_multi_edit_pending(_pending_paths)
+            return SafetyResult(needs_confirm=True, blocked=False,
+                                auth_path=_confirm_paths[0], auth_paths=tuple(dict.fromkeys(_confirm_paths)),
+                                message="\n".join(_confirm_msgs), safety_level=_level)
+        return SafetyResult.pass_result()
     key = "path" if "path" in params else "dest"
     if key not in params:
         return SafetyResult.pass_result()
