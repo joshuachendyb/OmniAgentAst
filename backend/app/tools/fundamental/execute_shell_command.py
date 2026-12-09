@@ -216,6 +216,7 @@
 #   metrics.shell_type_switch 的切换说明冗余): 路由留痕唯一由 summary 尾部 + metrics.shell_type_switch 承担;
 #   同步删 _build 与 _host_error_result 的 requested 形参及全部调用实参, _requested_shell_type 变量随之删除
 # 2026-12-08 小欧 - error 分支 summary 补 _switch_suffix: 与 warning/success 对齐, 路由切换留痕三态一致
+# 2026-12-09 小欧 - _looks_like_cmd 的 copy/del/rd 匹配排除连字符动词, 避免 Copy-Item 误路由 CMD
 
 """
 S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07-05
@@ -1116,7 +1117,7 @@ def _looks_like_cmd(command: str) -> bool:
         r'\btype\s+\S+[.\/\\]\S+',     # 文件内容显示(CMD type=cat; 仅当带文件路径时判CMD, 避免bash/python type误判) — 小沈 2026-07-29, 小欧 2026-08-06 修复
         r'\bfindstr\b',                # 字符串搜索
         r'\bcmd\.exe\b',               # CMD入口点
-        r'\b(copy|del|rd)\b',          # 文件操作
+        r'\b(copy|del|rd)\b(?!-)',     # 文件操作
     ]
 
     for pattern in cmd_patterns:
