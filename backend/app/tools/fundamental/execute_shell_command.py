@@ -219,6 +219,8 @@
 # 2026-12-09 小欧 - _looks_like_cmd 的 copy/del/rd 匹配排除连字符动词, 避免 Copy-Item 误路由 CMD
 # 2026-12-10 小欧 - PS 分支命令前置 UTF-8 输出编码(管道按 cp936 解码原生命令 utf-8 输出致中文损坏, 实测坏字22→0);
 #   编码告警加占比门槛: 坏字节个位数且占比≤1% 只记注记不降级(无损歧义仍降级) — 小欧-2026-12-10
+# 2026-12-10 小欧 - 补回 Nov06 去池化误删的子进程环境注入: _sanitize_env 统一设 PYTHONIOENCODING=utf-8/PYTHONUTF8=1
+#   (PS/cmd/bash 三分支共用, cmd 分支原单独 update 的同键删除免双写) — 小欧-2026-12-10
 # 2026-12-09 小欧 - shell_type=sh 显式拒绝, 避免无法识别值走自动检测, 引导使用 bash
 # 2026-12-10 小欧 - 删除 sh/linux 硬拒绝块回归容错语义: 非标准值统一走下方兜底归一为 None 自动检测(与 Dec09 容错归一定案一致), 不再为个别值报错 — 小欧-2026-12-10
 
@@ -395,6 +397,8 @@ def _sanitize_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
 
     - 静态块列表: 已知LLM/KB服务API key
     - 动态匹配: *_API_KEY / *_TOKEN / *_SECRET (以免遗漏自定义provider)
+    - 统一注入 PYTHONIOENCODING=utf-8/PYTHONUTF8=1(2026-07-07 旧池版原有, Nov06 去池化误删, 今补回;
+      覆盖父环境同键, 保证子 Python 的 print/open 默认 UTF-8, 与 PS 前缀编码对齐) — 小欧 2026-12-10
     返回过滤后拷贝, 不影响原dict。
     """
     src = base_env or dict(os.environ)
@@ -407,6 +411,8 @@ def _sanitize_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
             logger.debug(f"[Shell] 过滤敏感env(动态): {k}")
             continue
         result[k] = v
+    result["PYTHONIOENCODING"] = "utf-8"  # 子 Python 输出默认 UTF-8 — 小欧 2026-12-10
+    result["PYTHONUTF8"] = "1"  # 子 Python open() 默认 UTF-8 — 小欧 2026-12-10
     return result
 
 
@@ -1459,8 +1465,7 @@ def shell(
                     f.write('@echo off\r\n')
                     f.write(processed_command + '\r\n')
                     f.write('exit /b %errorlevel%\r\n')
-                child_env = _sanitize_env()
-                child_env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+                child_env = _sanitize_env()  # PYTHONIOENCODING/PYTHONUTF8 已在 _sanitize_env 统一注入 — 小欧 2026-12-10
                 # 2026-11-26 小欧 - .bat 写盘是纯文件 I/O, 留主进程; 执行交宿主, argv 不带 shell=True
                 try:
                     stdout_str, stderr_str, stdout_v, stderr_v, timed_out, truncated, returncode = _run_in_host(
