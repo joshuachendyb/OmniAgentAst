@@ -376,7 +376,7 @@ async def run_react_cycle(
                             error_message=f"{_limit_text}: {_step_err}",
                         ))
                         await _publish(_fs[0].to_dict())
-                        set_failed(agent, f"{_limit_text}: {_step_err}")  # task007: 明确上限值 — 小欧 2026-07-23
+                        set_failed(agent, f"{_limit_text}: {_step_err}")  # 明确上限值 — 小欧 2026-07-23
                         break
                     logger.warning(f"[run_react_cycle] 可恢复异常, 第{agent._retry_count}次重试: {_step_err}")
                     # 2026-11-07 小欧 改用 notice 通道(有 done 终态清除): 原 MetaStep(retrying) 无 done,
@@ -408,7 +408,7 @@ async def run_react_cycle(
                         error_message="累计可恢复错误重试已达上限(10次)",
                     ))
                     await _publish(_fs[0].to_dict())
-                    set_failed(agent, "累计可恢复错误重试已达上限(10次)")  # task007: 明确上限值 — 小欧 2026-07-23
+                    set_failed(agent, "累计可恢复错误重试已达上限(10次)")  # 明确上限值 — 小欧 2026-07-23
                     break
                 set_status(agent, AgentStatus.THINKING, f"第{agent._retry_count}次重试")
             elif agent.status == AgentStatus.EXECUTING:

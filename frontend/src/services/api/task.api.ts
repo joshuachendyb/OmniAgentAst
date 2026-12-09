@@ -24,7 +24,7 @@
 // 编辑历史: 2026-11-18 商量 - taskControlApi 新增 answerQuestion(POST /chat/stream/answer), 与 confirm 同构 — 商量-2026-11-18
 // 编辑历史: 2026-11-21 小欧 - TaskArtifact 补可选 form(file/dir/url): 产物契约第五字段,
 //   与后端 app/utils/artifacts.py 对齐; 缺省视为 file(老数据) — 小欧-2026-11-21
-// 编辑历史: 2026-12-05 小欧 - [13] 8.4.4: 新增 bgTaskApi.getBgTasks(GET /chat/bg-tasks) 与快照项类型,
+// 编辑历史: 2026-12-05 小欧 - 新增 bgTaskApi.getBgTasks(GET /chat/bg-tasks) 与快照项类型,
 //   供 bgTasksStore 增量+快照对账; 后台轮询同样 _silent 不弹全局 toast — 小欧-2026-12-05
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
@@ -304,7 +304,7 @@ export const sessionTaskApi = {
 };
 
 // ============================================================
-// 后台任务台账（[13] 8.3.12 / 8.4.4）
+// 后台任务台账
 // ============================================================
 
 /** GET /chat/bg-tasks 的快照项 = Hub TaskRecord 公开投影（不含 cancel/handle） */

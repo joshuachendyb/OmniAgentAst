@@ -131,7 +131,7 @@ def list_tasks(task_name: Optional[str] = None, state: str = "all") -> dict:
         data = {"tasks": limited}
         llm_data = _build_list_tasks_llm_data("success", duration_ms, limited, len(tasks), matched, task_name=task_name or "", state=state)
         # ---- observation_formatter route -------------------------------------------
-        # branch: #14 tasks table
+        # branch: tasks table
         # trigger: "tasks" in data — tasks 是 List[dict]
         # handler: _format_tasks(data)
         # file:    observation_formatter.py:192-194

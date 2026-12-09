@@ -117,7 +117,7 @@
 # 2026-11-30 小欧 - 虚表已存在但触发器缺失的中间态也执行一次 rebuild, 防存量行永久不进索引
 # 2026-11-30 小欧 - 注入日志增 sources(JSON 块级来源: kind/scope/source_ref/source_refs),
 #   存量库 DEFAULT '[]' 补列, 来源可回表追溯而不冗余复制条目字段
-# 2026-12-01 opencode - 注入日志增 source_task_ids(MEM-39): injected_ids 只记记忆条目 id,
+# 2026-12-01 opencode - 注入日志增 source_task_ids: injected_ids 只记记忆条目 id,
 #   来源任务 id 单列存放; 新建 DDL 与存量库 _ensure_column 同源, DEFAULT '[]' 存量行零退化
 # 2026-12-01 opencode - 归一迁移彻底化: chat_tasks(provider/model/display_name)与 chat_user_message(model/provider)
 #   旧分离列回灌 sessionModel/chat_model 后由 _drop_column 清理, 消除 YAGNI/backward 死列; 旧 SQLite 不支持时安全跳过。

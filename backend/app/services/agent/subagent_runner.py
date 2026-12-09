@@ -63,7 +63,7 @@
  2026-12-06 08:47 小欧 - 后台配额文案去空格: "后台子智能体 数已达上限"→"后台子智能体数已达上限"(术语替换副作用)
  2026-12-06 08:52 小欧 - 5处error返回补结构化 error_type(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled/background_quota_exceeded), 供工具层按类型分派而非匹配文案
  2026-12-06 08:57 小欧 - 术语残留空格(子智能体+空格)清理; 修 register 竞态——先登记台账再 create_task, register 失败不建协程(原 create_task 早于 register, 失败时协程已启动无处取消); 用单元素 list 桥接 cancel 回调
- 2026-12-06 11:27 小欧 - 前台执行流程审查整改: 删 _execute_delegate 中 _resolve_child_env 死分支(该函数恒返回 None 错误位); 前台4处error补结构化 error_type(construct_failed/blocked_tools/timeout/execution_error), 与后台对称可细分
+ 2026-12-06 11:27 小欧 - 前台执行流程整改: 删 _execute_delegate 中 _resolve_child_env 死分支(该函数恒返回 None 错误位); 前台4处error补结构化 error_type(construct_failed/blocked_tools/timeout/execution_error), 与后台对称可细分
  2026-12-06 11:48 小欧 - 后台两种完成场景整改: 无会话归属降级前台(不启动无法通知的后台); 父终态/通知失败时结果落库到会话保证可追溯; 保护inbox通知不被取消传播中断; session_id改由run_delegate传参不再重复查
  2026-12-06 12:10 小欧 - 修复双投递: asyncio.shield只保内部coroutine外层仍抛CancelledError, 导致兜底与被保护通知双投递(实测证实); 改为取消传播期直接跳过通知与兜底(父主动取消不需被告知, Hub看护已收敛), 去掉shield
  2026-12-06 13:15 小欧 - 会话归属统一: subagent session_id 改从DB反查(get_task_session_id, 与shell bg_shell_notifier同款), DB是权威任务清理后仍可查; 删死import get_task_field
@@ -241,7 +241,7 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
                 task.result()                    # 子智能体的异常原样抛出（含 CancelledError）
                 return
             # 2026-12-05 小欧: 父取消轮询已删 —— 父任务取消会打断本 await, 由 finally cancel 子任务;
-            #   取消唯一路径 cancel_task 必然 cancel agent 句柄(前提见 [13] 8.3.4)。
+            #   取消唯一路径 cancel_task 必然 cancel agent 句柄。
             if time.monotonic() >= deadline:
                 raise asyncio.TimeoutError(f"子智能体超时({timeout_s}s)已强制终止")
     finally:

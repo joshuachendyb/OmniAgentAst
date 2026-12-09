@@ -93,7 +93,7 @@ def find_windows_by_title(window_title: str) -> List[int]:
     def callback(hwnd: int, _: List) -> int:
         try:
             if not _win32gui.IsWindowVisible(hwnd):
-                return 1  # 跳过不可见(隐藏)窗口 — 2026-08-05 小欧 #3 与 window_focus/window_resize 枚举口径一致, 避免操作隐藏窗口
+                return 1  # 跳过不可见(隐藏)窗口 — 2026-08-05 小欧 与 window_focus/window_resize 枚举口径一致, 避免操作隐藏窗口
             title = _win32gui.GetWindowText(hwnd)
             if title and window_title.lower() in title.lower():
                 windows.append(hwnd)
@@ -169,7 +169,7 @@ def window_info(include_minimized: bool = False, filter_title: Optional[str] = N
         data = {"windows": windows}
         llm_data = _build_window_info_llm_data("success", duration_ms, len(windows), filter_title or "", include_minimized)
         # ---- observation_formatter route -------------------------------------------
-        # branch: #15 windows table
+        # branch: windows table
         # trigger: "windows" in data — windows 是 List[dict]
         # handler: _format_windows(data)
         # file:    observation_formatter.py:196-198

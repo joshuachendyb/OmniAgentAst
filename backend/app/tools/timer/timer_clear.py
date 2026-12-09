@@ -61,7 +61,7 @@ async def timer_clear(timer_id: str) -> Dict[str, Any]:
                 # — 小欧 2026-07-06
                 # =============================================================================
                 # ---- observation_formatter route -------------------------------------------
-                # branch: #0 空data
+                # branch: 空data
                 # trigger: not data → 直接返回 ""
                 # file:    observation_formatter.py:74
                 # ------------------------------------------------------------------------------
@@ -84,7 +84,7 @@ async def timer_clear(timer_id: str) -> Dict[str, Any]:
         # — 小欧 2026-07-06
         # =============================================================================
         # ---- observation_formatter route -------------------------------------------
-        # branch: #0 空data
+        # branch: 空data
         # trigger: not data → 直接返回 ""
         # file:    observation_formatter.py:74
         # ------------------------------------------------------------------------------

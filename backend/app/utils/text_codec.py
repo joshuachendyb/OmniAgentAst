@@ -312,7 +312,7 @@ def _score_candidates(data: bytes) -> List[Tuple[float, str, int, Dict[str, Any]
 
 
 def _signature_verdict(data: bytes) -> Optional[TextEncodingVerdict]:
-    """BOM 签名定案; 严格解码失败时回落评分层, 内容不可信时返回 suspect 不静默通过。"""
+    """BOM 签名识别; 严格解码失败时回落评分层, 内容不可信时返回 suspect 不静默通过。"""
     if data.startswith(_UTF32_LE_BOM) or data.startswith(_UTF32_BE_BOM):
         enc = "utf-32"
     elif data.startswith(_UTF8_BOM):

@@ -1,6 +1,6 @@
 // 编辑历史: 2026-12-05 小欧 - 新建: 治理事件(kind=shell/delegate)不污染 chat 任务流 UI 回归 E2E。
 //   本 case 只验证"不误伤": task_started/task_ended 带 kind=shell 时, chat 流锚点不被改成伪 chat 项。
-//   [11] 胶囊 UI 未实施, 故不做胶囊计数断言 — 小欧-2026-12-05
+//   胶囊 UI 未实施, 故不做胶囊计数断言 — 小欧-2026-12-05
 import { test, expect } from '@playwright/test';
 import {
   API_BASE,

@@ -151,7 +151,7 @@ def registry_delete(path: str, value_name: Optional[str] = None, backup_before_d
         # — 小欧 2026-07-06
         # =============================================================================
         # ---- observation_formatter route -------------------------------------------
-        # branch: #0 空data
+        # branch: 空data
         # trigger: not data → 直接返回 ""
         # file:    observation_formatter.py:74
         # ------------------------------------------------------------------------------

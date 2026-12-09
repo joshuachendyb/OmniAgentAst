@@ -30,8 +30,8 @@ build_delegate_tool_description 随之删除
 小欧 2026-11-29 清理 4 内置 capability 代码兜底（与文件重复），缺失回落 agent_id；system_prompt 拼接加换行分隔
 小欧 2026-12-02 - timeout_s 缺省改 3600（1小时），校验上限 5..7200，SubagentTools.md 四类型同步
 小欧 2026-12-02 - 上一条的文件同步已撤销：SubagentTools.md 删全部 timeout_s，墙钟真源外移设置项 agent.subagent_timeout_s；dataclass/manifest 仍保留 timeout_s 作回落值
-小欧 2026-12-02 - 会审整改：explore 按只读代码库探索定位精简兜底工具分类为 fundamental，与 SubagentTools.md 同步
-小欧 2026-12-06 08:57 - 全局三堂会审整改: 术语残留空格(子智能体 后空格)统一清理
+小欧 2026-12-02 - 整改：explore 按只读代码库探索定位精简兜底工具分类为 fundamental，与 SubagentTools.md 同步
+小欧 2026-12-06 08:57 - 全局整改: 术语残留空格(子智能体 后空格)统一清理
 """
 import json
 import re

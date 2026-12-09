@@ -157,7 +157,7 @@ def clipboard_control(action: Literal["read", "write"], content: Optional[str] =
             result["truncated"] = True
         llm_data = _build_clipboard_control_llm_data("success", duration_ms, "read", original_len)
         # ---- observation_formatter route [read mode] --------------------------------
-        # branch: #10 raw text
+        # branch: raw text
         # trigger: "text" in data and isinstance(data["text"], str)
         # handler: _format_text_content(data) — 正文+元数据拼接
         # file:    observation_formatter.py:124-126
@@ -175,7 +175,7 @@ def clipboard_control(action: Literal["read", "write"], content: Optional[str] =
             return build_error(data={}, llm_data=llm_data)
         llm_data = _build_clipboard_control_llm_data("success", duration_ms, "write", len(content), content=content)
         # ---- observation_formatter route [write mode] --------------------------------
-        # branch: #10 raw text
+        # branch: raw text
         # trigger: "text" in data and isinstance(data["text"], str)
         # handler: _format_text_content(data) — 正文+元数据拼接
         # file:    observation_formatter.py:148-149

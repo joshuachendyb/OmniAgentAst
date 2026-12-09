@@ -155,7 +155,7 @@ key 全局唯一，加载自检重复直接拒启。
    2026-12-03 16:18:33 小欧 - security.system 组新增两份禁区目录名清单配置
       (forbidden_system_dir_names / forbidden_non_system_dir_names, textarea): 判定侧 path_dir_lists
       读同键、常量兜底、清空回退默认; 三处同步 config.yaml.example/本文件/config.yaml — 小欧-2026-12-03
-   2026-12-03 16:26:16 小欧 - 三堂会审整改: 两项 notice 补"填写即完全替换默认(非追加)";
+   2026-12-03 16:26:16 小欧 - 整改: 两项 notice 补"填写即完全替换默认(非追加)";
      forbidden_non_system_path_block notice 补程序安装目录; 两项加入前端危险键二次确认 — 小欧-2026-12-03
     2026-12-05 小欧 - tuning 组登记后台任务治理 7 项(全局/分类并发上限与取消看护窗口/终态保留),
       移除旧后台命令并发键; 保证设置页可见并可调, 与配置文件模板同步 — 小欧-2026-12-05

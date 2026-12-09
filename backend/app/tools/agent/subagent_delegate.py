@@ -38,10 +38,10 @@ subagent — 子智能体委托工具实现（入口函数名 delegateagent 与�
 2026-12-06 08:38 小欧 - 失败hint文案整改: 限流rate_limit→"等待一段时间重试或更换模型/provider", 配额quota_exceeded→"今日额度已用完更换模型/provider后重试", 二者拆开文案(语义不同, 配额等待无意义)
 2026-12-06 08:42 小欧 - 正文键名 content→response(对齐 FinalStep.response 来源): 成功态 data={response: 全文}, formatter 专属分支同步判定 data.response 前置不截; LLM 全文出口不变
 2026-12-06 08:47 小欧 - 后台启动失败分类整改: 原5种错误一套文案(4种不可重试却给"稍后重试"误导LLM循环撞墙), 按文案关键词分三类(可重试配额/需换配置未知agent+禁止委托/不可重试深度超限+父取消), message/code/hint 各给出路与细分; 用现成 ERR_INVALID_PARAMS/ERR_PERMISSION_DENIED
-2026-12-06 08:52 小欧 - 根治分类依据: runner 5处error返回补结构化 error_type, 工具层改按 error_type 分派(文案改了不再失效); 同时整改后台成功分支 P1 message随warnings取"完成但有警告"(与前台对称)/P2 hint标点"。；"重复/P3 delegate_id缺失占位/P4 message缺失补行为约束兜底
-2026-12-06 08:57 小欧 - 全局三堂会审整改: 删参数校验分支冗余 summary_prefix(默认值即委派subagent); 清术语残留空格(子智能体+空格)
-2026-12-06 11:27 小欧 - 前台执行流程审查整改: _build_sync_error_result 补 construct_failed/blocked_tools/execution_error 三类的 code/message/hint(不可重试类不给"重试"), 与 runner 新 error_type 对齐
-2026-12-06 11:32 小欧 - 三堂会审补漏: 入口校验错误(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled)前后台都可能产生, 前台 _build_sync_error_result 也补映射, 与后台同口径细分
+2026-12-06 08:52 小欧 - 根治分类依据: runner 5处error返回补结构化 error_type, 工具层改按 error_type 分派(文案改了不再失效); 同时整改后台成功分支 message随warnings取"完成但有警告"(与前台对称)/hint标点"。；"重复/delegate_id缺失占位/message缺失补行为约束兜底
+2026-12-06 08:57 小欧 - 全局整改: 删参数校验分支冗余 summary_prefix(默认值即委派subagent); 清术语残留空格(子智能体+空格)
+2026-12-06 11:27 小欧 - 前台执行流程整改: _build_sync_error_result 补 construct_failed/blocked_tools/execution_error 三类的 code/message/hint(不可重试类不给"重试"), 与 runner 新 error_type 对齐
+2026-12-06 11:32 小欧 - 补漏: 入口校验错误(unknown_agent/agent_denied/delegate_depth_exceeded/parent_cancelled)前后台都可能产生, 前台 _build_sync_error_result 也补映射, 与后台同口径细分
 2026-12-06 16:52 小欧 - 语义整改: _build_metrics 键 steps→llm_call_count、文案"N步"→"N轮"(值本就是LLM调用轮数非业务步数); 三处调用同步从 runner 的 llm_call_count 键取值, 消除"steps: 16步"失实
 """
 # 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics

@@ -196,7 +196,7 @@
 
 # 2026-11-24 小欧 - notice 恢复清除收口: 抽 _clear_active_notices 供 chunk/response 两路共用(DRY)——
 #   原 done 仅挂 chunk 分支, 降级 Text 以终结 response 收尾时 retrying/rate_limit_wait 不清(位置2残留); 现任一正常输出皆复位
-# 2026-12-01 opencode - MEM-36: 插话(长任务中途新上下文)吸收后按新内容二次召回记忆, 复用
+# 2026-12-01 opencode - 插话(长任务中途新上下文)吸收后按新内容二次召回记忆, 复用
 #   build_memory_context 单一入口追加 system 提醒; 无插话零开销, 开关关/异常静默降级。
 # 2026-12-01 opencode - 二次召回去重改为检索层排除: 把开场已注入来源经 exclude_ids 传给
 #   build_memory_context 逐来源排除, 只追加新来源并登记, 杜绝部分重叠块整块重灌与观测重复。

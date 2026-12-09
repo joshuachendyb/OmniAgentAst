@@ -1,3 +1,7 @@
+/**
+ * 编辑历史:
+ * 2026-12-05 小欧 - 去除硬编码根目录绝对路径, 改用共享运行时路径 BACKEND_DIR/FRONTEND_DIR。
+ */
 import { test, expect } from '@playwright/test';
 import type { DiagBundle } from '../e2e_front_lib/stream-diag';
 import {
