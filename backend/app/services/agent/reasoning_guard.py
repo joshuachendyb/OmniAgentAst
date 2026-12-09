@@ -5,6 +5,9 @@
 # 2026-11-10 小欧 语义扩展: 被拒/空名action轮=无进展(handle_action侧改调note_reasoning_only计入连击, 真实执行才归零); STAGNATION_WARNING补出路, 防"必须行动"把想收场的模型推回假动作(实证beam-free被推回5次)
 # 2026-12-09 小欧 无进展守卫统一(北京老陈拍板): 新增note_no_progress/notify_no_progress, 空响应与工具后短答提前收尾纳入守卫(阈值200字符, 上限连续3轮同REASONING_ONLY口径)
 # 2026-12-09 小欧 三堂会审整改(同日): _retry_count写权归还react_loop(本模块不再写重试域计数, 统计与行为门禁拆分见react_loop双限); 无进展连击改分kind(empty/short_final独立计数, 消除混合序列分流突变); 短答门槛改工具轮数>=2
+# 2026-12-09 小欧 提醒取数修正: _first_user_text 改取当前任务文本(agent._current_task_text, initialize 留存), 长会话扫历史首条会拼上最早任务致模型答错任务 — 北京老陈实测提醒串味修正
+# 2026-12-09 小欧 去重撤销: notify_no_progress 不再查历史存量, 空响应/短答每轮 append 新提醒(与 notify_stagnation 同口径) — 北京老陈拍板
+# 2026-12-09 小欧 提醒清除机制: 新增 _purge_reminders, 两 notify append 前清旧条只留最新, note_progress 有连击残留时归零并清除残留提醒 — 北京老陈拍板
 """reasoning_guard — reasoning-only 空转防御（计数单一写者）
 
 作用对象是跨轮空转计数，与 message_builder 同属 LLM 交互层，平铺于 app/services/agent/。
@@ -36,9 +39,22 @@ NO_PROGRESS_WARNING = (
 )
 
 
+def _purge_reminders(agent):
+    """清除历史中已落的提醒消息（停滞/续跑警告）— 小欧 2026-12-09（北京老陈拍板）：append 前清旧条只留最新、进展归零时一并清除，防陈旧提醒长期残留误导"""
+    _hist = getattr(agent.message_builder, "conversation_history", None)
+    if not _hist:
+        return
+    agent.message_builder.conversation_history[:] = [
+        _m for _m in _hist
+        if not any(_w in str(_m.get("content") or "") for _w in (STAGNATION_WARNING, NO_PROGRESS_WARNING))
+    ]
+
+
 def note_progress(agent):
     """非 reasoning-only 进展：归零空转计数 — 小健 2026-09-05（收口 6 处归零直写）
     2026-12-09 小欧 扩归零范围仅限本模块自有计数（empty/short_final 分 kind 同步归零）；重试域计数不归本模块写（归还 react_loop）"""
+    if getattr(agent, "_consecutive_reasoning_only", 0) or getattr(agent, "_consecutive_empty", 0) or getattr(agent, "_consecutive_short_final", 0):
+        _purge_reminders(agent)  # 小欧 2026-12-09 - 有连击残留才清历史提醒(零常态开销) — 北京老陈拍板
     agent._consecutive_reasoning_only = 0
     agent._consecutive_empty = 0
     agent._consecutive_short_final = 0
@@ -74,7 +90,12 @@ def note_tool_round(agent):
 
 
 def _first_user_text(agent) -> str:
-    """取历史首条 user 任务文本（提醒拼接用） — 小欧 2026-12-09 抽取共用（notify_stagnation/notify_no_progress 同源）"""
+    """取当前任务文本（提醒拼接用） — 小欧 2026-12-09 抽取共用（notify_stagnation/notify_no_progress 同源）；
+    优先 agent._current_task_text（initialize_run_state 每任务留存），长会话历史首条 user 是最早任务不可用；
+    该属性缺失（测试替身/旧实例）回落扫历史首条兜底 — 北京老陈实测提醒串味修正"""
+    _cur = getattr(agent, "_current_task_text", "")
+    if isinstance(_cur, str) and _cur:
+        return _cur
     for _m in agent.message_builder.conversation_history:
         if _m.get("role") == "user":
             return _m.get("content") or ""
@@ -88,8 +109,9 @@ def notify_stagnation(agent):
       ① 模型看不到两条推理 —— 回灌消息带 _temp_ 标记，每轮发送后即被清除（message_builder.py:335-338），
          故模型永远只收到自己上一轮那一条，无法对比是否在重复；
       ② 单条推理可达 20K 字符，回灌既挤占上下文，又可能反向诱导模型继续思考。
-    不挂 _temp_：警告常驻上下文，空转期间反复提醒，直到模型采取行动。
+    不挂 _temp_：警告保留至进展或下次提醒（append 前清旧条只留最新，进展归零时一并清除），空转期间反复提醒，直到模型采取行动。 — 小欧 2026-12-09 修订（北京老陈拍板）
     """
+    _purge_reminders(agent)  # 小欧 2026-12-09 - append 前清旧提醒, 历史只留最新一条 — 北京老陈拍板
     _task = _first_user_text(agent)  # 小欧 2026-12-09 抽取共用
     agent.message_builder.conversation_history.append({
         "role": "user",
@@ -102,12 +124,8 @@ def notify_stagnation(agent):
 
 def notify_no_progress(agent, kind: str):
     """无进展轮（空响应/短答提前收尾）注入续跑提醒 — 小欧 2026-12-09（北京老陈拍板：复用notify_stagnation同通道append注入）
-    2026-12-09 三堂P2整改：同连击内只注入一次（历史已含本警告则跳过append只留日志，防重复警告堆积）"""
-    if any(NO_PROGRESS_WARNING in str(_m.get("content") or "") for _m in agent.message_builder.conversation_history):
-        logger.warning(
-            f"[reasoning_guard] 无进展轮(kind={kind}, 连续={getattr(agent, f'_consecutive_{kind}', 0)})续跑提醒已在历史, 跳过重复注入"
-        )
-        return
+    2026-12-09 小欧 去重撤销（北京老陈拍板）：每轮都 append 新提醒（与 notify_stagnation 同口径，当下问题当下提醒，不查历史存量）"""
+    _purge_reminders(agent)  # 小欧 2026-12-09 - append 前清旧提醒, 历史只留最新一条 — 北京老陈拍板
     _task = _first_user_text(agent)
     agent.message_builder.conversation_history.append({
         "role": "user",

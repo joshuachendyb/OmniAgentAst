@@ -41,6 +41,7 @@
 #   _pending_chain_summary_cover 清零值 False→None(对齐 start_step:340 三态 None/True, 消除类型不一致) — 小沈-2026-10-26
 # 2026-10-29 小欧 - 补 _summary_tail_extras 每轮清零(新摘要注入附件, 与 _pending_chain_summary_cover 同款防复用残留) — 小欧-2026-10-29
 # 2026-11-29 小欧 - 补 _memory_msgs 每轮清零(记忆一期注入块, 与 _injected_history_msgs 同批复位防跨任务串味)
+# 2026-12-09 小欧 - 留存当前任务文本 agent._current_task_text(续跑/停滞提醒取数源, 防长会话扫历史首条串味) — 北京老陈实测提醒串味修正
 """
 _initialize_run_state — 每次运行前初始化Agent状态
 
@@ -72,6 +73,7 @@ def initialize_run_state(
     agent._consecutive_empty = 0  # 2026-12-09 小欧 - 空响应无进展连击每任务清零(防agent跨任务复用残留)
     agent._consecutive_short_final = 0  # 2026-12-09 小欧 - 短答收尾无进展连击每任务清零
     agent._task_tool_rounds = 0  # 2026-12-09 小欧 - 工具执行轮数每任务清零(短答防御门槛)
+    agent._current_task_text = task or ""  # 2026-12-09 小欧 - 当前任务文本留存(续跑提醒取数源, 防长会话扫第一条user串味) — 北京老陈实测提醒串味修正
     agent._consecutive_retry_errors = 0  # 2026-12-09 小欧 - 连续异常门禁计数每任务清零(统计总计数_retry_count在上方按任务清零)
     # 2026-08-08 - 小欧 - 相同工具调用死循环检测状态初始化(防跨任务残留): 连续相同工具签名计数+上次签名+纠偏幂等标记
     agent._consecutive_same_tool_calls = 0

@@ -65,6 +65,7 @@
 
 # 2026-11-30 小欧 - 记忆候选收尾提示: 正常答复末尾按本任务未确认候选追加一句轻量确认, 受记忆总开关保护。
 # 2026-12-09 小欧 - 无进展统一守卫: 真空分支改计入统一连击+注入续跑提醒+超限失败终态(删add_assistant_message("")落空消息); 新增短答提前收尾防御(工具史+<200字符拦截续跑, 超限放行); 计数归口reasoning_guard — 北京老陈拍板
+# 2026-12-09 小欧 - 补短答守卫可观测留痕: 连击超限放行终答与豁免短答直通各打日志(行为不变, 仅补观测盲区) — 北京老陈拍板
 
 """
 answer_handler — 统一处理所有"说"类型(action以外的答案/错误/未知)
@@ -228,16 +229,20 @@ async def handle_answer(agent, parsed: Dict) -> dict:
     # 已真实执行>=2轮工具的任务正文过短 → 疑似浅推理提前收尾，原文进历史留痕+注入续跑提醒不发终态；
     # 连续无进展超限则条件为假、落下方 note_progress 归零后放行最终答复（有内容优先于失败终态，与空响应超限走失败终态按kind分流；复核case验证超限归零不残留）。工具轮不足2轮的
     # 简单任务合法短确认直接豁免，纯问答轮天然豁免，零退化。
+    # 2026-12-09 小欧 补可观测留痕: 超限放行/豁免短答各打一条日志(行为不变, 仅补观测盲区) — 北京老陈拍板
     if (tool_rounds(agent) >= PREMATURE_FINAL_MIN_TOOL_ROUNDS
-            and len(content) < PREMATURE_FINAL_MAX_LEN
-            and not note_no_progress(agent, "short_final")):
-        agent.message_builder.add_assistant_message(content)  # 留痕：短答原文进历史，下一轮模型可见（common 三堂复核整改）
-        notify_no_progress(agent, "short_final")
-        logger.warning(f"[handle_answer] step={step} 工具后短答收尾(len={len(content)})，已注入续跑提醒(连续无进展={agent._consecutive_short_final})")
-        _events.append(agent._step_emitter.emit(ThoughtStep(
-            step=step, content=content, reasoning=reasoning,
-        )))
-        return {"events": _events, "type": parsed_type}
+            and len(content) < PREMATURE_FINAL_MAX_LEN):
+        if not note_no_progress(agent, "short_final"):
+            agent.message_builder.add_assistant_message(content)  # 留痕：短答原文进历史，下一轮模型可见（common 三堂复核整改）
+            notify_no_progress(agent, "short_final")
+            logger.warning(f"[handle_answer] step={step} 工具后短答收尾(len={len(content)})，已注入续跑提醒(连续无进展={agent._consecutive_short_final})")
+            _events.append(agent._step_emitter.emit(ThoughtStep(
+                step=step, content=content, reasoning=reasoning,
+            )))
+            return {"events": _events, "type": parsed_type}
+        logger.warning(f"[handle_answer] step={step} 短答连击超限放行终答(len={len(content)}, tool_rounds={tool_rounds(agent)}, 连续无进展={agent._consecutive_short_final})，任务可能未完成即收尾")
+    elif content and len(content) < PREMATURE_FINAL_MAX_LEN:
+        logger.debug(f"[handle_answer] step={step} 短答豁免直通终答(len={len(content)}, tool_rounds={tool_rounds(agent)})")
 
     note_progress(agent)  # 小健 2026-09-05：空转计数唯一写者收口(原注解 2026-07-17 小欧 正常final answer 归零空转计数 缀回行尾，语义不变)
     # 2026-09-01 小欧 方案A: 删除污染版 ThoughtStep(thought恒退化=content, 致历史回放 reasoning/response 双渲);
