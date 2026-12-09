@@ -1,8 +1,8 @@
 # observation 关键字段信息承载分配统一规范与实施方案
 
-**文档编号**：`doc-10月优化/[13]`
+**文档编号**：`doc-开发规范/[14]`
 **创建时间**：2026-10-05 22:03:53
-**更新时间**：2026-12-08 10:20:34
+**更新时间**：2026-12-09 08:28:00
 
 ## 版本历史
 
@@ -17,6 +17,8 @@
 | v1.6 | 2026-10-05 23:05:00 | 小欧 | 北京老陈裁定方案 A：§3.2 补「结论性数字进 summary」豁免（`新增N行，删除M行` 属结论核心而非统计冗余，summary 与 metrics 同值）；4.4.1 edit 行改为方案 A（summary 带增减行数，`applied`/`total_matches` 仍归 metrics） |
 | v1.7 | 2026-10-05 23:10:00 | 小欧 | 北京老陈裁定：move_file / rename_file / delete_file / compress_files 的 summary **不动**（路径对结论清晰；delete/compress 的数字列为结论性数字豁免）；4.4.1 四行改为「summary 不动」，4.4.11 汇总表 move/rename 仍落码（仅补 metrics）、delete/compress 移入不动列 |
 | v1.8 | 2026-12-08 10:20:34 | 小欧 | 与 `[1]` V2.3 对齐并修复交叉冲突：`status.message` 恒三态词（成功/完成但有警告/失败）；`status.hint` 三态渲染非空建议；`summary` 状态词统一 `完成但有警告`、不混 `警告`/`成功但有警告`、不塞 `detail`/`message`；补 `[1]` 精确模板与字段顺序映射；方案样例改为 `完成但有警告`、`message=失败`；metrics `{value,text}` / 直接数值与 `[1]` 对齐；`detail` 错误行 `❌`→`✖`；保留全部历史版本，不改代码 |
+| v1.9 | 2026-12-09 07:40:00 | 小欧 | 文档从 `doc-10月优化/[13]` 迁入 `doc-开发规范/[14]` 并重排序号；新增 §3.1.2「observation 行的后端组装方法」：含 3.1.2.1 来龙去脉（诞生动机 + 2026-06-22 至 2026-12-08 演进时间线）、3.1.2.2 数据流总览、3.1.2.3~3.1.2.6 三层组装（`build_observation` `tool_result[]` / `build_content_items` `content_items[]` / `_pick_params` / `render_line`）、3.1.2.7 逐字段要求与特点、3.1.2.8 调用链；与 §3.1.1 的 LLM 文本组装互补，不改代码 |
+| v1.10 | 2026-12-09 08:28:00 | 小欧 | §3.1.2.6 补 observation 行（content）组装字段与顺序表：按 `render_line` 实测 5 段（tool→tool_zh→参数片段→message→耗时）逐段来源与规则、空段跳过、exec_code/detail 不入句子；点明 message（段4）是 content 行唯一"结果"文本段、其第2段不可省。§3.1.2.4 字段表同步 message 为两段组装。与 `[1]` §3.2.4 口径一致，不改代码 |
 
 ---
 
@@ -65,7 +67,7 @@
 | 字段 | 职责 | 写什么 | 不写什么 |
 |------|------|--------|----------|
 | `status.exec_code` | 成败三态 | success/error/warning | — |
-| `status.message` | **三态状态词** | `成功` / `完成但有警告` / `失败`（与 `[1]` 一致） | 参数、结果量、真因、细分原因；原因归 `status.detail` |
+| `status.message` | **三态状态词 + 关键结果信息（两段组装）** | **第1段（必填）**：三态短语 `成功` / `完成但有警告` / `失败`（与 `[1]` 一致）。**第2段（按需）**：工具使用/输出中对使用者有极高了解价值的关键信息（如目标对象、结果量/范围、关键状态），与第1段拼接组成完整 message。该 message 一方面回传给 LLM 作为观察结论，另一方面作为 observation 行（content 句子）尾部结果短句的一部分 | 真因/细分原因（归 `status.detail`）；冗长堆砌；与 summary/detail 重复的大段文本 |
 | `summary` | **摘要核心** | 操作 + 目标参数 + 成败结论 | 量化数字（归 metrics）、失败真因（归 detail） |
 | `status.detail` | **失败/警告真因** | 具体错误信息 | 参数、结果量 |
 | `status.hint` | 可执行建议 | `请检查源文件路径是否正确` | 参数重复 |
@@ -91,6 +93,130 @@ LLM 最终收到的 observation text = `format_llm_observation(data, llm_data)` 
 | `data`（经 `format_data_detail`） | 详情段 `详情:` | success/warning 时；error 时补 `诊断补充`/`错误详情`（防遮蔽 deleted_files 等） |
 
 **关键事实**：summary 文本里出现的数字会让 LLM 看得见，但 `metrics` 才是数字的唯一机读源；data 详情只在有值时追加。因此「summary 不再收数字」并不让 LLM 丢数字——数字由 metrics 统计段同源呈现。
+
+### 3.1.2 observation 行的后端组装方法（Step 页 content 句子：tool_result → content_items → render_line）
+
+> 本节讲 **Step 页「observation 行」那句人话**的后端组装链路；LLM 侧的 observation 文本组装见 3.1.1。两者同源（同一个 result），但消费者不同：3.1.1 喂 LLM，本节喂前端 Step 页（`step.content` / `content_items`）。
+
+#### 3.1.2.1 来龙去脉（observation 行的诞生与演进）
+
+**为什么要有这一行**：ReAct 循环每执行一批工具，都要把「工具执行结果」这一观察回喂给 LLM 继续推理；同一份结果又要在前端 Step 页展示成人能一眼看懂的一行摘要。早期这两件事由不同层各自拼装，口径不一、中文键名泄漏、参数冗长。后端由此把「Step 页 observation 行」收敛为单一组装层：`tool_result[]` 投影出 `content_items[]` 结构化数组，再渲染成一句一工具的人话 `content`，前端只读 `content`/`content_items`，不再各自拼装。
+
+**演进时间线（据 git 提交与文件编辑历史）**
+
+| 时间 | 提交 / 改动 | 结果 |
+|------|-------------|------|
+| 2026-06-22 | `6c11d2d7d` SRP 拆分 ToolStep | 拆出独立的 `ObservationStep`，观察步骤单列 |
+| 2026-07-10 | `5c5c148a7` | observation 扁平化 |
+| 2026-08-18 | `fbcfbb35f` §10.3.3 步骤体系重构 | `ObservationStep` 仅携带 `tool_result[]`，删顶层 `llm_data/other_data/parallel_results`，`get_content` 暂返回空串；数据以 `tool_result[]` 为唯一真身 |
+| 2026-10-04 | `ad32a7777` | 删除冗余 `llm_data_text`（前端零引用、回放兜底实测不可用） |
+| 2026-10-12 | `35dc97ad1`（用户指令，详见 [27]） | 实测约 4000 条 step 中 observation 的 `content` 100% 为空；新建 `observation_content.py` 启用 `content`：`tool_result[]` → `content_items[]` 投影 + `render_line` 一句一工具人话，前端改读 `content` |
+| 2026-10-12 | `878cf75b6` / `420683059` / `70eb96f82` | 子行改读 `content`（`tool_zh`+`message` 合读）；参数超 35 截断保留（替代旧 50 丢弃）；`shell_type` 移出丢弃名单回显；`MSG_DUP_KEYS`/`PATH_LIKE` 去重 |
+| 2026-10-13 | `330bbe911` | 审查修复 5 项：`duration` 加 not-bool 守卫（防 `True` 产出 `0.0s`）、`PARAM_ZH` 补 `text` 裸值、删 `render_line` 内 `dest` 死分支 |
+| 2026-10-13 | `6ff4e3c55` | `tool_result[]` 增 `raw_data`（纯增量，不替换 `data_text`，避免回放空白 / LLM content 类型错） |
+| 2026-10-14 | `d61033fac` | 恢复「有 `path` 时 `dest` 整项丢弃」（第二个路径类参数不进句子） |
+| 2026-12-08 | 本仓三态口径 | `status.message` 收敛为三态词（成功 / 完成但有警告 / 失败），句子尾部「结果短句」随之统一为三态词口径 |
+
+**结论**：今天看到的「observation 行」= 后端 `observation_content` 产出的 `content` 句子与 `content_items` 数组，二者同源；`content` 供人读，`content_items` 供前端按字段取用。其前身是前端基于 `tool_result`/`llm_data` 的分散渲染，口径与后端不统一，这正是本次收敛的缘起。
+
+#### 3.1.2.2 数据流总览
+
+```
+工具返回 result{data, llm_data, other_data}
+        ├─ build_observation_text(result, ...)   → LLM tool 文本（详见 3.1.1）
+        └─ build_observation(ctx)                → tool_result[] 数组（每元素自包含）
+                 └─ ObservationStep.__init__     → build_content_items(tool_result)
+                          └─ content_items[]     （7 字段/条，唯一真身）
+                                   └─ render_line(item) → 一句人话；多行以 \n 连接 = step.content
+```
+
+#### 3.1.2.3 层一：`build_observation` — `tool_result[]` 组装（`backend/app/services/agent/observation_builder.py:96`）
+
+- `all_calls` 与 `results` 用 `zip_longest` 配对；`call` 为 None 跳过，`result` 缺失（如全被安全拦截）→ 合成占位 `{"llm_data":{"status":{"exec_code":"error"},"summary":f"已安全拦截：{tool}"},"other_data":{"synthetic":True}}`，保证 ObservationStep 必发、前端结果数组不丢长度。
+- `result` 为 `Exception` → `obs_text = "Observation: 工具X执行异常: ..."`，`_is_failed=True`。
+- `_repair_warning` 非空 → `obs_text = "Observation: {repair_warning}\n{obs_text}"`（参数截断自愈修复提示置顶）。
+- `tool_result[]` 每元素 5 字段：
+
+| 字段 | 来源 | 用途 |
+|------|------|------|
+| `tool_name` | `call.tool_name` | 工具英文名，下游投影兜底 |
+| `llm_data` | `result.llm_data`（非 dict→`{}`） | `content_items` / 前端 / LLM 共用的结构化源 |
+| `data_text` | `build_observation_text` 产出的 `obs_text` | LLM tool message 与回放唯一文本源（不可用 `raw_data` 替换） |
+| `raw_data` | `result.data`（原始 dict） | 前端 raw 视图 |
+| `other_data` | `result.other_data`（非 dict→`{}`） | 编排层收集 `return_direct` / `attachment` / `warning` |
+
+- 仅 `all_calls` 非空才 `emit(ObservationStep(step=..., tool_result=tool_result))`；空调用不发空观察。
+
+#### 3.1.2.4 层二：`build_content_items` — `content_items[]` 投影（`backend/app/services/agent/steps/observation_content.py:396`）
+
+`build_content_items(tool_result)` 调 `_build_item(element)`（`:168`）逐元素投影，单元素异常降级为 unknown 占位行（**纯函数、绝不抛出**）。`content_items[]` 每条 7 字段：
+
+| 字段 | 来源 | 说明 |
+|------|------|------|
+| `tool` | `llm_data.action.tool` ?? `tool_name` | 英文工具名 |
+| `tool_zh` | `llm_data.action.tool_zh` ?? `tool` | 中文名；与 `tool` 相同则句子层省略 |
+| `exec_code` | `llm_data.status.exec_code` ?? `"unknown"` | 三态，驱动前端状态水滴颜色（不进句子） |
+| `message` | `llm_data.status.message` ?? `""` | 两段组装（三态短语 + 关键高价值信息）；做句子尾部「结果短句」，是 content 行唯一"结果"文本段，**句子不读 `detail`** |
+| `params` | `_pick_params(action)` | 过滤/排序后的参数（见 3.1.2.5） |
+| `duration_ms` | `llm_data.duration_ms`（bool/非数→0） | 耗时；`>0` 才在句子显示 |
+| `detail` | `llm_data.status.detail` ?? `""` | 失败/警告真因；content 句子不渲染，供详情行单独展示 |
+
+- `edit` 特例：`params` 追加 `lines_added` / `lines_removed`（取 `metrics.added/removed` 的 `value`；缺则用 `metrics.diff` 经 `_diff_line_counts` 统计 `+`/`-` 行），原文 `old_string/new_string` 不进 content。
+- 体积兜底：`json.dumps(content_items)` 超 `CONTENT_MAX_CHARS=2048` 时，**从尾到头逐条置空 `params`（绝不删行）**，仍超则记 warning。
+
+#### 3.1.2.5 `_pick_params` — 参数取舍逻辑（`observation_content.py:134`）
+
+- `DROP_KEYS`（`:18`）整键跳过：框架开关（`success_codes`/`ignore_case`/`overwrite` 等）、长载荷（`content`/`data`/`old_string`/`new_string` 等）、结果开关（`context`/`display`/`source` 等）、平台细节（`proxy`/`headers`/`conditions` 等）。
+- `list` / `dict` 值整项跳过；`bool` / `None` / `int` / `float` 原样保留。
+- `BODY_KEYS`（`command`/`sql`/`query`/`prompt`）取首行再压单行，超 `PARAM_VALUE_MAX_CHARS=35` 截断加 `…`。
+- `path` / `dest` 压单行、**不截断**（句子层再取文件名）。
+- 其余值压单行，超 35 截断加 `…`。
+- **有 `path` 时删除 `dest`**（只留一个路径）。
+- `_order_params` 按 `PARAM_ORDER` 排序：主体（`command/sql/query/prompt/...`）> 路径（`path/dest`）> 其余字母序。
+
+#### 3.1.2.6 层三：`render_line` — 一句人话（`observation_content.py:357`）
+
+固定拼接顺序（空段跳过，段落内参数以 ` | ` 连接、整体以空格连接）：
+
+```
+<tool>  <tool_zh>  | <参数片段1> | <参数片段2> …  <message>  (<duration>s)
+ └─段1─┘ └─段2──┘  └──────────── 段3 参数 ────────────┘ └─段4─┘  └──段5──┘
+```
+
+| 顺序 | 段 | 来源（content_items 字段） | 规则 |
+|---|---|---|---|
+| 1 | `tool` | `tool` | 英文工具名，恒显示 |
+| 2 | `tool_zh` | `tool_zh` | 中文名；与 `tool` 相同则省略 |
+| 3 | 参数片段 | `params` | 多项以 ` | ` 连接、整体前置空格；`MSG_DUP_KEYS` 跳过（`read` 的 `limit/offset/tail`、`find` 的 `offset`）；`PATH_LIKE` 只取首个、含分隔符取 `_basename`、**不加键名前缀**；其余经 `_zh_value`（`PARAM_ZH` 中文模板 / `BOOL_ZH` 布尔肯定否定词；`command` 超 35 截断） |
+| 4 | `message` | `message` | 两段组装（三态短语 + 关键高价值信息），作为结果短句段——content 行里**唯一**承载"结果如何"的文本段 |
+| 5 | `(duration)s` | `duration_ms` | 仅 `>0` 显示，`duration/1000:.1f` 秒（bool 已排除） |
+
+- 顺序不可颠倒、空段自动跳过；`exec_code` / `detail` **不进入** content 句子（`exec_code` 供前端状态色，`detail` 供详情行）。
+- 因段4是唯一"结果"文本段，`message` 的第2段关键信息（见 `[1]` §3.2.4）不可省，否则 observation 行近乎无信息。
+
+#### 3.1.2.7 字段要求与特点（逐字段）
+
+`content_items[]` 是 observation 行的结构化真身，前端/详情视图按字段取用；每个字段都同时约束「填什么」与「不能填什么」：
+
+| 字段 | 要求（必须满足） | 特点 / 易错点 |
+|------|------------------|----------------|
+| `tool` | 取 `llm_data.action.tool`，缺省回落 `tool_name`；必须是注册英文名 | 仅作标识与判等，不进人话展示；与 `tool_zh` 不是同一物 |
+| `tool_zh` | 取 `action.tool_zh`，缺省回落 `tool`；中文名仅供展示 | 不参与逻辑判等；与 `tool` 相同则句子层省略，防「bash bash」重复 |
+| `exec_code` | 三态 `success`/`warning`/`error`（早期二态 `ok` 已废），缺省 `unknown` | 只驱动前端状态水滴颜色，**不进句子**；不得用成功/失败二值替代 warning |
+| `message` | **两段组装**：`{三态短语} + {关键高价值信息}`。第1段为三态短语（`成功`/`完成但有警告`/`失败`，必填）；第2段为工具使用/输出中对使用者有极高了解价值的关键信息（按需，如对象/范围/关键结果），用于让 LLM 与前端使用者快速理解本次执行结果。该字段一方面回传 LLM（observation 文本），另一方面作为 observation 行 `content` 句子尾部结果短句 | 第1段不得缺失/改词；第2段只放高价值关键信息，不塞 `detail` 真因、不塞 `summary` 全文、不重复堆砌；句子渲染**不读 `detail`** |
+| `params` | 经 `_pick_params` 过滤+排序+截断（详见 3.1.2.5）；框架开关/长载荷（`content`/`old_string` 等）绝不出现 | 有 `path` 时删 `dest`；body 取首行、长值 35 截断、`path/dest` 不截断；`list/dict` 整项跳过 |
+| `duration_ms` | 数值毫秒；`bool`/非数一律归 `0`（防 `True` 被当 `1` 显示成 `0.0s`） | 仅 `>0` 才在句末显示，单位秒保留 1 位小数 |
+| `detail` | 失败/警告真因原文，缺省空串 | **不进 `content` 句子**，供详情行单独展示；不得与 `message` 混（`message` 三态、`detail` 真因） |
+
+补充要求：
+
+- **体积兜底**：`content_items` 序列化超 `CONTENT_MAX_CHARS=2048` 时，从尾到头逐条清空 `params`，**只清参数、不删行**（行数恒等于工具数，前端不丢工具）。
+- **单一真身**：`params` 与 `message` 允许在句子层去重（`read` 起止范围、`find` 的 `offset` 能由 `message` 覆盖则句子跳过），但 `content_items` **始终保留原值**，详情视图不受句子去重影响。
+- **`tool_result[]` 字段配套要求**（上游，见 3.1.2.3）：`tool_name` 必填兜底；`llm_data` 非 dict 归 `{}`（防 `AttributeError` 炸整轮）；`data_text` 不可被 `raw_data` 替代（LLM wire 与回放唯一文本源）；`raw_data` 原始 dict 不动；`other_data` 非 dict 归 `{}`。
+
+#### 3.1.2.8 调用链速查
+
+`build_observation`（observation_builder.py:96）→ `ObservationStep(tool_result)`（observation_step.py:21）→ `__init__` 内 `build_content_items(tool_result)`（observation_step.py:30）→ `get_content` 内 `render_line(item)` 逐条拼接（observation_step.py:34）→ `step.content` 与 `_extra_fields().content_items`。
 
 ### 3.2 单通道职责分配原则（不冗余、省 token）
 

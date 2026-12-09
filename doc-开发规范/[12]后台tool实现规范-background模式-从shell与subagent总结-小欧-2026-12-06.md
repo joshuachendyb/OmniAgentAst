@@ -4,7 +4,7 @@
 > 创建时间：2026-12-06 14:22:48
 > 编写人：小欧
 > 版本：v1.6
-> 关联文档：[1] Omni系统Tool编写规范-入口与出口（`doc-开发规范/[1]Omni系统Tool编写规范-入口与出口-从file类工具总结-小欧-2026-11-20.md`）——本文是 [1] 在 `background=true` 下的专项补充；入口/出口三字段契约沿用 [1]，不重复。
+> 关联文档：[1] Omni系统Tool编写规范-入口与出口参数规范说明（`doc-开发规范/[1]Omni系统Tool编写规范-入口与出口参数规范说明.md`）——本文是 [1] 在 `background=true` 下的专项补充；入口/出口三字段契约沿用 [1]，不重复。
 > 基线实现：`backend/app/tools/fundamental/shell_background.py`（shell 启动）、`backend/app/services/agent/subagent_runner.py`（subagent 启动/执行）、`backend/app/tools/agent/subagent_delegate.py`（subagent 返回组装）、`backend/app/services/chat/background_notifier.py`（统一路由，shell/subagent 共用）。
 > 版本历史：
 >   - v1.6 2026-12-06 16:41:19 小欧 同步 shell 完成通知格式实现（A+B+C+D）：纠正"结论全文不硬截"一刀切口径——shell 输出文件是最终结果，通知给"全路径+部分内容"而非全文，全文按路径用 read 工具取；3.2/4.2/4.3/自查清单分类写明；新增 7.1 完成通知正文格式（底线结构+四增强+不塞全文+关键行仅失败分支）

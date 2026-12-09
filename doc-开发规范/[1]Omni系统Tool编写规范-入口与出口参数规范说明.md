@@ -1,8 +1,8 @@
-# [1] Omni 系统 Tool 编写规范（入口与出口）
+# [1] Omni 系统 Tool 编写规范（入口与出口参数规范说明）
 
 **创建时间**: 2026-11-20
 **制定人**: 小欧
-**更新时间**: 2026-12-08 10:20:34
+**更新时间**: 2026-12-09 08:35:00
 **更新人**: 小欧
 **适用范围**: OmniAgentAs 后端所有 tool（`backend/app/tools/**`）
 **总结来源**: `write_text_file` / `read_text_file` / `read_media_file` / `query_sql` / `search_web` / `question` / `schedule` 七个代表工具的实际代码
@@ -13,6 +13,12 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V2.9 | 2026-12-09 08:35:00 | 小欧 | 文档更名并同步全仓引用（`[1]` 标题与文件名改为「…入口与出口参数规范说明」，`[12]`/`[17]`/`[19]` 引用路径同步）。内部一致性复核：§3.2.3 三态表与 §3.2.4 message 口径一致，字段→消费者表 message 行"按需"改为"原则必填"与 3.2.4 对齐。不改代码 |
+| V2.8 | 2026-12-09 08:20:00 | 小欧 | §3.2.4 补充 observation 行（content）的组装字段与顺序：按 `render_line` 实测列出 5 段（tool→tool_zh→参数片段→message→耗时）、各段来源与规则、空段跳过、exec_code/detail 不入句子；据此说明 message 是 content 行唯一"结果"文本段、第2段不可省。不改代码 |
+| V2.7 | 2026-12-09 08:12:00 | 小欧 | 按北京老陈口径订正 §3.2.4：第2段为**原则必填**（非"按需"），仅确无有价值信息时可为空；补"为什么第2段原则必填"说明。同步 llm_data 结构模板、3.2.1 字段表、3.4.2 范本注释中的"按需"表述。据 observation 行以第2段为渲染核心的事实 |
+| V2.6 | 2026-12-09 08:05:00 | 小欧 | 新增 §3.2.4 `status.message` 组装规范（独立小节，不再混入汇总表）：两段=三态短语（必填）+关键高价值信息（按需），第2段三态均有（success/warning/error 实测示例）；双消费方（回传 LLM 观察行、构建 observation 行）；与 detail 分工。3.2.3 三态表移除 message 列并指向 3.2.4。据本地代码（71 文件 159 处 message）与 observation_formatter:742-751 核实。不改代码 |
+| V2.5 | 2026-12-09 07:52:00 | 小欧 | 按本地代码更新 §3.4.2「实际代码待收敛项」：对照 `write_text_file.py` 现码，warning `summary`、success `summary` 已收敛一致，仅 warning `message`（仍带 detail 真因）待收敛；表改为「本地实际写法/规范目标/状态」并更新核对时点。不改代码 |
+| V2.4 | 2026-12-09 07:39:00 | 小欧 | 全文一致性/逻辑性/通顺性审查：统一 `status.message` 为两段组装（三态短语+关键高价值信息），同步 3.2 结构模板、3.2.3 铁律与自查清单，消除"恒三态词"残留；补 observation 观察行 message 前缀说明；按当前源码校正 observation_builder / tool_response 行号引用；历史条目中的 `[13]` 现已迁入 `[14]`；保留全部历史版本 |
 | V2.3 | 2026-12-08 10:20:34 | 小欧 | 全文一致性 + `[13]` 交叉复核：修正 summary 状态词为成功/完成但有警告/失败、补回 target、统一 `{结果}` 不重复 `status.detail`、自查清单口径；message 恒三态、detail 分类细分；summary 顺序/字段引用 `[13]` 3.1.1/3.3；厘清失败/警告真因只在 `status.detail`、summary/data 不重复；修正"与全项目实际代码一致"过宽表述；真实 `ERR_*` 示例改 `ERR_SHELL_TIMEOUT`/`ERR_NET_RATE_LIMITED`；对照 write_text_file.py:217-257 核实合规范本与实际旧代码差异，标明范本≠实际、三处待收敛；保留历史版本不删除 |
 | V2.2 | 2026-12-08 09:35:41 | 小欧 | 修正 3.2.3 与 3.2.1 自相矛盾：message 恒为三态词只表状态；细分不取消而是全部移到 status.detail 分类详述。同步订正三态表、code/detail 归一表述、字段→消费者表、3.4.2 builder 范本 warning 分支、第五章自查清单；并修全文一致性 5 处（版本历史顺序、3.5 code= 误传、自查清单漏 artifacts、builder 范本 summary 口径、code 单码澄清） |
 | V2.1 | 2026-12-06 00:20:35 | 小欧 | 新增 3.2.3 `status` 五字段填写铁律（**适用所有 tool**）：code 与 detail 严格同源一一对应；code 不进 LLM 文本（LLM 看不懂英文码）、detail 必须进（错误/警告行）；message 是 LLM 与前端共用细分通道；附字段→消费者核对表（防"字段存在≠给到"）；同步订正 3.2.2：summary 改短状态行、data 按完成/失败/running 四态区分 |
@@ -172,7 +178,7 @@ tool 返回 {data, llm_data, other_data}
    │
    ├─ 路 A：给 LLM 的 conv 信息（喂进对话历史）
    │     message_builder.add_tool_result(tc_id, obs_text, summary=_summary)
-   │       · llm_data → _format_llm_data → "观察: <summary> / ✖错误 / ⚠警告 / diff"
+   │       · llm_data → _format_llm_data → "观察: <message 前缀> - <summary> / ✖错误 / ⚠警告 / diff"
    │       · data     → format_data_detail → "详情: <结果正文>"
    │       → LLM 的 tool 消息（data_text 是 LLM 与回放的唯一文本源）
    │
@@ -212,11 +218,11 @@ tool 返回 {data, llm_data, other_data}
 
 **非标准出口形态（与本地代码一致，工具编写者须知）**：上面三路分流描述的是"工具返回标准三字段"的正常路径。实际 `build_observation` 还会收到三类非标准 `result`，由外围机制（安全门禁 / 重试引擎 / 有界执行器）产生，**工具自身不构造、也不能假设只会走标准路径**：
 
-- **`result` 为 `Exception`**：工具执行抛异常，`build_observation` 走异常分支生成 `Observation: 工具X执行异常...`，不读 data/llm_data（`observation_builder.py:110-112`）；
-- **`result is None`**：全工具被安全拦截、`results` 缺失该 call 的结果，`build_observation` 合成占位 `{"llm_data": {"status": {"exec_code": "error"}, "summary": "已安全拦截：X"}, "other_data": {"synthetic": True}}`（`observation_builder.py:107-109`），使 ObservationStep 必然发出；
-- **`llm_data.status` 为 `str` 等畸形**：`build_observation` 用 `isinstance` 防御，避免 `.get` 抛 `AttributeError` 炸掉整轮观察（`observation_builder.py:116-119`）。
+- **`result` 为 `Exception`**：工具执行抛异常，`build_observation` 走异常分支生成 `Observation: 工具X执行异常...`，不读 data/llm_data（`observation_builder.py:126-128`）；
+- **`result is None`**：全工具被安全拦截、`results` 缺失该 call 的结果，`build_observation` 合成占位 `{"llm_data": {"status": {"exec_code": "error"}, "summary": "已安全拦截：X"}, "other_data": {"synthetic": True}}`（`observation_builder.py:123-125`），使 ObservationStep 必然发出；
+- **`llm_data.status` 为 `str` 等畸形**：`build_observation` 用 `isinstance` 防御，避免 `.get` 抛 `AttributeError` 炸掉整轮观察（`observation_builder.py:131-135`）。
 
-证据：`observation_builder.build_observation`（L80-194）、`observation_formatter.build_observation_text/format_llm_observation`、`agent_runner._route_step_to_db`（L552-586）、`storage.append_step`（step_json 完整落库，storage.py L58/311/358）、`sseParser.ts` observation 分支（L995-1013）、`ToolResultRenderer/index.tsx`。
+证据：`observation_builder.build_observation`（L96-210）、`observation_formatter.build_observation_text/format_llm_observation`、`agent_runner._route_step_to_db`（L552-586）、`storage.append_step`（step_json 完整落库，storage.py L58/311/358）、`sseParser.ts` observation 分支（L995-1013）、`ToolResultRenderer/index.tsx`。
 
 ### 3.1 `data` = tool 执行结果的输出（不是入参回显）
 
@@ -252,7 +258,7 @@ tool 返回 {data, llm_data, other_data}
     },
     "status": {
         "exec_code": "success|warning|error",
-        "message": "成功|完成但有警告|失败",
+        "message": "<三态短语>[，<关键高价值信息>]",   # 两段组装：第1段恒必填，第2段原则必填（个别情况可为空，见 3.2.4）
         "code": "<错误码常量，成功为空串>",
         "detail": "<分类细分详述，成功为空串>",
         "hint": "<下一步可执行建议：失败/警告给纠错，成功给后续可做动作；无建议留空串>",
@@ -266,12 +272,12 @@ tool 返回 {data, llm_data, other_data}
 
 | 字段 | 规范 |
 |---|---|
-| `summary` | 动词用 `tool_zh`；统一口径 `{tool_zh}{target}，{成功/完成但有警告/失败}：{结果}`；字段来源与信息顺序详见 `[13] observation 关键字段信息承载分配统一规范` 3.1.1/3.3；**答案真值唯一出口**；`{结果}` 是精炼结论，不重复 `status.detail`；长内容折行不截断 |
+| `summary` | 动词用 `tool_zh`；统一口径 `{tool_zh}{target}，{成功/完成但有警告/失败}：{结果}`；字段来源与信息顺序详见 `[14] observation 关键字段信息承载分配统一规范` 3.1.1/3.3；**答案真值唯一出口**；`{结果}` 是精炼结论，不重复 `status.detail`；长内容折行不截断 |
 | `action.tool` | 注册的英文工具名（如 `write`/`read`/`query_sql`） |
 | `action.tool_zh` | 中文名（如 `写文件`/`读文件`/`查询SQL`），前后端只展示、不参与逻辑判等 |
 | `action.params` | 本次入参快照；键用原始参数名，只放非空值。入参无展示价值的工具可不放（如 `schedule`） |
 | `status.exec_code` | 三态之一；驱动 `is_success/is_error` 与前端状态水滴图标 |
-| `status.message` | 严格用状态词：`成功` / `完成但有警告` / `失败`；不得写长句 |
+| `status.message` | **两段组装**（详见 3.2.4）：第1段（恒必填）三态短语 `成功` / `完成但有警告` / `失败`；第2段（**原则必填**，个别情况可为空）为工具使用/输出中对使用者有极高了解价值的关键信息，是 observation 行渲染的核心内容 |
 | `status.code` | 失败/警告填错误码常量，成功填空串 `""` |
 | `status.detail` | **失败/警告的分类细分详述**（按类别写真实原因，如「参数错误: …」「写入失败: …」；写进前端「✖错误」「⚠警告」行）；成功填空串 |
 | `status.hint` | 给 LLM/用户的下一步可执行建议：失败/警告写纠错方向，成功写后续可做动作（如读全文/改/弃）；无建议留空串，formatter 对空串不渲染 |
@@ -308,20 +314,20 @@ tool 返回 {data, llm_data, other_data}
 
 3.2.1 列了字段名，本节定**填写原则**，适用所有 tool。结论来自对 `format_llm_observation` / `sseParser` / `tool_executor` 三路消费者的逐字段核查。
 
-**三态出口对照：**
+**三态出口对照（`message` 单列，见 3.2.4）：**
 
-| 态 | `exec_code` | `status.message` | `status.code` | `status.detail` |
-|---|---|---|---|---|
-| 成功 | `success` | `成功` | `""` | `""` |
-| 失败 | `error` | `失败`（三态状态词，只表状态） | 对应域内 `ERR_*` 常量 | **分类细分详述真实原因**（如「参数错误: 第N项字段类型错」「写入失败: 文件: 原因」）——**细分全部体现在此字段** |
-| 警告 | `warning` | `完成但有警告` | `""`（或对应 `ERR_*`） | 分类细分警告原因 |
+| 态 | `exec_code` | `status.code` | `status.detail` |
+|---|---|---|---|
+| 成功 | `success` | `""` | `""` |
+| 失败 | `error` | 对应域内 `ERR_*` 常量 | **分类细分详述真实原因**（如「参数错误: 第N项字段类型错」「写入失败: 文件: 原因」）——**细分全部体现在此字段** |
+| 警告 | `warning` | `""`（或对应 `ERR_*`） | 分类细分警告原因 |
 
 **填写铁律：**
 
-- **`code` 与 `detail` 必须严格一一对应，且同源**：两者必须描述同一个失败原因——错误码是哪类，detail 就写哪类的具体原因（如 `ERR_SHELL_TIMEOUT` 对应超时原因、`ERR_NET_RATE_LIMITED` 对应限流原因），禁止出现 `code` 说超时而 `detail` 写限流、或 `code` 被外层状态覆盖成泛化码导致与 `detail` 不符。工具若做了错误类型归一（如从 `reason` 补 `error_type`），归一后 `code`/`detail` 两者必须同步取自同一来源；`message` 恒为三态词，不参与归一。**域级单码合法**：file 类工具惯用单一域级码（如 `ERR_FILE_EDIT_FAILED`）+ detail 分类详述（「参数错误: …」「写入失败: …」），这不叫"被覆盖成泛化码"——码是编辑失败类、detail 写具体哪类编辑失败，仍然同源；本条禁止的是**跨类矛盾**（code 说超时而 detail 写限流），不是要求一因一码，也不要求新增错误码。
+- **`code` 与 `detail` 必须严格一一对应，且同源**：两者必须描述同一个失败原因——错误码是哪类，detail 就写哪类的具体原因（如 `ERR_SHELL_TIMEOUT` 对应超时原因、`ERR_NET_RATE_LIMITED` 对应限流原因），禁止出现 `code` 说超时而 `detail` 写限流、或 `code` 被外层状态覆盖成泛化码导致与 `detail` 不符。工具若做了错误类型归一（如从 `reason` 补 `error_type`），归一后 `code`/`detail` 两者必须同步取自同一来源；`message` 不参与错误类型归一（第1段三态短语恒定，第2段为关键高价值信息）。**域级单码合法**：file 类工具惯用单一域级码（如 `ERR_FILE_EDIT_FAILED`）+ detail 分类详述（「参数错误: …」「写入失败: …」），这不叫"被覆盖成泛化码"——码是编辑失败类、detail 写具体哪类编辑失败，仍然同源；本条禁止的是**跨类矛盾**（code 说超时而 detail 写限流），不是要求一因一码，也不要求新增错误码。
 - **`code` 不进 LLM 文本**：`format_llm_observation` / `_format_llm_data` 只渲染 `summary`、`status.detail`、`status.hint`、`metrics.text`、`data` 详情；`status.code` 仅由程序消费（`is_error`/前端调试/`ERR_*` 分类），**LLM 读不懂英文错误码，format 时不渲染它**——不要因为细分了 `code` 就把它拼进给 LLM 的文本。
-- **`detail` 必须进 LLM 文本**：失败/警告的具体原因必须由 `status.detail` 承载，formatter 渲染成「✖ 错误:」/「⚠ 警告:」行（`observation_formatter.py:747-751`）。`summary` 不重复真因；禁止把原因只写进 `code` 或只留在 `data`——`data` 无产出/诊断、`code` 不渲染，那样 LLM 什么都看不到；失败且无产出时 `data={}`。
-- **`message` 恒为三态词，只表状态；分类细分全部在 `status.detail`**：`message` 取值只有 `成功` / `完成但有警告` / `失败`（与 3.2.1 一致；已知旧写法待收敛处见 3.4.2）。LLM 在「观察:」行前缀读它（`_format_llm_data:740`），前端 `sseParser.ts:980` 把它写成 `step.error_message`、水滴图标据 `exec_code` 着色——它承载的是**状态**，不是原因。**失败/警告必须细分，细分全部体现在 `status.detail`：按类别详述真实原因**（如「参数错误: 第N项字段类型错」「写入冲突: 文件正被任务占用」「写入失败: 文件: 原因」），由 formatter 渲染成「✖ 错误:」/「⚠ 警告:」行。禁止把原因塞进 `message`（如 `message=f"写入成功但有警告：{detail}"`），那会破坏三态口径、与 `detail` 重复。V2.1 曾写「message 用细分短词」与 3.2.1 冲突，**细分不是取消，而是从 message 移到 detail**，以本条为准。
+- **`detail` 必须进 LLM 文本**：失败/警告的具体原因必须由 `status.detail` 承载，formatter 渲染成「✖ 错误:」/「⚠ 警告:」行（`observation_formatter.py:756-758`）。`summary` 不重复真因；禁止把原因只写进 `code` 或只留在 `data`——`data` 无产出/诊断、`code` 不渲染，那样 LLM 什么都看不到；失败且无产出时 `data={}`。
+- **`message` 不在本表铁律内**：它由两段组成、且三态各有形态，单独见 3.2.4。
 - **成功态 `code`/`detail` 留空串**：与全项目 3.2.1 一致；警告态 `code` 也留空、原因进 `detail`。
 
 **字段→消费者核对表（防止"字段存在 ≠ 信息给到"）：**
@@ -330,7 +336,7 @@ tool 返回 {data, llm_data, other_data}
 |---|---|---|---|---|
 | `llm_data.summary` | ✅ 观察行 | ✅ 结论区/空态 | — | 结论文字，不进 data |
 | `status.exec_code` | ✅ 结果行 | ✅ 水滴颜色 | — | 驱动三态判断 |
-| `status.message` | ✅ 观察行前缀 | ✅ `step.error_message` | — | 三态状态词（成功/完成但有警告/失败），不承载原因；原因在 `status.detail` |
+| `status.message` | ✅ 观察行前缀 | ✅ `step.error_message` | — | 两段组装：三态短语（恒必填）+关键高价值信息（原则必填，个别可空，见 3.2.4）；回传 LLM 且用于 observation 行尾部结果短句；原因细分仍在 `status.detail` |
 | `status.code` | ❌ 不渲染 | ❌ 不显示 | — | 程序分类用，勿 format 给 LLM |
 | `status.detail` | ✅ 错误/警告行 | ✅ 详情行 | — | **必须 format** |
 | `status.hint` | ✅ 建议行 | ✅ 提示行 | — | 可执行建议 |
@@ -339,6 +345,59 @@ tool 返回 {data, llm_data, other_data}
 | `data.<产出键>` | ✅ 详情行 | ✅ raw_data「结果」视图 | — | 工具执行结果输出，键名按 3.1 各工具自定 |
 
 证据：`observation_formatter.py:705-798`（format 渲染字段集，不含 `status.code`）、`sseParser.ts:980`（message→error_message）、`tool_executor.py:263-271`（usage.value 合并父账）。
+
+#### 3.2.4 `status.message` 组装规范（两段：三态短语 + 关键高价值信息）
+
+`status.message` 不进任何汇总表，单独定义。它是**两段拼接**：第1段恒必填；第2段**原则上必填**（承载观察行要展示的关键信息），仅当确实没有有价值的信息时才可为空：
+
+```
+status.message = <三态短语> [：<关键高价值信息>]
+```
+
+| 段 | 必填 | 内容 | 来源 / 形态 |
+|---|---|---|---|
+| 第1段 三态短语 | 是（恒） | 随 `exec_code` 三态：成功=`成功`、警告=`完成但有警告`、失败=`失败` | 固定词，不得改写/缺失 |
+| 第2段 关键信息 | **是（原则必填，个别情况可为空）** | 工具使用或输出中**对使用者有极高了解价值**的关键信息（如目标对象、范围、关键结果状态）；前端 observation 行（content）渲染的核心内容就来自它 | 随态不同而不同，本身**也是三态**：成功态放"做成了什么"（如 `成功：{row_count}行`）、警告态放"告警要点"（如 `完成但有警告：结果不完整`）、失败态放"失败对象/概要"（如 `失败：{detail}`） |
+
+**为什么第2段原则必填**：observation 行（`content`）给使用者看的就是"这次工具到底做了什么、结果如何"，这部分信息几乎全靠第2段承载；第1段三态短语在结果行已有（见下"双消费方"），单留三态短语时 observation 行近乎无信息。所以第2段是默认要填的内容，只有确实没有可展示的有价值信息（极端情况）才允许留空。
+
+**三态各有第2段（实测本地代码）**：
+
+| exec_code | 第1段（必填） | 第2段示例（原则必填） |
+|---|---|---|
+| success | `成功` | `成功：{row_count}行，{n}个数值列`、`成功：HTTP {status}`、`成功：共{total}项` |
+| warning | `完成但有警告` | `完成但有警告：结果不完整`、`完成但有警告：目录内容不完整` |
+| error | `失败` | `失败：{detail}`、`失败：工具 '{action}' 未找到` |
+
+> 第2段三态均有，**不是只有失败态才有**；第1段始终是固定三态短语，第2段是因态而异的"关键信息"。
+
+**双消费方（同一 message 两个用途）**：
+
+1. **回传 LLM**：进入 `_format_llm_data` 的「观察:」行（`observation_formatter.py:742-751`）。注意三态短语已被结果行 `执行结果: 成功/失败/完成-[有警告]`（L733-737）覆盖，故 formatter 对**纯三态短语去重丢弃**（L744-746），只保留非三态的第2段信息（`_msg`）与 `summary` 拼接；即"第1段交给结果行、第2段交给观察行"。
+2. **构建 observation 行**：`observation_content._build_item` 把 `status.message` 原样放入 `content_items[i].message`，`render_line`（`observation_content.py:387-389`）把它作为 Step 页 content 句子的尾部结果短句（详见 `[14]` §3.1.2）。
+
+**边界（与 `detail` 分工）**：
+
+- 第2段放"状态+关键结果"，**失败/警告的具体真因/细分仍归 `status.detail`**（formatter 渲染「✖ 错误:」/「⚠ 警告:」行）。
+- 不要把 `detail` 原文整段塞进 `message`（如 `message=f"完成但有警告：{detail}"` 会与 detail 行重复）；第2段应是精炼要点，非原因全文。
+- 第2段**原则上必须给**（它是 observation 行渲染的关键信息，不填前端几乎无可看内容）；只有确实无有价值信息时才允许为空、仅留三态短语（如 `"成功"`、`"失败"`）。
+
+**observation 行（content）的组装字段与顺序**（`render_line`，`observation_content.py:357-393`）：
+
+```
+<tool>  <tool_zh>  | <参数片段1> | <参数片段2> …  <message>  (<duration>s)
+ └─段1─┘ └─段2──┘  └──────────── 段3 参数 ────────────┘ └─段4─┘  └──段5──┘
+```
+
+| 顺序 | 段 | 来源 | 规则 |
+|---|---|---|---|
+| 1 | `tool` | `content_items[i].tool` | 英文工具名，恒显示 |
+| 2 | `tool_zh` | `content_items[i].tool_zh` | 中文名；与 `tool` 相同则省略 |
+| 3 | 参数片段 | `content_items[i].params` | 多项以 ` | ` 连接，整体前置一个空格；`MSG_DUP_KEYS` 跳过（read 的 limit/offset/tail、find 的 offset）；`PATH_LIKE` 只取首个、取 basename、不加键名；其余经 `_zh_value`（中文模板/布尔词） |
+| 4 | `message` | `content_items[i].message` | 两段（三态短语+关键信息），作为结果短句段 |
+| 5 | `(duration)s` | `content_items[i].duration_ms` | 仅 `>0` 显示，`duration/1000:.1f` 秒 |
+
+> 顺序不可颠倒、空段自动跳过；`exec_code` / `detail` **不进入** content 句子（`detail` 供详情行，`exec_code` 供状态色）。这正说明 `message`（段4）是 content 行里唯一承载"结果如何"的文本段，其第2段关键信息不可省。
 
 ### 3.3 tool 执行结果的输出（data）与任务产出物（artifacts）是两个概念
 
@@ -414,9 +473,9 @@ return build_success(
 
 | 组 | 函数 | 职责 |
 |---|---|---|
-| 构建外壳 | `build_success` / `build_error` / `build_warning`（L44/61/78） | 包 `{data, llm_data, other_data}` 三字段外壳 |
-| 缺库错误体 | `build_missing_dep_error`（L95） | 缺依赖统一错误体，由 `tool_executor._missing_dep_guard` 调用 |
-| 状态判定 | `is_success` / `is_warning` / `is_error`（L174/179/184） | 从 `llm_data.status.exec_code` 判态，编排层消费 |
+| 构建外壳 | `build_success` / `build_error` / `build_warning`（L47/64/81） | 包 `{data, llm_data, other_data}` 三字段外壳 |
+| 缺库错误体 | `build_missing_dep_error`（L98） | 缺依赖统一错误体，由 `tool_executor._missing_dep_guard` 调用 |
+| 状态判定 | `is_success` / `is_warning` / `is_error`（L177/182/187） | 从 `llm_data.status.exec_code` 判态，编排层消费 |
 | 产物声明 | `app/utils/artifacts.py` 的 `declare_artifact_file` / `declare_artifacts` / `artifact_from_url` | 声明产出物到 `other_data["artifacts"]`（**已迁出 `tool_response.py`**），详见 3.3.2 |
 | 私有 builder | `_build_<tool>_llm_data`（各工具） | 造 `llm_data` 字段，见 3.4.2 |
 
@@ -521,25 +580,25 @@ def _build_write_text_file_llm_data(
     }
 ```
 
-构建外壳与私有 builder 的关系：`build_*` 包外壳（data/llm_data/other_data），`_build_<tool>_llm_data` 造 llm_data 内容（字段规则见 3.1/3.2），主函数把两者组合后返回——调用方式见 3.5。其余三组函数见 3.4.3~3.4.5。
+构建外壳与私有 builder 的关系：`build_*` 包外壳（data/llm_data/other_data），`_build_<tool>_llm_data` 造 llm_data 内容（字段规则见 3.1/3.2），主函数把两者组合后返回——调用方式见 3.5。其余三组函数见 3.4.3~3.4.5。范本中 `message` 只填了第1段三态短语——按 3.2.4 第2段原则必填，此处属"确无有价值信息"的个别可空情况，新工具应尽量补第2段关键信息。
 
-**实际代码待收敛项**（`write_text_file.py:217-257`，截至 2026-12-08，与上述范本差异）：
+**实际代码待收敛项**（`write_text_file.py` 的 `_build_write_text_file_llm_data`，截至 2026-12-09 对照本地代码）：
 
-| 位置 | 实际旧写法 | 规范目标（范本） |
-|---|---|---|
-| warning 态 `message` | `f"写入成功但有警告：{detail or mtime_warning}"`（把原因塞进状态字段） | `"完成但有警告"`（三态词，原因只在 detail） |
-| warning 态 `summary` | `写文件…，成功`（状态词错） | `写文件…，完成但有警告：写入N字节` |
-| success 态 `summary` | `写文件…，成功`（缺结果） | `写文件…，成功：写入N字节` |
+| 位置 | 本地实际写法 | 规范目标（范本） | 状态 |
+|---|---|---|---|
+| warning 态 `message` | `f"完成但有警告：{detail or mtime_warning}"`（把 detail 真因塞进状态字段） | `"完成但有警告"`（第1段三态短语；第2段按需补关键高价值信息，但不得是 detail 真因） | ✗ 待收敛 |
+| warning 态 `summary` | `写文件…，完成但有警告：写入N字节` | `写文件…，完成但有警告：写入N字节` | ✓ 已一致 |
+| success 态 `summary` | `写文件…，成功：写入N字节` | `写文件…，成功：写入N字节` | ✓ 已一致 |
 
-这三处是旧代码未收敛，**不是规范错**，也**不是范本抄错**——范本是目标态。按规范写新工具时直接用范本，不要照抄实际旧代码。既有工具按此收敛另立任务，不在本规范内改代码。
+warning 态 `message` 一处仍是旧写法，**不是规范错**，也**不是范本抄错**——范本是目标态。按规范写新工具时直接用范本，不要照抄实际旧代码。该处收敛另立任务，不在本规范内改代码。
 
 #### 3.4.3 缺库错误体 `build_missing_dep_error`
 
-工具缺依赖时**不要自己写"请安装 xxx"文案**，统一由 `tool_executor._missing_dep_guard`（`tool_executor.py:107/204/212/229`）在系统自动装库仍失败时调用 `build_missing_dep_error(tool_name, missing_deps)`（`tool_response.py:95`）。它按"系统装不上 → LLM 用 bash 自装 → 转管理员"三级给可执行出路，锁定依赖（httpx/httpcore 等）不给自装指示，错误码落 `ERR_MISSING_DEPENDENCY`。该函数由引擎调用，不属于工具出口的计时范围。
+工具缺依赖时**不要自己写"请安装 xxx"文案**，统一由 `tool_executor._missing_dep_guard`（`tool_executor.py:107/204/212/229`）在系统自动装库仍失败时调用 `build_missing_dep_error(tool_name, missing_deps)`（`tool_response.py:98`）。它按"系统装不上 → LLM 用 bash 自装 → 转管理员"三级给可执行出路，锁定依赖（httpx/httpcore 等）不给自装指示，错误码落 `ERR_MISSING_DEPENDENCY`。该函数由引擎调用，不属于工具出口的计时范围。
 
 #### 3.4.4 状态判定 `is_success` / `is_warning` / `is_error`
 
-编排层/工具用它们从 `llm_data.status.exec_code` 判态（`tool_response.py:174/179/184`）：`is_success` 认 `success`+`warning`；`is_warning` 仅认 `warning`；`is_error` 认 `error`，且对畸形结果（无 `llm_data`）视为错误。工具自身一般不需要调，但改写/复用工具结果时要按此口径判。
+编排层/工具用它们从 `llm_data.status.exec_code` 判态（`tool_response.py:177/182/187`）：`is_success` 认 `success`+`warning`；`is_warning` 仅认 `warning`；`is_error` 认 `error`，且对畸形结果（无 `llm_data`）视为错误。工具自身一般不需要调，但改写/复用工具结果时要按此口径判。
 
 #### 3.4.5 产物声明三函数（已迁出本文件）
 
@@ -573,13 +632,13 @@ return build_success(data=<执行结果的输出>, llm_data=_build_<tool>_llm_da
 
 | 键 | 写入者（证据） | 消费方（证据） | 状态 |
 |---|---|---|---|
-| `attachment` | `fetch_webpage.py:606`（抓图片/PDF 的 base64 媒体，`_build_media_result`） | `observation_builder.py:181` → `orchestration["attachments"]` → `attachment_wire`（原生多模态投喂/降级） | ✅ 生效 |
+| `attachment` | `fetch_webpage.py:606`（抓图片/PDF 的 base64 媒体，`_build_media_result`） | `observation_builder.py:197-198` → `orchestration["attachments"]` → `attachment_wire`（原生多模态投喂/降级） | ✅ 生效 |
 | `usage` | `generate_image` / `generate_video`（值来自 `vendor_spec.py:136` 的 token 用量） | 落库/遥测，不进 LLM | ✅ 生效 |
 | `artifacts` | 产出型工具经 `app/utils/artifacts.py` 的 `declare_artifact_file` / `declare_artifacts` 声明（五字段条目，见 3.3.2） | `agent_telemetry.collect_and_report` → `read_declared_artifacts` → `merge_artifacts` → 终态 `chat_tasks.artifacts` → 产物抽屉 | ✅ 生效 |
 | `retry_count` | 重试引擎 `tool_retry_engine.py:354/464/509/770` | 前端 `sseParser.ts:606/624` 读的是 `stats`/`final_stats` 帧的 `retry_count`，**不是** `tool_result.other_data.retry_count` | ⚠️ tool_result 侧仅落库，前端另走统计帧 |
-| `synthetic` | `observation_builder.py:109`（安全拦截合成占位） | **无任何消费者**（前端 `synthetic` 0 处、后端无读取） | ❌ 只写不读 |
-| `return_direct` | **无工具写入**（tools 目录 grep = 0） | `observation_builder.py:176` 读 | ❌ 死读取（工具侧已无人写） |
-| `warning` | **无工具写进 other_data**（`line_pager.py:109` 的 `result["warning"]` 是业务 data，不是 other_data） | `observation_builder.py:183` 读 | ❌ 死读取 |
+| `synthetic` | `observation_builder.py:125`（安全拦截合成占位） | **无任何消费者**（前端 `synthetic` 0 处、后端无读取） | ❌ 只写不读 |
+| `return_direct` | **无工具写入**（tools 目录 grep = 0） | `observation_builder.py:192-196` 读 | ❌ 死读取（工具侧已无人写） |
+| `warning` | **无工具写进 other_data**（`line_pager.py:109` 的 `result["warning"]` 是业务 data，不是 other_data） | `observation_builder.py:199-201` 读 | ❌ 死读取 |
 | `category` | **无工具写**（`tool_error_classifier.py:181` 是诊断 dict，非 other_data） | `tool_retry_engine.py:705` 可选读 | ⚠️ 无人写，读取待用 |
 
 **结论**：真正在跑的只有 `attachment`（`fetch_webpage` 抓媒体）、`usage`（生成类 token）与 `artifacts`（产出物声明，五字段契约）；`synthetic` / `return_direct` / `warning` / `category` 是机制退役后未清理的残留。新工具**只应使用 `attachment` / `usage` / `artifacts` 这类有明确消费方的键**；历史残留的清理需单独立项，不在工具编写层擅动。
@@ -609,7 +668,7 @@ return build_success(data=<执行结果的输出>, llm_data=_build_<tool>_llm_da
 - [ ] `summary` 用 `{tool_zh}{target}，{成功/完成但有警告/失败}：{结果}` 口径（委托类工具按 3.2.2 例外截断）
 - [ ] 委托类工具按 3.2.2 特殊处理：`llm_data.summary` 按上限截断+省略号，`data` 的 final.response 全文不截，`usage` 三字段归 `metrics.usage.value`
 - [ ] `action` 有 tool/tool_zh，入参有意义时带 params
-- [ ] `status` 五字段齐全（exec_code/message/code/detail/hint）；`message` 恒为三态词（成功/完成但有警告/失败），只表状态、不塞原因；**细分必须做，全部体现在 `status.detail` 的分类详述中**（如「参数错误: …」「写入失败: …」）；`code` 复用 `tool_constants.ERR_*` 常量，不自造字符串
+- [ ] `status` 五字段齐全（exec_code/message/code/detail/hint）；`message` 两段组装：第1段三态短语（必填）+第2段关键高价值信息（按需），回传 LLM 且用于 observation 行尾部结果短句，不塞 `detail` 真因；**细分必须做，全部体现在 `status.detail` 的分类详述中**（如「参数错误: …」「写入失败: …」）；`code` 复用 `tool_constants.ERR_*` 常量，不自造字符串
 - [ ] `duration_ms` 三态都有；`metrics` 无量时为 `{}`
 - [ ] tool 执行结果的输出放 `data`（url/路径/字节）；产出型工具用 `declare_artifact_file` / `declare_artifacts` / `artifact_from_url` 声明到 `other_data["artifacts"]`（五字段契约，产物声明 ≠ data 结果输出，别混）
 - [ ] `other_data` 只放有明确消费方的键（当前 `attachment`/`usage`/`artifacts`，见 3.6 结论），不塞编排无关内容
