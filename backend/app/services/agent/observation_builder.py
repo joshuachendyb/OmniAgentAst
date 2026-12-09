@@ -19,6 +19,7 @@
 # 2026-11-11 小欧 - 禁用工具反馈措辞改版: "禁止使用"→"已禁用"; 点名全组+给替代方式(question→直接向用户提问/execute→bash/skill、subagent、patch→已有工具组合), 勿再尝试合并一句
 # 2026-12-02 小沈 - 禁用工具提示自适应: 替代方式只对实际在禁用名单内的工具给出(原硬编码 question/subagent 已启用, 会误导模型); 未收录工具统一指向现有工具组合; 精简品牌重复与标点
 # 2026-12-02 小沈 - 替代指引工具名订正: skill 替代由幻觉拼写 toolserach 改为真实注册名 searchtool(tool_search.py), 防 LLM 照错名调不存在的工具; 同步"其它"→"其他"口径
+# 2026-12-10 小欧 - patch 替代指引改为真实注册名 MultiEdit(批量编辑), 替代原泛指 edit/write — 小欧-2026-12-10
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any, Dict, List
@@ -37,7 +38,7 @@ from app.tools.tools_alias_mapper import (  # 2026-11-10 小欧: 禁用名单配
 _DISABLED_TOOL_ALTERNATIVES = {
     "execute": "改用 bash 工具执行命令",
     "skill": "改用 searchtool 加载注入所需工具，或用 subagent 完成",
-    "patch": "改用 edit/write 等文件工具完成",
+    "patch": "改用 MultiEdit 工具完成批量编辑",
 }
 
 
