@@ -31,6 +31,7 @@
 # 2026-11-24 商量 - SEARCH_PARALLEL_MERGE 常量删除(改设置项 tool_websearch_parallel_merge, bool 默认开):
 #   开关改由设置页可配(热读 get_config), 代码常量不再承担开关职责; SEARCH_PARALLEL_WIDTH 保留(纯代码常量) — 商量-2026-11-24
 # 2026-12-02 小欧 - 三堂会审整改: 删除随记忆工具收敛已无引用 ERR_MEMORY_GET/NOT_FOUND/UPDATE/DELETE 四常量(YAGNI); 订正 OBS_MEMORY_SEARCH_ROW_LINES 注释对已删除 get_memory 的失实引用。
+# 2026-12-09 小欧 - multi_edit 闸门复核: 删 MULTI_EDIT_INPUT_MAX_FILES/EDITS_PER_FILE/TOTAL_BYTES 三道入参硬闸(入参已被 LLM 输出长度天然封顶, 裁剪/拒执行白费一次调用, 超限不拒只执行); 失败表两常量改名 MULTI_EDIT_OUTLIMIT_FAILURES_MAX/REASON_MAX_CHARS 归输出截断类(与 GREP_OUTLIMIT 同族, 非入参闸门); EDIT_INPUT_MAX_BYTES 语义改超限警告照常执行(单 edit/multi_edit 同步, 不再拒绝)。
 
 # 编辑历史:
 # 2026-10-21 - 小欧 - 新增两个读入内存闸门常量：READ_INPUT_MAX_BYTES(5MiB, read 工具读前截断)、
@@ -168,7 +169,7 @@ TOOL_TIMEOUT_HINTS = {  # tool 超时时的 LLM hint，指引 LLM 缩小范围�
     # 2026-10-09 - 小欧 - compress hint改写: 原「①增大timeout参数」列首位属反向引导(与bash hint同源),
     #   改为问题侧解法优先(排除大文件/分批), 调大timeout降末位并加前置条件; 详见文件头编辑历史
     "compress": "压缩超时,目标目录可能过大或包含超大文件。建议: 1. 添加 exclude_patterns 排除无关/大文件 2. 将大目录分批压缩,缩小单次范围 3. 确认文件规模合理、非IO瓶颈后, 再考虑增大 timeout 参数",
-    "multi_edit": "批量编辑超时，部分文件可能已写入。建议缩小 files 范围分批重试；已写入文件见 data.results。",  # 2026-12-08 小欧
+    "multi_edit": "批量编辑超时，部分文件可能已写入。建议缩小 files 范围分批重试；重试前先 read 核对已写文件内容，避免重复替换。",  # 2026-12-08 小欧 / 2026-12-09 订正: data.results 已删除, 改核对指引
 }
 
 # 自管超时工具(subagent/question) — 父层通用工具保险丝对这些工具作废 — 小欧 2026-12-03
@@ -332,7 +333,7 @@ OBS_QUERY_SQL_PREVIEW_COLUMNS: int = 5   # 【系统级】使用对象: query_sq
 #     (原 INER_ 前缀废弃, 改名后 2026-07-23 再按两分法改名)
 # ============================================================
 # —— 输入闸门 {TOOL}_INPUT_* ——
-EDIT_INPUT_MAX_BYTES: int = 10 * 1024 * 1024     # 使用对象: edit_text_file.py(编辑前文件字节上限, 超则拒绝)
+EDIT_INPUT_MAX_BYTES: int = 10 * 1024 * 1024     # 使用对象: edit_text_file.py/multi_edit_text_file.py(编辑前文件字节参考上限, 超则警告照常执行, 不再拒绝) — 小欧 2026-12-09
 FETCHPAGE_INPUT_MAX_CONTENT_LENGTH: int = 10 * 1024 * 1024  # 使用对象: fetch_webpage.py(Content-Length 超阈值拒绝下载)
 DOWNLOAD_INPUT_MAX_BYTES: int = 1 * 1024 * 1024 * 1024     # 使用对象: download_file.py(下载文件大小上限, 超则拒绝)
 CLIPBOARD_INPUT_MAX_CHARS: int = 200 * 1024          # 使用对象: clipboard_control.py(剪贴板读取最大字符数, 超则截断)
@@ -1004,17 +1005,16 @@ MAX_PARALLEL_SUB_AGENTS: int = 6
 # ====================================================================
 # 18. multi_edit 入参闸门 — 【工具层】（schema/归一化/失败hint 单一真源）— 小欧 2026-12-08
 # ====================================================================
-# 使用对象: file_schema.MultiEditInput / multi_edit_text_file; 文件大小闸门复用 EDIT_INPUT_MAX_BYTES(10MB, 本文件单一定义)。
-MULTI_EDIT_INPUT_MAX_FILES: int = 20                 # 单次最多文件数, 超则裁剪+warning
-MULTI_EDIT_INPUT_MAX_EDITS_PER_FILE: int = 50        # 单文件最多编辑条数, 超则裁剪+warning
-MULTI_EDIT_MAX_FAILURES: int = 50                     # failures 表最多条数(超出追加省略项)
-MULTI_EDIT_FAILURE_REASON_MAX_CHARS: int = 500        # 单条 failure 原因截断上限
-EDIT_MODES = ("once", "all", "before", "after")       # 与 EditInput.mode 逐字一致; edit 与 multi_edit 共用单一真源
+# 使用对象: file_schema.MultiEditInput / multi_edit_text_file; 文件大小参考上限复用 EDIT_INPUT_MAX_BYTES(10MB, 本文件单一定义, 超则警告照常执行)。
+# 入参不再设文件数/编辑数/总量硬闸: 入参已被 LLM 输出长度天然封顶, 超限裁剪或拒执行只会白费一次调用 — 小欧 2026-12-09
+MULTI_EDIT_OUTLIMIT_FAILURES_MAX: int = 50            # failures 表输出截断条数(超出追加省略项, 哨兵计入上限内)
+MULTI_EDIT_OUTLIMIT_REASON_MAX_CHARS: int = 500       # 单条 failure 原因输出截断上限
+EDIT_MODES = ("once", "all", "before", "after")       # 与 EditInput.mode 逐字一致; edit 与 multi_edit 共用单一真源(单 edit 经 Literal 引用, 见 file_schema)
 MULTI_EDIT_FILES_PARAM_DESC: str = (
-    f"文件数组(1~{MULTI_EDIT_INPUT_MAX_FILES}项, 超限裁剪+warning), 顶层唯一参数 files。每项为一个对象, 含三个字段: "
+    "文件数组(非空), 顶层唯一参数 files。每项为一个对象, 含三个字段: "
     "path(目标文件绝对路径, 必填, 仅文本文件)、"
     "encoding(该文件项内所有编辑共用的编码, 可选, 默认自动检测)、"
-    f"edits(编辑数组, 必填, 1~{MULTI_EDIT_INPUT_MAX_EDITS_PER_FILE}条, 超限裁剪+warning)。"
+    "edits(编辑数组, 必填, 非空)。"
     "每条编辑为一个对象, 含四个字段: "
     "old_string(待替换/定位的旧文本, 必填且非空, 精确匹配含缩进和空格)、"
     "new_string(替换/插入的新文本, 可选默认空串; 空串表示删除匹配内容)、"
@@ -1040,7 +1040,7 @@ MULTI_EDIT_FILE_ITEM_SCHEMA: dict = {
         "path": {"type": "string", "minLength": 1, "description": "目标文件绝对路径(仅文本文件)"},
         "encoding": {"type": "string", "description": "该文件项内所有编辑共用的编码, 默认自动检测"},
         "edits": {"type": "array", "items": MULTI_EDIT_EDIT_ITEM_SCHEMA,
-                  "minItems": 1, "maxItems": MULTI_EDIT_INPUT_MAX_EDITS_PER_FILE,
+                  "minItems": 1,
                   "description": "该文件的编辑列表"},
     },
     "required": ["path", "edits"],

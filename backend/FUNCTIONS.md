@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
-**最后更新时间**: 2026-12-06 12:13:48
+**最后更新时间**: 2026-12-09
 **严禁^^ 写又臭又长的更新说明
 ---
 
@@ -818,7 +818,7 @@ LLM 工具名与参数名的别名归一层，schema 校验前执行（调用点
 
 ### 4.8 批量编辑公用函数（app/tools/file/edit_text_file.py + multi_edit_text_file.py）— 小欧 2026-12-08
 
-edit 与 multi_edit 共用同一份纯函数（去下划线公开化，逻辑零变化）；multi_edit 只做策略编排（入口/出口/批次原子性），不另写匹配/护栏逻辑。
+edit 与 multi_edit 共用同一份纯函数（去下划线公开化，逻辑零变化）；multi_edit 只做策略编排（入口/出口/逐项隔离部分成功），不另写匹配/护栏逻辑。
 
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
@@ -833,6 +833,11 @@ edit 与 multi_edit 共用同一份纯函数（去下划线公开化，逻辑零
 | `extract_multi_edit_paths` | 安全层共用提取: multi_edit `files[]` → (项序, path), 畸形跳过不抛错 | params | List[Tuple[int,str]] |
 | `has_path_traversal_segment` | `..` 穿越段判定(单线初查与 multi_edit 门前初查共用) | path | bool |
 | `multi_edit` | 工具入口: 一次编辑多个文件的多处内容, 逐项隔离部分成功 | files | Dict[str, Any] |
+| `_build_multi_edit_llm_data` | multi_edit 私有 llm_data 三态组装(显式三分支, category 显式传参) | exec_code, duration_ms, ... | Dict[str, Any] |
+| `_normalize_files` | multi_edit 归一化(逐项隔离+总量字节闸门+normcase 去重) | files | Tuple |
+| `_project_failures` | 非 passed 记录投影为 failures 表(哨兵计入上限) | records | List[Dict] |
+| `_build_one_plan_sync` | 单文件阶段1同步段(线程池执行, 编码/编辑/语法/diff) | fe, outcome | Tuple |
+| `_commit_plans` | 阶段2写盘(排序加锁+CAS+逐文件隔离+原子写) | plans, records, task_id | Tuple |
 
 ---
 

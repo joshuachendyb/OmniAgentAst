@@ -259,6 +259,7 @@ _MISSING_PARAM_HINTS = {
     ("copy", "path"): "copy 须提供 path(源文件绝对路径)",
     ("copy", "dest"): "copy 须提供 dest(目标绝对路径)",
     ("fetchpage", "url"): "fetchpage 须提供 url(要抓取的网页地址，含 http/https 协议头)",
+    ("multi_edit", "files"): "multi_edit 须提供 files(文件数组, 每项含 path 与 edits)",
 }
 
 
@@ -616,10 +617,12 @@ class ToolRetryEngine:
     # 2026-11-27 小欧 - 删 _extract_numeric_bounds: 数值范围处理下沉到工具层后本 helper 无调用方, 按 YAGNI 移除
     def _validate_params(self, action: str, action_input: Dict[str, Any], tool: Callable):
         """验证参数（非法参数+必需参数）— 修复: 返回错误字典而非None
-        小健 2026-06-18 合并_are_params_valid和_check_missing_params为一次查询"""
-        params = action_input.copy()
-
+        小健 2026-06-18 合并_are_params_valid和_check_missing_params为一次查询
+        2026-12-09 小欧 - .copy() 纳入 try 且非 dict 守卫: 原在 try 外, action_input 非 dict 时 AttributeError 上抛非 fail-open。"""
+        if not isinstance(action_input, dict):
+            return action_input
         try:
+            params = action_input.copy()
             metadata = tool_registry.get_tool(action)
             if metadata and metadata.input_schema:
                 input_schema = metadata.input_schema

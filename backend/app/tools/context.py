@@ -36,6 +36,8 @@
 #   不新增包装函数；工具层零越层，未注入返回 None 由工具降级
 # 2026-11-28 小欧 - 新增委托链根任务ID ContextVar: 首层委托写入真实主任务ID，嵌套层沿克隆上下文继承，
 #   供取消轮询/入口判定/异步通知统一查根任务（"sub-"前缀子任务ID无登记）
+# 2026-12-09 小欧 - multi_edit 剔除/待确认登记改按 call_id 分键(同批双调用互不清空/串扰): excluded/pending
+#   均以 call_id 为键存 dict, 无 call_id 时回落单槽键 ""(直调入口兼容); take 按键取走清空该键 — 小欧 2026-12-09
 """
 
 tools/context — 工具层运行上下文
@@ -71,32 +73,48 @@ _current_precheck_info: ContextVar[Optional[dict]] = ContextVar("current_prechec
 _current_session_id: ContextVar[Optional[str]] = ContextVar("current_session_id", default=None)
 # multi_edit 执行前剔除登记: 安全适配把不可执行文件项登记于此, tool 入口一次性取走合并为 warning;
 #   待确认子集在弹窗裁决前暂存于 pending, 拒绝/超时由门禁转为剔除登记 — 小欧 2026-12-08
-_multi_edit_excluded: ContextVar[List[Dict[str, Any]]] = ContextVar("multi_edit_excluded", default=())  # 不可变默认防共享污染
-_multi_edit_pending: ContextVar[List[str]] = ContextVar("multi_edit_pending", default=())
+# 2026-12-09 改按 call_id 分键: 同批双 multi_edit 时第二调用初查不再清空第一调用登记(单槽必串扰);
+#   call_id 由 safety_gate 在初查前注入 _current_call_id, 无注入(直调)回落 "" 单槽兼容 — 小欧 2026-12-09
+_current_call_id: ContextVar[Optional[str]] = ContextVar("current_call_id", default=None)
+_multi_edit_excluded: ContextVar[Dict[str, List[Dict[str, Any]]]] = ContextVar("multi_edit_excluded", default={})
+_multi_edit_pending: ContextVar[Dict[str, List[str]]] = ContextVar("multi_edit_pending", default={})
+
+
+def _call_key() -> str:
+    return _current_call_id.get() or ""
 
 
 def add_multi_edit_excluded(items: List[Dict[str, Any]]) -> None:
-    """登记被剔除文件项(复制写) — 小欧 2026-12-08"""
+    """登记被剔除文件项(按 call_id 分键复制写) — 小欧 2026-12-08 / 2026-12-09 分键"""
     if items:
-        _multi_edit_excluded.set(list(_multi_edit_excluded.get() or []) + list(items))
+        _d = dict(_multi_edit_excluded.get() or {})
+        _k = _call_key()
+        _d[_k] = list(_d.get(_k) or []) + list(items)
+        _multi_edit_excluded.set(_d)
 
 
 def take_multi_edit_excluded() -> List[Dict[str, Any]]:
-    """tool 入口一次性取走并清空本轮剔除清单 — 小欧 2026-12-08"""
-    _items = list(_multi_edit_excluded.get() or [])
-    _multi_edit_excluded.set([])
+    """tool 入口按当前 call_id 取走并清空本调用剔除清单(不影响同批其他调用) — 小欧 2026-12-08 / 2026-12-09 分键"""
+    _d = dict(_multi_edit_excluded.get() or {})
+    _k = _call_key()
+    _items = list(_d.pop(_k, []) or [])
+    _multi_edit_excluded.set(_d)
     return _items
 
 
 def set_multi_edit_pending(paths: List[str]) -> None:
-    """暂存待确认子集路径(弹窗裁决前), 由门禁拒绝分支转为剔除登记 — 小欧 2026-12-08"""
-    _multi_edit_pending.set(list(paths))
+    """暂存待确认子集路径(按 call_id 分键, 弹窗裁决前), 由门禁拒绝分支转为剔除登记 — 小欧 2026-12-08 / 2026-12-09 分键"""
+    _d = dict(_multi_edit_pending.get() or {})
+    _d[_call_key()] = list(paths)
+    _multi_edit_pending.set(_d)
 
 
 def take_multi_edit_pending() -> List[str]:
-    """门禁取走并清空待确认子集 — 小欧 2026-12-08"""
-    _paths = list(_multi_edit_pending.get() or [])
-    _multi_edit_pending.set([])
+    """门禁按当前 call_id 取走并清空待确认子集 — 小欧 2026-12-08 / 2026-12-09 分键"""
+    _d = dict(_multi_edit_pending.get() or {})
+    _k = _call_key()
+    _paths = list(_d.pop(_k, []) or [])
+    _multi_edit_pending.set(_d)
     return _paths
 
 

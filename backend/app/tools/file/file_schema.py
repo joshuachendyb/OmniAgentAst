@@ -23,6 +23,7 @@
 #   让 LLM 事前知道归约行为, 减少无效重试
 # 2026-12-03 17:12:50 小欧 - ReadmediaInput docstring 去重(删与 register 重复的 Base64 句), 保留格式清单与 URL/PDF→fetchpage 边界 — 小欧-2026-12-03
 # 2026-12-09 小欧 - MultiEditInput docstring 改 schedule/question 分工: 能力详情(适用/逐项隔离/字段清单)归 docstring, 参数细节归字段 description; register 描述改一句话路由不再拼接整段参数描述
+# 2026-12-09 小欧 - 三堂会审整改: EditInput.mode 改 Literal[EDIT_MODES] 真单源(原裸 str 与常量漂移静默); MultiEditInput.files 补 minItems=1 与文案 1~N 一致; docstring 删字段清单句(与 description 双写去重)。
 """
 File Schema - 文件工具参数模型
 
@@ -48,7 +49,6 @@ from pydantic import BaseModel, Field
 from app.tools.tool_constants import (
     MULTI_EDIT_FILES_PARAM_DESC,
     MULTI_EDIT_FILE_ITEM_SCHEMA,
-    MULTI_EDIT_INPUT_MAX_FILES,
     OBS_READ_MAX_ROWS,
 )
 
@@ -175,7 +175,7 @@ class EditInput(BaseModel):
         default="",
         description="替换/插入的新文本。传空串''表示删除匹配的old_string。before/after模式下new_string不能包含与old_string相同的整行(否则插入后锚点行会重复),只填新内容即可"
     )
-    mode: str = Field(
+    mode: Literal["once", "all", "before", "after"] = Field(
         default="once",
         description="操作模式: once(只替换第一个), all(替换全部), before(在锚点前插入), after(在锚点后插入)"
     )
@@ -385,17 +385,17 @@ class MultiEditInput(BaseModel):
     """批量编辑工具的能力详情主体 
 
     适用: 一次调用需修改多个文件、或同一文件多处内容时; 仅一处修改请用 edit。
-    逐项校验、逐文件写盘: 单项失败或被安全检查剔除只跳过该项并记入失败表(data.failures), 其余文件/编辑照常执行; 全部失败才整批报错。
-    files 为文件数组, 每项含 path/edits(必填) 与 encoding(可选); 每条编辑含 old_string(必填) 与 new_string/mode/ignore_case(可选, 默认 once)。
+    逐项校验、逐文件写盘: 单项失败或被安全检查剔除只跳过该项并记入失败表, 其余文件/编辑照常执行; 全部失败才整批报错。
     files 字段结构与 item 内联约束见字段 description。
     """
     files: List[Dict[str, Any]] = Field(
         ...,
         description=MULTI_EDIT_FILES_PARAM_DESC,
-        # 约束前置参数层: item 内联 schema(enum/required/additionalProperties/maxItems)
-        #   + maxItems; 扁平 List[Dict] 不嵌套 BaseModel, 实测无 $ref/$defs, 严格 provider 兼容。
+        # 约束仅供 provider 展示: 引擎 _validate_params 只查顶层键名/required/类型, 不实例化本模型;
+        #   嵌套约束(enum/required/additionalProperties/minItems/maxItems)由工具层归一化为权威校验(逐项隔离)。
+        #   扁平 List[Dict] 不嵌套 BaseModel, 无 $ref/$defs, 严格 provider 兼容。
         json_schema_extra={"items": MULTI_EDIT_FILE_ITEM_SCHEMA,
-                           "maxItems": MULTI_EDIT_INPUT_MAX_FILES},
+                           "minItems": 1},
     )
 
 

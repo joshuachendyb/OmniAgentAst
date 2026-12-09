@@ -64,6 +64,9 @@
 #   _group_ref 收敛到目录 + _group_size 同源计数(同目录不同文件不再各弹一次) — 小欧-2026-11-27
 # 2026-11-27 12:00:19 小欧 - 多目标一次点击全授: 四处 grant 改 _grant_all_auth_paths 循环授齐 auth_paths,
 #   不再逐个弹窗; 单路径仍由 auth_path 兜底 — 小欧-2026-11-27
+# 2026-12-09 小欧 - multi_edit 三堂会审整改: (1)循环入口注入 _current_call_id(call_id 分键登记防同批串扰);
+#   (2)_drop_pending 先 peek 不消费 pending, 匹配为空不丢 pending; (3)部分剔除后免沙箱直通(剩余项已全放行,
+#   沙箱不支持 multi_edit 类型会二次弹窗破坏隔离); (4)信任豁免后清 pending 防残留。
 # 2026-11-27 小欧 - 二次收敛真 bug 修复(探针实证 E:\dir.v1 → E:\): 授权根只在安全层产出点收敛一次,
 #   _group_ref 不再对 auth_path 再收敛(分组改按参数路径, 与授权根解耦), 组大小同源改造(原实测组大小=0,
 #   文案"另有 -1 个同类调用"); grant 去 _group_lead 前置, 组内每个调用各授自己的精确目标
@@ -93,15 +96,19 @@ __all__ = ["check_safety_and_confirm"]
 
 def _drop_pending_multi_edit_items(_cp: dict, _reason: str) -> bool:
     """multi_edit 确认子集未获批时只剔除该子集文件项并登记 excluded, 其余项继续执行(逐项隔离特殊原则)。
-    返回是否发生剔除; 无待确认子集返回 False 走原整call拒绝分支。延迟导入防环(同本文件惯例)。— 小欧 2026-12-08"""
+    返回是否发生剔除; 无待确认子集返回 False 走原整call拒绝分支。延迟导入防环(同本文件惯例)。— 小欧 2026-12-08
+    2026-12-09: 先 peek pending 不消费, 匹配为空不丢 pending(原 take 后匹配为空 pending 已消费丢失转整拒);
+    匹配非空才 take 消费并按索引删除 — 小欧 2026-12-09"""
     from app.safety.path_precheck import extract_multi_edit_paths
-    from app.tools.context import add_multi_edit_excluded, take_multi_edit_pending
-    _pending = set(take_multi_edit_pending())
+    from app.tools.context import _multi_edit_pending, add_multi_edit_excluded, take_multi_edit_pending, _call_key
+    _d = dict(_multi_edit_pending.get() or {})
+    _pending = set(_d.get(_call_key()) or [])
     if not _pending:
         return False
     _drop_idx = [_i for _i, _v in extract_multi_edit_paths(_cp) if _v in _pending]
     if not _drop_idx:
         return False
+    take_multi_edit_pending()   # 匹配非空才消费, 防空匹配丢失 pending
     _removed = [_v for _i, _v in extract_multi_edit_paths(_cp) if _v in _pending]
     for _i in sorted(_drop_idx, reverse=True):
         del _cp["files"][_i]
@@ -110,14 +117,14 @@ def _drop_pending_multi_edit_items(_cp: dict, _reason: str) -> bool:
 
 
 async def _continue_after_partial_drop(agent, step, call, _cn, _cp, safety_result, _denied, _reason: str):
-    """multi_edit 确认子集未获批: 剔除子集后其余项继续进沙箱; 非 multi_edit/无子集返回 None 走原整call分支。
-    三分支(缓存拒/超时/用户拒)共用, 消除重复调用序列(DRY)。— 小欧 2026-12-08"""
+    """multi_edit 确认子集未获批: 剔除子集后其余项继续执行; 非 multi_edit/无子集返回 None 走原整call分支。
+    三分支(缓存拒/超时/用户拒)共用, 消除重复调用序列(DRY)。— 小欧 2026-12-08
+    2026-12-09: 部分剔除后免沙箱直通——剩余项已全放行, 沙箱执行器不支持 multi_edit 类型
+    (needs_ruling/unsupported)会迫使剩余安全项二次 HITL 弹窗, 用户拒绝即整余集被拒, 破坏逐项隔离;
+    剩余为空时工具层自会报全部失败, 不进沙箱 — 小欧 2026-12-09"""
     if _cn != "multi_edit" or not _drop_pending_multi_edit_items(_cp, _reason):
         return None
-    # ignore_rejection_cache=True: 本轮拒绝记忆不得把剔除后的剩余项整 call 二次拦截(拒绝仍留记忆供后续调用)
-    _ok, _steps = await run_sandbox_gate(agent, step, call, _cn, _cp, safety_result, _denied, False, False,
-                                        ignore_rejection_cache=True)
-    return _steps
+    return []
 
 
 def _group_ref(tool_name: str, params: dict, safety_result: Optional[SafetyResult] = None) -> Optional[str]:
@@ -274,6 +281,10 @@ async def check_safety_and_confirm(agent, all_calls: List[Dict], step: int, _out
             # 2026-10-18 小欧 - 归一化前置后, 直接用解析层写好的规范名 + 已归一参数(安全层不再重复归一)
             _cn = call.get("_normal_name") or call.get("tool_name", "?")
             _cp = call.get("tool_params", {})
+            # 2026-12-09 小欧 - 注入本 call 的 call_id 供 multi_edit 登记分键(同批双调用互不清空/串扰);
+            #   无 _tool_call_id 时回落 "" 单槽(直调兼容), 循环内每 call 重置防残留 — 小欧 2026-12-09
+            from app.tools.context import _current_call_id
+            _current_call_id.set(call.get("_tool_call_id") or "")
 
             # 范围门(2026-10-20 已下沉) — 未注册已在解析层认领(_registered), 本层不再复判 — 小欧 2026-10-20
             #   名单门统一收口 PathToolSafetyChecker(注册判定之后自守): 本层不再提前 continue,
@@ -342,6 +353,10 @@ async def check_safety_and_confirm(agent, all_calls: List[Dict], step: int, _out
                     # 信任让位: 清同组拒绝记忆, 信任后不吃旧拒 — 小欧 2026-10-20
                     _rej_cache = _rejection_cache_of(agent)
                     _rej_cache.pop(refusal_key(_cn, _cp, safety_result), None)
+                    # 2026-12-09 小欧 - multi_edit 信任豁免后清 pending(全集已授权, 防残留被后续拒分支误消费) — 小欧 2026-12-09
+                    if _cn == "multi_edit":
+                        from app.tools.context import take_multi_edit_pending as _take_pend
+                        _take_pend()
                     # 会话信任豁免: 免弹窗, 仍 grant auth_path 收口授权, 直通沙箱(trusted=True)
                     if safety_result.all_auth_paths():
                         try:

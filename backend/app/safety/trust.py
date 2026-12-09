@@ -20,6 +20,8 @@
 #   shell 参数无 path 键致 extract_trust_path 恒 None, 会话信任目录行永不命中; 已授权目录的后续写入免弹窗 — 小欧-2026-11-27
 # 2026-11-27 小欧 - save_session_trust 日志回归落库原值: 收敛点唯一在安全层, 此处二次收敛会把
 #   带点目录打印成盘根(日志与真实落库值不一致) — 小欧-2026-11-27
+# 2026-12-09 小欧 - multi_edit 信任锚收口: extract_trust_path 仍返首文件(分组/落库口径不变, 防跨调用污染);
+#   resolve_skip 对 multi_edit 改逐项全集判定(全部命中才跳过), 防首文件被信任放大整批免确认。
 """
 trust — 信任域三合一: 路径解析 + 信任路径提取 + 信任跳过判定 + 信任落库
 
@@ -97,6 +99,36 @@ async def resolve_skip(agent_task_id: str, tool_name: str, params: dict,
     from app.db import db
     from app.safety.temp_auth import is_temp_authorized
     from app.safety.trust_db import check_session_trust, get_session_id_by_task
+    # multi_edit 全集判定: path_override 仅首项 auth_path, 只查首项会放大整批免确认;
+    #   改逐项查全部 files[].path(temp_auth 或会话信任任一命中即该项过), 全部命中才跳过 — 小欧 2026-12-09
+    if normalize_tool_name(tool_name) == "multi_edit":
+        from app.safety.path_precheck import extract_multi_edit_paths
+        _paths = [path_override] if path_override else []
+        _paths += [_v for _i, _v in extract_multi_edit_paths(params or {}) if _v not in _paths]
+        if not _paths:
+            return False
+        try:
+            _sid = await db.atxn("chat", lambda conn: get_session_id_by_task(conn, agent_task_id))
+        except Exception:
+            return False
+        if not _sid:
+            return False
+        for _p in _paths:
+            _ok = False
+            try:
+                _ok = bool(is_temp_authorized(_p))
+            except Exception:
+                _ok = False
+            if not _ok:
+                try:
+                    _ok = await db.atxn("chat", lambda conn, _pp=_p: check_session_trust(conn, _sid, normalize_tool_name(tool_name), _pp))
+                except Exception as _te:
+                    from app.logger import logger
+                    logger.warning(f"[trust] 会话信任查询失败: task={agent_task_id}, tool={tool_name}, err={_te}")
+                    return False
+            if not _ok:
+                return False
+        return True
     # 查询键: 安全层已算出的 auth_path 优先, 否则按工具参数提取(原逻辑)
     _tgt = path_override if path_override is not None else extract_trust_path(tool_name, params)
     # 本任务已授权该路径(含目录子树) → 免弹窗, 与会话信任同级豁免

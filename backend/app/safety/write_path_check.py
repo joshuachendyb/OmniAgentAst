@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# 2026-12-09 小欧 - multi_edit 逐项裁决补强: 单项 write_permission 异常按 blocked 登记剔除(防整批异常穿透被路由层放行); 多项待确认取最严 safety_level(防标签误标)。
 # 编辑历史:
 # 2026-10-15 - 小欧 - 阶段一 新建: 写线独立文件。自 path_safe_check.validate_path(:287-400) 拆出写线独有策略, 逐字搬迁不改逻辑(特征一 :323-324 命中 system 禁区→硬拦永不授权; 特征二 :325-333 命中 non_system 禁区→查任务级授权, 无授权则拦; 特征三 :392-395 白名单外→查任务级授权, 无授权则拦); 公共步骤交 path_check_common, 禁区分类仍调 classify_forbidden_path 并传 WRITE_MODE。原 validate_path 及 mode 参数已删除(禁止 backward), 无转发壳。
 # 2026-10-15 - 小欧 - 阶段二: 模块 docstring 补九格契约表。
@@ -193,8 +194,15 @@ def check_write_permission(params: Dict[str, Any]) -> SafetyResult:
         _confirm_paths: List[str] = []
         _confirm_msgs: List[str] = []
         _level = None
+        _level_rank = {SafetyLevel.WRITE_FORBIDDEN: 2, SafetyLevel.WRITE_OUTSIDE_WHITELIST: 1}
         for _i, _p in _multi:
-            _r = write_permission(_p)
+            # 单项异常按 blocked 登记剔除: 防整批异常穿透被路由层统一放行(含禁区项原样放行) — 小欧 2026-12-09
+            try:
+                _r = write_permission(_p)
+            except Exception as _e:
+                _excluded.append({"path": _p, "edit_index": None, "reason": f"写线判定异常剔除: {_e}"})
+                _drop_idx.append(_i)
+                continue
             if _r.blocked:
                 _excluded.append({"path": _p, "edit_index": None, "reason": f"写线判定剔除: {_r.message}"})
                 _drop_idx.append(_i)
@@ -202,7 +210,8 @@ def check_write_permission(params: Dict[str, Any]) -> SafetyResult:
                 _pending_paths.append(_p)
                 _confirm_paths.append(_r.auth_path or _p)
                 _confirm_msgs.append(f"files[{_i}].path: {_r.message}")
-                if _level is None:
+                # 多项待确认取最严档(WRITE_FORBIDDEN > WRITE_OUTSIDE_WHITELIST), 防弹窗标签误标 — 小欧 2026-12-09
+                if _level is None or _level_rank.get(_r.safety_level, 0) > _level_rank.get(_level, 0):
                     _level = _r.safety_level
         if _excluded:
             for _i in sorted(_drop_idx, reverse=True):

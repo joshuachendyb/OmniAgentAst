@@ -12,6 +12,8 @@
 #   本层只对原值做第1层语法检查(WRITE 不查存在, 相对裸值可直接过); 删 dual_path_check 导入。
 # 2026-10-20 小欧 - 范围门自守: 上游名单门(safety_gate)已删, 非 PATH_TOOLS 工具在本层直接返回 None,
 #   注册表键/任务参数不再被当文件路径做语法校验; 判定用 meta.name 收别名。docstring 同步。
+# 2026-12-09 小欧 - multi_edit 畸形项登记剔除(纵深补强): files 非 list/项非 dict/path 非 str 不再静默跳过,
+#   登记 excluded 并从 files 删除该项(结构错交工具层归一化兜底的纵深缺口收口); 同批分键后初查不再清空登记。
 """
 path_precheck — [3] 门前合法性初查(仅第1层格式: 空值/盘符/保留字符/保留名)
 
@@ -87,13 +89,22 @@ def precheck_path_legality(tool_name: str, params: Dict[str, Any]) -> Optional[s
 
         # multi_edit 适配(逐项隔离): 路径在 files[].path 内嵌套(单线取键看不见), 逐项复用同一格式原子;
         #   非法项登记剔除并从 files 移除(原因由 tool 合并 warning), 余项继续, 恒返回 None 不整call拒绝 — 小欧 2026-12-08
+        # 2026-12-09: 畸形项(files 非 list/项非 dict/path 非 str)同样登记剔除删除, 不再静默跳过依赖工具层兜底;
+        #   同批分键后不再清空登记(按 call_id 取走清理, 见 context.py) — 小欧 2026-12-09
         if normal_name == "multi_edit":
-            from app.tools.context import add_multi_edit_excluded, take_multi_edit_excluded, take_multi_edit_pending
-            take_multi_edit_excluded()   # 清空上一轮残留(上轮被沙箱拒未进tool等), 本轮从零登记防串扰
-            take_multi_edit_pending()
+            from app.tools.context import add_multi_edit_excluded
             _excluded: List[Dict[str, Any]] = []
             _drop_idx: List[int] = []
-            for _i, _v in extract_multi_edit_paths(params):
+            _files = params.get("files")
+            if not isinstance(_files, list):
+                add_multi_edit_excluded([{"path": "", "edit_index": None, "reason": "门前初查剔除: files 必须是数组"}])
+                return None
+            for _i, _item in enumerate(_files):
+                if not isinstance(_item, dict) or not isinstance(_item.get("path"), str):
+                    _excluded.append({"path": "", "edit_index": None, "reason": f"门前初查剔除: 第{_i + 1}个文件项结构非法"})
+                    _drop_idx.append(_i)
+                    continue
+                _v = _item["path"]
                 _reason = ""
                 if has_path_traversal_segment(_v):
                     _reason = f"路径参数包含'..'路径穿越段: files[{_i}].path={_v}"

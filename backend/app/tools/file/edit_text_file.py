@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # 2026-12-08 小欧 - multi_edit 公用化: 11 个成熟纯函数去下划线公开化 + 2 段内联计数提升(count_anchor_matches/count_skip_matches) + EDIT_MODES 单一真源, 逻辑零变化, 供 multi_edit 同模块复用
+# 2026-12-09 小欧 - 文件大小闸门复核: 超 EDIT_INPUT_MAX_BYTES 改警告照常执行(与 multi_edit 同步), 不再拒绝编辑; 警告经 safety_hint 出口走 warning, 无操作跳过分支同样携带。
 # 2026-10-04 小欧 - obs方案A: 删action.target(params承载目标)+document params file_path→path
 # 编辑历史:
 # 2026-07-16 - 小欧 - _precise_replace_in_file 返回值移除未消费的 operation_id(YAGNI, 调用方不读取)
@@ -412,8 +413,8 @@ async def _precise_replace_in_file(
 
         path = Path(file_path).resolve()
         _long = to_win_long_path(path)  # 长路径: stat/read/open 统一 \\?\ 前缀 — 小欧 2026-08-13
-        if Path(_long).stat().st_size > EDIT_INPUT_MAX_BYTES:
-            return {"error_detail": f"文件过大({Path(_long).stat().st_size}字节)", "file_size": Path(_long).stat().st_size}
+        _file_size = Path(_long).stat().st_size
+        _size_hint = f"文件较大({_file_size}字节, 超过参考上限{EDIT_INPUT_MAX_BYTES}字节), 已照常执行" if _file_size > EDIT_INPUT_MAX_BYTES else ""
 
         # B2 fix: detect CRLF from raw bytes — 小欧 2026-06-27
         _has_crlf = False
@@ -468,6 +469,7 @@ async def _precise_replace_in_file(
                 "applied_edits": 0, "total_edits": 0,
                 "total_matches": total_matches,
                 "diff": "", "skipped": True,
+                "safety_hint": _size_hint,
                 "encoding_fallback": _encoding_fallback,  # 编码回退提示 — 小欧 2026-08-09
             }
 
@@ -609,12 +611,15 @@ async def _precise_replace_in_file(
                 "error_detail": _ed,
             }
 
+        _final_hint = replace_result.get("safety_hint", "")
+        if _size_hint:
+            _final_hint = (_final_hint + "；" if _final_hint else "") + _size_hint
         return {
             "file_path": str(path),  # 小欧 2026-07-16 移除未消费的 operation_id(YAGNI)
             "applied_edits": count, "total_edits": count,
             "total_matches": replace_result.get("total_matches", count),
             "diff": replace_result.get("diff", ""),
-            "safety_hint": replace_result.get("safety_hint", ""),
+            "safety_hint": _final_hint,
             "syntax_warning": replace_result.get("syntax_warning", ""),  # 语法告警(已照常落盘) — 小欧 2026-10-12
             "encoding_fallback": _encoding_fallback,  # 编码回退提示 — 小欧 2026-08-09
         }

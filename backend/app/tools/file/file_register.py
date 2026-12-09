@@ -82,7 +82,7 @@ from app.tools.tool_types import ToolCategory
 # compress的pyzipper是可选依赖(仅加密ZIP时需要) — 小健 2026-06-19
 FILE_TOOL_DEPENDENCIES = {
     tool_name: [] for tool_name in [
-        "read", "write", "readmedia", "edit",
+        "read", "write", "readmedia", "edit", "multi_edit",
         "listdir", "tree", "find", "grep",
         "extract", "move", "copy", "delete", "rename",
     ]
