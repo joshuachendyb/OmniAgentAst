@@ -73,6 +73,7 @@
 // 编辑历史: 2026-11-21 小欧 - 参数浮层撤销 centered, 恢复贴按钮弹出(浮层跑到页面中间属退化, 仅本浮层撤) — 小欧-2026-11-21
 
 // 编辑历史: 2026-12-07 小欧 - 缺口③联动: 后台任务键改从 tool_result.data 取(shell_id/delegate_id), 指针由后端归 data、metrics 不再含指针 — 小欧-2026-12-07
+// 编辑历史: 2026-12-11 小许 - UI 审查整改: 状态点色文分离(圆点保语义色、文字 TEXT.PRIMARY 达 AA); 运行中蓝/完成深绿/stale 琥珀橙; 终态保留 1.5s→5s; 点击先滚顶部图标入视野 - 小许-2026-12-11
 
 /**
  * ToolCallLine - 工具调用内联弱化行 + HITL 高亮边框
@@ -151,15 +152,18 @@ function deriveBgTaskKey(results: readonly unknown[]): string | null {
   return null;
 }
 
-/** 状态点颜色(五态; 未知态灰) */
-function bgDotColor(state: string): string {
-  if (state === 'running' || state === 'started') return Colors.SUCCESS;
+/** 状态点颜色(语义色; 文字另用 TEXT.PRIMARY 保 AA) */
+function bgDotColor(state: string, stale?: boolean): string {
+  if (stale) return Colors.ACCENT_ORANGE;
+  if (state === 'running' || state === 'started') return Colors.INFO;
+  if (state === 'completed') return Colors.PILL_SUCCESS;
   if (state === 'failed') return Colors.ERROR;
   return Colors.TEXT.WEAK;
 }
 
-/** 状态点文案(命令=后台运行中 / 代理=后台委托中; 终态中文) */
-function bgDotLabel(state: string, kind: string): string {
+/** 状态点文案(命令=后台运行中 / 代理=后台委托中; 失联/终态中文) */
+function bgDotLabel(state: string, kind: string, stale?: boolean): string {
+  if (stale) return '疑似失联';
   if (state === 'running' || state === 'started')
     return kind === 'delegate' ? '后台委托中' : '后台运行中';
   if (state === 'completed') return '已完成';
@@ -316,10 +320,15 @@ const ToolCallLine: React.FC<ToolCallLineProps> = ({
   useEffect(() => {
     setBgDotHidden(false);
     if (!bgState || !BG_TERMINAL.has(bgState)) return;
-    const t = setTimeout(() => setBgDotHidden(true), 1500);
+    const t = setTimeout(() => setBgDotHidden(true), 5000);
     return () => clearTimeout(t);
   }, [bgTaskKey, bgState]);
   const showBgDot = !!bgTask && !!bgTaskKey && !bgDotHidden;
+  const revealIcon = (key: string): void => {
+    document
+      .querySelector(`.bg-task-icon [data-task-key="${CSS.escape(key)}"]`)
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
   const attemptLabel =
     retryCount != null && retryCount > 0 ? `(重试${retryCount})` : '';
 
@@ -362,16 +371,18 @@ const ToolCallLine: React.FC<ToolCallLineProps> = ({
               data-testid="bg-task-dot"
               role="button"
               tabIndex={0}
-              aria-label={`${bgDotLabel(bgTask.state, bgTask.kind)}，打开后台任务浮层`}
+              aria-label={`${bgDotLabel(bgTask.state, bgTask.kind, bgTask.stale)}，打开后台任务浮层`}
               title="打开后台任务浮层"
               onClick={(e) => {
                 e.stopPropagation();
+                revealIcon(bgTaskKey);
                 openBgFloat(bgTaskKey);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   e.stopPropagation();
+                  revealIcon(bgTaskKey);
                   openBgFloat(bgTaskKey);
                 }
               }}
@@ -381,10 +392,13 @@ const ToolCallLine: React.FC<ToolCallLineProps> = ({
                 gap: 2,
                 cursor: 'pointer',
                 fontSize: FontSize.SECONDARY,
-                color: bgDotColor(bgTask.state),
+                color: Colors.TEXT.PRIMARY,
               }}
             >
-              ● {bgDotLabel(bgTask.state, bgTask.kind)}
+              <span style={{ color: bgDotColor(bgTask.state, bgTask.stale) }}>
+                ●
+              </span>{' '}
+              {bgDotLabel(bgTask.state, bgTask.kind, bgTask.stale)}
             </span>
           )}
           {/* 2026-11-03 小欧 - 步骤级计时落首行右端(北京老陈定案: 齿轮位置/动画不动, 计时用文字数码):

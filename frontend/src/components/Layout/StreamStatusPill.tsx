@@ -8,6 +8,7 @@
 // 编辑历史: 2026-11-03 14:30:00 小欧 - 入参改名 subject(PulseSubject): 非会话页为主语 LATEST_RUNNING — 小欧-2026-11-03
 // 编辑历史: 2026-11-03 16:40 小欧 - 「其他在跑」改读 runningTasksStore.useMergedRunningTasks(唯一合并口),
 //   删 STATUS_TEXT.executing(DB 词表已由 toStreamStatus 归一到 active), 本轮流那条按主语过滤 — 小欧-2026-11-03
+// 2026-12-11 小许 - Tone 新增 info 档后补齐 BADGE_OF 映射(info→processing 蓝), 修类型不穷尽 - 小许-2026-12-11
 import React from 'react';
 import { Badge } from 'antd';
 
@@ -32,6 +33,7 @@ const BADGE_OF: Record<
   alert: 'default',
   error: 'error',
   neutral: 'default',
+  info: 'processing',
 };
 
 /** 流状态 → 人话, 8 档全覆盖 — 2026-11-02 小欧

@@ -63,6 +63,7 @@
 //   右栏用加载态替代「暂无执行记录」空态 — 小欧-2026-11-18
 // 编辑历史: 2026-11-18 商量 - 注册 question.dock 槽(input 上方): 包装组件内聚 useQuestionDock, 主 memo 零新依赖
 // 编辑历史: 2026-11-19 小欧 - 注册 pause.dock 槽(taskinfo 徽条上方): PauseDockSlot 自订阅 Store, 主 memo 零新依赖 — 小欧-2026-11-19
+// 编辑历史: 2026-12-11 小许 - ChatToolbar 透传 ownerTasks=tasks(后台任务浮层把 ownerTaskId 关联到可读任务名) - 小许-2026-12-11
 
 import { useCallback, useMemo } from 'react';
 import { Typography } from 'antd';
@@ -411,6 +412,7 @@ export function useChatPanels(opts: UseChatPanelsOptions): SessionPanel[] {
             sessionId={sessionId}
             bgFloatSignal={bgFloatSignal}
             onLocateBgTask={onLocateBgTask}
+            ownerTasks={tasks}
           />
         ),
         defaultVisible: true,
@@ -585,6 +587,7 @@ export function useChatPanels(opts: UseChatPanelsOptions): SessionPanel[] {
       modelPickerSlot, // 2026-11-17 小欧 - 插槽独立 memo 结果引用(引用不变则 ChatInput memo 命中) — 小欧-2026-11-17
       bgFloatSignal,
       onLocateBgTask,
+      tasks,
     ]
   );
 }

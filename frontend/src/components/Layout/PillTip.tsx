@@ -2,6 +2,7 @@
 // 编辑历史: 2026-11-02 小欧 - 新建: 两胶囊 Tip 统一骨架(北京老陈令: 按高级设计师水准重做视觉), 全令牌零硬编码色值 — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 版式定稿: 白色卡片浮层(浅底文字令牌), 字号收14/12两档, 键值行改栅格40px对齐 — 小欧-2026-11-02
 // 编辑历史: 2026-12-07 小欧 - 新增可选 sections 分区列表变体(作 Popover 内容), 不传保持原行为
+// 编辑历史: 2026-12-11 小许 - UI 审查整改: minWidth 用 min() 防极窄屏撑破; 分组小标题 TERTIARY(2.85:1)→MUTED(5.74:1); ok 状态点改 PILL_SUCCESS 深绿(2.27→5.59:1) - 小许-2026-12-11
 import React, { type CSSProperties } from 'react';
 import {
   Spacing,
@@ -83,7 +84,12 @@ export const PillTip: React.FC<PillTipProps> = ({
   sections,
   action,
 }) => (
-  <div style={{ minWidth: TIP_MIN_W, maxWidth: PILL_TIP_MAX_W }}>
+  <div
+    style={{
+      minWidth: `min(${TIP_MIN_W}px, calc(100vw - 32px))`,
+      maxWidth: PILL_TIP_MAX_W,
+    }}
+  >
     {/* 标题行: 状态点与文案同一基线, 点色即状态语义 */}
     <div style={{ display: 'flex', alignItems: 'center', gap: Spacing.SM }}>
       <span
@@ -91,7 +97,7 @@ export const PillTip: React.FC<PillTipProps> = ({
           width: DOT_SIZE,
           height: DOT_SIZE,
           borderRadius: '50%',
-          background: TONE_COLOR[tone],
+          background: tone === 'ok' ? Colors.PILL_SUCCESS : TONE_COLOR[tone],
           flex: '0 0 auto',
         }}
       />
@@ -134,7 +140,7 @@ export const PillTip: React.FC<PillTipProps> = ({
                     marginTop: idx === 0 ? 0 : Spacing.MD,
                     marginBottom: Spacing.XS / 2,
                     fontSize: FontSize.SECONDARY,
-                    color: Colors.TEXT.TERTIARY,
+                    color: Colors.TEXT.MUTED,
                     letterSpacing: 0.4,
                   }}
                 >

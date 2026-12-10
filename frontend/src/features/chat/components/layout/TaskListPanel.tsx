@@ -63,6 +63,7 @@
 //   抛 NotAllowedError 必报"复制失败"(实测复现 Document is not focused); 改走统一 copyTextToClipboard(内建 execCommand 降级) — 小欧-2026-11-20
 // 编辑历史: 2026-11-21 小欧 - 后台完成通知正文前缀由「[系统通知]」改为「[后台通知]」: 上文 11-14 条目所称
 //   "正文自带前缀可区分"改以新前缀为准; 消息种类判定仍走 msg_kind=system_notice, 本文件零逻辑变更 — 小欧-2026-11-21
+// 编辑历史: 2026-12-11 小许 - UI 审查整改: 后台任务数徽标去硬编码(#f0f7ff/6/3/1px 5px)改令牌, 归零改真淡出(opacity 160ms) - 小许-2026-12-11
 
 /**
  * TaskListPanel - 左侧任务清单面板
@@ -95,7 +96,14 @@ import { toRelativePath } from '@/utils/projectPath';
 
 import type { SessionTaskItem } from '../../../../services/api/task.api';
 import type { ExecutionStep } from '@/types/execution';
-import { Colors, FontSize, FontWeight } from '@/utils/stepStyles';
+import {
+  BorderWidth,
+  Colors,
+  FontSize,
+  FontWeight,
+  Radius,
+  Spacing,
+} from '@/utils/stepStyles';
 import { formatTime } from '@/utils/time';
 // 统一剪贴板工具(含 execCommand 降级) — 小欧-2026-11-20
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -155,12 +163,15 @@ const BG_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const BgCountBadge: React.FC<{ count: number }> = ({ count }) => {
   const [shown, setShown] = useState(count);
   const [visible, setVisible] = useState(count > 0);
+  const [opacity, setOpacity] = useState(count > 0 ? 1 : 0);
   useEffect(() => {
     if (count > 0) {
       setShown(count);
       setVisible(true);
+      setOpacity(1);
       return;
     }
+    setOpacity(0);
     const t = setTimeout(() => setVisible(false), 160);
     return () => clearTimeout(t);
   }, [count]);
@@ -173,15 +184,19 @@ const BgCountBadge: React.FC<{ count: number }> = ({ count }) => {
       style={{
         fontSize: FontSize.CAPTION,
         color: Colors.INFO,
-        backgroundColor: '#f0f7ff',
-        padding: '1px 5px',
-        borderRadius: 3,
+        backgroundColor: Colors.BG.SELECTED,
+        padding: `${BorderWidth.THIN}px ${Spacing.XS}px`,
+        borderRadius: Radius.SM,
         display: 'inline-flex',
         alignItems: 'center',
         gap: 2,
+        opacity,
+        transition: 'opacity 160ms ease',
       }}
     >
-      <span style={{ fontSize: 6 }}>●</span>
+      <span style={{ fontSize: 8 /* 状态点装饰图形, 非文字, 不入字号阶梯 */ }}>
+        ●
+      </span>
       {shown}
     </span>
   );

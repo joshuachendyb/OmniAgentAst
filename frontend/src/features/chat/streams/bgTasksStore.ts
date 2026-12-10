@@ -85,9 +85,9 @@ const SEEN_MAX = 512;
  *  间隔改由事件下发的 heartbeat_interval_s 决定(start/心跳/current 均带, 后端配置唯一真源),
  *  前端据实校正并随配置热更即时生效; 事件未带时回落代码缺省 20s(与后端 _heartbeat_interval 一致)。
  *  连续 3 拍未收到心跳才判疑似失联, 避免单拍丢失/网络抖动误报。 */
-const DEFAULT_HEARTBEAT_INTERVAL_S = 20;
+export const DEFAULT_HEARTBEAT_INTERVAL_S = 20; // 2026-12-11 小许 - 导出供 BgTaskIcon 复用(仅导出, 值/逻辑不变) - 小许-2026-12-11
 const STALE_CYCLES = 3;
-/** 终态项在 store 的保留窗(ms): 覆盖图标 8s 淡出与 aria 播报; 窗外由对账清理, 防 byKey 无界增长 */
+/** 终态项在 store 的保留窗(ms): 覆盖图标 holding 窗(15s)与 aria 播报; 窗外由对账清理, 防 byKey 无界增长 — 小欧 2026-12-11 会审订正(原注 8s 淡出已随图标三阶段改版失效) */
 const TERMINAL_RETENTION_MS = 60_000;
 
 /** 校验事件下发的心跳间隔: 仅接受正的有限数值, 非法值视为未带(回落缺省) */

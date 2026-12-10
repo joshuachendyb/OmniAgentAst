@@ -1,40 +1,88 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 一任务一图标胶囊(两态/兜底图标/键盘可达/终态淡出)。
 // 编辑历史: 2026-12-07 小欧 - 加疑似失联态: stale 时灰化不呼吸, ariaLabel 报"疑似失联", 不当作活动态。
+// 编辑历史: 2026-12-11 小许 - 胶囊视觉升级(2026-12-10 定案): Unicode 字符换 antd 矢量图标; 固定呼吸换心跳驱动脉冲+新鲜度渐变; 终态 holding 按成败分色高亮 15 秒后转灰化保留(取消 8s 淡出幽灵占位); stale 琥珀橙+感叹号角标; 1s 秒拍全站共享 - 小许-2026-12-11
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
- * 纯图标无文字; 按 kind 选图标: shell ⚙ / delegate ⑂ / 未知兜底 ◈ 不崩溃;
- * 两态: 活动态主色呼吸 / 非活动态灰化静态(完成/失败/取消统一灰化, 不按成败分色);
+ * 纯图标无文字; 按 kind 选矢量图标: shell CodeOutlined / delegate ApartmentOutlined / 未知 QuestionCircleOutlined 兜底;
+ * 主语义两态: active(心跳驱动脉冲+新鲜度渐变) / inactive(灰化静态保留), 终态另有 holding 过渡(按成败分色高亮 15 秒);
  * hover/focus 出单条浮层(受控, 父层管理开合); click/Enter 激活(二期接抽屉, 一期不传);
- * 终态保留一段可见时间后淡出。
+ * 不做 opacity 淡出, 灰化图标由 store 终态保留窗自然清理。
  *
  * @author 小欧
  * @date 2026-12-07
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  ApartmentOutlined,
+  CheckCircleFilled,
+  CloseCircleOutlined,
+  CodeOutlined,
+  ExclamationCircleFilled,
+  QuestionCircleOutlined,
+} from '@ant-design/icons';
 
 import { PillShell } from '@/components/Layout/PillShell';
 import { BgHoverPopover } from './BgHoverPopover';
-import type { BgTaskView } from '@/features/chat/streams/bgTasksStore';
-import { Colors, FontSize } from '@/utils/stepStyles';
-
-const ACTIVE_COLOR = Colors.INFO;
-const INACTIVE_COLOR = Colors.TEXT.WEAK;
-const TERMINAL_FADE_MS = 8000;
+import {
+  DEFAULT_HEARTBEAT_INTERVAL_S,
+  type BgTaskView,
+} from '@/features/chat/streams/bgTasksStore';
+import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+const HOLDING_MS = 15000;
 
-const BREATH_STYLE = `
-@keyframes bgIconBreath { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-.bg-icon-active { animation: bgIconBreath 2.4s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .bg-icon-active { animation: none; } }
-`;
-
-const ICON_BY_KIND: Record<string, string> = {
-  shell: '⚙',
-  delegate: '⑂',
+const ICON_BY_KIND: Record<string, React.ReactNode> = {
+  shell: <CodeOutlined />,
+  delegate: <ApartmentOutlined />,
 };
-const FALLBACK_ICON = '◈';
+const FALLBACK_ICON = <QuestionCircleOutlined />;
+
+const ICON_CSS = `
+@keyframes bgIconPulse { 0% { transform: scale(.7); opacity: .65; } 100% { transform: scale(2.2); opacity: 0; } }
+.bg-icon-pulse { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid currentColor; animation: bgIconPulse .9s ease-out forwards; pointer-events: none; }
+.bg-icon-color { position: relative; display: inline-flex; transition: color .8s, opacity .8s; }
+.bg-icon-badge { position: absolute; right: -${Spacing.XS}px; top: -${Spacing.XS}px; font-size: ${FontSize.CAPTION}px; }
+@media (prefers-reduced-motion: reduce) { .bg-icon-pulse { animation: none; } .bg-icon-color { transition: none; } }
+`;
+const ICON_STYLE_ID = 'bg-icon-style';
+const injectIconStyle = (): void => {
+  if (typeof document === 'undefined' || document.getElementById(ICON_STYLE_ID))
+    return;
+  const el = document.createElement('style');
+  el.id = ICON_STYLE_ID;
+  el.textContent = ICON_CSS;
+  document.head.appendChild(el);
+};
+
+// 模块级共享 1s 秒拍: 全站一个 interval, 所有图标订阅, 避免 N 图标 N 定时器
+const tickListeners = new Set<() => void>();
+let tickTimer: number | null = null;
+let tickValue = 0;
+const ensureTicker = (): void => {
+  if (tickTimer !== null) return;
+  tickTimer = window.setInterval(() => {
+    tickValue += 1;
+    tickListeners.forEach((fn) => fn());
+  }, 1000);
+};
+const useSecondTick = (): number => {
+  const [tick, setTick] = useState(tickValue);
+  useEffect(() => {
+    ensureTicker();
+    const fn = (): void => setTick(tickValue);
+    tickListeners.add(fn);
+    return () => {
+      tickListeners.delete(fn);
+      if (tickListeners.size === 0 && tickTimer !== null) {
+        window.clearInterval(tickTimer);
+        tickTimer = null;
+      }
+    };
+  }, []);
+  return tick;
+};
 
 interface BgTaskIconProps {
   task: BgTaskView;
@@ -42,6 +90,7 @@ interface BgTaskIconProps {
   onOpenChange: (open: boolean) => void;
   onLocate?: (taskKey: string) => void;
   onActivate?: (taskKey: string) => void;
+  ownerTitle?: string;
 }
 
 export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
@@ -50,74 +99,126 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   onOpenChange,
   onLocate,
   onActivate,
+  ownerTitle,
 }) => {
   const isTerminal = TERMINAL.has(task.state);
-  // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 灰化不呼吸, 不当作活动态
+  // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 琥珀橙告警
   const stale = !isTerminal && task.stale === true;
-  const [faded, setFaded] = useState(false);
-  const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tick = useSecondTick(); // 订阅共享秒拍, 触发下方 ratio 每秒重算
+  void tick;
 
   useEffect(() => {
+    injectIconStyle();
+  }, []);
+
+  // 三阶段: active → holding(终态高亮 15s) → inactive(灰化保留)
+  const [phase, setPhase] = useState<'active' | 'holding' | 'inactive'>(
+    'active'
+  );
+  useEffect(() => {
     if (!isTerminal) {
-      setFaded(false);
+      setPhase('active');
       return;
     }
-    fadeTimer.current = setTimeout(() => setFaded(true), TERMINAL_FADE_MS);
-    return () => {
-      if (fadeTimer.current) clearTimeout(fadeTimer.current);
-    };
+    setPhase('holding');
+    const t = setTimeout(() => setPhase('inactive'), HOLDING_MS);
+    return () => clearTimeout(t);
   }, [isTerminal, task.taskKey]);
 
-  const icon = ICON_BY_KIND[task.kind] ?? FALLBACK_ICON;
+  // 心跳脉冲: lastBeatAt 每次变化自增 pulseKey, 绑定到脉冲元素 key 才重播 CSS 动画
+  const [pulseKey, setPulseKey] = useState(0);
+  useEffect(() => {
+    if (!isTerminal && !task.stale && task.lastBeatAt)
+      setPulseKey((k) => k + 1);
+  }, [task.lastBeatAt, isTerminal, task.stale]);
+
+  // 新鲜度档位: 每秒随 tick 重算, 离散档 + CSS transition 平滑, 不产生非令牌色;
+  // 不做 opacity 降透明(会跌破非文字 3:1), critical 仅换色
+  const intervalS = task.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
+  const ratio = Math.min(
+    1,
+    (Date.now() - (task.lastBeatAt ?? Date.now())) / (3 * intervalS * 1000)
+  );
+  const tier = ratio < 0.5 ? 'fresh' : ratio < 0.85 ? 'aging' : 'critical';
+  const activeColor = tier === 'critical' ? Colors.ACCENT_ORANGE : Colors.INFO;
+
+  // 三阶段着色: inactive 灰 / holding 按成败分色 / stale 琥珀橙 / active 新鲜度渐变
+  const phaseColor =
+    phase === 'inactive'
+      ? Colors.TEXT.WEAK
+      : phase === 'holding'
+        ? task.state === 'failed'
+          ? Colors.ERROR_TEXT
+          : task.state === 'cancelled'
+            ? Colors.TEXT.PRIMARY
+            : Colors.PILL_SUCCESS
+        : task.stale
+          ? Colors.ACCENT_ORANGE
+          : activeColor;
+  const holdingBadge =
+    phase !== 'holding' ? null : task.state === 'failed' ? (
+      <CloseCircleOutlined className="bg-icon-badge" aria-hidden />
+    ) : task.state === 'cancelled' ? null : (
+      <CheckCircleFilled className="bg-icon-badge" aria-hidden />
+    );
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
 
   return (
-    <>
-      <style>{BREATH_STYLE}</style>
-      <PillShell
-        role="button"
-        ariaLabel={
-          isTerminal
-            ? `${kindLabel}已结束`
-            : stale
-              ? `${kindLabel}疑似失联：${task.label}`
-              : `${kindLabel}运行中：${task.label}`
+    <PillShell
+      role="button"
+      ariaLabel={
+        isTerminal
+          ? `${kindLabel}已结束`
+          : stale
+            ? `${kindLabel}疑似失联：${task.label}`
+            : `${kindLabel}运行中：${task.label}`
+      }
+      tooltip={<span />}
+      ariaHaspopup
+      popover={{
+        open,
+        onOpenChange,
+        content: (
+          <BgHoverPopover
+            task={task}
+            onLocate={onLocate}
+            open={open}
+            ownerTitle={ownerTitle}
+          />
+        ),
+      }}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          e.preventDefault();
+          onOpenChange(false);
+          e.currentTarget.focus();
+          return;
         }
-        tooltip={<span />}
-        ariaHaspopup
-        popover={{
-          open,
-          onOpenChange,
-          content: (
-            <BgHoverPopover task={task} onLocate={onLocate} open={open} />
-          ),
-        }}
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (onActivate && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            onActivate(task.taskKey);
-          }
-        }}
-        onClick={onActivate ? () => onActivate(task.taskKey) : undefined}
-        className="bg-task-icon"
+        if (onActivate && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onActivate(task.taskKey);
+        }
+      }}
+      onClick={onActivate ? () => onActivate(task.taskKey) : undefined}
+      className="bg-task-icon"
+    >
+      <span
+        data-testid="bg-task-icon"
+        data-task-key={task.taskKey}
+        aria-hidden
+        className="bg-icon-color"
+        style={{ fontSize: FontSize.PRIMARY, color: phaseColor }}
       >
-        <span
-          data-testid="bg-task-icon"
-          data-task-key={task.taskKey}
-          aria-hidden
-          style={{
-            fontSize: FontSize.PRIMARY,
-            color: isTerminal || stale ? INACTIVE_COLOR : ACTIVE_COLOR,
-            transition: 'opacity 0.6s',
-            opacity: faded ? 0 : 1,
-            pointerEvents: faded ? 'none' : undefined,
-          }}
-          className={isTerminal || stale ? undefined : 'bg-icon-active'}
-        >
-          {icon}
-        </span>
-      </PillShell>
-    </>
+        {ICON_BY_KIND[task.kind] ?? FALLBACK_ICON}
+        {!isTerminal && !stale && (
+          <span key={pulseKey} className="bg-icon-pulse" aria-hidden />
+        )}
+        {stale && (
+          <ExclamationCircleFilled className="bg-icon-badge" aria-hidden />
+        )}
+        {holdingBadge}
+      </span>
+    </PillShell>
   );
 };

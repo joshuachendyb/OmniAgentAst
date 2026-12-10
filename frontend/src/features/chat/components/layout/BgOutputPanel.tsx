@@ -1,4 +1,5 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 展开态输出面板(按需拉输出端点, 限长, 不显进度)。
+// 编辑历史: 2026-12-11 小许 - UI 审查整改: 错误文字改 ERROR_TEXT(达 AA); 去 <pre> 内层 maxHeight 滚动交浮层统一滚动; 有输出文件时补 read 读取指引 - 小许-2026-12-11
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
@@ -83,10 +84,13 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
       {outputFile && (
         <div style={{ color: Colors.TEXT.MUTED, marginBottom: 4 }}>
           输出文件：{outputFile}
+          <div style={{ fontSize: FontSize.SECONDARY }}>
+            如需完整输出，用 read 工具读取此路径（建议按 offset/limit 分段）。
+          </div>
         </div>
       )}
       {loading && <div style={{ color: Colors.TEXT.MUTED }}>读取输出…</div>}
-      {error && <div style={{ color: Colors.ERROR }}>{error}</div>}
+      {error && <div style={{ color: Colors.ERROR_TEXT }}>{error}</div>}
       {!loading && !error && data && (
         <pre
           style={{
@@ -94,8 +98,6 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
             fontFamily: 'monospace',
-            maxHeight: 240,
-            overflow: 'auto',
           }}
         >
           {data.kind === 'delegate'

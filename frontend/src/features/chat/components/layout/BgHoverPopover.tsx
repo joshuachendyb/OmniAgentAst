@@ -1,5 +1,6 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 单条浮层(base 全显 + delegate 二级分区 + 耗时本地重算 + 定位)。
 // 编辑历史: 2026-12-07 小欧 - 状态文案加疑似失联: 通道健康下心跳缺失 K 拍时报"疑似失联", 不误报运行中。
+// 编辑历史: 2026-12-11 小许 - UI 审查整改: tone 按状态精确映射(运行中蓝/失联 alert/完成 ok/失败 error/取消 neutral); 浮层整体限高单滚动; 调用链超 8 项折叠; shell 结果传 outputFile; 发起任务显示任务名; 浮层加 role=dialog - 小许-2026-12-11
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -59,12 +60,15 @@ interface BgHoverPopoverProps {
   /** 浮层开合(与图标同源; 控制输出面板是否拉取) */
   open: boolean;
   onLocate?: (taskKey: string) => void;
+  /** 发起任务名(由页面任务列表解析, 缺省只显 ID) */
+  ownerTitle?: string;
 }
 
 export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   task,
   open,
   onLocate,
+  ownerTitle,
 }) => {
   const isTerminal = TERMINAL.has(task.state);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -78,7 +82,8 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   const stateText =
     !isTerminal && task.stale
       ? '疑似失联（心跳超时）'
-      : (STATE_TEXT[task.state] ?? (task.state === 'paused' ? '已暂停' : '未知'));
+      : (STATE_TEXT[task.state] ??
+        (task.state === 'paused' ? '已暂停' : '未知'));
   const reasonText = task.reason
     ? (REASON_TEXT[task.reason] ?? task.reason)
     : '';
@@ -94,31 +99,40 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
         label: '状态',
         value: reasonText ? `${stateText} · ${reasonText}` : stateText,
       },
-      { label: '发起任务', value: task.ownerTaskId || '—', mono: true },
+      {
+        label: '发起任务',
+        value: task.ownerTaskId
+          ? `${ownerTitle ?? '（未知任务）'} · ${task.ownerTaskId}`
+          : '—',
+      },
     ];
     const elapsed = formatElapsed(task.startedAt, task.finishedAt, nowMs);
     const resultText = task.result.summary || task.result.ref;
     if (elapsed) rows.push({ label: '耗时', value: elapsed });
     rows.push({
       label: '结果',
-      value:
-        resultText || (isTerminal ? '（无结果摘要）' : '（运行中为空）'),
+      value: resultText || (isTerminal ? '（无结果摘要）' : '（运行中为空）'),
       mono: !task.result.summary && !!task.result.ref,
     });
     return rows;
-  }, [task, stateText, reasonText, isTerminal, nowMs]);
+  }, [task, stateText, reasonText, isTerminal, nowMs, ownerTitle]);
 
   const sections = useMemo<PillTipSection[] | undefined>(() => {
     if (task.kind !== 'delegate') return undefined;
     const rows: PillTipRow[] = [];
     if (typeof task.llmCallCount === 'number')
       rows.push({ label: '轮数', value: `${task.llmCallCount} 轮` });
-    if (task.toolChain?.length)
+    if (task.toolChain?.length) {
+      const CHAIN_MAX = 8;
+      const chain = task.toolChain;
+      const shown = chain.slice(0, CHAIN_MAX).join(' → ');
+      const rest = chain.length - CHAIN_MAX;
       rows.push({
         label: '调用链',
-        value: task.toolChain.join(' → '),
+        value: rest > 0 ? `${shown} → …还有 ${rest} 项` : shown,
         mono: true,
       });
+    }
     if (task.artifacts?.length)
       rows.push({
         label: '产出物',
@@ -129,9 +143,27 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   }, [task.kind, task.llmCallCount, task.toolChain, task.artifacts]);
 
   return (
-    <div style={{ maxWidth: 'min(320px, calc(100vw - 32px))' }}>
+    <div
+      role="dialog"
+      aria-label={`后台任务详情：${task.label}`}
+      style={{
+        maxWidth: 'min(320px, calc(100vw - 32px))',
+        maxHeight: 'min(70vh, 520px)',
+        overflowY: 'auto',
+      }}
+    >
       <PillTip
-        tone={isTerminal ? 'neutral' : 'ok'}
+        tone={
+          isTerminal
+            ? task.state === 'failed'
+              ? 'error'
+              : task.state === 'cancelled'
+                ? 'neutral'
+                : 'ok'
+            : task.stale
+              ? 'alert'
+              : 'info'
+        }
         title={task.kind === 'delegate' ? '代理任务' : '命令任务'}
         rows={baseRows}
         sections={sections}
@@ -141,7 +173,11 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
             : undefined
         }
       />
-      <BgOutputPanel taskKey={task.taskKey} open={open} />
+      <BgOutputPanel
+        taskKey={task.taskKey}
+        open={open}
+        outputFile={task.kind === 'shell' ? task.result.ref : undefined}
+      />
     </div>
   );
 };
