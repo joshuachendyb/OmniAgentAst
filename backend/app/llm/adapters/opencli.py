@@ -10,6 +10,7 @@
   (上游见 file_id 即按"已上传文件"处理并拒绝, 数据本身却无处可取);
   其余模型保持 /chat/completions 原样, 既有链路零行为变化 — 小欧 2026-12-10
   2026-12-10 增补: system 改首条 developer 项(对齐 opencode lowerConversation)、历史 reasoning sidecar 回放为 reasoning 项并带 store:false+include 无状态头、parallel_tool_calls 仅显式禁用时透传、temperature/top_p/effort 全局缺省停发 — 小欧 2026-12-10
+  2026-12-11 小欧 - 个性透传恢复与缺省哨兵: 请求体中出现的 temperature/top_p/reasoning_effort 视为显式个性值透传(全局缺省已在合并层停发、不再到达此处), 值="default" 或 reasoning.effort="default" 时不发该字段(不选变体、不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
 """
 import json
 from typing import Any, Dict, List, Optional
@@ -217,7 +218,8 @@ class OpenCliAdapter(ProviderAdapter):
         """Chat 请求体 → Responses 请求体(完整消息转换, 非 Zen 的纯文本压平)。
 
         文件块以 input_file.file_data 内联发送且不带 file_id 键; 采样参数仅保留
-        max_output_tokens 与显式 reasoning 对象, temperature/top_p/effort 全局缺省不透传,
+        max_output_tokens 与显式个性参数(temperature/top_p/reasoning_effort/reasoning,
+        全局缺省已在请求构建合并层停发不入请求体, 到达此处即显式值; 值="default" 不发字段),
         Chat 专属字段(frequency/presence penalty、seed 等)不带出 — 小欧 2026-12-10
         """
         items = _convert_messages(chat_body.get("messages") or [])
@@ -245,8 +247,15 @@ class OpenCliAdapter(ProviderAdapter):
         max_tokens = chat_body.get("max_tokens") or chat_body.get("max_completion_tokens")
         if max_tokens:
             body["max_output_tokens"] = max_tokens
-        if isinstance(chat_body.get("reasoning"), dict):
-            body["reasoning"] = chat_body["reasoning"]
-        # 2026-12-10 小欧 三堂定版第一步：全局缺省 reasoning_effort（如 low）不再透传转换——经网关时由网关强制档兜底、直连走服务端缺省；显式 reasoning 对象（上一分支）仍透传
-        # 2026-12-10 小欧 采样参数停发（北京老陈令先行验证）：temperature/top_p 不再透传——全局缺省值（0.7/1.0）对 Responses 原生严格上游是噪音，与 opencode 默认不发对齐；显式调温需求走后续显式通道另行设计
+        # 2026-12-11 小欧 个性透传恢复: 全局缺省已在合并层停发(base_service), 请求体中出现的采样参数即显式个性值, 原样透传; 值="default" 为缺省哨兵不发字段(不选变体不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
+        if chat_body.get("temperature") is not None and chat_body.get("temperature") != "default":
+            body["temperature"] = chat_body["temperature"]
+        if chat_body.get("top_p") is not None and chat_body.get("top_p") != "default":
+            body["top_p"] = chat_body["top_p"]
+        _rsn = chat_body.get("reasoning")
+        if isinstance(_rsn, dict):
+            if _rsn.get("effort") != "default":
+                body["reasoning"] = _rsn
+        elif chat_body.get("reasoning_effort") and chat_body.get("reasoning_effort") != "default":
+            body["reasoning"] = {"effort": str(chat_body["reasoning_effort"])}
         return body

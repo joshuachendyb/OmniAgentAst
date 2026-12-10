@@ -96,7 +96,9 @@ const MODALITY_LABELS: Record<string, string> = {
   file: '文件',
 };
 
+// default=缺省哨兵(不选变体不覆盖, 后端翻译为不发送字段), 非推理档位值 — 小欧 2026-12-11
 const EFFORT_LABELS: Record<string, string> = {
+  default: '缺省',
   none: '关闭',
   minimal: '极低',
   low: '低',
