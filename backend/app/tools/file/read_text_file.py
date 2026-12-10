@@ -66,6 +66,7 @@ F1: read — 读取文本文件
 # 2026-12-06 小欧 - 读取结果改接 ReadOutcome(可疑/有损/原因): 判定可疑与内容有损分开表述,
 #   告警文案带上判定原因, 不再只给一句"可能乱码"。
 # 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-11 小欧 - action.params 编码回落实际检测编码: 用户未传 encoding 时把 used_encoding 写入 params(success/warning 两分支都传 encoding_name), 前端句子参数段恢复"文件名 | 编码X"两片段竖线 — 小欧 2026-12-11
 
 import time as _time_mod
 from pathlib import Path
@@ -106,6 +107,8 @@ def _build_read_text_file_llm_data(
         _act_params["tail"] = user_tail
     if user_encoding:
         _act_params["encoding"] = user_encoding
+    elif encoding_name:
+        _act_params["encoding"] = encoding_name  # 用户未传时回落实际检测编码(句子参数段保两片段, 与 summary 同源) — 小欧 2026-12-11
     # 2026-10-05 小欧 - 信息顺序整改(小欧): _pi 由"拼在结果量尾部"改为"分段列表 join 后前置",
     #   呈现次序统一为「路径 → 成功 → 用户参数(行起/取N行/尾部N行/编码) → 读取量(行/总行) → 字节」;
     #   先说读哪一段(定位信息), 再说读回多少(结果量)。原实现逐条 if 累加前导逗号, 改 join 后无多余分隔符。
@@ -349,7 +352,7 @@ async def read(
             llm_data = _build_read_text_file_llm_data(
                 "warning", duration_ms, file_path=file_path,
                 line_count=_line_count, total_lines=_total_lines, file_size=file_size, detail=_warning,
-                hint=warning_hint,
+                hint=warning_hint, encoding_name=used_encoding or "",
                 user_offset=offset, user_limit=limit, user_tail=tail, user_encoding=encoding,
             )
             _data.pop("start_line", None); _data.pop("end_line", None)

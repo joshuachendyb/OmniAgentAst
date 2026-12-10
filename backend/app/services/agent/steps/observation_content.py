@@ -9,6 +9,8 @@
 # 2026-10-13 小欧 - 三堂会审5修复: duration加not-bool守卫(_build_item/render_line各一, 防True产出0.0s);
 #   PARAM_ZH补text裸值(防text=英文泄漏); 删render_line内dest死分支(_pick_params已删, 永不到达);
 #   注释计数84→86(FILE/DOCUMENT dest表述改整项丢弃) — 小欧 2026-10-13
+# 2026-12-11 小欧 - 字段竖线分隔规范: render_line 外层字段(工具名/中文名/参数段/message 三态短句/耗时)统一以 " | " 拼接(参数段内部原有竖线不变), 新工具天然同口径、不再靠参数多寡偶然成形 — 小欧 2026-12-11
+# 2026-12-11 小欧 - AGENT 组键名补登记: PARAM_ZH 增 scope/scope_ref/entity_type/importance/tags/agent/description 七键中文模板 + BOOL_ZH 增 background(后台执行/前台执行), 消除 memory 两件套与 subagent 句子的英文键名与 True 泄漏 — 小欧 2026-12-11
 import json
 from typing import Any, Dict, List
 
@@ -226,7 +228,7 @@ def _basename(value: Any) -> str:
 
 
 # 参数中文显示映射: 只作用于 content 句子渲染（3.4.2）, content_items 存原始键值 — 小欧 2026-10-12
-# 共 86 条 = 保留列 82 键 + edit 派生 2 键 + shell_type/text, 与 3.4.2 表逐条对应, 句子里不出现任何英文键名
+# 共 93 条 = 原 86 条(保留列 82 键 + edit 派生 2 键 + shell_type/text) + AGENT 组补登记 7 键(scope/scope_ref/entity_type/importance/tags/agent/description, 2026-12-11), 句子里不出现任何英文键名
 PARAM_ZH = {
     # 路径裸值（3.4.2.1, PATH_LIKE 分支先取文件名再套用本模板）
     "path": "{v}",
@@ -259,6 +261,7 @@ PARAM_ZH = {
     "callback": "{v}",
     # 中文显示（3.4.2.5）
     "action": "操作{v}",
+    "agent": "代理{v}",
     "allowed_domains": "允许域名{v}",
     "amount": "数量{v}",
     "append": "追加{v}",
@@ -273,11 +276,13 @@ PARAM_ZH = {
     "cwd": "目录{v}",
     "delay": "延迟{v}秒",
     "delta": "增量{v}",
+    "description": "描述{v}",
     "direction": "方向{v}",
     "dry_run": "试运行{v}",
     "duration": "持续{v}秒",
     "encoding": "编码{v}",
     "end": "结束{v}",
+    "entity_type": "实体类型{v}",
     "filter_title": "过滤标题{v}",
     "force": "强制{v}",
     "format": "格式{v}",
@@ -285,6 +290,7 @@ PARAM_ZH = {
     "group_by": "按{v}分组",
     "height": "高度{v}",
     "host": "主机{v}",
+    "importance": "重要度{v}",
     "include_hidden": "含隐藏{v}",
     "info_type": "信息{v}",
     "interval": "间隔{v}秒",
@@ -301,12 +307,15 @@ PARAM_ZH = {
     "recursive": "递归{v}",
     "region": "区域{v}",
     "schedule": "计划{v}",
+    "scope": "范围{v}",
+    "scope_ref": "范围引用{v}",
     "select_columns": "取列{v}",
     "sheet_name": "表{v}",
     "shell_type": "Shell{v}",
     "start": "开始{v}",
     "state": "状态{v}",
     "table_name": "表名{v}",
+    "tags": "标签{v}",
     "task_name": "任务{v}",
     "timer_id": "定时器{v}",
     "type": "类型{v}",
@@ -333,11 +342,12 @@ def _zh_param(key: str, text: str) -> str:
 # 布尔参数肯定/否定词（3.4.2.6, 句子里不出现 True/False）— 小欧 2026-10-12
 BOOL_ZH = {
     "append": ("追加", "覆盖"),
+    "background": ("后台执行", "前台执行"),
     "confirm_ddl": ("已确认", "未确认"),
-    "dry_run": ("试运行", "正式执行"),
-    "force": ("强制", "不强制"),
-    "include_hidden": ("含隐藏", "不含隐藏"),
-    "recursive": ("递归", "不递归"),
+    "dry_run": ("模拟运行", "正式执行"),
+    "force": ("强制", "灵活"),
+    "include_hidden": ("含隐藏", "无隐藏"),
+    "recursive": ("递归", "单层"),
 }
 
 
@@ -390,7 +400,8 @@ def render_line(item: Dict[str, Any]) -> str:
     duration = item.get("duration_ms")
     if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration > 0:
         parts.append(f"({duration / 1000:.1f}s)")
-    return " ".join(p for p in parts if p)
+    # 字段竖线分隔规范(北京老陈令): 外层各字段一律 " | " 拼接, message 三态短句前后、耗时段均有竖线, 与参数段内部竖线同口径 — 小欧 2026-12-11
+    return " | ".join(p for p in parts if p)
 
 
 def build_content_items(tool_result: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
