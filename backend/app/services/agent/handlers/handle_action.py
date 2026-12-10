@@ -329,7 +329,8 @@ async def handle_action(agent, parsed: Dict) -> dict:
     # 2026-11-10 小欧 语义修正(被拒≠进展): 有真实执行才归零; 全拒轮与reasoning-only同权计入无进展连击, 超限终止 —
     #   原无条件归零使假动作(未注册工具)反复清哨兵, REASONING_ONLY_MAX_ROUNDS 永不可达(实证beam-free 19轮)
     if _exec_calls:
-        note_progress(agent)
+        # 2026-12-10 小欧 keep_short_final: 工具进展不洗短答连击(续跑提醒要求调工具, 归零则短答→工具死循环不终, 实测 SubQ 连轮被拦 10+ 轮) — 小欧 2026-12-10
+        note_progress(agent, keep_short_final=True)
         note_tool_round(agent)  # 2026-12-09 小欧 短答防御门槛计数: 真实执行轮递增(全拒轮不计, 唯一写者guard)
     elif note_reasoning_only(agent):
         logger.warning(f"[handle_action] 连续{agent._consecutive_reasoning_only}轮无进展(全拒/未注册工具, step={step}), 终止任务")
