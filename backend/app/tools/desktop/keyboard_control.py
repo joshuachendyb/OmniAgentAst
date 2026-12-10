@@ -13,6 +13,7 @@ keyboard_control — 键盘控制
 # 2026-07-30 - 小欧 - 删除未使用的List/ERR_KEY_COMBO import;helper error_detail去掉冗余安装提示(主函数hint已有)
 # 2026-07-30 - 小欧 - 删除未使用的_key_combo函数(内嵌List[str]但List import已删,会NameError)
 # 2026-12-08 小欧 - status.message 收敛为成功/完成但有警告/失败三态; 失败原因保留在detail/hint
+# 2026-12-11 小欧 - error分支status.message由失败加action改回纯三态词失败: action已在params/summary, 原因保留detail/hint — 小欧-2026-12-11
 import time as _time_mod
 from typing import Any, Dict, Literal
 
@@ -32,7 +33,7 @@ def _build_keyboard_control_llm_data(exec_code: str, duration_ms: int, action: s
         return {
             "summary": f"键盘{action}，失败：{detail}",
             "action": {"tool": "keyboard_control", "tool_zh": "键盘控制", "params": _act_params},
-            "status": {"exec_code": "error", "message": f"失败：{action}", "code": err_code or ERR_INVALID_ACTION, "detail": detail, "hint": hint if hint else "请使用支持的操作类型"},
+            "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_INVALID_ACTION, "detail": detail, "hint": hint if hint else "请使用支持的操作类型"},
             "duration_ms": duration_ms, "metrics": {},
         }
     return {

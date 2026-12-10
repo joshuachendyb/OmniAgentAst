@@ -12,6 +12,7 @@
 # 2026-10-17 小欧 - 接入 path_utils.check_path_four_level 四级合法性总入口(输出目标用 WRITE)
 # 2026-11-21 小欧 - 产物声明迁出 tool_response: 改 declare_artifact_file 挂 other_data["artifacts"],
 #   条目补 form(file/dir/url) 形态(五字段契约见 app/utils/artifacts.py) — 小欧-2026-11-21
+# 2026-12-11 小欧 - success分支status.message改回纯成功三态词: 删chart_type回声, chart_type/dest保留params/summary — 小欧-2026-12-11
 """
 generate_chart — 使用matplotlib生成数据可视化图表
 【2026-06-22 小健】从 dataanalysis_tools.py 拆分为独立文件
@@ -20,7 +21,6 @@ generate_chart — 使用matplotlib生成数据可视化图表
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 import json
 import os
 import time as _time_mod
@@ -33,8 +33,8 @@ from app.tools.dataanalysis.data_loader import load_data_to_df
 from app.tools.tool_constants import ERR_DOC_CHART_GENERATE, GENERATE_CHART_OUTPARM_LIMIT_DATA
 from app.tools.tool_fc_helper import _check_module
 from app.tools.tool_response import build_error, build_success
-from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
 from app.tools.toolhelper.error_hints import hint_for_data_error
+from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
 from app.utils.path_utils import (  # 2026-10-16 小欧 - 仅业务警告, 合法性归路径安全层; 2026-11-20 小欧 - 落点改用 get_tool_dir(会话默认目录优先)  # 2026-10-17 小欧 - 路径四级合法性总入口
     OpCategory,
     check_path_four_level,
@@ -84,7 +84,7 @@ def _build_generate_chart_llm_data(exec_code, duration_ms, chart_type="", dest="
     return {
         "summary": f"生成图表{_target}，成功：{chart_type}，已保存为{dest}",  # 2026-10-14 小欧 - summary 统一口径: 半角冒号改全角 — 小欧-2026-10-14
         "action": {"tool": "generate_chart", "tool_zh": "生成图表", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"成功：{chart_type}已保存", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": metrics,
     }

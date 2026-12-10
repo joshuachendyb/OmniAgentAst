@@ -20,6 +20,7 @@ set_window_state — 窗口状态操作(maximize/minimize/restore/topmost/unpin)
 # 2026-08-09 - 小欧 - 修复COM05 E2E暴露bug: 当前pywin32 build的win32gui缺失IsZoomed属性, maximize验证改GetWindowPlacement检测SW_SHOWMAXIMIZED(IsIconic仍存在,minimize/restore不受影响)
 # 2026-10-12 小欧 - tool_zh改短名词: 窗口状态→设窗口状态
 # 2026-12-08 小欧 - status.message 收敛为三态词; action/窗口标题/匹配数不放入message
+# 2026-12-11 小欧 - success分支status.message由成功加action改回纯成功三态词: action/窗口标题保留params/summary — 小欧-2026-12-11
 
 import time as _time_mod
 from typing import Any, Dict
@@ -93,7 +94,7 @@ def _build_set_window_state_llm_data(exec_code: str, duration_ms: int, action: s
     return {
         "summary": summary,
         "action": {"tool": "set_window_state", "tool_zh": "设窗口状态", "params": _act_params},
-        "status": {"exec_code": "success", "message": f"成功：{action}", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms, "metrics": metrics,
     }
 
