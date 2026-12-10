@@ -294,8 +294,9 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="全局推理深度默认值，只列所有推理模型都支持的三个核心值(low/medium/high)。"
                      "少数派值(none/minimal/xhigh/max)各模型支持不同，放全局会导致切模型时HTTP 400，"
                      "需在模型参数里单独配置"),
-        _item("llm.context_length_default", "int", "默认上下文窗口", DEFAULT_CONTEXT_LENGTH, range_=[200000, 2000000],
-              notice="全局默认:模型一次能记住的内容总量默认值（单个模型没单独配置时用这个），约 25.6 万 token"),
+        # 2026-12-10 小欧 - 上限 2000000→5000000(已有400万级窗口的模型, 上限须容纳其声明值) — 小欧-2026-12-10
+        _item("llm.context_length_default", "int", "默认上下文窗口", DEFAULT_CONTEXT_LENGTH, range_=[200000, 5000000],
+              notice="全局默认:模型一次能记住的内容总量默认值（单个模型没单独配置时用这个），约 25.6 万 token；上限500万以容纳400万级窗口的模型"),
     ]},
     # 4.2 模型（model，结构化语义；CRUD 由 model_service 承接，见 9.1.3）
     "model": {"label": "模型", "items": [

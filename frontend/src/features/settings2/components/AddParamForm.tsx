@@ -43,6 +43,7 @@
 //   ④PARAM_PRESETS 整块迁移至 modelUtils.ts(ModelModals 亦需消费，组件间互引数据是分层异味，
 //   数据层与 PARAM_DEFAULT_RANGES 同住)，本文件只消费不定义，initValuesOf/presetValid 取型不变 — 小欧-2026-10-10
 // 2026-11-09 小欧 - 删未使用的 PARAM_DEFAULT_RANGES import（默认值已由 modelUtils 内部消费）— 小欧-2026-11-09
+// 2026-12-10 小欧 - context_length 预设上限随单源 PARAM_DEFAULT_RANGES 2000000→5000000(400万级窗口模型) — 小欧-2026-12-10
 import React, { useState } from 'react';
 import { Button, Checkbox, Input, Radio, Select, Switch } from 'antd';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';

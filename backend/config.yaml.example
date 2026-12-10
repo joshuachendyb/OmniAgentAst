@@ -741,7 +741,7 @@ llm:
     presence_penalty: 0       # 正值惩罚已出现过的词（鼓励新话题），负值鼓励重复已出现的词，0=不启用
     reasoning_effort: low     # 全局推理深度默认值，只列所有推理模型都支持的三个核心值(low/medium/high).默认low
     enable_thinking: true     # 思考开关默认值: 开=模型先思考再回答; 关=直接回答。单模型可在模型参数里覆盖
-  context_length_default: 262144   # C类全局兜底（256K）：值域 200000~2000000
+  context_length_default: 262144   # C类全局兜底（256K）：值域 200000~5000000 — 小欧-2026-12-10
 
 # 调优配置（前端「调优」Tab 展示；9子组33键，network 已迁顶层）— 小欧-2026-09-23
 tuning:

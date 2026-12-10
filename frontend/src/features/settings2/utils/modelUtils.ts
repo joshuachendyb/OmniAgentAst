@@ -253,10 +253,11 @@ export const KNOWN_CAPABILITY_VALUES: ReadonlySet<string> = new Set(
 // 2026-09-25 05:44:50 小健 - 模型参数默认范围单源（北京老陈选定前端兜底统一显示形态）：
 //   AddParamForm 预设表与 ModelParams 渲染共用，杜绝两处范围漂移（如 context_length 上限 900000↔2000000）— 小健-2026-09-25
 // 2026-11-01 小欧 - 键名统一 context_limit → context_length（与后端 yaml 真源/厂商通用名同名）— 小欧-2026-11-01
+// 2026-12-10 小欧 - context_length 上限 2000000→5000000(已有400万级窗口模型, 与后端注册表范围同步) — 小欧-2026-12-10
 export const PARAM_DEFAULT_RANGES: Readonly<
   Record<string, { min: number; max: number }>
 > = {
-  context_length: { min: 1000, max: 2000000 },
+  context_length: { min: 1000, max: 5000000 },
   temperature: { min: 0, max: 2 },
   max_tokens: { min: 1, max: 100000 },
   top_p: { min: 0, max: 1 },
