@@ -131,6 +131,7 @@
 #   增 session_id 透传(附件记录会话收权) — 小欧-2026-11-14
 # 2026-11-15 小欧 - 块标签归单一真源: 目录块/引用块标签改引 app.wire_prefix(ENV_WS_OPEN/ENV_WS_CLOSE),
 #   本模块不再自持字面量与再导出 — 小欧-2026-11-15
+# 2026-12-10 小欧 推理闭环落历史: add_assistant_message/add_assistant_tool_call增reasoning_items参数, sidecar以内部键落对话历史(chat发送前剥除) — 小欧-2026-12-10
 """
 MessageBuilder — conversation_history 状态管理器
 
@@ -361,7 +362,8 @@ class MessageBuilder:
 
     def add_assistant_tool_call(self, tool_calls: list,
                                 content: Optional[str] = None,
-                                reasoning: Optional[str] = None) -> AssistantMessage:
+                                reasoning: Optional[str] = None,
+                                reasoning_items=None) -> AssistantMessage:
         """添加assistant工具调用消息 — 北京老陈 2026-06-25
 
         配对说明:
@@ -371,7 +373,10 @@ class MessageBuilder:
         — 小欧 2026-07-12 — 小欧 2026-07-19 新增 reasoning 参数: 存入 LLM 推理链到 conversation history
         """
         msg = AssistantMessage(content=content, tool_calls=tool_calls, reasoning=reasoning)
-        self.conversation_history.append(message_to_dict(msg))
+        _d = message_to_dict(msg)
+        if reasoning_items:
+            _d["_reasoning_items"] = list(reasoning_items)  # 2026-12-10 小欧 推理闭环 sidecar 落历史（工具轮回放凭据）
+        self.conversation_history.append(_d)
         return msg
 
     def add_tool_result(self, tool_call_id: str, content: str, summary: str = "") -> ToolResultMessage:
@@ -533,13 +538,13 @@ class MessageBuilder:
         if tool_calls and not has_existing_assistant:
             llm_content = fc_context.get("llm_content", "") or None
             llm_reasoning = fc_context.get("llm_reasoning", "") or None  # 2026-07-19 小欧 新增reasoning传递
-            self.add_assistant_tool_call(tool_calls, content=llm_content, reasoning=llm_reasoning)
+            self.add_assistant_tool_call(tool_calls, content=llm_content, reasoning=llm_reasoning, reasoning_items=fc_context.get("llm_reasoning_items"))  # 2026-12-10 小欧 推理闭环 sidecar 透传
         elif tool_call_id and not has_existing_assistant:
             self.add_assistant_tool_call([])
         elif not has_existing_assistant:
             llm_content = fc_context.get("llm_content", "") or ""
             llm_reasoning = fc_context.get("llm_reasoning", "") or None  # 2026-07-19 小欧 新增reasoning传递
-            self.add_assistant_tool_call([], content=llm_content, reasoning=llm_reasoning)
+            self.add_assistant_tool_call([], content=llm_content, reasoning=llm_reasoning, reasoning_items=fc_context.get("llm_reasoning_items"))  # 2026-12-10 小欧 推理闭环 sidecar 透传
         self.add_tool_result(tool_call_id, observation_text)
 
     def add_observation(self, observation_text: str, fc_context: Dict) -> None:
@@ -575,11 +580,15 @@ class MessageBuilder:
         if raw and len(raw) > len(msg.get(key) or ""):
             msg[key] = raw
 
-    def add_assistant_message(self, content: str) -> AssistantMessage:
+    def add_assistant_message(self, content: str, reasoning_items=None) -> AssistantMessage:
         """追加assistant最终回答到conversation_history — 2026-06-25 小欧 J-1修复: 封装统一入口
-        北京老陈 2026-06-25: 返回类型化AssistantMessage对象"""
+        北京老陈 2026-06-25: 返回类型化AssistantMessage对象
+        2026-12-10 小欧 推理闭环：reasoning_items sidecar 随消息落历史（Responses 回放凭据，chat 发送前剥除）"""
         msg = AssistantMessage(content=content)
-        self.conversation_history.append(message_to_dict(msg))
+        _d = message_to_dict(msg)
+        if reasoning_items:
+            _d["_reasoning_items"] = list(reasoning_items)
+        self.conversation_history.append(_d)
         return msg
 
     def pop_temp_messages(self) -> int:

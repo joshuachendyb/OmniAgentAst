@@ -5,6 +5,7 @@
 #   client_sdk 主循环仅在 _is_responses 时逐帧落地本模块产物。第三种异构协议(如 Anthropic
 #   /v1/messages)届时新增同级兄弟模块并按 protocol 能力位分派, 禁止 provider 化(归属边界)。
 # 编辑历史: 2026-09-24 小欧 新建(client_sdk v3.7.1 八个成员整体搬迁, 依赖仅 json/typing, 零行为变更)
+# 编辑历史: 2026-12-10 小欧 推理状态闭环捕获侧: reasoning 项 done/completed 提取 sidecar(id/encrypted_content/summary) 透传帧层供回放; usage 键名归一(input/output→prompt/completion)
 
 import json
 from typing import Dict, Optional, Set
@@ -30,6 +31,40 @@ def _tool_meta(name, call_id, item_id, arguments, *, full=False, is_new=False) -
     if is_new:
         m["is_new"] = True
     return m
+
+
+def _reasoning_item_of(item) -> Optional[Dict]:
+    """Responses reasoning 项 → 回放 sidecar（id/encrypted_content/summary 纯文本列表）— 小欧 2026-12-10 对齐 opencode lowerReasoning 捕获口径：只认服务端项（带 id 或 encrypted），无凭据纯文本不回放"""
+    if not isinstance(item, dict) or item.get("type") != "reasoning":
+        return None
+    _id = item.get("id") or ""
+    _enc = item.get("encrypted_content")
+    if not _id and not _enc:
+        return None
+    _summary = []
+    for _sp in item.get("summary") or []:
+        if isinstance(_sp, dict) and _sp.get("text"):
+            _summary.append(str(_sp["text"]))
+    return {"id": _id, "encrypted_content": _enc, "summary": _summary}
+
+
+def _normalize_usage(usage) -> Optional[Dict]:
+    """Responses usage 键名归一到内部 chat 口径（input→prompt、output→completion）— 小欧 2026-12-10"""
+    if not isinstance(usage, dict) or not usage:
+        return usage if isinstance(usage, dict) and usage else None
+    _p = usage.get("input_tokens", usage.get("prompt_tokens"))
+    _c = usage.get("output_tokens", usage.get("completion_tokens"))
+    _t = usage.get("total_tokens")
+    if _t is None and isinstance(_p, int) and isinstance(_c, int):
+        _t = _p + _c
+    _out = {}
+    if _p is not None:
+        _out["prompt_tokens"] = _p
+    if _c is not None:
+        _out["completion_tokens"] = _c
+    if _t is not None:
+        _out["total_tokens"] = _t
+    return _out or usage
 
 
 def _chat_frame(delta: Dict, *, finish_reason: Optional[str] = None,
@@ -99,6 +134,9 @@ def _norm_responses_delta(data: Dict) -> Dict:
             if data.get("arguments") else {}
     if et == "response.output_item.done":
         item = data.get("item") or {}
+        if item.get("type") == "reasoning":
+            _ri = _reasoning_item_of(item)
+            return {"reasoning_item": _ri} if _ri else {}
         if item.get("type") == "function_call":
             return {"tool": _tool_meta(item.get("name") or "", item.get("call_id"),
                                        item.get("id") or item.get("call_id"),
@@ -135,6 +173,7 @@ def _responses_completed_eval(ev: Dict) -> tuple:
     resp = ev.get("response") or {}
     content_full = None
     fr = "stop"
+    reasoning_items = []  # 2026-12-10 小欧 completed 回放兜底收集（done 事件未捕获时的补来源）
     if resp.get("incomplete_details"):
         fr = "length"
     else:
@@ -143,12 +182,18 @@ def _responses_completed_eval(ev: Dict) -> tuple:
                 continue
             if oi.get("type") == "function_call":
                 fr = "tool_calls"
+            elif oi.get("type") == "reasoning":
+                _ri = _reasoning_item_of(oi)
+                if _ri:
+                    reasoning_items.append(_ri)
             elif oi.get("type") == "message" and content_full is None:
                 content_full = _first_output_text(oi.get("content"))
     usage = resp.get("usage")
     meta: Dict = {"finish_reason": fr}
     if usage:
-        meta["usage"] = usage
+        meta["usage"] = _normalize_usage(usage)
+    if reasoning_items:
+        meta["reasoning_items"] = reasoning_items
     return content_full, meta
 
 
@@ -165,6 +210,9 @@ def _fold_emit_delta(norm: Dict, st: _DeltaFoldState) -> Optional[Dict]:
     if norm.get("reasoning"):
         # v3.7 reasoning 增量: 独立通道, 与正文 content 互不干扰, 消费侧走 is_reasoning
         return {"reasoning_content": norm["reasoning"]}
+    if norm.get("reasoning_item"):
+        # 2026-12-10 小欧 推理状态闭环捕获：done 项 sidecar 直透帧层（不进显示通道，消费侧累积落历史回放）
+        return {"reasoning_item": norm["reasoning_item"]}
     tool = norm.get("tool")
     if not tool:
         return None

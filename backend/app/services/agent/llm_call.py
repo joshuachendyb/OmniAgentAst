@@ -91,6 +91,7 @@
 #   跟踪 _summarizing_started, 流程结束(成功/失败)统一 emit_notice(summarizing, done) 复位
 # 2026-12-01 opencode - 重试通知解耦(SRP): call_llm_text_task 新增 notice_kind 参数, None=不发通知;
 #   仅 summary 显式传 summarizing 保持可见, fetchpage/记忆摄取复用不再冒充"摘要"文案; 桩 _notice_started 复位。
+# 2026-12-10 小欧 推理闭环累积: loop内按id去重收集chunk.reasoning_items(带encrypted优先), 随action/answer解析结果透传builders落历史 — 小欧-2026-12-10
 
 """
 llm_call — LLM流式调用入口(从llm_stream改名, 8.5拆分后专注"发起调用+重试+降级")
@@ -180,6 +181,7 @@ async def call_llm_stream(agent, messages: list, openai_tools: list = None):
     full_content = ""
     full_reasoning = ""
     tool_calls_result = None
+    reasoning_items_result = []  # 2026-12-10 小欧 推理闭环：本轮 Responses reasoning sidecar 累积（按 id 去重，带 encrypted 者优先），随解析结果落历史回放
     stream_error = None
     usage_data = None
     tool_choice = get_config().get("tuning.llm.tool_choice", _D_TOOL_CHOICE) if openai_tools else None
@@ -251,6 +253,17 @@ async def call_llm_stream(agent, messages: list, openai_tools: list = None):
                 else:
                     tool_calls_result.extend(chunk.tool_calls)
 
+            # 2026-12-10 小欧 推理闭环累积：sidecar 按 id 去重，带 encrypted 者覆盖同 id 旧项（done 帧晚于 added 帧）
+            for _ri in (getattr(chunk, "reasoning_items", None) or []):
+                if not isinstance(_ri, dict):
+                    continue
+                _rid = _ri.get("id")
+                _pos = next((i for i, x in enumerate(reasoning_items_result) if _rid and x.get("id") == _rid), None)
+                if _pos is None:
+                    reasoning_items_result.append(_ri)
+                elif _ri.get("encrypted_content"):
+                    reasoning_items_result[_pos] = _ri
+
             if chunk.content:
                 # is_reasoning 标记由 base_service.py 解析时打上（判定规则见 reasoning.py 模块注释）
                 # 此处只消费该标记：True → 思考区，False → 答案区 — 小欧 2026-07-12
@@ -312,7 +325,7 @@ async def call_llm_stream(agent, messages: list, openai_tools: list = None):
         _c = usage_data.get('completion_tokens', '?') if usage_data else '?'
         _t = usage_data.get('total_tokens', '?') if usage_data else '?'
         logger.info(f"[LLM] 解析结果: tool_calls({len(tool_calls_result)})={_fc_names}, tokens={_t}(prompt={_p}+completion={_c}), llm_dur={llm_elapsed:.2f}s")
-        yield _build_tool_calls_response(full_content, tool_calls_result, usage_data, agent, full_reasoning)
+        yield _build_tool_calls_response(full_content, tool_calls_result, usage_data, agent, full_reasoning, reasoning_items=reasoning_items_result)
         return
 
     # ════════════════════════════════════════════════════
@@ -354,7 +367,7 @@ async def call_llm_stream(agent, messages: list, openai_tools: list = None):
                     }]
                     tool_calls_result = [extracted]
                     yield _build_tool_calls_response(
-                        full_content, tool_calls_result, usage_data, agent, full_reasoning or "")
+                        full_content, tool_calls_result, usage_data, agent, full_reasoning or "", reasoning_items=reasoning_items_result)
                     return
                 logger.info(f"[LLM] 提取 tool_name={extracted['tool_name']} 不在可用清单, 跳过XML执行, 回落answer")
 
@@ -366,7 +379,7 @@ async def call_llm_stream(agent, messages: list, openai_tools: list = None):
     _c = usage_data.get('completion_tokens', '?') if usage_data else '?'
     _t = usage_data.get('total_tokens', '?') if usage_data else '?'
     logger.info(f"[LLM] 解析结果: answer, len={len(content)}, tokens={_t}(prompt={_p}+completion={_c}), llm_dur={llm_elapsed:.2f}s")
-    yield _build_answer_response(full_content, full_reasoning, usage_data, agent, _finish_reason)
+    yield _build_answer_response(full_content, full_reasoning, usage_data, agent, _finish_reason, reasoning_items=reasoning_items_result)
 
 
 async def call_llm_with_fallback(agent, messages, openai_tools, max_response_retries: Optional[int] = None):

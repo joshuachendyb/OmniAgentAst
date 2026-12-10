@@ -109,6 +109,7 @@
 #   撤provider硬编码if改合并层认model_params.<model>.<键>显式null/false=移除该默认键, 摘除声明随config走, 代码零模型名 — 小欧-2026-11-10
 # 2026-11-10 小欧 - 摘除契约通用化: 单键if改遍历merged_params循环摘除(is None or is False判别, 规避0==False误摘数值0),
 #   reasoning_effort等任一默认键显式null/false均可摘(原只摘chat_template_kwargs一个键, 声明通用实现半成品)
+# 2026-12-10 小欧 - _parse_sse_data透传 reasoning_item(s) 独立帧(StreamChunk.reasoning_items, 空正文不进显示通道; 供llm_call累积落历史回放) — 小欧-2026-12-10
 """
 LLM 核心模块 — BaseAIService
 
@@ -809,6 +810,12 @@ class BaseAIService:
                 yield StreamChunk(content=reasoning_text, chunk_model=self.llm_model, is_done=False, is_reasoning=True, raw_data=data_str)
             if content:
                 yield StreamChunk(content=content, chunk_model=self.llm_model, is_done=False, is_reasoning=False, raw_data=data_str)
+            _ri = delta.get("reasoning_item")  # 2026-12-10 小欧 推理闭环捕获：单项 sidecar 独立成帧（空正文不进显示通道，llm_call 累积落历史）
+            if _ri:
+                yield StreamChunk(content="", chunk_model=self.llm_model, is_done=False, reasoning_items=[_ri], raw_data=data_str)
+            _ris = delta.get("reasoning_items")  # completed 兜底批量 sidecar
+            if _ris:
+                yield StreamChunk(content="", chunk_model=self.llm_model, is_done=False, reasoning_items=list(_ris), raw_data=data_str)
             if not reasoning_text and not content:
                 tool_calls_delta = delta.get("tool_calls", [])
                 if not tool_calls_delta:

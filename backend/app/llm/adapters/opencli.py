@@ -9,9 +9,10 @@
   input; 文件以 input_file.file_data 内联数据发送, 绝不携带 file_id
   (上游见 file_id 即按"已上传文件"处理并拒绝, 数据本身却无处可取);
   其余模型保持 /chat/completions 原样, 既有链路零行为变化 — 小欧 2026-12-10
+  2026-12-10 增补: system 改首条 developer 项(对齐 opencode lowerConversation)、历史 reasoning sidecar 回放为 reasoning 项并带 store:false+include 无状态头、parallel_tool_calls 仅显式禁用时透传、temperature/top_p/effort 全局缺省停发 — 小欧 2026-12-10
 """
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from app.llm.adapters.base import ProviderAdapter
 
@@ -107,11 +108,12 @@ def _blocks_text(parts: List[Dict[str, Any]]) -> str:
     return "".join(str(p.get("text") or "") for p in parts if p.get("type") in ("input_text", "output_text"))
 
 
-def _convert_messages(messages: List[Any]) -> Tuple[str, List[Dict[str, Any]]]:
-    """Chat messages → (instructions 文本, Responses input 条目列表)。
+def _convert_messages(messages: List[Any]) -> List[Dict[str, Any]]:
+    """Chat messages → Responses input 条目列表（system 折叠为首条 developer 项，对齐 opencode lowerConversation）。
 
-    system 折叠进 instructions, developer/user/assistant 成 message 条目,
+    system 文本折叠进首条 developer message, developer/user/assistant 成 message 条目,
     tool_calls 拆 function_call 条目, tool 结果成 function_call_output 条目;
+    历史 _reasoning_items sidecar 在该轮之前回放为 reasoning 项（2026-12-10 推理闭环）,
     reasoning_content 等 chat 侧附加字段不带出(无服务端凭据的 reasoning 上游必拒)。
     """
     instructions: List[str] = []
@@ -137,6 +139,17 @@ def _convert_messages(messages: List[Any]) -> Tuple[str, List[Dict[str, Any]]]:
             continue
         if role not in ("user", "assistant", "developer"):
             role = "user"
+        # 2026-12-10 小欧 推理回放：sidecar 服务端项在本轮消息/工具调用之前发出（无 id/encrypted 的条目不发，同 opencode lowerReasoning 口径）
+        for _ri in msg.get("_reasoning_items") or []:
+            if not isinstance(_ri, dict) or not (_ri.get("id") or _ri.get("encrypted_content")):
+                continue
+            _ritem: Dict[str, Any] = {"type": "reasoning"}
+            if _ri.get("id"):
+                _ritem["id"] = _ri["id"]
+            _ritem["summary"] = [{"type": "summary_text", "text": str(_t)} for _t in (_ri.get("summary") or [])]
+            if _ri.get("encrypted_content"):
+                _ritem["encrypted_content"] = _ri["encrypted_content"]
+            items.append(_ritem)
         parts = _convert_content(content, role)
         if parts:
             items.append({"type": "message", "role": role, "content": parts})
@@ -151,7 +164,10 @@ def _convert_messages(messages: List[Any]) -> Tuple[str, List[Dict[str, Any]]]:
                           "call_id": str(call.get("id") or ""),
                           "name": str(fn.get("name") or ""),
                           "arguments": str(args or "{}")})
-    return "\n\n".join(instructions), items
+    if instructions:
+        items.insert(0, {"type": "message", "role": "developer",
+                         "content": [{"type": "input_text", "text": "\n\n".join(instructions)}]})  # 对齐 opencode lowerConversation：system 为首条 developer 项而非顶层 instructions — 小欧 2026-12-10
+    return items
 
 
 def _convert_tools(tools: List[Any]) -> List[Dict[str, Any]]:
@@ -200,22 +216,21 @@ class OpenCliAdapter(ProviderAdapter):
     def to_responses_body(chat_body: Dict, model: str) -> Dict:
         """Chat 请求体 → Responses 请求体(完整消息转换, 非 Zen 的纯文本压平)。
 
-        文件块以 input_file.file_data 内联发送且不带 file_id 键; 采样参数只保留
-        Responses 标准字段(temperature/top_p/max_output_tokens/reasoning),
+        文件块以 input_file.file_data 内联发送且不带 file_id 键; 采样参数仅保留
+        max_output_tokens 与显式 reasoning 对象, temperature/top_p/effort 全局缺省不透传,
         Chat 专属字段(frequency/presence penalty、seed 等)不带出 — 小欧 2026-12-10
         """
-        instructions, items = _convert_messages(chat_body.get("messages") or [])
-        body: Dict[str, Any] = {"model": model, "input": items, "stream": True}
-        if instructions:
-            body["instructions"] = instructions
+        items = _convert_messages(chat_body.get("messages") or [])
+        body: Dict[str, Any] = {"model": model, "input": items, "stream": True,
+                                "store": False, "include": ["reasoning.encrypted_content"]}  # 无状态头：对齐 opencode statelessResponses（推理靠加密项回传，不依赖服务端存储）— 小欧 2026-12-10
         tools = _convert_tools(chat_body.get("tools") or [])
         if tools:
             body["tools"] = tools
             choice = _convert_tool_choice(chat_body.get("tool_choice"))
             if choice is not None:
                 body["tool_choice"] = choice
-            if isinstance(chat_body.get("parallel_tool_calls"), bool):
-                body["parallel_tool_calls"] = chat_body["parallel_tool_calls"]
+            if chat_body.get("parallel_tool_calls") is False:
+                body["parallel_tool_calls"] = False  # 2026-12-10 小欧 只透传显式禁用并行（true 用上游默认，与 opencode resolveParallelToolCalls 同口径）
         resp_fmt = chat_body.get("response_format")
         if isinstance(resp_fmt, dict) and resp_fmt.get("type") == "json_schema":
             # Chat 的 json_schema{json_schema:{name,schema}} → Responses text.format 的平铺形
@@ -227,15 +242,11 @@ class OpenCliAdapter(ProviderAdapter):
             body["text"] = {"format": fmt}
         elif isinstance(resp_fmt, dict) and resp_fmt.get("type"):
             body["text"] = {"format": resp_fmt}
-        if chat_body.get("temperature") is not None:
-            body["temperature"] = chat_body["temperature"]
-        if chat_body.get("top_p") is not None:
-            body["top_p"] = chat_body["top_p"]
         max_tokens = chat_body.get("max_tokens") or chat_body.get("max_completion_tokens")
         if max_tokens:
             body["max_output_tokens"] = max_tokens
         if isinstance(chat_body.get("reasoning"), dict):
             body["reasoning"] = chat_body["reasoning"]
-        elif chat_body.get("reasoning_effort"):
-            body["reasoning"] = {"effort": str(chat_body["reasoning_effort"])}
+        # 2026-12-10 小欧 三堂定版第一步：全局缺省 reasoning_effort（如 low）不再透传转换——经网关时由网关强制档兜底、直连走服务端缺省；显式 reasoning 对象（上一分支）仍透传
+        # 2026-12-10 小欧 采样参数停发（北京老陈令先行验证）：temperature/top_p 不再透传——全局缺省值（0.7/1.0）对 Responses 原生严格上游是噪音，与 opencode 默认不发对齐；显式调温需求走后续显式通道另行设计
         return body

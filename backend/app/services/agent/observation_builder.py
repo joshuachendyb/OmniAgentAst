@@ -20,6 +20,7 @@
 # 2026-12-02 小沈 - 禁用工具提示自适应: 替代方式只对实际在禁用名单内的工具给出(原硬编码 question/subagent 已启用, 会误导模型); 未收录工具统一指向现有工具组合; 精简品牌重复与标点
 # 2026-12-02 小沈 - 替代指引工具名订正: skill 替代由幻觉拼写 toolserach 改为真实注册名 searchtool(tool_search.py), 防 LLM 照错名调不存在的工具; 同步"其它"→"其他"口径
 # 2026-12-10 小欧 - patch 替代指引改为真实注册名 MultiEdit(批量编辑), 替代原泛指 edit/write — 小欧-2026-12-10
+# 2026-12-10 小欧 - 推理闭环透传: add_assistant_tool_call增传 fc_context.llm_reasoning_items 落历史 — 小欧-2026-12-10
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any, Dict, List
@@ -113,6 +114,7 @@ async def build_observation(ctx: ObservationContext) -> "tuple[List, Dict]":
         ctx.agent.message_builder.add_assistant_tool_call(
             _shared_tc, content=_fc.get("llm_content", "") or None,
             reasoning=_fc.get("llm_reasoning", "") or None,
+            reasoning_items=_fc.get("llm_reasoning_items"),  # 2026-12-10 小欧 推理闭环 sidecar 透传落历史
         )
 
     for call, result in zip_longest(ctx.all_calls, ctx.results):

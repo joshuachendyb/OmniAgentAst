@@ -67,6 +67,7 @@ FC-only重构: 删除mode参数, tools不为None时始终注入 — 小沈 2026-
    原先 _api_key 为私有字段全仓零读取, 子智能体只能另取配置易与主Agent实际使用不一致 — 小欧-2026-11-27
 编辑历史: 2026-12-10 小欧 - 非流式 request() 探针(adapter.endpoint_for 选中 Responses)时同样走
    _request_via_stream_collect 归一(opencli Responses 原生模型用), 未选中保持原非流式直通 — 小欧-2026-12-10
+编辑历史: 2026-12-10 小欧 - 推理状态闭环：completed 帧透传 reasoning_items sidecar（done 未捕获时的回放兜底）; _adapt_request 非 Responses 路径剥除 _reasoning_items（chat 通道不带内部凭据，Responses 转换在同函数消费在先）
 """
 
 import asyncio  # 2026-09-20 小欧 软配额信号量 — 小欧-2026-09-20
@@ -506,6 +507,11 @@ class LLMClient:
         _is_responses = _endpoint.endswith("/responses")   # 协议判定唯一来源 — 小欧 2026-09-24
         if _is_responses:
             body = self._adapter.to_responses_body(body, self.llm_model.model)   # messages→input, 双层tools→flat
+        else:
+            # 2026-12-10 小欧 推理闭环：chat 通道剥除内部推理 sidecar（Responses 转换已在上分支消费；常态无此键零拷贝）
+            _msgs = body.get("messages") or []
+            if any(isinstance(_m, dict) and "_reasoning_items" in _m for _m in _msgs):
+                body = {**body, "messages": [{k: v for k, v in _m.items() if k != "_reasoning_items"} if isinstance(_m, dict) else _m for _m in _msgs]}
         return _endpoint, body, self._adapter.per_request_headers(), _is_responses
 
     def _raise_http_error(self, response: httpx.Response, body_text: str) -> None:
@@ -727,6 +733,8 @@ class LLMClient:
                             _cfull, _meta = _responses_completed_eval(_ev)
                             if _cfull and not _state.saw_text_delta:
                                 yield _chat_frame({"content": _cfull})
+                            if _meta.get("reasoning_items"):
+                                yield _chat_frame({"reasoning_items": _meta["reasoning_items"]})  # 2026-12-10 小欧 completed 回放兜底 sidecar（done 事件未捕获时补来源）
                             yield _chat_frame({}, finish_reason=_meta["finish_reason"], usage=_meta.get("usage"))
                             continue
                         _emit = _fold_emit_delta(_norm_responses_delta(_ev), _state)

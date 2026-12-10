@@ -9,6 +9,7 @@
 # 2026-10-06 小欧 修 P1-02: _log_llm_response 的 response_content 走公共 truncate_text 截断预览
 #   (契约要求 截断版/完整版 分离, 原同传 assembled_json 致落盘两字段全等且体积翻倍)
 # 2026-11-04 小欧 _yield_error_response: rate_limit(自愈性外部限速,L1/L2可恢复)日志ERROR→WARNING, 致死类不动 — 小欧-2026-11-04
+# 2026-12-10 小欧 两构建器增 reasoning_items 透传: action入fc_context.llm_reasoning_items, answer入result.reasoning_items(空不带出); 供观察构建/答复落历史sidecar — 小欧-2026-12-10
 """
 llm_response_builder — LLM响应组装纯函数
 
@@ -38,7 +39,7 @@ def _resolve_chunk_model(agent):
     return getattr(agent, "_task_llm_model", None) or getattr(agent.llm_client, "llm_model", None)
 
 
-def _build_tool_calls_response(full_content, tool_calls_result, usage_data, agent, full_reasoning=""):
+def _build_tool_calls_response(full_content, tool_calls_result, usage_data, agent, full_reasoning="", reasoning_items=None):
     """构建action类型响应 — 小欧 2026-06-25 抽取_log_llm_response"""
     for tc in tool_calls_result:
         if "tool_params" in tc and tc["tool_params"] is None:
@@ -67,7 +68,7 @@ def _build_tool_calls_response(full_content, tool_calls_result, usage_data, agen
                       tool_name=first.get("tool_name", "?"), parallel_calls=len(_pending_calls))
     result = {
         "type": "action", "thought": full_content, "reasoning": full_reasoning,
-        "fc_context": {"tool_call_id": first.get("tool_call_id") or "", "tool_calls": built_tool_calls, "llm_content": full_content, "llm_reasoning": full_reasoning},  # 2026-07-19 小欧 新增/传递 llm_reasoning
+        "fc_context": {"tool_call_id": first.get("tool_call_id") or "", "tool_calls": built_tool_calls, "llm_content": full_content, "llm_reasoning": full_reasoning, "llm_reasoning_items": reasoning_items or []},  # 2026-07-19 小欧 新增/传递 llm_reasoning；2026-12-10 小欧 增 llm_reasoning_items 推理闭环 sidecar
         "_pending_calls": _pending_calls, "tool_name": first.get("tool_name", ""),
         "tool_params": first.get("tool_params") or {}, "tool_call_id": first.get("tool_call_id") or "",
         "params_raw_str": first.get("params_raw_str", ""),   # 主调用原始 arguments 串透传; 源=D0 base_service — 小欧 2026-08-23
@@ -118,7 +119,7 @@ def _yield_error_response(error_msg: str, agent, exc: Optional[BaseException] = 
     )
 
 
-def _build_answer_response(full_content, full_reasoning, usage_data, agent, finish_reason=None):
+def _build_answer_response(full_content, full_reasoning, usage_data, agent, finish_reason=None, reasoning_items=None):
     """构建answer类型响应 — 小欧 2026-06-25 抽取_log_llm_response
     
     type="answer" 的含义: agent 推断 LLM 已完成任务(无 tool_calls,仅文本输出),
@@ -130,6 +131,8 @@ def _build_answer_response(full_content, full_reasoning, usage_data, agent, fini
     assembled = {"content": full_content, "reasoning": full_reasoning}
     _log_llm_response(agent, json.dumps(assembled, ensure_ascii=False), "answer", usage_data, finish_reason=finish_reason)
     result = {"type": "answer", "content": full_content, "reasoning": full_reasoning, "finish_reason": finish_reason}
+    if reasoning_items:
+        result["reasoning_items"] = reasoning_items  # 2026-12-10 小欧 推理闭环 sidecar 随答复落历史（空不带出，chat 路径零污染）
     if usage_data is not None:  # 2026-07-22 - 小欧 - 修复: usage 为 None 时不添加 null 字段
         result["usage"] = usage_data
     # chunk 产物即 StreamChunk(create_payload_chunk 工厂构造, payload 装 answer dict 全保真) — 小欧 2026-09-06
