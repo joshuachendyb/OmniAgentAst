@@ -12,6 +12,7 @@
 # 2026-10-17 小欧 - 接入 path_utils.check_path_four_level 四级合法性总入口(仅判源 EXISTS; dest 语义是"新文件名"非路径, 判之会误拦)
 # 2026-11-21 小欧 - 产物声明迁出 tool_response: 改 declare_artifact_file 挂 other_data["artifacts"],
 #   条目补 form(file/dir/url) 形态(五字段契约见 app/utils/artifacts.py) — 小欧-2026-11-21
+# 2026-12-10 小欧 - rename成功status.message统一纯成功三态词; 同名无操作分支改warning(message=源文件和目标文件同名, changed=0): 未改动不谎报成功 — 小欧-2026-12-10
 """
 F13: rename_file — 重命名文件
 
@@ -21,7 +22,6 @@ F13: rename_file — 重命名文件
 # build3+llm_data只能在tool的main函数(对外公开的函数)中包装。违反此规则的代码视为不合规。
 # 【铁规2】工具返回原始data，禁止调用truncate_data_for_frontend。截断只能在前端yield层。
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
-# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
 
 import time as _time_mod
 from pathlib import Path
@@ -33,7 +33,7 @@ from app.tools.file.file_write_arbiter import (
 )
 from app.tools.file.move_file import _move_file_impl
 from app.tools.tool_constants import ERR_FILE_RENAME_FAILED
-from app.tools.tool_response import build_error, build_success
+from app.tools.tool_response import build_error, build_success, build_warning
 from app.utils.artifacts import declare_artifact_file  # 产物声明(五字段契约) — 小欧 2026-11-21
 from app.utils.path_utils import (  # 2026-10-17 小欧: 路径四级合法性总入口 + 保留字符原子(派生名格式检查用)
     OpCategory,
@@ -62,18 +62,26 @@ def _build_rename_file_llm_data(
             "duration_ms": duration_ms,
             "metrics": {},
         }
-    _summary = f"重命名文件{source} → {new_name}，成功" if new_name else f"重命名文件{source}"
     # 2026-10-05 小欧 - 单通道补 metrics(小欧): size 结构化承接文件大小
-    # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh, 成功后置, 去"重命名 "多余空格 — 小欧-2026-10-14
     _metrics: Dict[str, Any] = {}
     if file_size:
         _metrics["size"] = {"value": file_size, "text": f"{file_size}字节"}
     if changed is not None:
         _metrics["changed"] = {"value": changed, "text": f"{changed}项改动"}
+    if exec_code == "warning":
+        return {
+            "summary": f"重命名文件{source}，完成但有警告",
+            "action": {"tool": "rename", "tool_zh": "重命名", "params": _act_params},
+            "status": {"exec_code": "warning", "message": "源文件和目标文件同名", "code": "", "detail": "", "hint": hint if hint else "请确认新名称与原文件名不同"},
+            "duration_ms": duration_ms,
+            "metrics": _metrics,
+        }
+    # 2026-10-14 小欧 - summary 统一口径: 动词用 tool_zh, 成功后置, 去"重命名 "多余空格 — 小欧-2026-10-14
+    _summary = f"重命名文件{source} → {new_name}，成功" if new_name else f"重命名文件{source}"
     return {
         "summary": _summary,
         "action": {"tool": "rename", "tool_zh": "重命名", "params": _act_params},
-        "status": {"exec_code": "success", "message": ("成功：名称相同，无需重命名" if not new_name else f"成功：{source} → {new_name}"), "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},
         "duration_ms": duration_ms,
         "metrics": _metrics,
     }
@@ -115,16 +123,14 @@ async def rename(
             _same_size = src.stat().st_size if src.is_file() else 0
         except OSError:
             _same_size = 0
-        llm_data = _build_rename_file_llm_data("success", duration_ms, source, new_name=new_name, user_destination=destination, user_overwrite=overwrite, file_size=_same_size, changed=0)
-        llm_data["summary"] = f"重命名文件{source}，成功: {new_name}（名称相同，无需重命名）"
-        llm_data["status"]["message"] = "成功：名称相同，无需重命名"  # 2026-12-08 小欧 - 三态化丢尾恢复: 同名无操作提示拼回 message 尾部
+        llm_data = _build_rename_file_llm_data("warning", duration_ms, source, new_name=new_name, hint="请确认新名称与原文件名不同", user_destination=destination, user_overwrite=overwrite, file_size=_same_size, changed=0)
         # ---- observation_formatter route -------------------------------------------
         # branch: #21 fallback (key:val) — skipped path
         # trigger: 无上述20条分支匹配 — skipped/reason 不命中专用分支
         # handler: _format_scalar_data(data) — key | value 单行列表
         # file:    observation_formatter.py:214
         # ------------------------------------------------------------------------------
-        return build_success(data={}, llm_data=llm_data,
+        return build_warning(data={}, llm_data=llm_data,
                              other_data=declare_artifact_file({}, str(dst)))
 
     # 重命名目标登记写仲裁(impl 内层同任务登记幂等, 外层包裹保证rename层写意图显式) — 小欧 2026-09-20
