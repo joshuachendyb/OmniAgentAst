@@ -4,12 +4,14 @@
 # 编辑历史: 2026-09-23 小欧 新建
 # 编辑历史: 2026-10-11 小欧 键名 opencodeZen→ZenFree(与 config 模板/前端对齐); get_provider_adapter
 #   加固: is not None 判空 + 回落告警去歧义/同名去重(防假值对象/大小写漂移静默吞掉 + 防刷屏) — 小欧-2026-10-11
+# 编辑历史: 2026-12-10 小欧 注册 opencli 网关适配器(键名与 config 的 ai.opencli 一致) — 小欧-2026-12-10
 # 编辑历史: 2026-11-03 小欧 无专属适配器回落日志 WARNING→INFO(未适配厂商是常态, 已按 provider 去重) — 小欧-2026-11-03
 
 from typing import Dict, Set
 
 from app.llm.adapters.agnes import AgnesAdapter
 from app.llm.adapters.base import ProviderAdapter
+from app.llm.adapters.opencli import OpenCliAdapter
 from app.llm.adapters.opencodeZen import OpencodeZenAdapter
 from app.llm.adapters.sensenova import SensenovaAdapter
 from app.logger import logger
@@ -19,6 +21,7 @@ _DEFAULT_ADAPTER: ProviderAdapter = ProviderAdapter()
 
 _ADAPTERS: Dict[str, ProviderAdapter] = {
     "ZenFree": OpencodeZenAdapter(),
+    "opencli": OpenCliAdapter(),       # 本地网关: Responses 原生模型走 Responses — 小欧-2026-12-10
     "agnes": AgnesAdapter(),       # 生图方言(档位+ratio+return_base64) — 小欧-2026-11-20
     "sensenova": SensenovaAdapter(),  # 生图方言(size WIDTHxHEIGHT) — 小欧-2026-11-20
 }

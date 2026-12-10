@@ -866,6 +866,7 @@ edit 与 MultiEdit(工具注册名; 实现函数 multi_edit)共用同一份纯�
 | `shutdown` | [70] 停机收口 = `reset()` 换代归还 + 逐退休代 `drain`(timeout 为**全停机总预算**, 各代按剩余预算等, 耗尽即 warning 放行不阻塞退出) | timeout: float = 30.0 | None |
 | `get_provider_adapter` | provider 适配层唯一查询口(注册表分派, 未注册回落默认单例)；**消费点 2 处**: client_sdk 组头/门禁/body 转换, model_service 组 Authorization。新 provider 接入 = `_ADAPTERS` 加一行 + adapters/ 加文件, 其余代码零改动 | provider: str | ProviderAdapter |
 | `ProviderAdapter` | 适配基类(普通 class + 全 staticmethod, 非 Protocol/ABC 故无强制实现约束), 7 钩子默认行为==现状: `static_headers`(仅 Authorization) / `per_request_headers`(空) / `ensure_gate_body`(原样) / `endpoint_for`("/chat/completions") / `force_stream`(False) / `to_responses_body`(原样) / `error_message_map`(空)。**边界**: 只承载 HTTP 接缝差异与门禁 body/端点路由; schema/reasoning/工具别名属全局层绝不 provider 化 | — | Dict / bool / body |
+| `OpenCliAdapter` | opencli 网关适配器(Responses 原生模型 muse-*/subq-savant-* 前缀通配全量走 /responses: 文本/图片/文件/音频/视频块、工具定义与调用/结果完整转换, 文件只发 input_file.file_data 绝不带 file_id; 其余保持 Chat) | — | Dict(Chat body → Responses body) |
 
 
 ---

@@ -65,6 +65,8 @@ FC-only重构: 删除mode参数, tools不为None时始终注入 — 小沈 2026-
  编辑历史: 2026-11-20 小欧 - 三堂会审整改: 闸门余量提常量 _SOFT_POOL_HEADROOM, 去掉封顶8(改大 max_connections 时闸门不再被卡住, 配置意图生效); 同步排队超时注释与配置文案为熔断语义; 熔断标记提共享常量 ERR_TYPE_POOL_FULL 消跨模块裸字符串; _acquire_soft_pool 返回值简化为 None 消死分支 — 小欧-2026-11-20
  编辑历史: 2026-11-27 小欧 - 新增只读 api_key 属性(与 client 属性对称): 委托子智能体按 SubagentConfig 解析真实凭据时需读取当前生效 key,
    原先 _api_key 为私有字段全仓零读取, 子智能体只能另取配置易与主Agent实际使用不一致 — 小欧-2026-11-27
+编辑历史: 2026-12-10 小欧 - 非流式 request() 探针(adapter.endpoint_for 选中 Responses)时同样走
+   _request_via_stream_collect 归一(opencli Responses 原生模型用), 未选中保持原非流式直通 — 小欧-2026-12-10
 """
 
 import asyncio  # 2026-09-20 小欧 软配额信号量 — 小欧-2026-09-20
@@ -500,7 +502,7 @@ class LLMClient:
         函数化(DRY: request/request_stream 两处 gate/端点/头组装重复); 返回含 _is_responses——
         v3.7.1 模块化后曾 2 处 endswith("/responses") 嗅探(请求侧转换 + 主循环分派), 收敛为本函数唯一判定点。"""
         body = self._adapter.ensure_gate_body(body)   # zen: 补 bash/read stub + stream:true; 默认原样 — 小欧 2026-09-23
-        _endpoint = self._adapter.endpoint_for(self.llm_model.model)   # zen: muse- 前缀→/responses(+base=zen/v1→/zen/v1/responses); 默认/chat/completions
+        _endpoint = self._adapter.endpoint_for(self.llm_model.model)   # zen: muse- 前缀→/responses(+base=zen/v1→/zen/v1/responses); opencli: Responses 原生模型→/responses; 默认/chat/completions — 小欧-2026-12-10
         _is_responses = _endpoint.endswith("/responses")   # 协议判定唯一来源 — 小欧 2026-09-24
         if _is_responses:
             body = self._adapter.to_responses_body(body, self.llm_model.model)   # messages→input, 双层tools→flat
@@ -561,6 +563,16 @@ class LLMClient:
             tools=tools, tool_choice=tool_choice, stream=False,
             extra_body=extra_body,
         )
+        # 2026-12-10 小欧 - adapter 选中 Responses 端点时非流式同样走流式收集归一:
+        #   Responses 非流式响应形与本方法 chat 消费契约不合, 经 stream 归一回 chat 形;
+        #   探针与 _adapt_request 同用 adapter.endpoint_for 单点判定, 未选中保持原直通 — 小欧-2026-12-10
+        if self._adapter.endpoint_for(self.llm_model.model).endswith("/responses"):
+            return await self._request_via_stream_collect(
+                messages=messages, tools=tools, tool_choice=tool_choice,
+                max_tokens=max_tokens, temperature=temperature, top_p=top_p,
+                frequency_penalty=frequency_penalty, presence_penalty=presence_penalty,
+                seed=seed, extra_body=extra_body, request_timeout=request_timeout,
+            )
         _to = httpx.Timeout(request_timeout) if request_timeout else self._default_timeout
         # 软配额: 排队等待, 超时熔断失败(不放行也不挤占连接池) — 小欧-2026-11-20
         _sem = _get_soft_pool_semaphore()

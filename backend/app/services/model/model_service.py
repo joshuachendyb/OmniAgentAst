@@ -216,6 +216,9 @@ current_model_ref 单源为结构化 ai.model_ref（2026-09-21 小欧 v4.20 收�
 #   httpx 异常(ReadError/ConnectTimeout)的 str 为空, 日志与前端文案一起退化成"拉取失败: ",
 #   失败时无任何可查信息(实测 SenseNova 出口 TLS 被重置即如此)。改为带异常类型名, 文本为空时
 #   仅用类型名兜底; 日志与返回文案同源, 不改失败分类与控制流 — 小欧-2026-11-27
+# 2026-12-10 小欧 - provider 穿进探针链: _probe_once/_probe_baseline_tokens 增 provider 入参,
+#   opencli 的 Responses 原生模型经 OpenCliAdapter 选端点+转换出网(与聊天主链路同口径),
+#   用量侧兼容 input_tokens/input_tokens_details; 其余 provider 保持直发 Chat 现状 — 小欧-2026-12-10
 """
 import base64
 import os
@@ -236,6 +239,7 @@ from app.config import (
     get_config,  # get_models 显示层读 tuning 三层回落 — 小欧 2026-09-22（config_helpers 同层已引，无循环）
 )
 from app.llm.adapters import get_provider_adapter
+from app.llm.adapters.opencli import OpenCliAdapter
 from app.logger import logger
 from app.services.agent.capability import profile_of
 from app.services.generation import generation_client
@@ -1268,15 +1272,44 @@ def _probe_messages(media: str, kind: str = "image",
     ]}]
 
 
+def _probe_wire(provider: str, model: str, chat_body: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """探针出网形状: opencli 的 Responses 原生模型经其适配器选端点+转换(与聊天主链路同口径),
+    其余 provider/未传 provider 保持直发 Chat 现状 — 小欧 2026-12-10"""
+    if provider:
+        adapter = get_provider_adapter(provider)
+        if isinstance(adapter, OpenCliAdapter):
+            endpoint = adapter.endpoint_for(model)
+            if endpoint.endswith("/responses"):
+                converted = adapter.to_responses_body(chat_body, model)
+                converted["stream"] = False  # 探针取单次 JSON 响应(转换器默认流式是主链路口径) — 小欧 2026-12-10
+                return endpoint, converted
+    return "/chat/completions", chat_body
+
+
+def _usage_input_tokens(usage: Any) -> Optional[int]:
+    """usage 输入侧总数: Chat 的 prompt_tokens 与 Responses 的 input_tokens 双口径兼容 — 小欧 2026-12-10"""
+    if not isinstance(usage, dict):
+        return None
+    for key in ("prompt_tokens", "input_tokens"):
+        n = usage.get(key)
+        if isinstance(n, int) and not isinstance(n, bool):
+            return n
+    return None
+
+
 async def _probe_baseline_tokens(api_base: str, headers: Dict[str, str], model: str,
-                                 text: str, timeout: float) -> Optional[int]:
-    """纯文本基线 prompt_tokens(带素材请求同 prompt 去掉素材): 差值即素材占用 token — 小欧-2026-11-09"""
+                                 text: str, timeout: float, provider: str = "") -> Optional[int]:
+    """纯文本基线输入 token(带素材请求同 prompt 去掉素材): 差值即素材占用 token — 小欧-2026-11-09"""
     body = {"model": model, "messages": [{"role": "user", "content": text}],
             "max_tokens": 16, "temperature": 0}
     try:
+        endpoint, wire_body = _probe_wire(provider, model, body)
+    except Exception:
+        return None  # 转换异常按无基线收口, 不得让探针接口 500 — 小欧 2026-12-10
+    try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(f"{api_base.rstrip('/')}/chat/completions",
-                                     headers=headers, json=body)
+            resp = await client.post(f"{api_base.rstrip('/')}{endpoint}",
+                                     headers=headers, json=wire_body)
     except Exception:
         return None
     if resp.status_code != 200:
@@ -1285,8 +1318,7 @@ async def _probe_baseline_tokens(api_base: str, headers: Dict[str, str], model: 
         usage = resp.json().get("usage")
     except Exception:
         return None
-    n = usage.get("prompt_tokens") if isinstance(usage, dict) else None
-    return n if isinstance(n, int) else None
+    return _usage_input_tokens(usage)
 
 
 def _media_token_count(usage: Any, kind: str) -> Optional[int]:
@@ -1304,7 +1336,11 @@ def _media_token_count(usage: Any, kind: str) -> Optional[int]:
     top = usage.get(suffix)
     if isinstance(top, int) and not isinstance(top, bool):
         return top
-    return _scan_token_key(usage.get("prompt_tokens_details"), suffix)
+    hit = _scan_token_key(usage.get("prompt_tokens_details"), suffix)
+    if hit is not None:
+        return hit
+    # Responses 用量明细在 input_tokens_details 下 — 小欧 2026-12-10
+    return _scan_token_key(usage.get("input_tokens_details"), suffix)
 
 
 def _scan_token_key(node: Any, suffix: str) -> Optional[int]:
@@ -1342,18 +1378,23 @@ async def _fetch_audio_b64(url: str, timeout: float) -> Tuple[Optional[str], str
 
 async def _probe_once(api_base: str, headers: Dict[str, str], model: str,
                       media: str, timeout: float, kind: str = "image",
-                      audio_format: str = "mp3") -> Tuple[bool, str, bool]:
+                      audio_format: str = "mp3", provider: str = "") -> Tuple[bool, str, bool]:
     """单次探测 → (是否真看到素材, 证据, 结论是否确定)。
 
     确定结论: 200 有对应模态 token(或基线差值≥阈值) / 200 该 token 为 0(或差值≤0) / 400·415·422 拒内容类型。
     鉴权失败、限流、超时、5xx、坏 JSON 都是环境问题, 不得写成模型能力 — 小欧-2026-11-08
     2026-11-11 小欧 - 泛化 kind(image/video/audio), 取证串按模态命名({kind}_tokens=…) — 小欧-2026-11-11
+    2026-12-10 小欧 - provider 穿入后经 _probe_wire 与聊天主链路同口径出网(opencli Responses 原生模型走适配器转换) — 小欧-2026-12-10
     """
     body = {"model": model, "messages": _probe_messages(media, kind, audio_format),
             "max_tokens": 16, "temperature": 0}
     try:
+        endpoint, wire_body = _probe_wire(provider, model, body)
+    except Exception as e:
+        return False, f"probe_wire_error: {type(e).__name__}: {e}"[:160], False
+    try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(f"{api_base.rstrip('/')}/chat/completions", headers=headers, json=body)
+            resp = await client.post(f"{api_base.rstrip('/')}{endpoint}", headers=headers, json=wire_body)
     except Exception as e:
         return False, f"network_error: {type(e).__name__}: {e}", False
     if resp.status_code != 200:
@@ -1371,8 +1412,8 @@ async def _probe_once(api_base: str, headers: Dict[str, str], model: str,
         return True, f"{kind}_tokens={tokens}", True
     # 输入侧没报(或恒报 0): 比纯文本基线差值, 素材真进了上下文即证明能读 — 小欧-2026-11-09
     usage = data.get("usage")
-    used = usage.get("prompt_tokens") if isinstance(usage, dict) else None
-    base = await _probe_baseline_tokens(api_base, headers, model, _PROBE_KIND_TEXT[kind], timeout)
+    used = _usage_input_tokens(usage)
+    base = await _probe_baseline_tokens(api_base, headers, model, _PROBE_KIND_TEXT[kind], timeout, provider=provider)
     if not isinstance(used, int) or base is None:
         return (False, f"no_{kind}_tokens", True) if tokens == 0 else (False, f"no_{kind}_token_field", False)
     delta = used - base
@@ -1506,14 +1547,14 @@ async def probe_model_media(name: str, model: str, kind: str = "image") -> Dict[
 
     t0 = time.monotonic()
     inline_ok, inline_ev, inline_settled = await _probe_once(
-        api_base, headers, model, _PROBE_IMAGE_URL, timeout)
+        api_base, headers, model, _PROBE_IMAGE_URL, timeout, provider=name)
     inline_ms = int((time.monotonic() - t0) * 1000)
     url_ok, url_ev, url_settled = False, "skipped", False
     probe_url = str(cfg.get("probe_image_url") or "").strip()
     url_ms: Optional[int] = None
     if inline_ok and probe_url:
         t0 = time.monotonic()
-        url_ok, url_ev, url_settled = await _probe_once(api_base, headers, model, probe_url, timeout)
+        url_ok, url_ev, url_settled = await _probe_once(api_base, headers, model, probe_url, timeout, provider=name)
         url_ms = int((time.monotonic() - t0) * 1000)
 
     accept = "both" if (inline_ok and url_ok) else ("inline" if inline_ok else "none")
@@ -1574,7 +1615,7 @@ async def _probe_media_single_leg(
     if kind == "file":
         src = _PROBE_DOC_SOURCE
         ok, ev, settled = await _probe_once(
-            api_base, headers, model, _PROBE_DOC_DATA_URL, timeout, kind="file")
+            api_base, headers, model, _PROBE_DOC_DATA_URL, timeout, kind="file", provider=name)
     else:
         src = str(cfg.get(f"probe_{kind}_url") or
                   (_PROBE_VIDEO_URL_DEFAULT if kind == "video" else _PROBE_AUDIO_URL_DEFAULT)).strip()
@@ -1592,9 +1633,9 @@ async def _probe_media_single_leg(
                 return {"ok": False, "provider": name, "model": model, "kind": kind,
                         "accept": None, "conclusive": False, "media": {}, "persisted": False, "message": message}
             ok, ev, settled = await _probe_once(
-                api_base, headers, model, b64, timeout, kind="audio", audio_format=_audio_format(src))
+                api_base, headers, model, b64, timeout, kind="audio", audio_format=_audio_format(src), provider=name)
         else:
-            ok, ev, settled = await _probe_once(api_base, headers, model, src, timeout, kind="video")
+            ok, ev, settled = await _probe_once(api_base, headers, model, src, timeout, kind="video", provider=name)
     ms = int((time.monotonic() - t0) * 1000)
 
     accept = ("url" if kind == "video" else "inline") if ok else "none"
