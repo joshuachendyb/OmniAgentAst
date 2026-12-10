@@ -111,6 +111,7 @@
 #   reasoning_effort等任一默认键显式null/false均可摘(原只摘chat_template_kwargs一个键, 声明通用实现半成品)
 # 2026-12-10 小欧 - _parse_sse_data透传 reasoning_item(s) 独立帧(StreamChunk.reasoning_items, 空正文不进显示通道; 供llm_call累积落历史回放) — 小欧-2026-12-10
 # 2026-12-11 小欧 - 全局缺省与模型个性分层停发: Responses 端点模型在无个性覆盖时不再注入全局 reasoning_effort/temperature/top_p(停发发生在合并层、来源在此可辨), 有个性值照常进入请求体; 个性值="default"(含 reasoning.effort="default")按缺省哨兵摘除该键(不选变体不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
+# 2026-12-11 小欧 - 推理档位字符串大小写归一: 合并层对全局与个性 reasoning_effort(含 reasoning.effort)做 strip+lower 后再比哨兵/出网(上游枚举严格小写, 手改配置大小写写错自动纠正; temperature/top_p 的 default 哨兵判定同口径大小写不敏感) — 小欧 2026-12-11
 """
 LLM 核心模块 — BaseAIService
 
@@ -194,26 +195,34 @@ class BaseAIService:
         _extra = extra_body_params or {}  # 个性参数(模型级 model_params): 来源判定唯一入参 — 小欧 2026-12-11
         _is_resp = get_provider_adapter(getattr(llm_model, "provider", "") or "").endpoint_for(
             getattr(llm_model, "model", "") or "").endswith("/responses")  # 端点协议位唯一来源(适配器 endpoint_for) — 小欧 2026-12-11
-        if temperature == "default":
+
+        def _is_sentinel(v):
+            return isinstance(v, str) and v.strip().lower() == "default"  # 缺省哨兵大小写不敏感(手改 DEFAULT/Default 同样生效) — 小欧 2026-12-11
+
+        if _is_sentinel(temperature):
             temperature = None  # 缺省哨兵=不覆盖(opencode variant="default"→undefined), 数字参数不发送字符串值 — 小欧 2026-12-11
         if temperature is None and not (_is_resp and "temperature" not in _extra):
             # 无个性覆盖的 Responses 模型全局温度停发(合并层停发, 不再到适配器才一律丢弃); Chat 模型与有个性值模型保持原全局回落 — 小欧 2026-12-11
             temperature = get_config().get("llm.sampling.temperature", _D_TEMPERATURE)  # tuning.llm.temperature → llm.sampling.temperature — 小欧 2026-09-23
         if "temperature" in _extra and (_extra["temperature"] is None or _extra["temperature"] is False
-                                        or _extra["temperature"] == "default"):
+                                        or _is_sentinel(_extra["temperature"])):
             temperature = None  # 个性摘除值(null/false/default)压过全局回落: 构造器值清零(请求体同名键已在合并层摘除, 防全局值经构造器参数残留发出) — 小欧 2026-12-11
+        if _is_sentinel(temperature):
+            temperature = None  # 全局回落值同过哨兵门(手改 llm.sampling.temperature="default" 时不把字符串发上网) — 小欧 2026-12-11
         self.api_key = api_key
         self.llm_model = llm_model   # 归一唯一模型身份结构(provider+model+api_base) — 小欧 2026-08-22
         self.max_tokens = max_tokens if max_tokens is not None else get_config().get("llm.sampling.max_tokens", _D_MAX_TOKENS)  # 同上迁移 — 小欧 2026-09-23
         self.temperature = temperature
         # ✅ 仿 max_tokens 分支（L120）— 小欧 2026-09-23
-        if top_p == "default":
+        if _is_sentinel(top_p):
             top_p = None  # 缺省哨兵=不覆盖, 同 temperature 口径 — 小欧 2026-12-11
         if top_p is None and not (_is_resp and "top_p" not in _extra):
             top_p = get_config().get("llm.sampling.top_p", 1.0)  # 全局回落仅 Chat 模型与有个性值模型(Responses 无个性停发) — 小欧 2026-12-11
         if "top_p" in _extra and (_extra["top_p"] is None or _extra["top_p"] is False
-                                  or _extra["top_p"] == "default"):
+                                  or _is_sentinel(_extra["top_p"])):
             top_p = None  # 个性摘除值(null/false/default)压过全局回落, 同 temperature 口径 — 小欧 2026-12-11
+        if _is_sentinel(top_p):
+            top_p = None  # 全局回落值同过哨兵门, 同 temperature 口径 — 小欧 2026-12-11
         if frequency_penalty is None:
             frequency_penalty = get_config().get("llm.sampling.frequency_penalty", 0)
         if presence_penalty is None:
@@ -227,6 +236,8 @@ class BaseAIService:
         # 2026-08-06 小欧 修复: 嵌套dict深拷贝, 避免与全局常量共享引用污染后续实例
         _think_default = get_config().get("llm.sampling.enable_thinking", True)
         _effort_default = get_config().get("llm.sampling.reasoning_effort", "medium")
+        if isinstance(_effort_default, str):
+            _effort_default = _effort_default.strip().lower()  # 全局档位大小写归一(上游枚举严格小写, 大写手改自动纠正) — 小欧 2026-12-11
         merged_params = {"chat_template_kwargs": {"enable_thinking": _think_default}}
         # 全局推理深度仅 Chat 模型注入; Responses 模型一律不注入(有个性值由下方 update 覆盖进入、无个性走上游缺省档); 全局值="default" 同为缺省哨兵不注入 — 小欧 2026-12-11
         if _effort_default and _effort_default != "default" and not _is_resp:
@@ -242,12 +253,19 @@ class BaseAIService:
             _drop = [k for k, v in merged_params.items() if v is None or v is False]
             for _k in _drop:
                 merged_params.pop(_k, None)
+            # 个性档位大小写归一先行(哨兵判定受益): reasoning_effort 与 reasoning.effort 做 strip+lower, 嵌套字典复制后改不污染调用方 — 小欧 2026-12-11
+            _raw_eff = merged_params.get("reasoning_effort")
+            if isinstance(_raw_eff, str):
+                merged_params["reasoning_effort"] = _raw_eff.strip().lower()
+            _rsn = merged_params.get("reasoning")
+            if isinstance(_rsn, dict) and isinstance(_rsn.get("effort"), str):
+                merged_params["reasoning"] = {**_rsn, "effort": _rsn["effort"].strip().lower()}
+                _rsn = merged_params["reasoning"]
             # 个性缺省哨兵摘除(对齐 opencode variant="default"→undefined): 个性 reasoning_effort/temperature/top_p="default" 或 reasoning.effort="default" 时整键移除, 不向任何端点发送字面量 — 小欧 2026-12-11
             for _dk in ("reasoning_effort", "temperature", "top_p"):
-                if merged_params.get(_dk) == "default":
+                if _is_sentinel(merged_params.get(_dk)):
                     merged_params.pop(_dk, None)
-            _rsn = merged_params.get("reasoning")
-            if isinstance(_rsn, dict) and _rsn.get("effort") == "default":
+            if isinstance(_rsn, dict) and _is_sentinel(_rsn.get("effort")):
                 merged_params.pop("reasoning", None)
         self.extra_body_params = merged_params
         self.context_length = context_length

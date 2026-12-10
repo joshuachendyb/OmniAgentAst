@@ -11,6 +11,7 @@
   其余模型保持 /chat/completions 原样, 既有链路零行为变化 — 小欧 2026-12-10
   2026-12-10 增补: system 改首条 developer 项(对齐 opencode lowerConversation)、历史 reasoning sidecar 回放为 reasoning 项并带 store:false+include 无状态头、parallel_tool_calls 仅显式禁用时透传、temperature/top_p/effort 全局缺省停发 — 小欧 2026-12-10
   2026-12-11 小欧 - 个性透传恢复与缺省哨兵: 请求体中出现的 temperature/top_p/reasoning_effort 视为显式个性值透传(全局缺省已在合并层停发、不再到达此处), 值="default" 或 reasoning.effort="default" 时不发该字段(不选变体、不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
+  2026-12-11 小欧 - 档位大小写归一兜底: 直达调用方(探针等绕过合并层)传来的 reasoning_effort/reasoning.effort 做 strip+lower 后发出, temperature/top_p 的 default 哨兵判定大小写不敏感(主归一在 base_service 合并层, 此处防旁路大写值吃上游 400) — 小欧 2026-12-11
 """
 import json
 from typing import Any, Dict, List, Optional
@@ -248,14 +249,24 @@ class OpenCliAdapter(ProviderAdapter):
         if max_tokens:
             body["max_output_tokens"] = max_tokens
         # 2026-12-11 小欧 个性透传恢复: 全局缺省已在合并层停发(base_service), 请求体中出现的采样参数即显式个性值, 原样透传; 值="default" 为缺省哨兵不发字段(不选变体不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
-        if chat_body.get("temperature") is not None and chat_body.get("temperature") != "default":
-            body["temperature"] = chat_body["temperature"]
-        if chat_body.get("top_p") is not None and chat_body.get("top_p") != "default":
-            body["top_p"] = chat_body["top_p"]
+        # 2026-12-11 小欧 档位大小写归一兜底: eff 档位字符串 strip+lower 后发出(上游枚举严格小写), temperature/top_p 的 default 判定大小写不敏感 — 小欧 2026-12-11
+        _temp = chat_body.get("temperature")
+        if _temp is not None and not (isinstance(_temp, str) and _temp.strip().lower() == "default"):
+            body["temperature"] = _temp
+        _top_p = chat_body.get("top_p")
+        if _top_p is not None and not (isinstance(_top_p, str) and _top_p.strip().lower() == "default"):
+            body["top_p"] = _top_p
         _rsn = chat_body.get("reasoning")
         if isinstance(_rsn, dict):
-            if _rsn.get("effort") != "default":
+            _eff = _rsn.get("effort")
+            if isinstance(_eff, str) and _eff.strip().lower() == "default":
+                pass  # 缺省哨兵: 整 reasoning 对象不发(不选变体不覆盖) — 小欧 2026-12-11
+            elif isinstance(_eff, str):
+                body["reasoning"] = {**_rsn, "effort": _eff.strip().lower()}
+            else:
                 body["reasoning"] = _rsn
-        elif chat_body.get("reasoning_effort") and chat_body.get("reasoning_effort") != "default":
-            body["reasoning"] = {"effort": str(chat_body["reasoning_effort"])}
+        elif chat_body.get("reasoning_effort"):
+            _eff2 = chat_body["reasoning_effort"]
+            if not (isinstance(_eff2, str) and _eff2.strip().lower() == "default"):
+                body["reasoning"] = {"effort": _eff2.strip().lower() if isinstance(_eff2, str) else str(_eff2)}
         return body
