@@ -6,6 +6,8 @@
 #   /v1/messages)届时新增同级兄弟模块并按 protocol 能力位分派, 禁止 provider 化(归属边界)。
 # 编辑历史: 2026-09-24 小欧 新建(client_sdk v3.7.1 八个成员整体搬迁, 依赖仅 json/typing, 零行为变更)
 # 编辑历史: 2026-12-10 小欧 推理状态闭环捕获侧: reasoning 项 done/completed 提取 sidecar(id/encrypted_content/summary) 透传帧层供回放; usage 键名归一(input/output→prompt/completion)
+#   2026-12-11 小欧 补 reasoning_text.delta 归一: 明文推理增量(subq 实测)入推理通道, done 整段快照不取防与增量重复 — 小欧 2026-12-11
+#   2026-12-11 小欧 reasoning done 兜底对齐 opencode onReasoningDone: reasoning_text.done/reasoning_summary_text.done/reasoning.done 整段仅全程无推理增量时入推理通道, 补 reasoning.delta 别名增量 — 小欧 2026-12-11
 
 import json
 from typing import Dict, Optional, Set
@@ -83,10 +85,11 @@ class _DeltaFoldState:
     """responses 流 chat delta 折叠状态(文本增量标记/工具建档表/参数增量去重集) — 小欧 2026-09-24 v3.7.1
     函数化(主循环瘦身): 集中承载逐帧 emit 的去重状态, 供 _fold_emit_delta 单点读写。"""
 
-    __slots__ = ("saw_text_delta", "tool_idx", "saw_tool_args_idx")
+    __slots__ = ("saw_text_delta", "saw_reasoning_delta", "tool_idx", "saw_tool_args_idx")
 
     def __init__(self):
         self.saw_text_delta = False             # 已 emit 过文本增量(delta): 其后整段文本快照丢弃防重复
+        self.saw_reasoning_delta = False        # 已 emit 过推理增量(delta): 其后 reasoning done 整段丢弃防重复(对齐 opencode onReasoningDone)
         self.tool_idx: Dict[str, int] = {}      # 工具 item_id→稳定 index(并行工具不串槽)
         self.saw_tool_args_idx: Set[int] = set()  # 已 emit 参数增量的 index 集(按工具分开, 防误弃其余工具快照)
 
@@ -97,7 +100,7 @@ def _norm_responses_delta(data: Dict) -> Dict:
     done/content_part.done/output_item.done 为整段快照, 若也提取
     同一文本会拼 4 次(重复 bug)——故快照标记为 content_full(保底源, 由消费侧
     仅在"全程无增量"时当唯一来源, 支持只发整段快照的 provider；有增量则丢弃防重复)。
-    v3.7 新增: ①推理增量 reasoning_summary_text.delta(唯一实证事件名) → {"reasoning"};
+    v3.7 新增: ①推理增量 reasoning_summary_text.delta / reasoning_text.delta / reasoning.delta → {"reasoning"}, 三 done 整段 → {"reasoning_full"} 兜底(2026-12-11 对齐 opencode);
     ②tool 片段带 item_id(流唯一标识)与 is_new(建档标记), 供消费侧按工具分配稳定 index(并行不串槽);
     ③message 快照兼容 content 为 str(整体文本)与 list(output_text 块)两种形态。
     工具链: output_item.added{function_call} 建档 + function_call_arguments.delta 增量 +
@@ -107,9 +110,12 @@ def _norm_responses_delta(data: Dict) -> Dict:
     if et == "response.output_text.delta":
         d = data.get("delta")
         return {"content": d} if d else {}
-    if et == "response.reasoning_summary_text.delta":   # 唯一实证推理增量事件名 — 小欧 2026-09-24 v3.7.1 删猜测别名
+    if et in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.reasoning.delta"):   # 推理三增量别名同走推理通道: summary_text(OpenAI)/reasoning_text 明文(subq 实测 2026-12-11)/reasoning 别名, 均对齐 opencode — 小欧 2026-12-11
         d = data.get("delta")
         return {"reasoning": d} if d else {}
+    if et in ("response.reasoning_text.done", "response.reasoning_summary_text.done", "response.reasoning.done"):   # 推理整段收尾: 仅作全程无增量时的兜底源(消费侧按 saw_reasoning_delta 择一防重复, 同 opencode onReasoningDone) — 小欧 2026-12-11
+        t = data.get("text")
+        return {"reasoning_full": t} if t else {}
     # v3.6 文本整段快照保底识别(仅流全程无 delta 增量时由消费侧作唯一来源) — 小欧 2026-09-24
     if et == "response.output_text.done":
         t = data.get("text")
@@ -207,8 +213,12 @@ def _fold_emit_delta(norm: Dict, st: _DeltaFoldState) -> Optional[Dict]:
     if norm.get("content_full"):
         # 整段文本快照保底: 全程无文本增量才作唯一来源(有增量→丢弃防重复)
         return {"content": norm["content_full"]} if not st.saw_text_delta else None
+    if norm.get("reasoning_full"):
+        # 推理整段兜底: 全程无推理增量才作唯一来源(有增量则丢弃防重复, 同 content_full 口径) — 小欧 2026-12-11
+        return {"reasoning_content": norm["reasoning_full"]} if not st.saw_reasoning_delta else None
     if norm.get("reasoning"):
         # v3.7 reasoning 增量: 独立通道, 与正文 content 互不干扰, 消费侧走 is_reasoning
+        st.saw_reasoning_delta = True
         return {"reasoning_content": norm["reasoning"]}
     if norm.get("reasoning_item"):
         # 2026-12-10 小欧 推理状态闭环捕获：done 项 sidecar 直透帧层（不进显示通道，消费侧累积落历史回放）
