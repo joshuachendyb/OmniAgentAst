@@ -1,10 +1,11 @@
 1.18.6
 发布时间: 2026-12-10 01:16:48 - OmniAgent-2026-12-10
 
-## 1.18.6汇总 从上一个 tag v1.18.5(2026-12-09)以来全部 14 个 commit(feat 2 / fix 10 / refactor 1 / docs 1); 本批主线: ①MultiEdit 批量编辑工具全链路落地并统一注册名(原 multi_edit→MultiEdit, 参数别名映射与安全层逐项适配); ②grep 三修(无后缀二进制内容探测/正文替换符分桶/缓存目录剪枝)与 is_skip_dir 单源登记; ③execute_shell_command 容错与编码修复(_looks_like_cmd 排除连字符动词、PS 前置 UTF-8 输出编码与告警占比门槛、子进程 PYTHONIOENCODING/PYTHONUTF8 注入、sh/linux 非法 shell_type 拒绝回归自动检测、timeout 超 600 钳制报 warning); ④agent 续跑提醒取数修正与清除机制; ⑤生命周期事件落库告警与单 worker 部署约束(P1-2 过渡)
+## 1.18.6汇总 从上一个 tag v1.18.5(2026-12-09)以来全部 22 个 commit(feat 3 / fix 13 / refactor 1 / docs 5); 本批主线: ①MultiEdit 批量编辑工具全链路落地并统一注册名(原 multi_edit→MultiEdit, 参数别名映射与安全层逐项适配); ②grep 三修(无后缀二进制内容探测/正文替换符分桶/缓存目录剪枝)与 is_skip_dir 单源登记; ③execute_shell_command 容错与编码修复(_looks_like_cmd 排除连字符动词、PS 前置 UTF-8 输出编码与告警占比门槛、子进程 PYTHONIOENCODING/PYTHONUTF8 注入、timeout 超 600 钳制报 warning); ④opencli 网关适配器(Responses 原生模型走 /responses)与探针链 provider 穿参; ⑤agent 续跑提醒取数修正与短答死循环修复; ⑥context_length 上限提升至 500 万容纳 400 万级窗口模型; ⑦生命周期事件落库告警与单 worker 部署约束(P1-2 过渡)
 ### 1.18.6.1 新增功能
 [feat] feat:file multi_edit批量编辑工具全链路落地(工具本体+安全逐项适配+冲突检测+公用函数登记) - 小欧-2026-12-09
 [feat] feat:multi_edit_text_file rename multi_edit to MultiEdit with parameter mapping - 小欧-2026-12-09
+[feat] feat:opencli 网关适配器 Responses 原生模型走 /responses 与探针链 provider 穿参 - 小欧-2026-12-10
 ### 1.18.6.2 缺陷修复
 [fix] fix:lifecycle_journal append忽略告警与README单worker约束(P1-2过渡) - 小欧-2026-12-09
 [fix] fix:agent 续跑提醒取数修正与清除机制+放行留痕 - 小欧-2026-12-09
@@ -16,9 +17,16 @@
 [fix] fix:execute_shell_command.py _sanitize_env补回PYTHONIOENCODING/PYTHONUTF8子进程UTF-8注入 - 小欧-2026-12-10
 [fix] fix:execute_shell_command.py reject invalid sh/linux shell_type - 小欧-2026-12-10
 [fix] fix:execute_shell_command.py timeout超600钳制继续执行报warning并撤销sh/linux硬拒绝 - 小欧-2026-12-10
+[fix] fix:observation_builder.py patch禁用提示改为使用MultiEdit工具 - 小欧-2026-12-10
+[fix] fix:reasoning_guard/handle_answer 短答死循环修复与门槛配置化 - 小欧-2026-12-10
+[fix] fix:context_length 上限 2000000→5000000 前后端同步容纳400万级窗口模型 - 小欧-2026-12-10
 ### 1.18.6.3 重构与文档
 [refactor] refactor:multi_edit 删除入参硬闸改输出截断与超大文件警告照常执行并完成三堂会审整改 - 小欧-2026-12-09
 [docs] docs:execute_shell_command.py _looks_like_cmd补充两项已知局限注释 - 小欧-2026-12-10
+[docs] docs:version 1.18.6 汇总 - 小欧-2026-12-10
+[docs] docs: 清理注释/编辑历史禁用标记 - 小欧-2026-12-10
+[docs] docs: 清理最近3天新增注释/编辑历史禁用标记 - 小欧-2026-12-10
+[docs] docs: 清理最近10天注释/编辑历史禁用标记与文档号 - 小欧-2026-12-10
 1.18.5
 发布时间: 2026-12-09 11:17:58 - OmniAgent-2026-12-09
 ## 1.18.5汇总 从上一个 tag v1.18.4(2026-12-08)以来全部 8 个 commit(fix 5 / docs 2 / refactor 1); 本批主线: ①无进展守卫统一(空响应/短答提前收尾分kind计数, 重试双限拆分)与 shell_type 容错归一; ②文本编码采样边界修复(消除合法 UTF-8 误报可疑); ③app/tools 与 agent message 三态词收尾、status.message 关键信息补齐; ④规范文档迁移更名; ⑤[17]批量编辑 patch 设计说明书 v2.11 审查整改; ⑥event_bus 屏障写协程崩溃守卫 + 前端首连 maxId 播种防历史重放
