@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-11-20
 **制定人**: 小欧
-**更新时间**: 2026-12-09 08:35:00
+**更新时间**: 2026-12-11 06:58:34
 **更新人**: 小欧
 **适用范围**: OmniAgentAs 后端所有 tool（`backend/app/tools/**`）
 **总结来源**: `write_text_file` / `read_text_file` / `read_media_file` / `query_sql` / `search_web` / `question` / `schedule` 七个代表工具的实际代码
@@ -13,6 +13,7 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V2.10 | 2026-12-11 06:58:34 | 小欧 | §3.2.4 增补 content 竖线分隔与参数键登记规范：外层五段统一竖线拼接、参数段内部同口径；新工具 `action.params` 每键必须登记 `PARAM_ZH` 中文模板、布尔键登记 `BOOL_ZH`，未登记会泄漏英文键名；message 已含的参数登记 `MSG_DUP_KEYS` 防重复。据 observation_content.py 本轮整改（read 补检测编码片段、memory 两件套与 subagent 补登记七键）同步 |
 | V2.9 | 2026-12-09 08:35:00 | 小欧 | 文档更名并同步全仓引用（`[1]` 标题与文件名改为「…入口与出口参数规范说明」，`[12]`/`[17]`/`[19]` 引用路径同步）。内部一致性复核：§3.2.3 三态表与 §3.2.4 message 口径一致，字段→消费者表 message 行"按需"改为"原则必填"与 3.2.4 对齐。不改代码 |
 | V2.8 | 2026-12-09 08:20:00 | 小欧 | §3.2.4 补充 observation 行（content）的组装字段与顺序：按 `render_line` 实测列出 5 段（tool→tool_zh→参数片段→message→耗时）、各段来源与规则、空段跳过、exec_code/detail 不入句子；据此说明 message 是 content 行唯一"结果"文本段、第2段不可省。不改代码 |
 | V2.7 | 2026-12-09 08:12:00 | 小欧 | 按北京老陈口径订正 §3.2.4：第2段为**原则必填**（非"按需"），仅确无有价值信息时可为空；补"为什么第2段原则必填"说明。同步 llm_data 结构模板、3.2.1 字段表、3.4.2 范本注释中的"按需"表述。据 observation 行以第2段为渲染核心的事实 |
@@ -374,7 +375,7 @@ status.message = <三态短语> [：<关键高价值信息>]
 **双消费方（同一 message 两个用途）**：
 
 1. **回传 LLM**：进入 `_format_llm_data` 的「观察:」行（`observation_formatter.py:742-751`）。注意三态短语已被结果行 `执行结果: 成功/失败/完成-[有警告]`（L733-737）覆盖，故 formatter 对**纯三态短语去重丢弃**（L744-746），只保留非三态的第2段信息（`_msg`）与 `summary` 拼接；即"第1段交给结果行、第2段交给观察行"。
-2. **构建 observation 行**：`observation_content._build_item` 把 `status.message` 原样放入 `content_items[i].message`，`render_line`（`observation_content.py:387-389`）把它作为 Step 页 content 句子的尾部结果短句（详见 `[14]` §3.1.2）。
+2. **构建 observation 行**：`observation_content._build_item` 把 `status.message` 原样放入 `content_items[i].message`，`render_line`（`observation_content.py:397-399`）把它作为 Step 页 content 句子的结果短句段（详见 `[14]` §3.1.2）。
 
 **边界（与 `detail` 分工）**：
 
@@ -382,22 +383,29 @@ status.message = <三态短语> [：<关键高价值信息>]
 - 不要把 `detail` 原文整段塞进 `message`（如 `message=f"完成但有警告：{detail}"` 会与 detail 行重复）；第2段应是精炼要点，非原因全文。
 - 第2段**原则上必须给**（它是 observation 行渲染的关键信息，不填前端几乎无可看内容）；只有确实无有价值信息时才允许为空、仅留三态短语（如 `"成功"`、`"失败"`）。
 
-**observation 行（content）的组装字段与顺序**（`render_line`，`observation_content.py:357-393`）：
+**observation 行（content）的组装字段与顺序**（`render_line`，`observation_content.py:367-404`）：
 
 ```
-<tool>  <tool_zh>  | <参数片段1> | <参数片段2> …  <message>  (<duration>s)
- └─段1─┘ └─段2──┘  └──────────── 段3 参数 ────────────┘ └─段4─┘  └──段5──┘
+<tool> | <tool_zh> | <参数片段1> | <参数片段2> … | <message> | (<duration>s)
+ └─段1─┘ └─段2──┘  └───────────── 段3 参数 ─────────────┘ └─段4─┘  └──段5──┘
 ```
 
 | 顺序 | 段 | 来源 | 规则 |
 |---|---|---|---|
 | 1 | `tool` | `content_items[i].tool` | 英文工具名，恒显示 |
 | 2 | `tool_zh` | `content_items[i].tool_zh` | 中文名；与 `tool` 相同则省略 |
-| 3 | 参数片段 | `content_items[i].params` | 多项以 ` | ` 连接，整体前置一个空格；`MSG_DUP_KEYS` 跳过（read 的 limit/offset/tail、find 的 offset）；`PATH_LIKE` 只取首个、取 basename、不加键名；其余经 `_zh_value`（中文模板/布尔词） |
+| 3 | 参数片段 | `content_items[i].params` | 段内多项以 ` | ` 连接（与段间分隔同口径）；`MSG_DUP_KEYS` 跳过（read 的 limit/offset/tail、find 的 offset）；`PATH_LIKE` 只取首个、取 basename、不加键名；其余经 `_zh_value`（中文模板/布尔词，未登记键走 `键=值` 兜底，见下方登记规范） |
 | 4 | `message` | `content_items[i].message` | 两段（三态短语+关键信息），作为结果短句段 |
 | 5 | `(duration)s` | `content_items[i].duration_ms` | 仅 `>0` 显示，`duration/1000:.1f` 秒 |
 
 > 顺序不可颠倒、空段自动跳过；`exec_code` / `detail` **不进入** content 句子（`detail` 供详情行，`exec_code` 供状态色）。这正说明 `message`（段4）是 content 行里唯一承载"结果如何"的文本段，其第2段关键信息不可省。
+
+**字段竖线分隔与参数键名登记规范（所有 tool 必守）**：
+
+- **竖线分隔是规范、不是偶然**：外层五段（tool / tool_zh / 参数段 / message / 耗时）一律以 ` | ` 拼接，空段跳过不留空竖线；参数段内部多项同样以 ` | ` 连接，与段间分隔同口径。`message` 三态短句同属一段，其后耗时段同样以竖线分隔。新工具天然走 `render_line` 同一出口，不再靠参数多寡偶然成形。
+- **参数键必须登记中文模板**：新工具（或新参数键）进 `action.params` 前，必须在 `observation_content.PARAM_ZH` 登记中文模板（自解释的值登记裸值模板 `"{v}"`）；布尔键必须登记 `BOOL_ZH` 正反词。未登记的键走 `键=值` 兜底，句子里会泄漏英文键名（布尔值还会泄漏 `True/False`）——memory 两件套与 subagent 的 `scope`、`scope_ref`、`entity_type`、`importance`、`tags`、`agent`、`description`、`background` 曾漏登记，2026-12-11 补齐。
+- **参数与 message 不得重复**：`action.params` 放本工具实际入参，`message` 第2段放结果信息，两段不得承载同一信息；message 已含的参数（如 read 的行范围覆盖 limit/offset/tail、find 的范围覆盖 offset）须登记进 `MSG_DUP_KEYS`，句子层跳过该参数片段（`content_items` 对象仍保留全量，不丢数据）。
+- **参数段保真示例（read）**：用户未传的翻页/编码参数，只有实际生效值才进参数段——read 用户未传 encoding 时，`action.params` 回落实际检测编码，句子呈现「文件名 | 编码X」两片段；不得编造用户未传且未生效的参数。
 
 ### 3.3 tool 执行结果的输出（data）与任务产出物（artifacts）是两个概念
 
