@@ -143,9 +143,7 @@ export const MemoryRuntimePanel: React.FC = () => {
       .catch((err) => {
         if (!alive) return;
         setView(null);
-        setError(
-          err instanceof Error ? err.message : '情景与步骤预览读取失败'
-        );
+        setError(err instanceof Error ? err.message : '情景与步骤预览读取失败');
       })
       .finally(() => {
         if (alive) setLoading(false);

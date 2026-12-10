@@ -206,7 +206,12 @@ export function DirectoryAccessNote() {
               gap: Spacing.SM,
             }}
           >
-            <span style={{ color: Colors.BORDER.ACCENT, fontSize: FontSize.SUBHEAD }}>
+            <span
+              style={{
+                color: Colors.BORDER.ACCENT,
+                fontSize: FontSize.SUBHEAD,
+              }}
+            >
               {current.icon}
             </span>
             {current.title}

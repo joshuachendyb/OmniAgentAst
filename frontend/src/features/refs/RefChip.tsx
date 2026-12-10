@@ -46,7 +46,12 @@ interface RefChipProps {
   onRemove: (id: string) => void;
 }
 
-export const RefChip: React.FC<RefChipProps> = ({ r, notices, quality, onRemove }) => {
+export const RefChip: React.FC<RefChipProps> = ({
+  r,
+  notices,
+  quality,
+  onRemove,
+}) => {
   const state = chipStateOf(r, notices);
   const notice = noticeOf(r, notices);
   const tone = CHIP_TONE_STYLE[chipToneOf(state)];
@@ -56,9 +61,7 @@ export const RefChip: React.FC<RefChipProps> = ({ r, notices, quality, onRemove 
   return (
     <span
       title={`${r.path ?? ''}${
-        r.lineRange
-          ? `（第 ${r.lineRange.start}-${r.lineRange.end} 行）`
-          : ''
+        r.lineRange ? `（第 ${r.lineRange.start}-${r.lineRange.end} 行）` : ''
       }${detail ? `｜${detail}` : ''}`}
       style={{
         /* 失效引用红底（与正常蓝底一眼区分） */

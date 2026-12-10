@@ -8,7 +8,6 @@
 // 2026-11-16 小沈 修正: 投影补 lineRange, preflightItemKey 拼入行区间, 与后端去重键同口径;
 //   同一文件的不同选区不再同键互标重复。
 
-
 /**
  * preflightItems —— 引用条 → 输入预检 items 的纯投影(单一实现)
  *
@@ -26,18 +25,24 @@ export const refsToPreflightItems = (
   refs
     .filter((r) => !r.pending)
     .map((r) =>
-    r.kind === 'url'
-      ? { kind: 'url', url: r.url ?? r.path }
-      : r.kind === 'attachment'
-        ? {
-            kind: 'attachment',
-            attachment_id: r.attachment_id,
-            path: r.path,
-            mime: r.mime,
-            size: r.size,
-          }
-        : { kind: r.kind, path: r.path, mime: r.mime, size: r.size, lineRange: r.lineRange }
-  );
+      r.kind === 'url'
+        ? { kind: 'url', url: r.url ?? r.path }
+        : r.kind === 'attachment'
+          ? {
+              kind: 'attachment',
+              attachment_id: r.attachment_id,
+              path: r.path,
+              mime: r.mime,
+              size: r.size,
+            }
+          : {
+              kind: r.kind,
+              path: r.path,
+              mime: r.mime,
+              size: r.size,
+              lineRange: r.lineRange,
+            }
+    );
 
 /** 条目去重键: 与后端 preflight._item_key 同口径(url→url; 其余 path/attachment_id/label+行区间) */
 export const preflightItemKey = (r: ComposerRef): string => {

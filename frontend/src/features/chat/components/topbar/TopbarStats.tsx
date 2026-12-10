@@ -29,7 +29,8 @@ import { formatTokenK } from '../taskinfo/infoMaps'; // 2026-11-13 商量: token
 const formatTriple = (t: TokenLayer): string => {
   if (!t) return '-';
   const p = t.prompt_tokens != null ? formatTokenK(t.prompt_tokens) : '-';
-  const c = t.completion_tokens != null ? formatTokenK(t.completion_tokens) : '-';
+  const c =
+    t.completion_tokens != null ? formatTokenK(t.completion_tokens) : '-';
   const v = t.total_tokens != null ? formatTokenK(t.total_tokens) : '-';
   return `P${p}/C${c}/T${v}`;
 };
@@ -55,20 +56,32 @@ const TopbarStats: React.FC<TopbarStatsProps> = ({
       : '';
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-      <Typography.Text type="secondary" style={{ fontSize: FontSize.SECONDARY }}>
+      <Typography.Text
+        type="secondary"
+        style={{ fontSize: FontSize.SECONDARY }}
+      >
         任务数 {taskCount ?? 0}
       </Typography.Text>
-      <Typography.Text type="secondary" style={{ fontSize: FontSize.SECONDARY }}>
+      <Typography.Text
+        type="secondary"
+        style={{ fontSize: FontSize.SECONDARY }}
+      >
         会话累计 {formatTriple(sessionTokens)}
       </Typography.Text>
-      <Typography.Text type="secondary" style={{ fontSize: FontSize.SECONDARY }}>
+      <Typography.Text
+        type="secondary"
+        style={{ fontSize: FontSize.SECONDARY }}
+      >
         链累计 {formatTriple(chainTokens)}
       </Typography.Text>
       {timeTip && (
         <Tooltip
           title={<span style={{ whiteSpace: 'pre-line' }}>{timeTip}</span>}
         >
-          <Typography.Text type="secondary" style={{ fontSize: FontSize.SECONDARY }}>
+          <Typography.Text
+            type="secondary"
+            style={{ fontSize: FontSize.SECONDARY }}
+          >
             ⓘ
           </Typography.Text>
         </Tooltip>

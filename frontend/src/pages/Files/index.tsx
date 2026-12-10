@@ -181,9 +181,7 @@ const EXT_KEY = '__ext__';
  *  —— 2026-11-12 小欧 - 控件高改随界面密度(文档[32]): 原硬写 28 会覆盖根下发的密度值 →
  *     密度对本页无效；改为读全站刻度 pageControlTokens(density), 与设置页同一口径。
  *     theme 对象按密度缓存(仍不在 render 内新建, 保持全树不重算)。 */
-const PAGE_THEME = (
-  density: AppearanceDensity
-): ThemeConfig => ({
+const PAGE_THEME = (density: AppearanceDensity): ThemeConfig => ({
   token: pageControlTokens(density),
 });
 

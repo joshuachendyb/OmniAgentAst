@@ -83,7 +83,6 @@ const SettingsPage: React.FC = () => {
     }
   };
 
-
   // 2026-11-30 小沈 - 应用 ?tab 深链：schema 载入(GROUP_ORDER 就绪)后定位一次；初始进入无未保存修改,
   //   直接 setActiveTab 即可, 不走 requestTab 脏态闸口(那是页内切换才需要的)。
   useEffect(() => {
@@ -98,7 +97,6 @@ const SettingsPage: React.FC = () => {
     s.setActiveTab(tab as TabKey);
     void s.checkMtime();
   }, [s, searchParams]);
-
 
   // 双 rAF 等目标 Tab DOM 挂载后滚动
   const scrollToKey = (itemKey: string) => {

@@ -50,12 +50,18 @@ import { normalizePath, refKeyOf } from './identity'; // 身份函数单一真�
 import type { NoticeMap } from './notice';
 
 /** 后端 contract 质量四值(与 QUALITY_META/quality_of 同词表, 前端只透传不派生) — 2026-11-16 小欧 */
-export type RefQualityValue = 'native' | 'text_full' | 'meta_only' | 'link_only';
+export type RefQualityValue =
+  | 'native'
+  | 'text_full'
+  | 'meta_only'
+  | 'link_only';
 
 // 2026-11-11 小欧 - 删 MAX_REFS 常量(C8): 上限唯一来自后端 contract.limits(),
 //   经 GET /attachments/capabilities 下发; 前端禁止再写死(双保险改为单真源)。
-let maxRefs = 20;      // 模块缓存: capabilities 拉取成功前沿用保守缺省, 拉取后覆写
-export const setMaxRefs = (n: number): void => { maxRefs = n > 0 ? n : maxRefs; };
+let maxRefs = 20; // 模块缓存: capabilities 拉取成功前沿用保守缺省, 拉取后覆写
+export const setMaxRefs = (n: number): void => {
+  maxRefs = n > 0 ? n : maxRefs;
+};
 export const getMaxRefs = (): number => maxRefs;
 
 // 2026-11-14 小欧 - 上传分档字节上限: 后端 contract.limits(max_image_bytes/max_file_bytes) 单一真源,
@@ -69,7 +75,9 @@ export const setAttachmentByteLimits = (image: number, file: number): void => {
 /** 按 mime 分档取单文件字节上限: 图片档(image/*) 用 image, 其余一律 file 档
  *  (不在此自建后缀表, 避免与后端 suffix_kind 双真源漂移; 空 mime 归 file 档, 超限由后端兜底) */
 export const getAttachSizeBytes = (mime?: string): number =>
-  ((mime || '').toLowerCase().startsWith('image/') ? maxImageBytes : maxFileBytes);
+  (mime || '').toLowerCase().startsWith('image/')
+    ? maxImageBytes
+    : maxFileBytes;
 /** 分档上限 MB(文案展示用): {image, other} */
 export const getAttachSizeMB = (): { image: number; other: number } => ({
   image: Math.floor(maxImageBytes / (1024 * 1024)),

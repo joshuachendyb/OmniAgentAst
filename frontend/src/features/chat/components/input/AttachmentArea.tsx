@@ -25,7 +25,10 @@ import { PaperClipOutlined } from '@ant-design/icons';
 
 import { attachmentRules } from '@/features/refs/uploadAttachment';
 import { loadCapabilities } from '@/services/api/attachment.api';
-import { setAttachmentByteLimits, type ComposerRef } from '@/features/refs/store';
+import {
+  setAttachmentByteLimits,
+  type ComposerRef,
+} from '@/features/refs/store';
 import { FileDrawer } from './FileDrawer';
 
 interface AttachmentAreaProps {
@@ -59,7 +62,10 @@ const AttachmentArea: React.FC<AttachmentAreaProps> = ({
     void loadCapabilities()
       .then((c) => {
         if (!alive) return;
-        setAttachmentByteLimits(c.limits.max_image_bytes, c.limits.max_file_bytes);
+        setAttachmentByteLimits(
+          c.limits.max_image_bytes,
+          c.limits.max_file_bytes
+        );
         bumpLimits((n) => n + 1);
       })
       .catch(() => void 0);
@@ -74,8 +80,13 @@ const AttachmentArea: React.FC<AttachmentAreaProps> = ({
       <Tooltip
         title={
           <div style={{ maxWidth: 280 }}>
-            <div>添加文件到本轮（本会话附件 / 本会话产物 / 他会话附件 / 项目文件 / 后端电脑 / 收藏）</div>
-            <div style={{ marginTop: 4, opacity: 0.85 }}>{attachmentRules()}</div>
+            <div>
+              添加文件到本轮（本会话附件 / 本会话产物 / 他会话附件 / 项目文件 /
+              后端电脑 / 收藏）
+            </div>
+            <div style={{ marginTop: 4, opacity: 0.85 }}>
+              {attachmentRules()}
+            </div>
           </div>
         }
       >

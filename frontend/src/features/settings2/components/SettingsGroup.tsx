@@ -69,7 +69,13 @@
 
 import React, { useEffect, useState } from 'react';
 import { Card, Collapse } from 'antd';
-import { BorderWidth, FontSize, Colors, Radius, Spacing } from '@/utils/stepStyles';
+import {
+  BorderWidth,
+  FontSize,
+  Colors,
+  Radius,
+  Spacing,
+} from '@/utils/stepStyles';
 import {
   APPEARANCE_DENSITIES,
   APPEARANCE_FONT_SIZES,
@@ -167,17 +173,26 @@ function sectionOf(group: string, key: string): string | null {
   if (group === 'tuning') {
     // 2026-12-05 小欧 - 显示小节名按真实消费域重命名并加括注, 让普通用户一眼看懂:
     //   名称带括注说明覆盖范围(纯显示名, 不改键/默认值/读写链); 与后端注册表分组注释同口径
-    if (key.startsWith('tuning.llm.')) return '模型行为与容错（工具模式/重试/用量）';
-    if (key.startsWith('tuning.llm_net.')) return '模型网络与超时（连接/读写/连接池）';
-    if (key.startsWith('tuning.concurrency.')) return '并发上限与排队（并发会话数/进程/后台 bash tool/后台 subagent tool）';
-    if (key.startsWith('tuning.task_hub.')) return '后台任务台账（取消看护/对账保留）';
-    if (key.startsWith('tuning.shell_')) return '命令输出与结果文件（前台/后台）';
-    if (key.startsWith('tuning.agent.')) return '智能体行为（卡死保护/工具禁用）';
+    if (key.startsWith('tuning.llm.'))
+      return '模型行为与容错（工具模式/重试/用量）';
+    if (key.startsWith('tuning.llm_net.'))
+      return '模型网络与超时（连接/读写/连接池）';
+    if (key.startsWith('tuning.concurrency.'))
+      return '并发上限与排队（并发会话数/进程/后台 bash tool/后台 subagent tool）';
+    if (key.startsWith('tuning.task_hub.'))
+      return '后台任务台账（取消看护/对账保留）';
+    if (key.startsWith('tuning.shell_'))
+      return '命令输出与结果文件（前台/后台）';
+    if (key.startsWith('tuning.agent.'))
+      return '智能体行为（卡死保护/工具禁用）';
     if (key.startsWith('tuning.trim.')) return '上下文裁剪 Trim（每轮评估）';
-    if (key.startsWith('tuning.compaction.')) return '开局压缩 Compaction（超容压摘要）';
-    if (key.startsWith('tuning.live_front.')) return '流连接与缓存（保活/任务保留/显示名缓存）';
+    if (key.startsWith('tuning.compaction.'))
+      return '开局压缩 Compaction（超容压摘要）';
+    if (key.startsWith('tuning.live_front.'))
+      return '流连接与缓存（保活/任务保留/显示名缓存）';
     if (key.startsWith('tuning.hitl.')) return '人工确认 HITL（倒计时与等待）';
-    if (key.startsWith('tuning.content.')) return '内容字数截断（规则/工具结果/临时副本）';
+    if (key.startsWith('tuning.content.'))
+      return '内容字数截断（规则/工具结果/临时副本）';
   }
   // 2026-12-02 23:02:31 小欧 - memory 组按功能链路分 8 节，判据全为键名前缀/精确键（与既有分支同款）。
   if (group === 'memory') {
@@ -187,9 +202,15 @@ function sectionOf(group: string, key: string): string | null {
     if (key.startsWith('memory.score.')) return '检索权重';
     if (key.startsWith('memory.consolidate.')) return '巩固与归档';
     if (key.startsWith('memory.enhance.')) return '增强实验';
-    if (key.startsWith('memory.ingest.') || key.startsWith('memory.write_gate.'))
+    if (
+      key.startsWith('memory.ingest.') ||
+      key.startsWith('memory.write_gate.')
+    )
       return '写入与抽取';
-    if (key === 'memory.semantic.enabled' || key === 'memory.preference.enabled')
+    if (
+      key === 'memory.semantic.enabled' ||
+      key === 'memory.preference.enabled'
+    )
       return '语义与偏好';
     // 其余为召回/读取类：top_k / signature / episodic / procedural / ttl_days / tool_observed
     return '召回与读取';
@@ -353,8 +374,7 @@ export const SettingsGroup: React.FC<Props> = ({
     lastSection = section;
     const isAbout = section === '关于';
     // 预览小卡随「外观」块首项输出（不再置于组首，避免压住「登录与准入」块）
-    const showAppearancePreview =
-      group === 'appearance' && header === '外观';
+    const showAppearancePreview = group === 'appearance' && header === '外观';
     return (
       <React.Fragment key={item.key}>
         {header && <SectionTitle title={`── ${header} ──`} />}

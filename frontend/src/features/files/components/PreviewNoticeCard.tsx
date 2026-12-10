@@ -210,11 +210,12 @@ export const PreviewNoticeCard: React.FC<PreviewNoticeCardProps> = ({
           )}
           {/* 2026-11-18 小欧 - failed 也允许「知道了」退出：外部目录/深链加载失败时用户除重选文件外
               没有第二个出口，提示卡会一直压在预览区 — 小欧-2026-11-18 */}
-          {onDismiss && (meta.actions.includes('dismiss') || kind === 'failed') && (
-            <Button size="small" type="primary" onClick={onDismiss}>
-              知道了
-            </Button>
-          )}
+          {onDismiss &&
+            (meta.actions.includes('dismiss') || kind === 'failed') && (
+              <Button size="small" type="primary" onClick={onDismiss}>
+                知道了
+              </Button>
+            )}
         </div>
       </div>
     </div>

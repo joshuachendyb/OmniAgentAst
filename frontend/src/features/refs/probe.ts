@@ -125,7 +125,11 @@ export const precheckRefs = async <
       //   附件 path 常在项目根外(会话工作区), statRef 会误判"越界失效"; 且缺凭据时
       //   后端也不认(fail-closed), 前端口径一致
       if (isAttachment && (!r.attachment_id || !sessionId)) {
-        return { ref: { ...r, invalid: true } as T, invalid: true, updated: false };
+        return {
+          ref: { ...r, invalid: true } as T,
+          invalid: true,
+          updated: false,
+        };
       }
       // 2026-11-06 小欧 - 附件按 id 校验; 其余仍走 stat 轻端点 — 小欧-2026-11-06
       const st = isAttachment

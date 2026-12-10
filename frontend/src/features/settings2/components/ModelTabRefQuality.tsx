@@ -20,23 +20,49 @@ import React, { useEffect, useState } from 'react';
 import { Table, Tag } from 'antd';
 import { FontSize, FontWeight } from '@/utils/stepStyles';
 
-import { QualityBadge, QUALITY_META } from '@/features/chat/components/input/QualityBadge';
+import {
+  QualityBadge,
+  QUALITY_META,
+} from '@/features/chat/components/input/QualityBadge';
 import type { RefQuality } from '@/services/api/model.api';
-import { attachmentApi, type AttachmentMetrics } from '@/services/api/attachment.api';
+import {
+  attachmentApi,
+  type AttachmentMetrics,
+} from '@/services/api/attachment.api';
 
-const CONTENT_KINDS = ['text', 'image', 'video', 'audio', 'richdoc', 'binary', 'unknown'];
+const CONTENT_KINDS = [
+  'text',
+  'image',
+  'video',
+  'audio',
+  'richdoc',
+  'binary',
+  'unknown',
+];
 const SOURCE_KINDS = ['file', 'attachment', 'url'] as const;
 
 const KIND_LABEL: Record<string, string> = {
-  text: '文本', image: '图片', video: '视频', audio: '音频',
-  richdoc: '富文档', binary: '二进制', unknown: '未知/无后缀',
+  text: '文本',
+  image: '图片',
+  video: '视频',
+  audio: '音频',
+  richdoc: '富文档',
+  binary: '二进制',
+  unknown: '未知/无后缀',
 };
 const SOURCE_LABEL: Record<string, string> = {
-  file: '引用', attachment: '附件', url: '外链',
+  file: '引用',
+  attachment: '附件',
+  url: '外链',
 };
 
 type RefQualityMap = Record<string, Record<string, RefQuality>>;
-const QUALITY_ORDER: RefQuality[] = ['native', 'text_full', 'meta_only', 'link_only'];
+const QUALITY_ORDER: RefQuality[] = [
+  'native',
+  'text_full',
+  'meta_only',
+  'link_only',
+];
 
 /** 常驻图例: 按四值单表出「图标+档位名+白话」, 与徽标同一真源 */
 const Legend: React.FC = () => (
@@ -52,11 +78,18 @@ const Legend: React.FC = () => (
   </div>
 );
 
-export const ModelTabRefQuality: React.FC<{ map?: RefQualityMap }> = ({ map }) => {
-  const hasData = map && SOURCE_KINDS.some((sk) => map[sk] && Object.keys(map[sk]).length);
+export const ModelTabRefQuality: React.FC<{ map?: RefQualityMap }> = ({
+  map,
+}) => {
+  const hasData =
+    map && SOURCE_KINDS.some((sk) => map[sk] && Object.keys(map[sk]).length);
   if (!hasData) {
     return (
-      <div style={{ marginTop: 12, opacity: 0.6, fontSize: FontSize.SECONDARY }}>当前模型未提供质量数据</div>
+      <div
+        style={{ marginTop: 12, opacity: 0.6, fontSize: FontSize.SECONDARY }}
+      >
+        当前模型未提供质量数据
+      </div>
     );
   }
   const dataSource = CONTENT_KINDS.map((ck) => ({
@@ -68,8 +101,12 @@ export const ModelTabRefQuality: React.FC<{ map?: RefQualityMap }> = ({ map }) =
   }));
   return (
     <div style={{ marginTop: 12 }}>
-      <div style={{ fontWeight: FontWeight.BOLD, marginBottom: 2 }}>模型多态内容处理模式推测分析表</div>
-      <div style={{ fontSize: FontSize.SECONDARY, opacity: 0.7, marginBottom: 4 }}>
+      <div style={{ fontWeight: FontWeight.BOLD, marginBottom: 2 }}>
+        模型多态内容处理模式推测分析表
+      </div>
+      <div
+        style={{ fontSize: FontSize.SECONDARY, opacity: 0.7, marginBottom: 4 }}
+      >
         行 = 内容形态（送进来的东西按后缀/MIME 分七类）；列 = 引用通道：
         <b>引用</b>（工作区文件路径，只记路径不复制，发送时现场读取）／
         <b>附件</b>（上传复制进附件目录的文件实体）／
@@ -87,7 +124,11 @@ export const ModelTabRefQuality: React.FC<{ map?: RefQualityMap }> = ({ map }) =
             dataIndex: sk,
             width: 110,
             render: (v: RefQuality | undefined) =>
-              v ? <QualityBadge quality={v} /> : <span style={{ opacity: 0.4 }}>—</span>,
+              v ? (
+                <QualityBadge quality={v} />
+              ) : (
+                <span style={{ opacity: 0.4 }}>—</span>
+              ),
           })),
         ]}
       />
@@ -103,19 +144,33 @@ const MetricsStrip: React.FC = () => {
   const [m, setM] = useState<AttachmentMetrics | null>(null);
   useEffect(() => {
     let alive = true;
-    attachmentApi.metrics(1).then((r) => alive && setM(r)).catch(() => {/* 指标拉取失败静默, 面板不受影响 */});
-    return () => { alive = false; };
+    attachmentApi
+      .metrics(1)
+      .then((r) => alive && setM(r))
+      .catch(() => {
+        /* 指标拉取失败静默, 面板不受影响 */
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
   if (!m) return null;
-  const keys = Array.from(new Set([
-    ...Object.keys(m.rates.degrade), ...Object.keys(m.rates.native_fail),
-    ...Object.keys(m.rates.extract_fail), ...Object.keys(m.counts.fetch_fail ?? {}),
-  ]));
+  const keys = Array.from(
+    new Set([
+      ...Object.keys(m.rates.degrade),
+      ...Object.keys(m.rates.native_fail),
+      ...Object.keys(m.rates.extract_fail),
+      ...Object.keys(m.counts.fetch_fail ?? {}),
+    ])
+  );
   if (!keys.length) return null;
-  const pct = (v: number | undefined) => (v === undefined ? '—' : `${(v * 100).toFixed(1)}%`);
+  const pct = (v: number | undefined) =>
+    v === undefined ? '—' : `${(v * 100).toFixed(1)}%`;
   return (
     <div style={{ marginTop: 12 }}>
-      <div style={{ fontWeight: FontWeight.BOLD, marginBottom: 2 }}>运行指标（近 1 天实测）</div>
+      <div style={{ fontWeight: FontWeight.BOLD, marginBottom: 2 }}>
+        运行指标（近 1 天实测）
+      </div>
       <Table
         size="small"
         pagination={false}
@@ -135,7 +190,9 @@ const MetricsStrip: React.FC = () => {
           fetch_fail: m.counts.fetch_fail?.[k] ?? '—',
         }))}
       />
-      <div style={{ fontSize: FontSize.SECONDARY, opacity: 0.7 }}>指标越低越好；下载失败次数为近 1 天累计</div>
+      <div style={{ fontSize: FontSize.SECONDARY, opacity: 0.7 }}>
+        指标越低越好；下载失败次数为近 1 天累计
+      </div>
     </div>
   );
 };

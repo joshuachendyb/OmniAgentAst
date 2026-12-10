@@ -10,7 +10,13 @@
 //   即派发 GeneratedMediaView, 把 URL 渲染成图/播放器、本地落盘经附件接口取 blob 渲染; 其余结果不受影响 — 小欧-2026-11-21
 import React, { useState } from 'react';
 import { CircleArrow } from '@/components/CircleArrow';
-import { Colors, FoldArrow, FontFamily, FontSize, Spacing } from '@/utils/stepStyles';
+import {
+  Colors,
+  FoldArrow,
+  FontFamily,
+  FontSize,
+  Spacing,
+} from '@/utils/stepStyles';
 import { formatTimestamp } from '@/utils/time';
 import { formatBytes } from '@/utils/format';
 import { GeneratedMediaView, isMediaResult } from './GeneratedMediaView';

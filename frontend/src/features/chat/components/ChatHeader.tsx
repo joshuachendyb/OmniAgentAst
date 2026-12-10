@@ -141,7 +141,11 @@ const ChatHeader: React.FC<ChatHeaderProps> = ({
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center' }}>
       <span
-        style={{ color: Colors.TEXT.PRIMARY, fontSize: FontSize.PRIMARY, fontWeight: FontWeight.MEDIUM }}
+        style={{
+          color: Colors.TEXT.PRIMARY,
+          fontSize: FontSize.PRIMARY,
+          fontWeight: FontWeight.MEDIUM,
+        }}
       >
         会话
       </span>
@@ -226,7 +230,11 @@ const ChatHeader: React.FC<ChatHeaderProps> = ({
             ) : (
               <Tooltip title="标题已锁定，防止自动覆盖">
                 <LockOutlined
-                  style={{ fontSize: FontSize.SECONDARY, marginLeft: 4, color: Colors.PRIMARY }}
+                  style={{
+                    fontSize: FontSize.SECONDARY,
+                    marginLeft: 4,
+                    color: Colors.PRIMARY,
+                  }}
                 />
               </Tooltip>
             )}

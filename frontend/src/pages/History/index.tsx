@@ -497,7 +497,10 @@ const HistoryPage: React.FC = () => {
               rowGap: 8,
             }}
           >
-            <Title level={3} style={{ margin: 0, flexShrink: 0, whiteSpace: 'nowrap' }}>
+            <Title
+              level={3}
+              style={{ margin: 0, flexShrink: 0, whiteSpace: 'nowrap' }}
+            >
               <HistoryOutlined /> 历史会话
             </Title>
             <Space style={{ flexWrap: 'wrap', rowGap: 8 }}>
@@ -626,7 +629,10 @@ const HistoryPage: React.FC = () => {
                     description={
                       <Space direction="vertical">
                         <Text type="secondary">暂无历史会话</Text>
-                        <Text type="secondary" style={{ fontSize: FontSize.SECONDARY }}>
+                        <Text
+                          type="secondary"
+                          style={{ fontSize: FontSize.SECONDARY }}
+                        >
                           开始与AI助手对话，会话将自动保存
                         </Text>
                       </Space>
@@ -788,7 +794,10 @@ const HistoryPage: React.FC = () => {
                                 </Typography.Text>
                               </Tooltip>
                               {wsList.some((w) => w.is_default) && (
-                                <Tag color="gold" style={{ fontSize: FontSize.SMALL }}>
+                                <Tag
+                                  color="gold"
+                                  style={{ fontSize: FontSize.SMALL }}
+                                >
                                   默认
                                 </Tag>
                               )}
@@ -805,11 +814,17 @@ const HistoryPage: React.FC = () => {
                           }}
                         >
                           <ClockCircleOutlined style={{ color: '#999' }} />
-                          <Text type="secondary" style={{ fontSize: FontSize.SECONDARY }}>
+                          <Text
+                            type="secondary"
+                            style={{ fontSize: FontSize.SECONDARY }}
+                          >
                             更新于 {formatDate(session.updated_at)}
                           </Text>
                           <span style={{ flex: 1 }} />
-                          <Text type="secondary" style={{ fontSize: FontSize.SECONDARY }}>
+                          <Text
+                            type="secondary"
+                            style={{ fontSize: FontSize.SECONDARY }}
+                          >
                             创建于{' '}
                             {dayjs(session.created_at).format(
                               'YYYY-MM-DD HH:mm'

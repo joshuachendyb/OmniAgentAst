@@ -40,7 +40,11 @@
 
 import api, { dedupeGet } from './client';
 import type { ExecutionStep } from '@/types/execution';
-import type { SessionModelOverride, WorkspacesResponse, RoutingMode } from '@/types/chat';
+import type {
+  SessionModelOverride,
+  WorkspacesResponse,
+  RoutingMode,
+} from '@/types/chat';
 
 export interface Session {
   session_id: string;
@@ -352,10 +356,10 @@ export const sessionApi = {
     mode: SessionCleanupMode,
     days: number = 30
   ): Promise<SessionCleanupResult> => {
-    const response = await api.post<SessionCleanupResult>(
-      '/sessions/cleanup',
-      { mode, days }
-    );
+    const response = await api.post<SessionCleanupResult>('/sessions/cleanup', {
+      mode,
+      days,
+    });
     return response.data;
   },
 
@@ -418,8 +422,9 @@ export const sessionApi = {
 
   getSession: async (sessionId: string): Promise<Session> => {
     // 2026-11-18 小欧 - 并发取同一会话只发一次; 只取正文(整份 AxiosResponse 含函数, 深拷贝会抛) — 小欧-2026-11-18
-    const d = await dedupeGet(`session:${sessionId}`, async () =>
-      (await api.get<Session>(`/sessions/${sessionId}`)).data
+    const d = await dedupeGet(
+      `session:${sessionId}`,
+      async () => (await api.get<Session>(`/sessions/${sessionId}`)).data
     );
     return {
       ...d,

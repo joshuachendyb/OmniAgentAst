@@ -38,8 +38,6 @@ import type { AppearanceDensity } from '@/constants/appearancePrefs';
 //   设置页预览小卡此前自写裸 1.6 构成第二真源, 现同源引用本常量。
 export const READING_LINE_HEIGHT = 1.6;
 
-
-
 /**
  * 阅读区内容块统一宽度上限(唯一定义点, px) —— 2026-11-13 小欧。
  *   背景: 文件预览面板宽由拖拽决定(左树 200~360 + flex 右栏), 1920 屏下右栏约 1500px。
@@ -64,8 +62,6 @@ export const READING_MEASURE_MAX_PX = 1800;
  *         叠加文件预览容器自身 padding 8px + 边框 1px, 文字距面板外沿共约 33px。
  */
 export const READING_GUTTER_PX = 24;
-
-
 
 /** 排版场景(每个场景 = 从全局阶梯中取用的一段连续区间) */
 export type MdScene = 'preview' | 'doc' | 'chat' | 'task';

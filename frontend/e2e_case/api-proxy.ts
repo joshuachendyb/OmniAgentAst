@@ -32,7 +32,9 @@ import http from 'node:http';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-const TARGET = process.env.PROXY_TARGET || `http://localhost:${process.env.BACKEND_PORT ?? '8100'}`;
+const TARGET =
+  process.env.PROXY_TARGET ||
+  `http://localhost:${process.env.BACKEND_PORT ?? '8100'}`;
 const PORT = Number(process.env.PROXY_PORT || 9000);
 const LOG_PATH = process.env.PROXY_LOG
   ? resolve(process.cwd(), process.env.PROXY_LOG)

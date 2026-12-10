@@ -16,10 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { preflightInput } from '@/services/api/inputs.api';
 import type { RoutingAdvice, RoutingMode } from '@/types/chat';
 import type { ComposerRef, RefQualityValue } from '../../refs/store';
-import {
-  refsSignature,
-  refsToPreflightItems,
-} from '../../refs/preflightItems';
+import { refsSignature, refsToPreflightItems } from '../../refs/preflightItems';
 
 export type { RoutingAdvice };
 
@@ -61,7 +58,9 @@ export function useInputPreflight({
 
   const sig = refsSignature(refs);
   const modelKey = modelId
-    ? (modelProvider ? `${modelProvider}/${modelId}` : modelId)
+    ? modelProvider
+      ? `${modelProvider}/${modelId}`
+      : modelId
     : '';
 
   useEffect(() => {
@@ -80,13 +79,12 @@ export function useInputPreflight({
         .then((res) => {
           if (seq !== seqRef.current) return;
           const qualityByKey: Record<string, RefQualityValue> = {};
-          for (const it of res.items) if (it.quality) qualityByKey[it.key] = it.quality;
+          for (const it of res.items)
+            if (it.quality) qualityByKey[it.key] = it.quality;
           setState({
             worstQuality: res.worst_quality,
             routingAdvice:
-              res.routing_advice.action === 'keep'
-                ? null
-                : res.routing_advice,
+              res.routing_advice.action === 'keep' ? null : res.routing_advice,
             qualityByKey,
           });
         })

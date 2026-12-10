@@ -98,10 +98,8 @@ export interface ModalityProbeRec {
   source?: string;
 }
 
-
 /** 引用质量四值(与后端 contract.QUALITIES 同源, 前端禁止再派生) — 小欧-2026-11-14 */
 export type RefQuality = 'native' | 'text_full' | 'meta_only' | 'link_only';
-
 
 export interface ModelEntry {
   name: string;

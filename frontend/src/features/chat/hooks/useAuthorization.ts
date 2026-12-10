@@ -100,12 +100,11 @@ export function useAuthorization(sessionId: string | null) {
           typeof pendingAuthorization.trust_scope === 'string'
             ? pendingAuthorization.trust_scope
             : null,
-        trustPaths:
-          Array.isArray(pendingAuthorization.trust_paths)
-            ? pendingAuthorization.trust_paths.filter(
-                (p): p is string => typeof p === 'string' && p.length > 0,
-              )
-            : [],
+        trustPaths: Array.isArray(pendingAuthorization.trust_paths)
+          ? pendingAuthorization.trust_paths.filter(
+              (p): p is string => typeof p === 'string' && p.length > 0
+            )
+          : [],
         confirmTimeout: parseTimeout(pendingAuthorization.confirm_timeout),
         backendTimeout: parseTimeout(pendingAuthorization.backend_timeout),
       };

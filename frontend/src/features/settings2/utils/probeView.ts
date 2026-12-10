@@ -77,7 +77,8 @@ const inlineLegText = (media?: MediaProbe): string =>
 
 const urlLegText = (media: MediaProbe | undefined, urlErr: boolean): string => {
   const urlTested = urlTestedOf(media);
-  if (!urlTested && !urlErr) return '未发起（媒体页「外链图片」节未填图片地址）';
+  if (!urlTested && !urlErr)
+    return '未发起（媒体页「外链图片」节未填图片地址）';
   const cost = media?.url_ms != null ? probeMsText(media.url_ms) : '—';
   const token = urlErr
     ? '抓图失败（未取证）'

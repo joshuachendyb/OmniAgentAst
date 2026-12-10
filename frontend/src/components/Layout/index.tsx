@@ -247,7 +247,10 @@ const AppLayout: React.FC<LayoutProps> = ({
     });
     void bgTasksStore.reconcile(); // 壳层挂载首轮对账 — 小欧-2026-12-05
     // 运行期失联巡检: 5s 一拍, 通道健康且任务缺心跳 K 拍则灰化(通道断不误标) — 小欧-2026-12-07
-    const staleTimer = window.setInterval(() => bgTasksStore.sweepStale(), 5000);
+    const staleTimer = window.setInterval(
+      () => bgTasksStore.sweepStale(),
+      5000
+    );
     return () => {
       window.clearInterval(staleTimer);
       removeReconcile();

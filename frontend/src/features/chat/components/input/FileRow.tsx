@@ -48,8 +48,14 @@ const isPdf = (mime: string, name: string): boolean =>
   mime === 'application/pdf' || name.toLowerCase().endsWith('.pdf');
 
 /** 按 kind 取类型图标（record.kind 权威，mime/文件名仅兜底；线性图标，无 emoji） */
-function iconOf(kind: string | undefined, mime: string, name: string): React.ReactNode {
-  const k = kind || (mime.startsWith('image/') ? 'image' : isPdf(mime, name) ? 'richdoc' : '');
+function iconOf(
+  kind: string | undefined,
+  mime: string,
+  name: string
+): React.ReactNode {
+  const k =
+    kind ||
+    (mime.startsWith('image/') ? 'image' : isPdf(mime, name) ? 'richdoc' : '');
   if (k === 'image') return <FileImageOutlined />;
   if (k === 'video') return <VideoCameraOutlined />;
   if (k === 'audio') return <CustomerServiceOutlined />;
@@ -179,7 +185,9 @@ const FileRow: React.FC<FileRowProps> = ({
         {invalid ? (
           <span style={{ color: Colors.ERROR_TEXT }}>源文件已不存在</span>
         ) : (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
             {meta}
             {added ? ' · 已加入' : ''}
             {capQuality && <QualityBadge quality={capQuality} />}

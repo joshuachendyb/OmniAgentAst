@@ -58,7 +58,10 @@ export const useCapabilityProbe = (s: UseSettings): CapabilityProbe => {
     else showMessage(ErrorType.WARNING, r.message);
   };
 
-  const runProbeLeg = async (kind: 'media' | 'output', mediaKind: MediaKind = 'image') => {
+  const runProbeLeg = async (
+    kind: 'media' | 'output',
+    mediaKind: MediaKind = 'image'
+  ) => {
     // 探测目标 = ①选中的 provider+模型（输入验证腿与生成验证腿同一目标）
     const provider = state.model.selectedProvider;
     const model = state.model.selectedModel;

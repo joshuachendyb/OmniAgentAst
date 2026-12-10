@@ -138,7 +138,14 @@ export const attachmentApi = {
   ): Promise<AttachmentRecord[]> => {
     const { scope = 'session', q, kind, limit, offset } = opts ?? {};
     const cfg: ApiRequestConfig = {
-      params: { session_id: sessionId || undefined, scope, q, kind, limit, offset },
+      params: {
+        session_id: sessionId || undefined,
+        scope,
+        q,
+        kind,
+        limit,
+        offset,
+      },
       _silent: true,
     };
     return (await api.get<AttachmentRecord[]>('/attachments', cfg)).data;
@@ -177,7 +184,10 @@ export const attachmentApi = {
   },
 
   /** 真抽取手动重跑（text/richdoc），返回回填后的附件记录 — 小欧-2026-11-11 */
-  reextract: async (id: string, sessionId: string): Promise<AttachmentRecord> => {
+  reextract: async (
+    id: string,
+    sessionId: string
+  ): Promise<AttachmentRecord> => {
     const res = await api.post<AttachmentRecord>(
       `/attachments/id/${id}/reextract`,
       null,
@@ -292,13 +302,17 @@ export const attachmentApi = {
 
   /** GET /attachments/capabilities: 单一出口, 不设 /limits 别名 */
   capabilities: async (): Promise<AttachmentCapabilities> => {
-    const res = await api.get<AttachmentCapabilities>('/attachments/capabilities');
+    const res = await api.get<AttachmentCapabilities>(
+      '/attachments/capabilities'
+    );
     return res.data;
   },
 
   /** GET /attachments/metrics: 只读日志聚合(P5), 不加新表 */
   metrics: async (days = 1): Promise<AttachmentMetrics> => {
-    const res = await api.get<AttachmentMetrics>('/attachments/metrics', { params: { days } });
+    const res = await api.get<AttachmentMetrics>('/attachments/metrics', {
+      params: { days },
+    });
     return res.data;
   },
 };

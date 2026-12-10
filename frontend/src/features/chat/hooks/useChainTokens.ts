@@ -84,7 +84,8 @@ export function useChainTokens(
     const anchorTaskId = serverTaskId ?? latestTaskId ?? tasks[0]?.task_id;
     // 2026-11-18 小欧 - 锚点不属于本会话(切会话瞬间的陈旧值)时不发查询: 这是后端会拒的矛盾组合，
     //   也是「链累计显示上一会话数据」的直接成因; 等 tasks 到位后本 effect 依赖变化会再跑 — 小欧-2026-11-18
-    if (!sessionId || !anchorInTasks(anchorTaskId, tasks) || isReceiving) return;
+    if (!sessionId || !anchorInTasks(anchorTaskId, tasks) || isReceiving)
+      return;
     const key = `${sessionId}|${anchorTaskId}`;
     if (fetchedAnchorRef.current === key) return;
     fetchedAnchorRef.current = key;

@@ -49,9 +49,7 @@ import {
   DeleteOutlined,
   CopyOutlined,
 } from '@ant-design/icons';
-import {
-  settingsModalWidth,
-} from '@/theme/settingsTokens';
+import { settingsModalWidth } from '@/theme/settingsTokens';
 // 2026-11-12 小欧 - 控件高改读全站刻度(文档[32]):
 //   本面板原写死 controlHeight(28) 于 14 处, 且 ConfigProvider 内又硬写
 //   controlHeight=28 + borderRadius=4 → 密度对面板无效, 且控件规格真源散落三处。

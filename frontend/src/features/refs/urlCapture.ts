@@ -15,7 +15,6 @@
 // 2026-11-18 小沈 修正: 删 must_native 落存(与 quality==="native" 同义, 全仓无消费方);
 //   quality 直接取 DTO 已收窄的类型, 去掉 as 断言 — 小沈-2026-11-18
 
-
 import { preflightInput } from '@/services/api/inputs.api';
 import { newRefId, type ComposerRef } from './store';
 import type { RoutingAdvice, RoutingMode } from '@/types/chat';

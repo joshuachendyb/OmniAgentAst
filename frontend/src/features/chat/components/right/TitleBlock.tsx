@@ -38,7 +38,13 @@
 import React from 'react';
 import { Typography } from 'antd';
 import type { ExecutionStep } from '@/types/execution';
-import { Colors, FoldArrow, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
+import {
+  Colors,
+  FoldArrow,
+  FontSize,
+  FontWeight,
+  Spacing,
+} from '@/utils/stepStyles';
 import { CircleArrow } from '@/components/CircleArrow';
 import { PillBadge } from '@/components/PillBadge';
 import { chatStreamStore } from '../../streams/chatStreamStore';

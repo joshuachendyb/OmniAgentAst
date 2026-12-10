@@ -212,7 +212,9 @@ const LoginPage: React.FC = () => {
 
       {(view.kind === 'login' || view.kind === 'firstSetup') && (
         <>
-          <div style={{ fontSize: FontSize.TITLE, fontWeight: FontWeight.BOLD }}>
+          <div
+            style={{ fontSize: FontSize.TITLE, fontWeight: FontWeight.BOLD }}
+          >
             {view.kind === 'firstSetup'
               ? '首次使用，请设置访问口令'
               : '请输入访问口令'}

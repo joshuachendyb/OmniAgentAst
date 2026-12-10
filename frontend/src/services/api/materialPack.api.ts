@@ -39,7 +39,12 @@ export interface MaterialPackInput {
   name: string;
   note?: string;
   group_name?: string;
-  items: Array<{ path: string; label?: string; kind?: string; attachment_id?: string }>;
+  items: Array<{
+    path: string;
+    label?: string;
+    kind?: string;
+    attachment_id?: string;
+  }>;
 }
 
 export interface MaterialPackPatch {
@@ -47,7 +52,12 @@ export interface MaterialPackPatch {
   note?: string;
   group_name?: string;
   /** 传数组 = 整包覆盖；传 undefined = 不动清单 */
-  items?: Array<{ path: string; label?: string; kind?: string; attachment_id?: string }>;
+  items?: Array<{
+    path: string;
+    label?: string;
+    kind?: string;
+    attachment_id?: string;
+  }>;
 }
 
 export interface MaterialPackLimits {

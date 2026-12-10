@@ -81,7 +81,13 @@ const HealthCheck: React.FC = () => {
           <div>
             <strong>后端回复:</strong> {echoResponse.received}
           </div>
-          <div style={{ fontSize: FontSize.SECONDARY, color: '#666', marginTop: 4 }}>
+          <div
+            style={{
+              fontSize: FontSize.SECONDARY,
+              color: '#666',
+              marginTop: 4,
+            }}
+          >
             时间戳: {new Date(echoResponse.timestamp).toLocaleString()}
           </div>
         </div>

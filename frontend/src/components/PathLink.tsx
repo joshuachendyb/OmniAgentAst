@@ -40,7 +40,13 @@ import { resolveChipUrlFresh, useProjectRoot } from '@/hooks/useProjectRoot';
 //   此处只并列渲染，与旧 components/markdown/FileRefChip 的依赖方向一致 — 小欧-2026-11-02
 import { QuoteButton } from '@/features/refs/QuoteButton';
 import { chatTokens } from '@/theme/tokens';
-import { Colors, FontFamily, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
+import {
+  Colors,
+  FontFamily,
+  FontSize,
+  FontWeight,
+  Spacing,
+} from '@/utils/stepStyles';
 
 export interface PathLinkProps {
   /** 原始路径（绝对或相对项目根，原样展示） */
@@ -206,7 +212,10 @@ interface RoutedLinkProps extends LinkBodyProps {
 }
 
 /** 点击态判定参数（与渲染态同一组，防两处口径漂移） */
-type ClickShapeOpts = Pick<PathTargetOptions, 'dirHint' | 'fileHint' | 'strictShape'>;
+type ClickShapeOpts = Pick<
+  PathTargetOptions,
+  'dirHint' | 'fileHint' | 'strictShape'
+>;
 
 /**
  * 唯一点击口径：点击时显取根解析 → 判不过不跳；落点由调用方决定（Router 内 SPA 跳 /
@@ -239,11 +248,8 @@ const RoutedLink: React.FC<RoutedLinkProps> = ({
       rawPath={rawPath}
       lineRange={lineRange}
       onGo={() =>
-        goFresh(
-          rawPath,
-          lineRange,
-          { dirHint, fileHint, strictShape },
-          (u) => nav(u, { state: { internal: true } })
+        goFresh(rawPath, lineRange, { dirHint, fileHint, strictShape }, (u) =>
+          nav(u, { state: { internal: true } })
         )
       }
     />
@@ -311,11 +317,8 @@ export const PathLink: React.FC<PathLinkProps> = ({
     <LinkBody
       {...linkProps}
       onGo={() =>
-        goFresh(
-          rawPath,
-          lineRange,
-          { dirHint, fileHint, strictShape },
-          (u) => window.location.assign(u)
+        goFresh(rawPath, lineRange, { dirHint, fileHint, strictShape }, (u) =>
+          window.location.assign(u)
         )
       }
     />

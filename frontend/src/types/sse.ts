@@ -125,7 +125,7 @@ export interface TaskMetaFrames {
   //   taskStartTime = 后端权威任务起点(本地ISO; 与终态 duration=end-start_time 同一真源)。
   taskStartTime?: string | null;
   serverClock?: {
-    ts: string;   // 最新一帧的**服务器**时刻(本地ISO)
+    ts: string; // 最新一帧的**服务器**时刻(本地ISO)
     recvAt: number; // 该帧到达客户端的时刻(毫秒) —— 之后秒表按客户端增量继续走
   } | null;
 }

@@ -120,7 +120,12 @@ import {
 } from '@/features/refs/uploadAttachment';
 import { quoteFile } from '@/features/refs/quote';
 import { getLocalCapability, importLocal } from '@/features/refs/localImport';
-import { refLimitText, setMaxRefs, setAttachmentByteLimits, type ComposerRef } from '@/features/refs/store';
+import {
+  refLimitText,
+  setMaxRefs,
+  setAttachmentByteLimits,
+  type ComposerRef,
+} from '@/features/refs/store';
 import { useOptionalNavigate } from '@/hooks/useOptionalNavigate';
 import { buildExternalDeepLink } from '@/utils/projectPath';
 import {
@@ -221,13 +226,20 @@ function sortEntries(nodes: FileNode[]): FileNode[] {
 
 /** 次行「类型」标签: rec.kind 查后端 kind_options 中文短名(单一真源, 前端零本地分类);
  *   未知 kind 回落「文件」。原 typeLabel 本地 mime/后缀判断已删(与徽标/图标三份分叉, doc38 P3)。 */
-export function kindLabel(kind: string | undefined, caps: AttachmentCapabilities | null): string {
+export function kindLabel(
+  kind: string | undefined,
+  caps: AttachmentCapabilities | null
+): string {
   const hit = caps?.kind_options?.find((o) => o.value === kind);
   return hit?.label || '文件';
 }
 
 /** 列表行次行：类型 · 大小 · 来源 · 相对时间 · 抽取态(text/richdoc 真抽取回显) */
-function metaOf(rec: AttachmentRecord, from: string, caps: AttachmentCapabilities | null): string {
+function metaOf(
+  rec: AttachmentRecord,
+  from: string,
+  caps: AttachmentCapabilities | null
+): string {
   const parts = [
     kindLabel(rec.kind, caps),
     formatBytes(rec.size),
@@ -236,7 +248,8 @@ function metaOf(rec: AttachmentRecord, from: string, caps: AttachmentCapabilitie
   ];
   // 2026-11-11 小欧 - 真抽取态回显: ok=字数, failed=标注失败(重试在行菜单) — 小欧-2026-11-11
   if (rec.kind === 'text' || rec.kind === 'richdoc') {
-    if (rec.extract_status === 'ok') parts.push(`已抽取 ${rec.extract_chars} 字`);
+    if (rec.extract_status === 'ok')
+      parts.push(`已抽取 ${rec.extract_chars} 字`);
     else if (rec.extract_status === 'failed') parts.push('抽取失败');
   }
   return parts.join(' · ');
@@ -284,8 +297,7 @@ const emptyTextOf = (
       ? '本次对话还没有附件；上传、导入或存为附件的文件会列在这里'
       : '还没有会话，先上传或加入一个文件';
   }
-  if (scope === 'recent')
-    return '近 30 天内你在其它对话发送过的附件会列在这里';
+  if (scope === 'recent') return '近 30 天内你在其它对话发送过的附件会列在这里';
   return '还没有收藏；点行尾 ☆ 即可跨会话保留';
 };
 
@@ -368,7 +380,10 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
         if (!alive) return;
         setCaps(c);
         setMaxRefs(c.limits.max_refs);
-        setAttachmentByteLimits(c.limits.max_image_bytes, c.limits.max_file_bytes);
+        setAttachmentByteLimits(
+          c.limits.max_image_bytes,
+          c.limits.max_file_bytes
+        );
       })
       .catch(() => void 0);
     return () => {
@@ -1216,7 +1231,8 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
         });
     }
     if (source === 'ai') return buildArtifactRows();
-    const scope: ScopeKey = source === 'fav' ? 'global' : (source as 'session' | 'recent');
+    const scope: ScopeKey =
+      source === 'fav' ? 'global' : (source as 'session' | 'recent');
     return buildAttachRows(scope);
   };
 
@@ -1397,7 +1413,9 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
         return (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={kw.length > 0 ? `「${keyword.trim()}」无匹配产物` : AI_EMPTY_TEXT}
+            description={
+              kw.length > 0 ? `「${keyword.trim()}」无匹配产物` : AI_EMPTY_TEXT
+            }
           />
         );
       }
@@ -1485,7 +1503,10 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
           附件
           <Tooltip title={attachmentRules()}>
             <InfoCircleOutlined
-              style={{ color: Colors.TEXT.SECONDARY, fontSize: FontSize.CAPTION }}
+              style={{
+                color: Colors.TEXT.SECONDARY,
+                fontSize: FontSize.CAPTION,
+              }}
               aria-label="附件规则说明"
             />
           </Tooltip>
@@ -1684,14 +1705,20 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
               )}
               <Typography.Text strong>{paneTitle()}</Typography.Text>
               {paneHint() && (
-                <Typography.Text style={{ ...metaStyle, fontSize: FontSize.CAPTION }}>
+                <Typography.Text
+                  style={{ ...metaStyle, fontSize: FontSize.CAPTION }}
+                >
                   {paneHint()}
                 </Typography.Text>
               )}
               {attachScope && (
-                <Typography.Text style={{ ...metaStyle, fontSize: FontSize.CAPTION }}>
+                <Typography.Text
+                  style={{ ...metaStyle, fontSize: FontSize.CAPTION }}
+                >
                   {`${paneTitle()} · ${
-                    kindFilter === KIND_ALL ? '全部' : kindLabel(kindFilter, caps)
+                    kindFilter === KIND_ALL
+                      ? '全部'
+                      : kindLabel(kindFilter, caps)
                   } · ${rows.length} 项`}
                 </Typography.Text>
               )}

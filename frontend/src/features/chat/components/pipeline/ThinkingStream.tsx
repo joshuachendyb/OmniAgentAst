@@ -39,7 +39,13 @@
  */
 
 import React from 'react';
-import { Colors, FoldArrow, FontSize, Spacing, getStreamStyle } from '@/utils/stepStyles';
+import {
+  Colors,
+  FoldArrow,
+  FontSize,
+  Spacing,
+  getStreamStyle,
+} from '@/utils/stepStyles';
 import { normalizeBlankLines } from '@/utils/textNormalize'; // 13.11 显示兜底 — 小欧 2026-08-30
 import { useRiseLog } from '@/features/chat/hooks/useRiseLog'; // 2026-09-14 小欧: CURSOR T 翻转打点(抽公用 hook) — 小欧-2026-09-14
 import { CircleArrow } from '@/components/CircleArrow'; // 2026-10-05 小欧: 折叠箭头(同 CollapsibleText) — 小欧-2026-10-05

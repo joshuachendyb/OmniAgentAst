@@ -82,7 +82,8 @@ const { TextArea } = Input;
 const PLACEHOLDER_TEXT = '输入文本消息，Shift+Enter 换行，Enter 提交';
 // 能力提示尾段(2026-11-13 商量): 极简符号 + 短词, 只在空态露出; minRows=2 已预留两行,
 //   长文案也不额外增高(打字即隐), 是"零成本的能力发现位"。
-const PLACEHOLDER_HINTS = '@ 引用 · 拖入/粘贴 图片·视频·音频·文档（本地或链接）';
+const PLACEHOLDER_HINTS =
+  '@ 引用 · 拖入/粘贴 图片·视频·音频·文档（本地或链接）';
 // 测试定位锚点 testid(原生 placeholder 交还给 textarea)
 const HINT_TESTID = 'chat-input-textarea';
 
@@ -137,8 +138,11 @@ const InputCore: React.FC<InputCoreProps> = ({
   const bindTa = useCallback(
     (inst: TextAreaRef | null) => {
       const dom =
-        (inst as unknown as { resizableTextArea?: { textArea?: HTMLTextAreaElement } })
-          ?.resizableTextArea?.textArea ?? null;
+        (
+          inst as unknown as {
+            resizableTextArea?: { textArea?: HTMLTextAreaElement };
+          }
+        )?.resizableTextArea?.textArea ?? null;
       taRef.current = dom;
       if (inputRef) inputRef.current = dom;
     },

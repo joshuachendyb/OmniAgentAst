@@ -74,8 +74,12 @@ export function useRefQualityMap(
       if (sessionId) {
         try {
           const s = await sessionApi.getSession(sessionId);
-          target = (s as { sessionModel?: { provider?: string; model?: string } | null })
-            .sessionModel ?? null;
+          target =
+            (
+              s as {
+                sessionModel?: { provider?: string; model?: string } | null;
+              }
+            ).sessionModel ?? null;
         } catch {
           target = null;
         }

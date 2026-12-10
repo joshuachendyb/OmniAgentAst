@@ -271,7 +271,8 @@ const ChatPage: React.FC = () => {
       if (ev.type === 'task_started') {
         const d = ev.data as { task_id?: unknown; started_at_iso?: unknown };
         const taskId = typeof d.task_id === 'string' ? d.task_id : '';
-        const startedAt = typeof d.started_at_iso === 'string' ? d.started_at_iso : '';
+        const startedAt =
+          typeof d.started_at_iso === 'string' ? d.started_at_iso : '';
         if (taskId) chatStreamStore.onTaskStarted(sessionId, taskId, startedAt);
         return;
       }

@@ -11,7 +11,13 @@
 //   lineHeight/padding/top 为本组件单点局部规格, 无双源不强改。 — 小欧-2026-11-13
 
 import React, { useState } from 'react';
-import { BorderWidth, Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
+import {
+  BorderWidth,
+  Colors,
+  FontSize,
+  Radius,
+  Spacing,
+} from '@/utils/stepStyles';
 
 interface CopyButtonProps {
   /** 点击复制的原文(必须由调用方保证不含按钮自身的文本) */
