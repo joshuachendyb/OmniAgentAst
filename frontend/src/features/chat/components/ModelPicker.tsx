@@ -33,6 +33,7 @@
 // 编辑历史: 2026-11-20 小欧 - 修复下拉与选中项tip重叠抖动: 外层 Tooltip 改受控 open(select 打开时强制关 tip), 消除信息卡浮层与下拉浮层在选中框上方重叠、鼠标穿越反复显隐导致的页面抖动; Select onOpenChange 同步开合态
 // 编辑历史: 2026-11-20 小欧 - tip 标签改名并统一左对齐: 输入→输入模态/输出→输出模态/上下文→窗口上限/推理→当前推理/可调→推理选项; "推理选项"从推理值区内嵌 span 提为独立 grid 行与其他标签同列左对齐; 标签列宽常量 TIP_LABEL_COL_W=60 容纳4字, 卡宽248→260防值折行
 // 编辑历史: 2026-12-11 小欧 - 窗口上限双值显示: 模型参数已设个性 context_length 且与厂商最大值不同时显示"设置: 设置值 / 最大: 最大值", 未改只显示最大值; 个性值取 model_params.context_length(运行时生效值同源) — 小欧 2026-12-11
+// 编辑历史: 2026-12-11 小欧 - 推理选项来源分层: 模型有个性的选项显示个性的, 没有则显示全局设置下拉的实际选项(schema 下发), 写死兜底仅拉取失败时用; 后端兜底表/前端预设同步四值(含 default) — 小欧 2026-12-11
 /**
  * ModelPicker 组件 - 会话级模型覆盖(L2)选择器
  *
@@ -50,7 +51,10 @@ import React, { useEffect, useState } from 'react';
 import { Select, Tooltip } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import { modelApi } from '../../../services/api/model.api';
-import { settingsApi } from '../../../services/api/settings.api';
+import {
+  settingsApi,
+  type SettingsSchema,
+} from '../../../services/api/settings.api';
 import type { SessionModelOverride } from '../../../types/chat';
 import {
   Colors,
@@ -125,13 +129,13 @@ const TIP_ROW_LABEL_STYLE: React.CSSProperties = {
   color: Colors.TEXT.SECONDARY,
 };
 
-// 缺省推理档位(低/中/高), 与后端 DEFAULT_PARAM_OPTIONS.reasoning_effort 同源;
+// 缺省推理档位(缺省/低/中/高), 与后端 DEFAULT_PARAM_OPTIONS.reasoning_effort 同源 — 小欧 2026-12-11 增缺省哨兵
 // 推理深度仅两层: 模型层(model_params.reasoning_effort) > 缺省层(本表), 模型层未设即按缺省 — 小欧-2026-11-16
 // 悬浮信息卡最小宽度(px): 保证四行标签+值不折行(标签列60px容纳"输入模态/窗口上限/当前推理"4字) — 小欧-2026-11-20
 const TIP_CARD_MIN_W = 260;
 // 标签列宽(px): 4字标签(输入模态/输出模态/窗口上限/当前推理)在12px字号下需≥48px, 留余量取60 — 小欧-2026-11-20
 const TIP_LABEL_COL_W = 60;
-const DEFAULT_EFFORT_OPTIONS = ['low', 'medium', 'high'];
+const DEFAULT_EFFORT_OPTIONS = ['default', 'low', 'medium', 'high']; // 与全局下拉/后端兜底表四值同源 — 小欧 2026-12-11
 
 const formatContext = (value?: number): string => {
   if (!value || value <= 0) return '未声明';
@@ -163,11 +167,29 @@ const readGlobalEffort = (
   return '';
 };
 
+// 推理选项来源二层: 模型有个性的选项显示个性的, 没有就显示全局设置的选项(取 schema 实际下发, 不再写死兜底) — 小欧 2026-12-11
+// 导出供单测直测提取逻辑 — 小欧 2026-12-11
+export const readGlobalEffortOptions = (
+  groups: SettingsSchema['groups'] | undefined
+): string[] => {
+  for (const group of Object.values(groups ?? {})) {
+    const item = group.items?.find(
+      (i) => i.key === 'llm.sampling.reasoning_effort'
+    );
+    const opts = (item?.options ?? []).filter(
+      (o): o is string => typeof o === 'string'
+    );
+    if (opts.length) return opts;
+  }
+  return [];
+};
+
 // 导出供单测直测信息卡渲染(Tooltip 悬浮在 jsdom 靠计时不可靠) — 小欧 2026-12-11
 export const ModelMetaTip: React.FC<{
   meta: ModelOptionMeta;
   globalEffort: string;
-}> = ({ meta, globalEffort }) => {
+  globalEffortOptions?: string[];
+}> = ({ meta, globalEffort, globalEffortOptions }) => {
   const output = meta.output_modalities ?? [];
   const showOutput = output.some((m) => m !== 'text');
   const configuredOptions = meta.param_options?.reasoning_effort ?? [];
@@ -191,9 +213,12 @@ export const ModelMetaTip: React.FC<{
     effortValue = EFFORT_LABELS[globalEffort] ?? globalEffort;
     effortSource = '缺省';
   }
+  // 推理选项优先级: 模型个性选项(后端已按模型>厂商>全局兜底解析下发) > 全局设置选项 > 写死兜底(仅设置拉取失败时) — 小欧 2026-12-11
   const effortOptions = configuredOptions.length
     ? configuredOptions
-    : DEFAULT_EFFORT_OPTIONS;
+    : globalEffortOptions?.length
+      ? globalEffortOptions
+      : DEFAULT_EFFORT_OPTIONS;
   // 窗口上限双值: 个性 context_length(运行时生效, model_params)与厂商最大值(meta)不同时同行并列显示, 防"改了看不出来" — 小欧 2026-12-11
   const rawParamCtx = meta.model_params?.context_length;
   const paramCtx =
@@ -283,6 +308,7 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
 }) => {
   const [models, setModels] = useState<ModelOptionMeta[]>([]);
   const [globalEffort, setGlobalEffort] = useState('');
+  const [globalEffortOptions, setGlobalEffortOptions] = useState<string[]>([]); // 全局推理选项(schema 下发), 模型无个性选项时悬浮卡兜底取此 — 小欧 2026-12-11
   const [loading, setLoading] = useState(false);
   // 2026-11-20 小欧 - 下拉/悬浮tip互斥: select 打开期间强制关外层 Tooltip, 防两浮层重叠抖动
   const [selectOpen, setSelectOpen] = useState(false);
@@ -291,13 +317,20 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      const [modelsResult, settingsResult] = await Promise.allSettled([
-        modelApi.getModels(),
-        settingsApi.getAll(),
-      ]);
+      const [modelsResult, settingsResult, schemaResult] =
+        await Promise.allSettled([
+          modelApi.getModels(),
+          settingsApi.getAll(),
+          settingsApi.getSchema?.(),
+        ]);
       if (cancelled) return;
       if (settingsResult.status === 'fulfilled') {
         setGlobalEffort(readGlobalEffort(settingsResult.value.groups));
+      }
+      if (schemaResult.status === 'fulfilled') {
+        setGlobalEffortOptions(
+          readGlobalEffortOptions(schemaResult.value?.groups)
+        );
       }
       if (modelsResult.status !== 'fulfilled') {
         setModels([]);
@@ -383,7 +416,11 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
       onOpenChange={setTipOpen}
       title={
         selectedMeta ? (
-          <ModelMetaTip meta={selectedMeta} globalEffort={globalEffort} />
+          <ModelMetaTip
+            meta={selectedMeta}
+            globalEffort={globalEffort}
+            globalEffortOptions={globalEffortOptions}
+          />
         ) : sessionModelOverride ? (
           `${sessionModelOverride.provider} (${sessionModelOverride.model})`
         ) : (
@@ -415,7 +452,13 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
           if (!meta) return option.label;
           return (
             <Tooltip
-              title={<ModelMetaTip meta={meta} globalEffort={globalEffort} />}
+              title={
+                <ModelMetaTip
+                  meta={meta}
+                  globalEffort={globalEffort}
+                  globalEffortOptions={globalEffortOptions}
+                />
+              }
               placement="rightTop"
               mouseEnterDelay={0.25}
               styles={{ body: { maxWidth: 360 } }}

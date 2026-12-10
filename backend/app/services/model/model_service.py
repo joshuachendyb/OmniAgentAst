@@ -219,6 +219,7 @@ current_model_ref 单源为结构化 ai.model_ref（2026-09-21 小欧 v4.20 收�
 # 2026-12-10 小欧 - provider 穿进探针链: _probe_once/_probe_baseline_tokens 增 provider 入参,
 #   opencli 的 Responses 原生模型经 OpenCliAdapter 选端点+转换出网(与聊天主链路同口径),
 #   用量侧兼容 input_tokens/input_tokens_details; 其余 provider 保持直发 Chat 现状 — 小欧-2026-12-10
+# 2026-12-11 小欧 - DEFAULT_PARAM_OPTIONS.reasoning_effort 增 default 缺省哨兵居首(与全局设置下拉四值同源同步, 前端预设表/悬浮卡兜底数组同批): default 不是线缆档位值, 选中时后端按不发送字段翻译, 不触发少数派值 400; 真线缆少数派值(none/minimal/xhigh/max)仍只许 per-model param_options — 小欧-2026-12-11
 """
 import base64
 import os
@@ -260,11 +261,11 @@ from app.utils.secret_utils import is_blank_secret
 RESERVED_AI_KEYS = {"provider", "model", "model_ref"}
 
 # v1.1：仅全局兜底默认，不同模型3/4/5个选项走config覆盖，不写死（小欧 2026-09-22）
-# 全局兜底只放所有推理模型都支持的核心值；少数派值(none/minimal/xhigh/max)各模型支持不同，
-#   放全局会导致切模型时HTTP 400（2026-10-24 实测：agnes-3.0-flash认minimal，agnes-2.5-flash不认）。
-#   模型私有值走 per-model param_options 配置 — 小欧-2026-10-24
+# 全局兜底放 default 缺省哨兵(不发送字段、走上游缺省, 非线缆值无 400 风险)与所有推理模型都支持的核心值；
+#   真线缆少数派值(none/minimal/xhigh/max)各模型支持不同，放全局会导致切模型时HTTP 400（2026-10-24 实测：agnes-3.0-flash认minimal，agnes-2.5-flash不认）。
+#   模型私有真值走 per-model param_options 配置 — 小欧-2026-10-24，增 default — 小欧 2026-12-11
 DEFAULT_PARAM_OPTIONS: Dict[str, List[str]] = {
-    "reasoning_effort": ["low", "medium", "high"],
+    "reasoning_effort": ["default", "low", "medium", "high"],
 }
 
 # 动态参数元数据表（小欧 2026-09-22）

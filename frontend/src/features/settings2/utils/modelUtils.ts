@@ -297,9 +297,9 @@ export const PARAM_PRESETS = [
     key: 'reasoning_effort',
     type: 'enum' as const,
     default: 'medium',
-    // 全局兜底只放所有推理模型都支持的三个核心值；少数派值(none/minimal/xhigh/max)
-    //   各模型支持不同，放全局会导致切模型时HTTP 400。模型私有值走 per-model param_options — 小欧-2026-10-24
-    options: ['low', 'medium', 'high'],
+    // 全局兜底放 default 缺省哨兵(不发送字段, 非线缆值无400风险)与三个核心值；少数派真值(none/minimal/xhigh/max)
+    //   各模型支持不同，放全局会导致切模型时HTTP 400。模型私有真值走 per-model param_options — 小欧-2026-10-24，增 default — 小欧-2026-12-11
+    options: ['default', 'low', 'medium', 'high'],
     label: '推理深度',
     desc: '推理深度模式选择,，仅推理模型有效',
   },
