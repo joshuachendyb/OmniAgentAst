@@ -167,6 +167,7 @@ key 全局唯一，加载自检重复直接拒启。
     2026-12-05 小欧 - 名称按真实工具/语义精确化: 后台命令→后台 bash tool、子智能体→后台 subagent tool;
       会话任务并发上限→并发会话数上限(同会话串行, 并发会话数=并发会话任务数);
       显示小节名加括注说明覆盖范围, 与前端 SettingsGroup.tsx 同口径 — 小欧-2026-12-05
+    2026-12-11 小欧 - llm.sampling.reasoning_effort 全局下拉增 default 缺省哨兵选项: 选 default 时全局不注入该字段、走各上游缺省档(对齐 opencode variant="default"→undefined; 后端 base_service 已按此翻译, 本项仅放行保存与界面可选); 模型可调档位列表(DEFAULT_PARAM_OPTIONS)不加 default、少数派真值仍只许模型级配置 — 小欧-2026-12-11
 
 """
 from typing import Any, Dict, List, Optional
@@ -290,10 +291,10 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("llm.sampling.enable_thinking", "bool", "思考开关", True,
               notice="全局默认:思考开关默认值（单个模型没单独配置时用这个）：开=模型先思考再回答；关=直接回答。单模型可在模型参数里单独覆盖"),
         _item("llm.sampling.reasoning_effort", "select", "推理深度", "medium",
-              options=["low", "medium", "high"],
-              notice="全局推理深度默认值，只列所有推理模型都支持的三个核心值(low/medium/high)。"
-                     "少数派值(none/minimal/xhigh/max)各模型支持不同，放全局会导致切模型时HTTP 400，"
-                     "需在模型参数里单独配置"),
+              options=["default", "low", "medium", "high"],
+              notice="全局推理深度默认值（模型没单独配置时使用）：default=不发送推理强度字段、走模型自身的缺省档（不是档位值、不会400）；"
+                     "low/medium/high 是所有推理模型都支持的核心值。少数派真值(none/minimal/xhigh/max)各模型支持不同，放全局会导致切模型时HTTP 400，需在模型参数里单独配置。"
+                     "Responses 原生模型过来全局缺省值（有模型个性值才发送）"),
         # 2026-12-10 小欧 - 上限 2000000→5000000(已有400万级窗口的模型, 上限须容纳其声明值) — 小欧-2026-12-10
         _item("llm.context_length_default", "int", "默认上下文窗口", DEFAULT_CONTEXT_LENGTH, range_=[200000, 5000000],
               notice="全局默认:模型一次能记住的内容总量默认值（单个模型没单独配置时用这个），约 25.6 万 token；上限500万以容纳400万级窗口的模型"),
