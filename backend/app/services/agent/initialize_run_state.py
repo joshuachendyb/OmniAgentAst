@@ -42,6 +42,7 @@
 # 2026-10-29 小欧 - 补 _summary_tail_extras 每轮清零(新摘要注入附件, 与 _pending_chain_summary_cover 同款防复用残留) — 小欧-2026-10-29
 # 2026-11-29 小欧 - 补 _memory_msgs 每轮清零(记忆一期注入块, 与 _injected_history_msgs 同批复位防跨任务串味)
 # 2026-12-09 小欧 - 留存当前任务文本 agent._current_task_text(续跑/停滞提醒取数源, 防长会话扫历史首条串味) — 实测提醒串味修正
+# 2026-12-10 小欧 - 无进展/工具轮次与连续异常计数每任务清零补齐(_consecutive_reasoning_only/_consecutive_empty/_task_tool_rounds/_consecutive_retry_errors, 防agent跨任务复用残留) — 小欧-2026-12-10
 """
 _initialize_run_state — 每次运行前初始化Agent状态
 
@@ -71,7 +72,6 @@ def initialize_run_state(
     agent._retry_count = 0
     agent._consecutive_reasoning_only = 0  # 2026-12-09 小欧：与新三计数对齐每任务清零（原仅base_agent初始化，agent跨任务复用时连击残留）
     agent._consecutive_empty = 0  # 2026-12-09 小欧 - 空响应无进展连击每任务清零(防agent跨任务复用残留)
-    agent._consecutive_short_final = 0  # 2026-12-09 小欧 - 短答收尾无进展连击每任务清零
     agent._task_tool_rounds = 0  # 2026-12-09 小欧 - 工具执行轮数每任务清零(短答防御门槛)
     agent._current_task_text = task or ""  # 2026-12-09 小欧 - 当前任务文本留存(续跑提醒取数源, 防长会话扫第一条user串味) — 实测提醒串味修正
     agent._consecutive_retry_errors = 0  # 2026-12-09 小欧 - 连续异常门禁计数每任务清零(统计总计数_retry_count在上方按任务清零)

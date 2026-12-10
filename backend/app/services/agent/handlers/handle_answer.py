@@ -84,14 +84,11 @@ from typing import Dict
 
 from app.logger import log_and_print, logger
 from app.services.agent.reasoning_guard import (  # 小健 2026-09-05：空转计数唯一写者收口；2026-10-09 小欧 北京老陈裁定加 notify_stagnation
-    PREMATURE_FINAL_MIN_TOOL_ROUNDS,
     note_no_progress,
     note_progress,
     note_reasoning_only,
     notify_no_progress,
     notify_stagnation,
-    premature_final_max_len,
-    tool_rounds,
 )
 from app.services.agent.steps import (  # 2026-09-07 小欧: 4.4.2 时序根治删除ThoughtStartStep导入(全分支已移走) — 2026-08-18 小欧 ThoughtStartStep新增
     FinalStep,
@@ -225,26 +222,7 @@ async def handle_answer(agent, parsed: Dict) -> dict:
         )))  # 4A(5.5): yield→append — 小欧-2026-09-06
         return {"events": _events, "type": parsed_type}
 
-    # ── 短答提前收尾防御（premature final）— 小欧 2026-12-09（门槛读配置 tuning.agent.premature_final_max_len 默认25/范围5~200，2026-12-10 配置化/连续计数/复用notify注入通道）
-    # 已真实执行>=2轮工具的任务正文过短 → 疑似浅推理提前收尾，原文进历史留痕+注入续跑提醒不发终态；
-    # 连续无进展超限则条件为假、落下方 note_progress 归零后放行最终答复（有内容优先于失败终态，与空响应超限走失败终态按kind分流；复核case验证超限归零不残留）。工具轮不足2轮的
-    # 简单任务合法短确认直接豁免，纯问答轮天然豁免，零退化。
-    # 2026-12-09 小欧 补可观测留痕: 超限放行/豁免短答各打一条日志(行为不变, 仅补观测盲区)
-    # 2026-12-10 小欧 本守卫场景/缺陷/后续改进路线见 reasoning_guard.py 短答提前收尾防御说明
-    _premature_max_len = premature_final_max_len()  # 2026-12-10 小欧 门槛读配置(默认25, 范围5~200)
-    if (tool_rounds(agent) >= PREMATURE_FINAL_MIN_TOOL_ROUNDS
-            and len(content) < _premature_max_len):
-        if not note_no_progress(agent, "short_final"):
-            agent.message_builder.add_assistant_message(content)  # 留痕：短答原文进历史，下一轮模型可见
-            notify_no_progress(agent, "short_final")
-            logger.warning(f"[handle_answer] step={step} 工具后短答收尾(len={len(content)})，已注入续跑提醒(连续无进展={agent._consecutive_short_final})")
-            _events.append(agent._step_emitter.emit(ThoughtStep(
-                step=step, content=content, reasoning=reasoning,
-            )))
-            return {"events": _events, "type": parsed_type}
-        logger.warning(f"[handle_answer] step={step} 短答连击超限放行终答(len={len(content)}, tool_rounds={tool_rounds(agent)}, 连续无进展={agent._consecutive_short_final})，任务可能未完成即收尾")
-    elif content and len(content) < _premature_max_len:
-        logger.debug(f"[handle_answer] step={step} 短答豁免直通终答(len={len(content)}, tool_rounds={tool_rounds(agent)})")
+    # 2026-12-10 小欧 短答提前收尾拦截已取消（北京老陈令：长度门槛误伤合法短答、治标不治本，根因在推理状态闭环而非收尾拦截；空响应守卫与推理闭环保留不变）
 
     note_progress(agent)  # 小健 2026-09-05：空转计数唯一写者收口(原注解 2026-07-17 小欧 正常final answer 归零空转计数 缀回行尾，语义不变)
     # 2026-09-01 小欧 方案A: 删除污染版 ThoughtStep(thought恒退化=content, 致历史回放 reasoning/response 双渲);
@@ -275,5 +253,5 @@ async def handle_answer(agent, parsed: Dict) -> dict:
     _events.extend(agent._step_emitter.emit_completed_final(
         step=step, response=content, reasoning=reasoning,
     ))  # 小健 2026-09-05：completed 由 dispatch 外层置状态，工厂不提前置; 4A: yield转发→extend — 小欧-2026-09-06
-    agent.message_builder.add_assistant_message(content)
+    agent.message_builder.add_assistant_message(content, reasoning_items=parsed.get("reasoning_items"))  # 2026-12-10 小欧 推理闭环：最终答复轮 reasoning sidecar 落历史
     return {"events": _events, "type": "answer"}

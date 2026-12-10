@@ -12,34 +12,21 @@
 # 2026-12-10 小欧 短答连击不随工具进展归零: note_progress 增 keep_short_final 入参(仅 handle_action 真实执行点传 True)——
 #   续跑提醒本身要求模型调工具, 工具轮若洗掉短答计数, "短答→工具→短答"交替序列永远攒不满上限死循环(实测 SubQ 短答 53~104 字连轮不终);
 #   终答/错误终态的默认归零与每任务初始化清零不变 — 小欧 2026-12-10
+# 2026-12-10 小欧 短答提前收尾拦截取消（北京老陈令）：守卫层短答门槛已删（handle_answer 门槛块、premature_final_max_len 配置读取、本文件短答常量与 keep_short_final 入参一并摘除）；空响应守卫与推理闭环保留不变，设置页 tuning.agent.premature_final_max_len 配置项暂留为死设置待日后清理
 """reasoning_guard — reasoning-only 空转防御（计数单一写者）
 
 作用对象是跨轮空转计数，与 message_builder 同属 LLM 交互层，平铺于 app/services/agent/。
-本模块为两类无进展计数（reasoning-only 与 empty/short_final 分 kind）的唯一写者；
+本模块为两类无进展计数（reasoning-only 与 empty）的唯一写者；
 重试域计数（_retry_count 统计总计 / _consecutive_retry_errors 连续门禁）归 react_loop 所有，本模块不读写。
 base_agent.py 字段初始化保留（外部测试可能直读）。 — 小健 2026-09-05；2026-12-09 小欧 明确边界
 """
 import logging
 
-from app.config import get_config
-
 logger = logging.getLogger(__name__)
 
 REASONING_ONLY_MAX_ROUNDS = 3  # 小健 2026-09-05：从 answer_handler.py:62 迁移，逐字（连续容忍 3 轮，第 4 轮终止）
 NO_PROGRESS_MAX_ROUNDS = 3  # 小欧 2026-12-09：单 kind 无进展连击上限（与REASONING_ONLY同值同语义：连续容忍3轮，第4轮分流）
-# 短答提前收尾防御说明 — 小欧 2026-12-10
-#   场景: 已执行>=2轮工具后模型以纯文本短答收尾——可能是浅推理提前收尾(任务未完先报完成),
-#         也可能是信息完整的短答(状态汇报类, 实测53~104字含提交号/远端/工作区状态)。
-#   方法: 正文短于门槛(配置 tuning.agent.premature_final_max_len, 默认25)时拦截终态, 原文留痕+
-#         注入续跑提醒, 短答连击计数(工具轮不洗零), 第4击放行终答(有内容优先于失败终态)。
-#         同类业界做法: 拦截终答+提醒续跑+次数封顶(完成守卫/Final Answer Guard/system-reminder注入/max_turns)。
-#   缺陷: 字符数只是粗代理——完整短答与浅答仅靠长度区分(门槛200实测误伤53~104字完整答复致循环);
-#         拦截即多付一轮LLM调用(长会话单轮十余万token), 误拦成本高; 不理解答复是否回应任务。
-#   后续改进(备用): ①优先用语义完成信号(待办终态/模型显式完成声明)做判据, 字数仅兜底;
-#         ②按"无实体信息"(无数字/路径/提交号)识别浅答, 信息完整短答直接放行;
-#         ③门槛与拦截次数先观察日志拦截率再调(配置已就绪), 不再硬编码拍脑袋值。
-PREMATURE_FINAL_MAX_LEN = 25  # 默认门槛(字符): 实际门槛读 premature_final_max_len()(配置 tuning.agent.premature_final_max_len, 5~200) — 小欧 2026-12-10
-PREMATURE_FINAL_MIN_TOOL_ROUNDS = 2  # 小欧 2026-12-09：短答防御需任务内真实工具轮次>=2（1轮工具的简单任务合法短确认直接豁免）
+# 短答提前收尾拦截已取消 — 小欧 2026-12-10（北京老陈令：长度门槛误伤合法短答、治标不治本；根因走推理状态闭环而非收尾拦截。原门槛常量/配置读取函数/keep_short_final 入参一并摘除，仅空响应 kind 保留）
 
 STAGNATION_WARNING = (
     "<system-reminder>\n"
@@ -50,7 +37,7 @@ STAGNATION_WARNING = (
 
 NO_PROGRESS_WARNING = (
     "<system-reminder>\n"
-    "上一次响应没有调用工具且内容过短, 任务尚未完成信号不足, 下一次响应必须继续执行任务并调用工具\n"
+    "上一次响应为空, 没有产出任何内容, 下一次响应必须继续执行任务并调用工具或给出完整答复\n"
     "若确实已全部完成，请直接给出完整最终答复; 若所需工具不存在或反复失败，请基于已知信息给出最终答复\n"
     "</system-reminder>"
 )
@@ -67,17 +54,14 @@ def _purge_reminders(agent):
     ]
 
 
-def note_progress(agent, *, keep_short_final: bool = False):
+def note_progress(agent):
     """非 reasoning-only 进展：归零空转计数 — 小健 2026-09-05（收口 6 处归零直写）
-    2026-12-09 小欧 扩归零范围仅限本模块自有计数（empty/short_final 分 kind 同步归零）；重试域计数不归本模块写（归还 react_loop）
-    2026-12-10 小欧 keep_short_final=True(仅工具真实执行点)时保留 _consecutive_short_final: 短答连击只在真终答
-    (默认归零)或任务初始化时清零, 工具轮夹在中间不重置——否则续跑提醒逼出的工具调用会把计数洗掉形成死循环 — 小欧 2026-12-10"""
-    if getattr(agent, "_consecutive_reasoning_only", 0) or getattr(agent, "_consecutive_empty", 0) or getattr(agent, "_consecutive_short_final", 0):
+    2026-12-09 小欧 扩归零范围仅限本模块自有计数（empty kind 同步归零）；重试域计数不归本模块写（归还 react_loop）
+    2026-12-10 小欧 短答拦截已取消，keep_short_final 入参一并摘除（北京老陈令）"""
+    if getattr(agent, "_consecutive_reasoning_only", 0) or getattr(agent, "_consecutive_empty", 0):
         _purge_reminders(agent)  # 小欧 2026-12-09 - 有连击残留才清历史提醒(零常态开销)
     agent._consecutive_reasoning_only = 0
     agent._consecutive_empty = 0
-    if not keep_short_final:
-        agent._consecutive_short_final = 0
 
 
 def note_reasoning_only(agent):
@@ -87,8 +71,7 @@ def note_reasoning_only(agent):
 
 
 def note_no_progress(agent, kind: str) -> bool:
-    """单 kind 无进展一轮（kind="empty"/"short_final"，分 kind 独立计数）：累加；超限返回 True
-    （空响应走失败终态、短答放行，由调用方分流） — 小欧 2026-12-09"""
+    """单 kind 无进展一轮（kind="empty"，分 kind 独立计数，kind 保留供后续扩展）：累加；超限返回 True（调用方走失败终态） — 小欧 2026-12-09"""
     _attr = f"_consecutive_{kind}"
     _current = getattr(agent, _attr, 0)
     if not isinstance(_current, int) or isinstance(_current, bool):
@@ -99,7 +82,7 @@ def note_no_progress(agent, kind: str) -> bool:
 
 
 def tool_rounds(agent) -> int:
-    """读本任务真实工具执行轮数（短答门槛与 loop 进展信号共用单点读，类型防御）— 小欧 2026-12-09（原跨模块直读字段属隐性耦合）"""
+    """读本任务真实工具执行轮数（loop 进展信号单点读，类型防御）— 小欧 2026-12-09（原跨模块直读字段属隐性耦合；短答拦截已取消后仅 loop 进展归零信号使用）"""
     _v = getattr(agent, "_task_tool_rounds", 0)
     return _v if isinstance(_v, int) and not isinstance(_v, bool) else 0
 
@@ -107,24 +90,6 @@ def tool_rounds(agent) -> int:
 def note_tool_round(agent):
     """真实工具执行轮次 +1（唯一写者：handle_action 真实执行点调用）— 小欧 2026-12-09"""
     agent._task_tool_rounds = tool_rounds(agent) + 1
-
-
-def premature_final_max_len() -> int:
-    """短答收尾门槛(字符): 读配置 tuning.agent.premature_final_max_len(5~200, 缺省25),
-    非法值(缺失/非数字/越界/bool)回落默认 — 小欧 2026-12-10"""
-    try:
-        raw = get_config().get("tuning.agent.premature_final_max_len", PREMATURE_FINAL_MAX_LEN)
-    except Exception:
-        return PREMATURE_FINAL_MAX_LEN
-    if isinstance(raw, bool):
-        return PREMATURE_FINAL_MAX_LEN
-    if isinstance(raw, float) and raw.is_integer():
-        raw = int(raw)
-    elif isinstance(raw, str) and raw.strip().lstrip("-").isdigit():
-        raw = int(raw)
-    if not isinstance(raw, int) or not 5 <= raw <= 200:
-        return PREMATURE_FINAL_MAX_LEN
-    return raw
 
 
 def _first_user_text(agent) -> str:
@@ -161,7 +126,7 @@ def notify_stagnation(agent):
 
 
 def notify_no_progress(agent, kind: str):
-    """无进展轮（空响应/短答提前收尾）注入续跑提醒 — 小欧 2026-12-09（复用notify_stagnation同通道append注入）
+    """无进展轮注入续跑提醒（kind 分渠道，kind 保留供后续扩展） — 小欧 2026-12-09（复用notify_stagnation同通道append注入）
     2026-12-09 小欧 去重撤销：每轮都 append 新提醒（与 notify_stagnation 同口径，当下问题当下提醒，不查历史存量）"""
     _purge_reminders(agent)  # 小欧 2026-12-09 - append 前清旧提醒, 历史只留最新一条
     _task = _first_user_text(agent)

@@ -79,6 +79,8 @@
 # 2026-11-11 小欧 计划器接线: refs→to_input_items→plan_refs→init_history(plans=), 删除图片能力 if 分流 — 小欧-2026-11-11
 # 2026-11-24 商量 - 收尾任务追踪去二值化: _finalize_cycle 改调 complete_task() 无参(原传 success=(status==COMPLETED)),
 #   取消由 step_emitter 经 status_table.tracker_terminal_status 落 cancelled, 修 task_tracker 把取消记 failed — 商量-2026-11-24
+# 2026-12-09 小欧 - 重试双限计数拆分: _retry_count 改统计总计(落库保真不清零) + 新增 _consecutive_retry_errors 连续门禁(上限3, 进展轮归零), 累计上限10 — 小欧-2026-12-09
+# 2026-12-10 小欧 - 三堂P2整改: 连续门禁归零改为任何成功步即清零(原仅工具轮清零, 纯推理/正常答复成功步不打断连续链条); 异常路径补工具已执行时的先归零后计错 — 小欧-2026-12-10
 """react_loop — ReAct 循环核心(薄调度)
 
 职责: 循环调度 + 状态推进，业务逻辑在 handlers/(action_handler/answer_handler)
@@ -101,7 +103,6 @@ from app.services.agent.capability import profile
 from app.services.agent.initialize_run_state import initialize_run_state
 from app.services.agent.react_inference import _is_recoverable_error, handle_react_error
 from app.services.agent.react_step import _process_single_step
-from app.services.agent.reasoning_guard import tool_rounds  # 2026-12-09 小欧 工具轮次单点读（进展信号，写者为 handle_action）
 from app.services.agent.start_step import (
     _build_injected_msgs,  # 2026-10-29 北京老陈令: 装配段注入件决策唯一真源(start_step 共用, DRY) — 小欧-2026-10-29
 )
@@ -351,20 +352,17 @@ async def run_react_cycle(
             # 轮次边界 flush: 上一轮事件已全部入队, 等落库完成再进本轮 LLM 请求 — 小欧 2026-10-02
             if _flush is not None:
                 await _flush()
-            _tool_rounds_before = tool_rounds(agent)  # 2026-12-09 小欧 连续异常计数归零信号（步前轮次快照，单点读）
             try:
                 # 4C(5.8.3/5.8.2): _process_single_step 普通 async 返 list, 逐条 publish(事件直写 event_log, 订阅端消费) — 小欧-2026-09-06
                 for event in await _process_single_step(agent, chunk_buffer):
                     await _publish(event.to_dict())
-                # 2026-12-09 小欧 连续异常门禁归零（本模块所有）：本轮真实工具执行即连胜清零；统计总计数 _retry_count 不清（落库保真）
-                if tool_rounds(agent) > _tool_rounds_before:
-                    agent._consecutive_retry_errors = 0
+                # 2026-12-10 小欧 三堂P2整改：任何成功步（工具轮/纯推理/正常答复）都打断"连续异常"链；
+                #   统计总计数 _retry_count 不清（落库保真）。原只在工具轮归零，成功非工具轮不打断链条。
+                agent._consecutive_retry_errors = 0
             except Exception as _step_err:
                 if _is_recoverable_error(_step_err):
-                    if tool_rounds(agent) > _tool_rounds_before:
-                        agent._consecutive_retry_errors = 0  # 本轮已真实执行后异常，连胜先归零再计本错（上方try内归零被异常跳过时在此补正）
                     agent._retry_count = getattr(agent, '_retry_count', 0) + 1  # 统计总计（永不清零，落库读数）— 小欧 2026-12-09 与连续门禁拆分
-                    agent._consecutive_retry_errors = getattr(agent, '_consecutive_retry_errors', 0) + 1  # 连续门禁（进展轮上方归零）
+                    agent._consecutive_retry_errors = getattr(agent, '_consecutive_retry_errors', 0) + 1  # 连续门禁（成功步上方归零）
                     if agent._consecutive_retry_errors > 3 or agent._retry_count > 10:
                         logger.error(f"[run_react_cycle] 可恢复错误重试超限: {_step_err}")
                         _limit_text = "连续可恢复错误重试已达上限(3次)" if agent._consecutive_retry_errors > 3 else "累计可恢复错误重试已达上限(10次)"  # 2026-12-09 小欧：文案区分双限触发源
