@@ -32,6 +32,7 @@
 //   marginBottom:8 改父容器 gap(铁律三), marginTop:3 改 flex+gap(铁律三) — 小欧-2026-11-16
 // 编辑历史: 2026-11-20 小欧 - 修复下拉与选中项tip重叠抖动: 外层 Tooltip 改受控 open(select 打开时强制关 tip), 消除信息卡浮层与下拉浮层在选中框上方重叠、鼠标穿越反复显隐导致的页面抖动; Select onOpenChange 同步开合态
 // 编辑历史: 2026-11-20 小欧 - tip 标签改名并统一左对齐: 输入→输入模态/输出→输出模态/上下文→窗口上限/推理→当前推理/可调→推理选项; "推理选项"从推理值区内嵌 span 提为独立 grid 行与其他标签同列左对齐; 标签列宽常量 TIP_LABEL_COL_W=60 容纳4字, 卡宽248→260防值折行
+// 编辑历史: 2026-12-11 小欧 - 窗口上限双值显示: 模型参数已设个性 context_length 且与厂商最大值不同时显示"设置: 设置值 / 最大: 最大值", 未改只显示最大值; 个性值取 model_params.context_length(运行时生效值同源) — 小欧 2026-12-11
 /**
  * ModelPicker 组件 - 会话级模型覆盖(L2)选择器
  *
@@ -162,7 +163,8 @@ const readGlobalEffort = (
   return '';
 };
 
-const ModelMetaTip: React.FC<{
+// 导出供单测直测信息卡渲染(Tooltip 悬浮在 jsdom 靠计时不可靠) — 小欧 2026-12-11
+export const ModelMetaTip: React.FC<{
   meta: ModelOptionMeta;
   globalEffort: string;
 }> = ({ meta, globalEffort }) => {
@@ -192,6 +194,16 @@ const ModelMetaTip: React.FC<{
   const effortOptions = configuredOptions.length
     ? configuredOptions
     : DEFAULT_EFFORT_OPTIONS;
+  // 窗口上限双值: 个性 context_length(运行时生效, model_params)与厂商最大值(meta)不同时同行并列显示, 防"改了看不出来" — 小欧 2026-12-11
+  const rawParamCtx = meta.model_params?.context_length;
+  const paramCtx =
+    typeof rawParamCtx === 'number' && rawParamCtx > 0
+      ? rawParamCtx
+      : undefined;
+  const ctxChanged =
+    paramCtx !== undefined &&
+    meta.context_length !== undefined &&
+    paramCtx !== meta.context_length;
   return (
     <div
       style={{
@@ -230,7 +242,11 @@ const ModelMetaTip: React.FC<{
           </>
         )}
         <span style={TIP_ROW_LABEL_STYLE}>窗口上限</span>
-        <span>{formatContext(meta.context_length)}</span>
+        <span>
+          {ctxChanged
+            ? `设置: ${formatContext(paramCtx)} / 最大: ${formatContext(meta.context_length)}`
+            : formatContext(meta.context_length)}
+        </span>
         {effortValue && (
           <>
             <span style={TIP_ROW_LABEL_STYLE}>当前推理</span>
