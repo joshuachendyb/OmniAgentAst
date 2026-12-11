@@ -87,6 +87,11 @@ class EventBus:
     def epoch(self) -> int:
         return self._epoch
 
+    @property
+    def max_event_id(self) -> int:
+        """当前已分配的最大事件 id(常驻消费者启动水位/诊断用; 同步读, int 赋值原子) — 小欧 2026-12-11"""
+        return self._next_id
+
     def subscribe(self) -> "asyncio.Queue[Dict[str, Any]]":
         """新增订阅者, 返回其专属队列 — 商量 2026-11-24"""
         q: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue(maxsize=_SUB_QUEUE_MAX)

@@ -20,6 +20,7 @@
  * 编辑历史: 2026-12-05 小欧 - 事件统一: 删 bg_shell_done(后台终态并入 task_ended+kind),
  *   LifecycleEvent.data 增 kind(任务事件 chat|shell|delegate; HITL 为 question|confirm) — 小欧-2026-12-05
  * 编辑历史: 2026-12-11 小欧 - 游标诚实化三件套: ①lastEventId+discardUpTo 经 sessionStorage 持久化(刷新精确续传); ②ready 不再把游标播种到 maxId, 改记历史丢弃界(discardUpTo), 界内回放帧丢弃不分发、游标随送达推进, 断线中途不再跳帧; ③ready 到达即触发对账回调(首连/重连统一以快照收口当前状态, 历史事件不再逐帧消费防闪烁与对账风暴) — 小欧 2026-12-11
+ * 编辑历史: 2026-12-11 小欧 - 水位源头去重: event_id<=已送达水位且非心跳的帧不再 emit(回放/实时重叠帧在源头拦掉, 下游消费者去重保留为二道防线); 活帧越过丢弃界时顺手清界并落盘 — 小欧 2026-12-11
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
@@ -195,8 +196,11 @@ function handleFrame(ev: LifecycleEvent): void {
     }
     return;
   }
+  // 水位去重: 已送达水位以内的帧不重复分发(全序通道+服务端回放去重下, id<=水位必为重叠重发; 心跳 id=0 不受此限, 走 hb_seq 去重) — 小欧 2026-12-11
+  if (ev.event_id > 0 && ev.event_id <= lastEventId) return;
   if (ev.event_id > lastEventId) {
     lastEventId = ev.event_id;
+    if (discardUpTo > 0 && lastEventId >= discardUpTo) discardUpTo = 0; // 活帧越过丢弃界即追赶完成, 界值顺手清掉防陈旧界留存 — 小欧 2026-12-11
     persistCursor();
   }
   emit(ev);

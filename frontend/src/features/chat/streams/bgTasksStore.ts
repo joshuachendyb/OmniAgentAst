@@ -26,6 +26,7 @@
  *   配置热更后随下一拍即时校正, 不再硬编码 20s
  * 编辑历史: 2026-12-08 小欧 - 终态清理改按 finishedAt 保留窗(60s): 原全量对账把重建的终态项全删, 现保留窗内保留、窗外清理, 终态图标/aria/淡出恢复正常且防增长
  * 编辑历史: 2026-12-11 小欧 - 对账防吞增量综合整改: 对账在途事件缓冲+落盘后重放(计数深度, 多会话并发不提前冲刷); 重建保留旧项遥测(hbSeq/elapsed/payload/心跳间隔)并以落地时刻补 lastBeatAt; 终态缺 finishedAt 时补戳避免永不清理; 快照失败 5s 后单次重试 + sweep 内 60s 周期对账自愈 — 小欧 2026-12-11
+ * 编辑历史: 2026-12-11 小欧 - 对账入口再加固: 取数经 Promise.resolve().then 发起(同步抛错也进 catch/finally 回收缓冲深度) + 清表前校验 success 与 items 数组形状(坏形状保留增量不清空) — 小欧 2026-12-11
  */
 import { useSyncExternalStore } from 'react';
 
@@ -357,9 +358,16 @@ export function reconcile(sessionId?: string): Promise<void> {
   lastReconcileAt = Date.now();
   if (!eventBuffer) eventBuffer = [];
   bufferDepth += 1; // 在途事件先缓冲, 快照落地后重放(多槽并发计数深度, 全部收口才冲刷) — 小欧 2026-12-11
-  const task = bgTaskApi
-    .getBgTasks(sessionId, true)
+  // 先 Promise.resolve().then 再调取数: 同步抛错也走 catch/finally(缓冲深度必回收, 不会把后续增量永久关在缓冲里) — 小欧 2026-12-11
+  const task = Promise.resolve()
+    .then(() => bgTaskApi.getBgTasks(sessionId, true))
     .then((r) => {
+      // 清表前先验形状: success=false 或 items 非数组一律按失败抛错走保留增量(不当真空快照清台账) — 小欧 2026-12-11
+      if (!r?.success || !Array.isArray(r.items)) {
+        throw new Error(
+          '[bgTasks] 快照响应形状不合法, 已拒绝应用(保留现有增量)'
+        );
+      }
       // 先按内部复合键留存旧项二级(二级只随事件给, 快照没有), 再清会话范围;
       // 若先清后读, 旧项已被删除, 重连后浮层二级必丢。
       // 同批留存旧视图全量: 重建时保遥测(hbSeq/elapsed/payload/心跳间隔)并以落地时刻补 lastBeatAt, 防重连后巡检空窗 — 小欧 2026-12-11

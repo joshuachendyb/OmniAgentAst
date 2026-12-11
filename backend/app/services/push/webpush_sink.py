@@ -10,6 +10,7 @@
 # 2026-12-06 - 小欧 - 字段命名统一: task_ended 载荷的 task_id/status 改 owner_task_id/state,
 #   与 Hub 事件/TaskRecord/前端 store 同名; 通知载荷 key 保持 task_id/status(外部契约)不变。
 # 2026-12-11 小欧 - 总线慢消费者溢出改哨兵断连后, 订阅者已被摘除且队列弃用; 本常驻消费者收到 __disconnect__ 须重订阅新队列, 否则推送静默死亡(SSE 端点靠重连, sink 无重连需自愈) — 小欧 2026-12-11
+# 2026-12-11 小欧 - 统一消费者不变式: 逐条事件处理隔离失败(单条异常只记日志跳过, 常驻循环永生) + 水位 last_seen_int 诚实推进(处理前推进, 毒丸不循环) + 溢出重订阅后经落库真源补放缺口 — 小欧 2026-12-11
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -191,9 +192,68 @@ async def _push_one(
         return None
 
 
+async def _process_event(ev: Dict[str, Any]) -> None:
+    """单条事件处理(翻译+逐订阅推送): 异常由调用方逐条隔离, 本函数不吞异常 — 小欧 2026-12-11"""
+    data = ev.get("data") or {}
+    # task_ended 的发起任务 id 已改名 owner_task_id; HITL 信封仍是 task_id, 按事件类型取 — 小欧-2026-12-06
+    origin_task_id = (
+        data.get("owner_task_id") if ev.get("type") == EVENT_TASK_ENDED
+        else data.get("task_id")
+    )
+    sid = await _resolve_session_id(origin_task_id or "", ev.get("session_id"))
+    item = _translate(ev, sid)
+    if item is None:
+        return
+    subs = await _read_subs()
+    if not subs:
+        return
+    _, private_pem = load_vapid()
+    sub_claim = subject()
+    payload = json.dumps(item, ensure_ascii=False)
+    ev_type = ev.get("type")
+    for sub in subs:
+        if not _type_enabled(ev_type, data, sub["types"]):
+            continue
+        bad = await _push_one(sub, payload, private_pem, sub_claim)
+        if bad:
+            await _delete_sub(sub["endpoint"])
+
+
+async def _replay_missed(last_seen: int) -> int:
+    """溢出重订阅后从落库真源补放缺口事件(user_id>水位且类型在白名单), 返回推进后的水位。
+
+    先 flash 屏障等在途事件落库再分页回放; 回放期间新队列照常收实时帧, 主循环按水位去重防重叠双推 — 小欧 2026-12-11"""
+    from app.services.task import lifecycle_journal
+
+    await bus.flush()
+    sent_max = last_seen
+    while True:
+        rows = await lifecycle_journal.read_after(sent_max)
+        if not rows:
+            break
+        for eid, etype, sid, payload in rows:
+            if etype in _ALLOWED:
+                try:
+                    await _process_event(
+                        {"event_id": eid, "type": etype, "session_id": sid, "data": payload})
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # 单条失败只记日志跳过, 不中断补放其余事件 — 小欧 2026-12-11
+                    logger.warning(f"[WebPush] 补放单条失败 id={eid} type={etype}: {exc!r}")
+            if eid > sent_max:
+                sent_max = eid
+        if len(rows) < lifecycle_journal.PAGE_SIZE:
+            break
+    return sent_max
+
+
 async def run_webpush_sink() -> None:
-    """常驻消费: 启动时拿一条队列, cancel 时 finally 退订。由 main.startup_event 经 spawn_bg 拉起。"""
+    """常驻消费: 启动时拿一条队列, cancel 时 finally 退订。由 main.startup_event 经 spawn_bg 拉起。
+
+    消费者永生不变式: 逐条处理失败只记日志跳过(水位处理前推进, 毒丸不循环), 循环本身不因单条异常退出;
+    溢出哨兵时重订阅新队列并经落库真源补放缺口(_replay_missed) — 小欧 2026-12-11"""
     q = bus.subscribe()
+    last_seen = bus.max_event_id  # 启动水位: 只消费订阅之后的新事件(与 SSE 端首连丢弃历史同口径, 不补推历史通知) — 小欧 2026-12-11
     logger.info("[WebPush] sink 已启动, 等待 task_ended / hitl_pending")
     try:
         while True:
@@ -202,32 +262,27 @@ async def run_webpush_sink() -> None:
                 # 总线溢出哨兵: 本消费者的旧队列已被清洗并摘除, 重订阅新队列继续消费(否则永久收不到事件) — 小欧 2026-12-11
                 bus.unsubscribe(q)
                 q = bus.subscribe()
+                try:
+                    last_seen = await _replay_missed(last_seen)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # 补放失败不杀循环: 下一条实时优先, 下次溢出再补 — 小欧 2026-12-11
+                    logger.warning(f"[WebPush] 溢出补放失败(继续实时消费): {exc!r}")
                 continue
             if ev.get("type") not in _ALLOWED:
                 continue
-            data = ev.get("data") or {}
-            # task_ended 的发起任务 id 已改名 owner_task_id; HITL 信封仍是 task_id, 按事件类型取 — 小欧-2026-12-06
-            origin_task_id = (
-                data.get("owner_task_id") if ev.get("type") == EVENT_TASK_ENDED
-                else data.get("task_id")
-            )
-            sid = await _resolve_session_id(origin_task_id or "", ev.get("session_id"))
-            item = _translate(ev, sid)
-            if item is None:
+            _eid = ev.get("event_id")
+            if isinstance(_eid, int) and _eid > 0:
+                if _eid <= last_seen:
+                    continue  # 回放/实时重叠去重(水位已处理过) — 小欧 2026-12-11
+                last_seen = _eid  # 处理前先推进水位: 单条失败不重试不循环(毒丸隔离), 失败已记日志 — 小欧 2026-12-11
+            try:
+                await _process_event(ev)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # 单条异常隔离: 记录跳过, 常驻循环永生(原外层 except 会整循环退出) — 小欧 2026-12-11
+                logger.warning(f"[WebPush] 单条事件处理失败已跳过 type={ev.get('type')}: {exc!r}")
                 continue
-            subs = await _read_subs()
-            if not subs:
-                continue
-            _, private_pem = load_vapid()
-            sub_claim = subject()
-            payload = json.dumps(item, ensure_ascii=False)
-            ev_type = ev.get("type")
-            for sub in subs:
-                if not _type_enabled(ev_type, data, sub["types"]):
-                    continue
-                bad = await _push_one(sub, payload, private_pem, sub_claim)
-                if bad:
-                    await _delete_sub(sub["endpoint"])
     except asyncio.CancelledError:
         raise
     except Exception as e:
