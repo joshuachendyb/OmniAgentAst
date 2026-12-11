@@ -1,3 +1,32 @@
+1.18.7
+发布时间: 2026-12-11 10:28:47 - OmniAgent-2026-12-11
+
+## 1.18.7汇总 从上一个 tag v1.18.6(2026-12-10)以来全部 23 个 commit(feat 5 / fix 9 / style 1 / docs 7 / test 1); 本批主线: ①后台任务前端显示收尾: UI 审查整改(矢量图标/心跳脉冲/状态色/浮层限高/徽标令牌)与 24 满格实心胶囊图标(E组)抽共享组件 BgTaskKindIcon, 胶囊去内边距对齐发送钮; ②模型推理档位四值同步与 default 缺省哨兵、个性采样参数透传恢复、窗口上限双值显示; ③工具 message 三态词收尾(rename_file/generate_chart/keyboard_control/set_window_state); ④responses_stream reasoning_text 增量与 done 兜底对齐; ⑤观察句子外层字段竖线分隔与读文件编码回落 action.params; ⑥前端全仓 Prettier 格式化; ⑦文档 [11][20] 更新与新增 [21] 后台任务前端显示分析说明
+### 1.18.7.1 新增功能
+[feat] feat:BgTaskKindIcon 后台任务胶囊图标改24满格实心(E组)并抽出共享图标组件 - 小许-2026-12-11
+[feat] feat:后台任务前端显示 UI 审查整改(矢量图标/心跳脉冲/状态色/浮层限高/徽标令牌) - 小许-2026-12-11
+[feat] feat:observation 观察句子外层字段竖线分隔与read编码回落params - 小许-2026-12-11
+[feat] feat:settings_registry.py 全局推理深度下拉新增default缺省选项 - 小欧-2026-12-11
+[feat] feat:opencli Responses推理闭环与参数停发对齐 - 小欧-2026-12-10
+### 1.18.7.2 缺陷修复
+[fix] fix:responses_stream reasoning_text增量与done兜底对齐opencode - 小欧-2026-12-11
+[fix] fix:base_service.py,opencli.py 推理档位大小写归一与哨兵大小写不敏感 - 小欧-2026-12-11
+[fix] fix:model_service.py,ModelPicker.tsx,modelUtils.ts 推理选项四值同步与全局选项动态读取 - 小欧-2026-12-11
+[fix] fix:ModelPicker.tsx 窗口上限双值显示(个性设置值与厂商最大值) - 小欧-2026-12-11
+[fix] fix:base_service.py,opencli.py 个性采样参数恢复透传与default缺省哨兵(全局缺省合并层停发) - 小欧-2026-12-11
+[fix] fix:generate_chart.py,keyboard_control.py,set_window_state.py message改纯三态词去参数回声 - 小欧-2026-12-11
+[fix] fix:rename_file.py 成功message纯三态词同名改warning - 小欧-2026-12-11
+[fix] fix:settings_registry 短答门槛死配置清理 - 小欧-2026-12-10
+[fix] fix:reasoning_guard/handle_answer 无进展守卫统一与短答拦截取消 - 小欧-2026-12-10
+### 1.18.7.3 重构与文档
+[style] style:前端全仓 Prettier 格式化使 format:check 通过 - 小许-2026-12-11
+[docs] docs:Tool编写规范 入口与出口参数规范说明更新 - 小欧-2026-12-11
+[docs] docs:[20]后台任务前端UI审查 补第九章逐项可实施Diff与7.4一致性修正 - 小许-2026-12-11
+[docs] docs:[20]后台任务前端UI审查 章节逻辑整改与7.4一致性修正 - 小许-2026-12-11
+[docs] docs:新增[21]shell后台任务前端显示分析说明与胶囊图标满格方案预览 - 小许-2026-12-11
+[docs] docs:新增[20]后台任务前端显示UI视觉审查与胶囊图标优化方案 - 小许-2026-12-10
+[docs] docs:[11]后台任务tool前端明显显示的统一架构设计及实施方案说明 更新 - 小欧-2026-12-10
+[test] test:fre2e_08_model_paramopt_add.spec.ts 推理选项期望同步四值(含default哨兵) - 小欧-2026-12-11
 1.18.6
 发布时间: 2026-12-10 01:16:48 - OmniAgent-2026-12-10
 
