@@ -106,6 +106,7 @@
 #   (避免绕开有界执行器 8100 僵死事故); 顶部设计块补第三类工具说明
 # 2026-12-03 08:10 小欧 - 文档/代码一致性整改: docstring 两处过期保险丝公式 max(inner,CEILING)+BUFFER 更新为现行
 #   inner×(max_retries+1)+BUFFER; _validate_params 类型校验支持数组型 type(如 ["integer","null"])并显式排除 bool 冒充 integer/number。
+# 2026-12-11 小欧 - 工具未找到分语义: 别名归一后全局存在但当前代理不可用(如子代理禁 bash、模型幻觉 shell)回显"已被禁用+可用工具清单", 与全局不存在分开(防同名重试空转) — 小欧-2026-12-11
 
 """
 统一工具重试引擎 — 工具的外部重试机制
@@ -147,7 +148,7 @@ from app.tools.tool_constants import (
 )
 from app.tools.tool_error_classifier import ToolErrorCategory, ToolErrorClassifier
 from app.tools.tool_response import build_error
-from app.tools.tools_alias_mapper import normalize_params
+from app.tools.tools_alias_mapper import TOOL_NAME_ALIASES, normalize_params
 from app.utils.json_utils import (  # coerce_json: 反向类型容错复用(DRY, 与write_xlsx/analyze_data共用) — 小欧 2026-08-12
     coerce_json,
     safe_json_dumps,
@@ -319,8 +320,11 @@ class StructuredToolError(Exception):
 class ToolRetryEngine:
     """统一工具重试引擎 — 绑定Agent的工具字典"""
 
-    def __init__(self, tools: Dict[str, Callable]):
+    def __init__(self, tools: Dict[str, Callable], unavailable_tools=None):
+        # unavailable_tools: 本代理被禁用的工具名集合(构造期 excluded); 内部按别名规范名存储,
+        # 供 _prepare_execution 区分"被禁用"与"不存在" — 小欧 2026-12-11
         self._tools = tools
+        self._unavailable = {TOOL_NAME_ALIASES.get(str(_n), str(_n)) for _n in (unavailable_tools or ())}
 
     async def _execute_tool_once(self, tool: Callable, normalized_input: Dict[str, Any],
                                 timeout: Optional[float], action: str = "") -> Any:
@@ -507,8 +511,25 @@ class ToolRetryEngine:
          
         小欧 2026-07-09
         """
+        # 别名归一单点: 幻觉名(shell 等)先收敛规范名再查可用集/禁用集 — 小欧 2026-12-11
+        action = TOOL_NAME_ALIASES.get(action, action)
         tool = self._tools.get(action)
         if tool is None:
+            _avail = sorted(self._tools.keys())
+            if action in self._unavailable:
+                # 全局存在但本代理被禁用: 明示禁用语义+可用替代(禁搜索注入绕过拒绝面的提示), 防同名重试空转 — 小欧 2026-12-11
+                return None, build_error(
+                    data={},
+                    llm_data={
+                        "summary": f"工具 '{action}' 在当前代理中被禁用不可用, 重复调用不会成功; 可用工具: {', '.join(_avail[:30])}",
+                        "action": {"tool": action, "tool_zh": "", "params": {"action": action}},
+                        "status": {"exec_code": "error", "message": f"失败：工具 '{action}' 在当前代理中被禁用", "code": ERR_TOOL_NOT_FOUND, "detail": f"工具 '{action}' 被当前代理禁用(不是不存在)。可用工具: {_avail}。请直接改用上面列出的可用工具(如 read/grep/find/listdir)完成任务, 不要再调用该工具。", "hint": "该工具已被禁用, 搜索注入也拿不到。请改用可用工具(读文件/搜索用 read/grep/find/listdir)直接完成任务。"},
+                        "duration_ms": 0,
+                        "metrics": {},
+                    },
+                    other_data={"retry_count": 0},
+                    error_type="tool_not_found",
+                )
             return None, build_error(
                 data={},
                 llm_data={

@@ -776,6 +776,13 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
 
     # 两路消息统一由 subagent_config.build_subagent_messages 组装(system=brief+prompt参数+输出要求, user=description+context) — 小欧 2026-11-29
     _system_prompt, sub_task = build_subagent_messages(config, task, description, context)
+    # 不可用工具明示: 与拒绝名单同一真源(_deny_tools 含别名展开), 防模型幻觉调用被禁工具(如 shell→bash)空转 — 小欧 2026-12-11
+    from app.tools.tools_alias_mapper import TOOL_NAME_ALIASES as _TNA
+    _deny_all = sorted(set(_deny_tools) | {a for a, c in _TNA.items() if c in _deny_tools})
+    if _deny_all:
+        _system_prompt += ("\n\n## 不可用工具\n下列工具(含别名) 在本子智能体中被禁用, 不要调用: "
+                           + ", ".join(_deny_all)
+                           + "; 需要查看文件与代码时, 用 read/grep/find/listdir 等可用工具直接读取, 不要执行 git/shell 命令。")
     try:
         sub_agent = SubagentAgent(
             llm_client=_llm_client,

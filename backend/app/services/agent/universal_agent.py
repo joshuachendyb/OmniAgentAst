@@ -92,7 +92,8 @@ class UniversalAgent(BaseAgent):
         self._tool_loader.init_tools(initial_categories=initial_categories,
                                      excluded_tools=excluded_tools,
                                      tool_names=tool_names)
-        self._retry_engine = ToolRetryEngine(self._tools_dict)
+        # unavailable=构造期排除集(子代理拒绝面): 引擎据此区分"被禁用"与"不存在"并给出可用替代 — 小欧 2026-12-11
+        self._retry_engine = ToolRetryEngine(self._tools_dict, unavailable_tools=excluded_tools)
 
         self.prompts = PromptBuilder()
         self._tool_cache = TTLCache(ttl=self.TOOL_CACHE_TTL)
