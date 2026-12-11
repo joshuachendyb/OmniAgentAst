@@ -341,11 +341,13 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 
 | 函数/类 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
-| `_output_text_of` | message.content 的全部 output_text 段拼接（str 直返、多 part 全段） | content: Any | Optional[str] |
-| `_norm_responses_delta` | Responses SSE 事件归一为片段（content/reasoning/tool/refusal/phase/sidecar，带 item_id） | data: Dict | Dict |
-| `_fold_emit_delta` + `_DeltaFoldState` | 片段折叠为 chat delta（逐 item 去重、phase 透传、流式推理累积补 sidecar） | norm: Dict, st: _DeltaFoldState | Optional[Dict] |
-| `_responses_completed_eval` | completed/incomplete 终帧单遍扫描：末条 message 文本 + finish_reason + usage 归一 + reasoning sidecar 兜底 + failed 错误提取 | ev: Dict | (Optional[str], Dict) |
-| `_responses_error_message` | failed/error 事件错误文本提取 | data: Any | str |
+| `_output_text_of` | message.content 的全部 output_text 段拼接（str 直返、多 part 全段、非字符串 text 转 str 不抛） | content: Any | Optional[str] |
+| `_norm_responses_delta` | Responses SSE 事件归一为片段（content/reasoning/tool/refusal/sidecar，带 item_id 与 part_index 定位键） | data: Dict | Dict |
+| `_fold_emit_delta` + `_DeltaFoldState` | 片段折叠为 chat delta（逐 item+part 分桶、整段对账只补未送达后缀、流式推理累积补 sidecar） | norm: Dict, st: _DeltaFoldState | Optional[Dict] |
+| `_responses_completed_eval` | completed/incomplete 终帧单遍扫描：末条 message 文本 + finish_reason + usage 归一 + reasoning sidecar 兜底 + failed 错误三要素提取 | ev: Dict | (Optional[str], Dict) |
+| `_responses_error_info` | failed/error 事件 → (message, code, type) 三要素，code/type 供分类器判可重试 | data: Any | tuple |
+| `_part_index` | 事件 output_index/content_index/summary_index 拼为 part 定位键（全缺返回空串回落 item 桶） | data: Dict | str |
+| `_unsent_suffix` | 整段快照相对已送达累积的未送达后缀（前缀补差/已含返回空/否则整段） | full: str, candidates | str |
 
 ---
 
@@ -1134,6 +1136,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
+| v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |
 | v5.61 | 2026-12-11 21:59:07 | **§1.30 新登记 Responses 流归一助手**: `llm/responses_stream.py` 的 `_output_text_of`/`_norm_responses_delta`/`_fold_emit_delta`+`_DeltaFoldState`/`_responses_completed_eval`/`_responses_error_message`（逐 item 去重、refusal 与失败终态、sidecar 保真） | 小欧 |
 | v5.60 | 2026-12-11 20:08:44 | **三堂会审整改**: §1.28 表格两行归位；promptassets 解析点口径不变（子Agent边界删根目录回退、只认 promptassets/） | 小欧 |
 | v5.59 | 2026-12-11 18:55:00 | **§1.29 新登记配置资源路径解析**: `app/config.py` 的 `get_promptassets_dir`/`resolve_prompt_asset`（promptassets 固定目录 + 文件名 basename 防穿越解析，摘要模板与子Agent边界两加载器共用单源） | 小欧 |

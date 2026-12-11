@@ -10,6 +10,7 @@
 #   2026-12-11 小欧 reasoning done 兜底对齐 opencode onReasoningDone: reasoning_text.done/reasoning_summary_text.done/reasoning.done 整段仅全程无推理增量时入推理通道, 补 reasoning.delta 别名增量 — 小欧 2026-12-11
 #   2026-12-11 小欧 逐 item 去重(Bug A/B/C/D/E 整治): 文本/推理增量与整段标记改按 item_id 分桶(原全局布尔致 done-only 三连发、多 message 后段丢失、completed 只取首条), 多 part 文本全段拼接 — 小欧 2026-12-11
 #   2026-12-11 小欧 终态与保真补齐: refusal 归一为正文、message phase 帧透传(回放仍不带 phase 防 muse 拒)、sidecar 带 reasoning_text 内容并用流式摘要补全、usage 保留 cached/reasoning 明细、failed 状态 meta.error_message 供消费侧抛错 — 小欧 2026-12-11
+#   2026-12-11 小欧 三堂会审整改: 分桶键升级 item+output/content/summary 索引并增整段对账后缀补发(多 part/缺 id 混合形态不丢不重)、删无消费的 phase 透传与帧内 phase 字段、非字符串文本守卫、usage 明细非 dict 守卫、失败错误三要素(code/type)透传供分类器判可重试 — 小欧 2026-12-11
 
 import json
 from typing import Any, Dict, Optional, Set
@@ -20,8 +21,10 @@ def _output_text_of(content: Any) -> Optional[str]:
     v3.7.1(小欧 2026-09-24) 已查 FUNCTIONS.md 无同能公用函数(text_utils 仅 XML 提取), 复用优先合规。"""
     if isinstance(content, str):
         return content or None
-    _parts = [cp["text"] for cp in content or []
-              if isinstance(cp, dict) and cp.get("type") == "output_text" and cp.get("text")]
+    if not isinstance(content, (list, tuple)):
+        return None
+    _parts = [str(cp["text"]) for cp in content
+              if isinstance(cp, dict) and cp.get("type") == "output_text" and cp.get("text") is not None]
     return "".join(_parts) or None
 
 
@@ -70,28 +73,41 @@ def _normalize_usage(usage) -> Optional[Dict]:
         _out["completion_tokens"] = _c
     if _t is not None:
         _out["total_tokens"] = _t
-    # 明细保留(缓存命中/推理 tokens): 仅透传不改主口径, 下游按需读 — 小欧 2026-12-11
-    _cached = (usage.get("input_tokens_details") or {}).get("cached_tokens")
+    # 明细保留(缓存命中/推理 tokens): 仅透传不改主口径, 下游按需读; 明细非 dict 时忽略不崩 — 小欧 2026-12-11
+    _idet = usage.get("input_tokens_details")
+    _cached = _idet.get("cached_tokens") if isinstance(_idet, dict) else None
     if isinstance(_cached, int):
         _out["prompt_tokens_details"] = {"cached_tokens": _cached}
-    _rtok = (usage.get("output_tokens_details") or {}).get("reasoning_tokens")
+    _odet = usage.get("output_tokens_details")
+    _rtok = _odet.get("reasoning_tokens") if isinstance(_odet, dict) else None
     if isinstance(_rtok, int):
         _out["completion_tokens_details"] = {"reasoning_tokens": _rtok}
     return _out or usage
 
 
-def _responses_error_message(data: Any) -> str:
-    """失败终态事件(response.failed/error) → 错误文本供消费侧抛错 — 小欧 2026-12-11"""
+def _responses_error_info(data: Any) -> tuple:
+    """失败终态事件(response.failed/error) → (message, code, type) 三要素 — 小欧 2026-12-11
+    code/type 供消费侧写入异常 details 交错误分类器判定可重试性(策略拒绝/无效模型等确定性失败不重试)。"""
+    _msg = "upstream responses stream failed"
+    _code = _typ = ""
     if not isinstance(data, dict):
-        return "upstream responses stream failed"
+        return _msg, _code, _typ
     for _src in (data.get("response") or {}, data):
-        _err = _src.get("error") if isinstance(_src, dict) else None
-        if isinstance(_err, dict) and _err.get("message"):
-            return str(_err["message"])
-        if isinstance(_err, str) and _err:
-            return _err
-    _msg = data.get("message")
-    return str(_msg) if _msg else "upstream responses stream failed"
+        if not isinstance(_src, dict):
+            continue
+        _err = _src.get("error")
+        if isinstance(_err, dict):
+            if _err.get("message"):
+                _msg = str(_err["message"])
+            _code = str(_err.get("code") or _code or "")
+            _typ = str(_err.get("type") or _typ or "")
+        elif isinstance(_err, str) and _err:
+            _msg = _err
+        elif _src is data:  # 顶层 error 事件平铺字段({"type":"error","code":..,"message":..}) — 小欧 2026-12-11
+            if _err is None and _src.get("message"):
+                _msg = str(_src["message"])
+            _code = str(_src.get("code") or _code or "")
+    return _msg, _code, _typ
 
 
 def _chat_frame(delta: Dict, *, finish_reason: Optional[str] = None,
@@ -106,30 +122,63 @@ def _chat_frame(delta: Dict, *, finish_reason: Optional[str] = None,
     return json.dumps(frame, ensure_ascii=False)
 
 
-class _DeltaFoldState:
-    """responses 流 chat delta 折叠状态(逐 item 文本/推理去重表/工具建档表/参数去重集) — 小欧 2026-09-24 v3.7.1
-    函数化(主循环瘦身): 集中承载逐帧 emit 的去重状态, 供 _fold_emit_delta 单点读写。
-    2026-12-11 改逐 item 分桶: 原全局布尔标记跨 message 污染(后一 message done 整段被误丢)且整段发出不置位致三连发, 改按 item_id 分桶对齐 opencode 逐 item 去重。"""
+def _unsent_suffix(full: str, candidates) -> str:
+    """整段快照相对已送达累积文本的未送达后缀: 快照以某累积为前缀→补差段; 快照已被累积包含→""(已送达); 否则整段 — 小欧 2026-12-11 三堂会审"""
+    _best = ""
+    for _c in candidates:
+        if _c and full.startswith(_c) and len(_c) > len(_best):
+            _best = _c
+    if _best:
+        return full[len(_best):]
+    for _c in candidates:
+        if _c and (full in _c or _c.startswith(full)):
+            return ""
+    return full
 
-    __slots__ = ("text_delta_items", "text_full_items", "reasoning_delta_items",
-                 "reasoning_full_items", "text_phase", "reasoning_summary_acc",
-                 "reasoning_text_acc", "tool_idx", "saw_tool_args_idx")
+
+class _DeltaFoldState:
+    """responses 流 chat delta 折叠状态(逐 part 文本/推理去重表/工具建档表/参数去重集) — 小欧 2026-09-24 v3.7.1
+    函数化(主循环瘦身): 集中承载逐帧 emit 的去重状态, 供 _fold_emit_delta 单点读写。
+    2026-12-11 改逐 item 分桶: 原全局布尔标记跨 message 污染(后一 message done 整段被误丢)且整段发出不置位致三连发, 改按 item_id 分桶对齐 opencode 逐 item 去重。
+    2026-12-11 三堂会审再升级: 分桶键改 (item 桶, part_index); part_index 缺失时回落 item 桶、item 亦缺失时回落匿名桶 "" 并以累积文本对账兜底 id 缺失混合形态; text_joined/reasoning_joined 供整段快照只补未送达后缀 — 小欧 2026-12-11"""
+
+    __slots__ = ("text_delta_parts", "text_full_parts", "text_acc", "text_joined",
+                 "reasoning_delta_parts", "reasoning_full_parts", "reasoning_acc",
+                 "reasoning_joined", "reasoning_summary_acc", "reasoning_text_acc",
+                 "tool_idx", "saw_tool_args_idx")
 
     def __init__(self):
-        self.text_delta_items: Set[str] = set()       # 已 emit 过文本增量的 item_id 集(无 id 事件归 "" 桶)
-        self.text_full_items: Set[str] = set()        # 已 emit 过文本整段的 item_id 集(防同 item 多帧快照连发)
-        self.reasoning_delta_items: Set[str] = set()  # 已 emit 过推理增量的 item_id 集
-        self.reasoning_full_items: Set[str] = set()   # 已 emit 过推理整段的 item_id 集
-        self.text_phase: Dict[str, str] = {}          # item_id → message.phase(commentary/final_answer), 帧透传观测用 — 小欧 2026-12-11
-        self.reasoning_summary_acc: Dict[str, str] = {}  # item_id → summary 增量累积(回放补源) — 小欧 2026-12-11
-        self.reasoning_text_acc: Dict[str, str] = {}     # item_id → reasoning_text 增量累积(回放补源) — 小欧 2026-12-11
+        self.text_delta_parts: Set[tuple] = set()       # 已 emit 过文本增量的 part 键 (item 桶, part_index) 集
+        self.text_full_parts: Set[tuple] = set()        # 已 emit 过文本整段的 part 键集(防同 part 多帧快照连发)
+        self.text_acc: Dict[tuple, str] = {}            # part 键 → 已送达增量累积(整段对账源)
+        self.text_joined: Dict[str, str] = {}           # item 桶 → 已送达文本拼接(整段对账/completed 后缀判定)
+        self.reasoning_delta_parts: Set[tuple] = set()  # 已 emit 过推理增量的 part 键 (item 桶, part_index, kind) 集
+        self.reasoning_full_parts: Set[tuple] = set()   # 已 emit 过推理整段的 part 键集
+        self.reasoning_acc: Dict[tuple, str] = {}       # 推理 part 键 → 已送达增量累积
+        self.reasoning_joined: Dict[str, str] = {}      # item 桶 → 已送达推理拼接(无索引整段抑制判定)
+        self.reasoning_summary_acc: Dict[str, str] = {}  # item 桶 → summary 增量累积(回放补源) — 小欧 2026-12-11
+        self.reasoning_text_acc: Dict[str, str] = {}     # item 桶 → reasoning_text 增量累积(回放补源) — 小欧 2026-12-11
         self.tool_idx: Dict[str, int] = {}            # 工具 item_id→稳定 index(并行工具不串槽)
         self.saw_tool_args_idx: Set[int] = set()      # 已 emit 参数增量的 index 集(按工具分开, 防误弃其余工具快照)
 
-    def text_seen(self, item_id) -> bool:
-        """该 item 的文本是否已 emit 过(增量或整段任一) — 小欧 2026-12-11"""
+    def completed_text_suffix(self, item_id, full: str) -> str:
+        """completed 快照未送达部分的后缀(逐 part 对账, 取代二值抑制): item 缺 id 时用匿名桶累积对账 — 小欧 2026-12-11"""
+        if not full:
+            return ""
         _k = item_id or ""
-        return _k in self.text_delta_items or _k in self.text_full_items
+        _cands = [self.text_joined.get(_k, "")] + [_v for (_b, _s), _v in self.text_acc.items() if _b == _k]
+        if _k:
+            _cands += [self.text_joined.get("", "")] + [_v for (_b, _s), _v in self.text_acc.items() if _b == ""]
+        else:
+            _cands += list(self.text_acc.values()) + list(self.text_joined.values())
+        return _unsent_suffix(full, _cands)
+
+
+def _part_index(data: Dict) -> str:
+    """事件 part 定位键(output_index:content_index:summary_index, 三者皆缺 → "") — 小欧 2026-12-11 三堂会审: 同 item 多 part 靠它分桶, 全缺时回落 item 桶由累积对账兜底。"""
+    if not any(_k in data for _k in ("output_index", "content_index", "summary_index")):
+        return ""
+    return ":".join(str(data.get(_k, "")) for _k in ("output_index", "content_index", "summary_index"))
 
 
 def _norm_responses_delta(data: Dict) -> Dict:
@@ -147,42 +196,41 @@ def _norm_responses_delta(data: Dict) -> Dict:
     et = data.get("type")
     if et == "response.output_text.delta":
         d = data.get("delta")
-        return {"content": d, "item_id": data.get("item_id")} if d else {}
+        return {"content": d, "item_id": data.get("item_id"), "part_index": _part_index(data)} if isinstance(d, str) and d else {}
     if et in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.reasoning.delta"):
         # 推理三增量别名同走推理通道(对齐 opencode) — 小欧 2026-12-11
         d = data.get("delta")
         _kind = "summary" if et.startswith("response.reasoning_summary") else "text"
-        return {"reasoning": d, "item_id": data.get("item_id"), "reasoning_kind": _kind} if d else {}
+        return {"reasoning": d, "item_id": data.get("item_id"), "part_index": _part_index(data), "reasoning_kind": _kind} if isinstance(d, str) and d else {}
     if et in ("response.reasoning_text.done", "response.reasoning_summary_text.done", "response.reasoning.done"):
         # 推理整段收尾: 仅作该 item 无增量时的兜底源(同 opencode onReasoningDone) — 小欧 2026-12-11
         t = data.get("text")
-        return {"reasoning_full": t, "item_id": data.get("item_id")} if t else {}
+        return {"reasoning_full": t, "item_id": data.get("item_id"), "part_index": _part_index(data),
+                "reasoning_kind": "summary" if et.startswith("response.reasoning_summary") else "text"} if isinstance(t, str) and t else {}
     if et == "response.refusal.delta":
         d = data.get("delta")
-        return {"content": d, "item_id": data.get("item_id")} if d else {}
+        return {"content": d, "item_id": data.get("item_id"), "part_index": _part_index(data)} if isinstance(d, str) and d else {}
     if et == "response.refusal.done":
         t = data.get("refusal")
-        return {"content_full": t, "item_id": data.get("item_id")} if t else {}
+        return {"content_full": t, "item_id": data.get("item_id"), "part_index": _part_index(data)} if isinstance(t, str) and t else {}
     # v3.6 文本整段快照保底识别(仅流全程无 delta 增量时由消费侧作唯一来源) — 小欧 2026-09-24
     if et == "response.output_text.done":
         t = data.get("text")
-        return {"content_full": t, "item_id": data.get("item_id")} if t else {}
+        return {"content_full": t, "item_id": data.get("item_id"), "part_index": _part_index(data)} if isinstance(t, str) and t else {}
     if et == "response.content_part.done":
         part = data.get("part") or {}
         if part.get("type") == "output_text":
             t = part.get("text")
-            return {"content_full": t, "item_id": data.get("item_id")} if t else {}
+            return {"content_full": t, "item_id": data.get("item_id"), "part_index": _part_index(data)} if isinstance(t, str) and t else {}
     if et == "response.output_item.added":
         item = data.get("item") or {}
         if item.get("type") == "function_call":
             return {"tool": _tool_meta(item.get("name") or "", item.get("call_id"),
                                        item.get("id") or item.get("call_id"), "", is_new=True)}
-        if item.get("type") == "message" and item.get("phase"):
-            return {"text_phase": str(item["phase"]), "item_id": item.get("id")}
     if et == "response.function_call_arguments.delta":
         d = data.get("delta")
         return {"tool": {"arguments": d, "item_id": data.get("item_id"),
-                         "full": False}} if d else {}
+                         "full": False}} if isinstance(d, str) and d else {}
     if et == "response.function_call_arguments.done":
         return {"tool": _tool_meta(data.get("name") or "", None, data.get("item_id"),
                                    data.get("arguments") or "", full=True)} \
@@ -257,7 +305,12 @@ def _responses_completed_eval(ev: Dict) -> tuple:
     if content_item_id is not None:
         meta["content_item_id"] = content_item_id
     if resp.get("status") == "failed":
-        meta["error_message"] = _responses_error_message(ev)
+        _emsg, _ecode, _etype = _responses_error_info(ev)
+        meta["error_message"] = _emsg
+        if _ecode:
+            meta["error_code"] = _ecode
+        if _etype:
+            meta["error_type"] = _etype
     return content_full, meta
 
 
@@ -265,48 +318,80 @@ def _fold_emit_delta(norm: Dict, st: _DeltaFoldState) -> Optional[Dict]:
     """归一片段 → 待 emit 的 chat delta(None=本帧丢弃) — 小欧 2026-09-24 v3.7.1
     函数化(主循环瘦身): 文本增量→快照保底→推理增量→工具(建档/增量/整段按 index 去重)的
     emit 决策与状态读写收敛为单点, 主循环只剩"解析+落底 _chat_frame"两行。"""
-    if norm.get("text_phase"):
-        st.text_phase[norm.get("item_id") or ""] = norm["text_phase"]
-        return None
     if norm.get("content"):
-        _k = norm.get("item_id") or ""
-        st.text_delta_items.add(_k)
-        _emit: Dict[str, Any] = {"content": norm["content"]}
-        if st.text_phase.get(_k):
-            _emit["phase"] = st.text_phase[_k]
-        return _emit
+        _b = norm.get("item_id") or ""
+        _key = (_b, norm.get("part_index") or "")
+        _txt = str(norm["content"])
+        st.text_delta_parts.add(_key)
+        st.text_acc[_key] = st.text_acc.get(_key, "") + _txt
+        st.text_joined[_b] = st.text_joined.get(_b, "") + _txt
+        return {"content": _txt}
     if norm.get("content_full"):
-        # 整段文本快照保底: 同 item 无增量且整段未发过才发(逐 item 分桶, 防多帧快照连发) — 小欧 2026-12-11
-        _k = norm.get("item_id") or ""
-        if st.text_seen(_k):
+        # 整段文本快照对账: 同 part 未发过整段才处理, 且仅补相对已送达累积的未送达后缀(多 part 只发首段增量后整段补得齐、缺 id 混合形态不重发) — 小欧 2026-12-11
+        _b = norm.get("item_id") or ""
+        _key = (_b, norm.get("part_index") or "")
+        if _key in st.text_full_parts:
             return None
-        st.text_full_items.add(_k)
-        _emit = {"content": norm["content_full"]}
-        if st.text_phase.get(_k):
-            _emit["phase"] = st.text_phase[_k]
-        return _emit
+        st.text_full_parts.add(_key)
+        _full = str(norm["content_full"])
+        _cands = [st.text_joined.get(_b, "")] + [_v for (_bb, _s), _v in st.text_acc.items() if _bb == _b]
+        if _b:
+            _cands += [st.text_joined.get("", "")] + [_v for (_bb, _s), _v in st.text_acc.items() if _bb == ""]
+        else:
+            _cands += list(st.text_acc.values()) + list(st.text_joined.values())
+        _suffix = _unsent_suffix(_full, _cands)
+        if not _suffix:
+            return None
+        st.text_acc[_key] = st.text_acc.get(_key, "") + _suffix
+        st.text_joined[_b] = st.text_joined.get(_b, "") + _suffix
+        return {"content": _suffix}
     if norm.get("reasoning_full"):
-        # 推理整段兜底: 同 item 无推理增量且整段未发过才发(逐 item 分桶, 同 content_full 口径) — 小欧 2026-12-11
-        _k = norm.get("item_id") or ""
-        if _k in st.reasoning_delta_items or _k in st.reasoning_full_items:
+        # 推理整段兜底(逐 part 分桶+对账): 有索引按 part 补后缀; 无索引且该 item 已有推理送达时仅同类累积真延伸才补后缀(summary/text 互替表示整段抑制) — 小欧 2026-12-11
+        _b = norm.get("item_id") or ""
+        _sub = norm.get("part_index") or ""
+        _kind = norm.get("reasoning_kind") or "text"
+        _key = (_b, _sub, _kind)
+        if _key in st.reasoning_full_parts:
             return None
-        st.reasoning_full_items.add(_k)
-        return {"reasoning_content": norm["reasoning_full"]}
+        _had = bool(st.reasoning_joined.get(_b)) or any(_p[0] == _b for _p in st.reasoning_delta_parts) or any(_p[0] == _b for _p in st.reasoning_full_parts)
+        st.reasoning_full_parts.add(_key)
+        _full = str(norm["reasoning_full"])
+        _part_acc = st.reasoning_acc.get(_key, "")
+        if _sub:
+            _suffix = _unsent_suffix(_full, [_part_acc])
+        elif _had:
+            _suffix = _full[len(_part_acc):] if _part_acc and _full.startswith(_part_acc) else ""
+        else:
+            _suffix = _full
+        if not _suffix:
+            return None
+        st.reasoning_acc[_key] = _part_acc + _suffix
+        st.reasoning_joined[_b] = st.reasoning_joined.get(_b, "") + _suffix
+        _side = st.reasoning_summary_acc if _kind == "summary" else st.reasoning_text_acc
+        _side[_b] = _side.get(_b, "") + _suffix
+        return {"reasoning_content": _suffix}
     if norm.get("reasoning"):
         # v3.7 reasoning 增量: 独立通道, 与正文 content 互不干扰, 消费侧走 is_reasoning; 同步按 kind 累积供 sidecar 补全 — 小欧 2026-12-11
-        _k = norm.get("item_id") or ""
-        st.reasoning_delta_items.add(_k)
-        _acc = st.reasoning_summary_acc if norm.get("reasoning_kind") == "summary" else st.reasoning_text_acc
-        _acc[_k] = _acc.get(_k, "") + str(norm["reasoning"])
-        return {"reasoning_content": norm["reasoning"]}
+        _b = norm.get("item_id") or ""
+        _kind = norm.get("reasoning_kind") or "text"
+        _key = (_b, norm.get("part_index") or "", _kind)
+        _txt = str(norm["reasoning"])
+        st.reasoning_delta_parts.add(_key)
+        st.reasoning_acc[_key] = st.reasoning_acc.get(_key, "") + _txt
+        st.reasoning_joined[_b] = st.reasoning_joined.get(_b, "") + _txt
+        _acc = st.reasoning_summary_acc if _kind == "summary" else st.reasoning_text_acc
+        _acc[_b] = _acc.get(_b, "") + _txt
+        return {"reasoning_content": _txt}
     if norm.get("reasoning_item"):
         # 推理状态闭环捕获：done 项 sidecar 直透帧层（不进显示通道）; 项内缺摘要/明文时用流式累积补全 — 小欧 2026-12-11
         _ri = norm["reasoning_item"]
         _k = str(_ri.get("id") or "")
-        if not _ri.get("summary") and st.reasoning_summary_acc.get(_k):
-            _ri = {**_ri, "summary": [st.reasoning_summary_acc[_k]]}
-        if not _ri.get("content") and st.reasoning_text_acc.get(_k):
-            _ri = {**_ri, "content": [st.reasoning_text_acc[_k]]}
+        _sacc = st.reasoning_summary_acc.get(_k) or st.reasoning_summary_acc.get("")
+        _tacc = st.reasoning_text_acc.get(_k) or st.reasoning_text_acc.get("")
+        if not _ri.get("summary") and _sacc:
+            _ri = {**_ri, "summary": [_sacc]}
+        if not _ri.get("content") and _tacc:
+            _ri = {**_ri, "content": [_tacc]}
         return {"reasoning_item": _ri}
     tool = norm.get("tool")
     if not tool:

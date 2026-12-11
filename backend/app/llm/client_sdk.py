@@ -70,6 +70,9 @@ FC-only重构: 删除mode参数, tools不为None时始终注入 — 小沈 2026-
 编辑历史: 2026-12-10 小欧 - 推理状态闭环：completed 帧透传 reasoning_items sidecar（done 未捕获时的回放兜底）; _adapt_request 非 Responses 路径剥除 _reasoning_items（chat 通道不带内部凭据，Responses 转换在同函数消费在先）
 编辑历史: 2026-12-11 小欧 - completed 文本保底改逐 item 判定(_state.text_seen(content_item_id)): 原全局 saw_text_delta 会误丢多 message 中仅发整段的后段文本 — 小欧-2026-12-11
 编辑历史: 2026-12-11 小欧 - Responses 失败终态显式抛错: response.failed/error 事件与 completed status=failed 不再静默丢弃伪装完成(截断轮次按 LLMResponseError 走既有重试分类); response.incomplete 事件按 length 终帧收尾 — 小欧-2026-12-11
+
+编辑历史: 2026-12-11 小欧 - 三堂会审整改: 失败终态抛错携带上游 error.code/type 至 details 供分类器判确定性失败不重试; completed 文本保底改逐 part 对账后缀补发(多 part 只发首段不再丢后段) — 小欧 2026-12-11
+
 """
 
 import asyncio  # 2026-09-20 小欧 软配额信号量 — 小欧-2026-09-20
@@ -116,7 +119,7 @@ from app.llm.responses_stream import (  # v3.7.1 模块化: /responses 协议归
     _fold_emit_delta,
     _norm_responses_delta,
     _responses_completed_eval,
-    _responses_error_message,
+    _responses_error_info,
 )
 from app.logger import logger
 
@@ -732,17 +735,19 @@ class LLMClient:
                             yield _body   # 非 JSON 行原样透传(防内容丢失)
                             continue
                         if _ev.get("type") in ("response.failed", "error", "response.error"):
-                            # 失败终态显式抛错走既有重试分类, 禁静默截断伪装完成 — 小欧 2026-12-11
-                            raise LLMResponseError(message=_responses_error_message(_ev))
+                            # 失败终态显式抛错走既有重试分类, 禁静默截断伪装完成; code/type 入 details 供分类器判确定性失败 — 小欧 2026-12-11
+                            _emsg, _ecode, _etype = _responses_error_info(_ev)
+                            raise LLMResponseError(message=_emsg, details={"error_code": _ecode, "error_type": _etype})
                         if _ev.get("type") in ("response.completed", "response.incomplete"):
                             # v3.7.1 终帧: 单遍扫描 output 得文本快照+finish_reason/usage, 与 chat 流末帧同构 — 小欧 2026-09-24
                             _cfull, _meta = _responses_completed_eval(_ev)
                             if _meta.get("error_message"):
-                                raise LLMResponseError(message=_meta["error_message"])
+                                raise LLMResponseError(message=_meta["error_message"], details={"error_code": _meta.get("error_code", ""), "error_type": _meta.get("error_type", "")})
                             if _ev.get("type") == "response.incomplete":
                                 _meta["finish_reason"] = "length"
-                            if _cfull and not _state.text_seen(_meta.get("content_item_id")):
-                                yield _chat_frame({"content": _cfull})
+                            _suffix = _state.completed_text_suffix(_meta.get("content_item_id"), _cfull) if _cfull else ""
+                            if _suffix:
+                                yield _chat_frame({"content": _suffix})
                             if _meta.get("reasoning_items"):
                                 yield _chat_frame({"reasoning_items": _meta["reasoning_items"]})  # 2026-12-10 小欧 completed 回放兜底 sidecar（done 事件未捕获时补来源）
                             yield _chat_frame({}, finish_reason=_meta["finish_reason"], usage=_meta.get("usage"))

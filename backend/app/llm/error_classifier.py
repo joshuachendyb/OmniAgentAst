@@ -42,6 +42,9 @@
      2026-11-20 小欧 连接池耗尽兜底: 本地 httpx.PoolTimeout 与 client_sdk 软配额熔断(pool_full)两类均归 CIRCUIT_OPEN 不可重试; 此类为本地资源已满信号, 重试只会继续占池放大雪崩, 短路失败由上层处置
      2026-11-20 小欧 三堂会审整改: PoolTimeout 判类型由字符串匹配改 isinstance(httpx.PoolTimeout); 去 pool_full 分支的 try/except Exception 异常黑洞(纯 getattr/isinstance 不会抛)
      2026-11-20 小欧 再整改: pool_full 裸字符串提为模块级常量 ERR_TYPE_POOL_FULL(单一真源), client_sdk 写入与此处分类共用, 防两处字面漂移 — 小欧-2026-11-20
+
+    2026-12-11 小欧 三堂会审整改: LLMResponseError 携带 details.error_code/error_type 时按码映射确定性失败(策略拒绝/无效模型→CLIENT、配额耗尽→QUOTA_EXCEEDED, 均不重试), 无码保持 SERVER 可重试(响应格式错误 LLM 可能自纠) — 小欧 2026-12-11
+
 """
 
 import json
@@ -202,6 +205,17 @@ class SystemErrorClassifier:
         try:
             from app.llm.core import LLMResponseError
             if LLMResponseError and isinstance(error, LLMResponseError):
+                # 失败终态携带上游 error.code/type(details 单源): 确定性失败不重试, 否则默认 SERVER 可重试 — 小欧 2026-12-11
+                _code = str(_det.get("error_code") or "").lower() if isinstance(_det, dict) else ""
+                _typ = str(_det.get("error_type") or "").lower() if isinstance(_det, dict) else ""
+                _tok = _code or _typ
+                if _tok in ("content_policy_violation", "content_filter", "invalid_prompt", "model_not_found",
+                            "invalid_model", "model_not_available", "invalid_request_error"):
+                    return SystemErrorCategory.CLIENT
+                if _tok in ("insufficient_quota", "credit_balance_exhausted", "quota_exceeded"):
+                    return SystemErrorCategory.QUOTA_EXCEEDED
+                if _tok in ("rate_limit_exceeded", "rate_limit_error", "overloaded_error"):
+                    return SystemErrorCategory.RATE_LIMIT
                 return SystemErrorCategory.SERVER  # LLM响应格式错误, 归SERVER(可重试, LLM可能自行纠正)
         except ImportError:
             pass
