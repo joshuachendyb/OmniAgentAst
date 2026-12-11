@@ -21,6 +21,7 @@
  *   LifecycleEvent.data 增 kind(任务事件 chat|shell|delegate; HITL 为 question|confirm) — 小欧-2026-12-05
  * 编辑历史: 2026-12-11 小欧 - 游标诚实化三件套: ①lastEventId+discardUpTo 经 sessionStorage 持久化(刷新精确续传); ②ready 不再把游标播种到 maxId, 改记历史丢弃界(discardUpTo), 界内回放帧丢弃不分发、游标随送达推进, 断线中途不再跳帧; ③ready 到达即触发对账回调(首连/重连统一以快照收口当前状态, 历史事件不再逐帧消费防闪烁与对账风暴) — 小欧 2026-12-11
  * 编辑历史: 2026-12-11 小欧 - 水位源头去重: event_id<=已送达水位且非心跳的帧不再 emit(回放/实时重叠帧在源头拦掉, 下游消费者去重保留为二道防线); 活帧越过丢弃界时顺手清界并落盘 — 小欧 2026-12-11
+ * 编辑历史: 2026-12-11 小欧 - epoch 纪元往返整套删除: 持久化连续 id 后 epoch 不参与任何判断(库重置归零由游标越界负责), 删存储字段/连接参数/ready 读取, 存储旧值多余 epoch 字段读时自然忽略 — 小欧 2026-12-11
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
@@ -66,13 +67,11 @@ let attempt = 0;
 /** 游标持久化键(sessionStorage): 刷新/重开页面后精确续传, 不因内存游标丢失整段重放 — 小欧 2026-12-11 */
 const CURSOR_STORAGE_KEY = 'omni-lifecycle-cursor-v1';
 interface StoredCursor {
-  epoch: number | null;
   lastEventId: number;
   discardUpTo: number;
 }
 function loadStoredCursor(): StoredCursor {
   const fallback: StoredCursor = {
-    epoch: null,
     lastEventId: 0,
     discardUpTo: 0,
   };
@@ -82,7 +81,6 @@ function loadStoredCursor(): StoredCursor {
     if (!raw) return fallback;
     const p = JSON.parse(raw) as Partial<StoredCursor>;
     return {
-      epoch: typeof p.epoch === 'number' ? p.epoch : null,
       lastEventId:
         typeof p.lastEventId === 'number' && p.lastEventId > 0
           ? p.lastEventId
@@ -100,15 +98,13 @@ const _storedCursor = loadStoredCursor();
 /** 已送达的最大 event_id（续传起点）；0 = 尚无已送达帧。只在帧真正分发/明确丢弃后推进并落盘,
  *  不再由 ready 一步播种到 maxId(那会让中途断线跳过未送达帧) — 小欧 2026-12-11 */
 let lastEventId = _storedCursor.lastEventId;
-/** 后端总线纪元：仅用于观测/诊断; id 已持久化跨重启连续, 不再据此清零游标 */
-let epoch: number | null = _storedCursor.epoch;
 /** 首连/库重置时的历史丢弃界: id<=此值的回放帧直接丢弃不分发(当前状态归对账快照), 随丢弃推进游标, 追上界即清除 */
 let discardUpTo = _storedCursor.discardUpTo;
 function persistCursor(): void {
   try {
     sessionStorage.setItem(
       CURSOR_STORAGE_KEY,
-      JSON.stringify({ epoch, lastEventId, discardUpTo })
+      JSON.stringify({ lastEventId, discardUpTo })
     );
   } catch {
     // sessionStorage 不可用(隐私模式等)仅内存游标, 功能降级为整段重放对账, 不抛
@@ -166,11 +162,9 @@ function emit(ev: LifecycleEvent): void {
 function handleFrame(ev: LifecycleEvent): void {
   lastRecvAt = Date.now();
   if (ev.type === 'ready') {
-    const be = Number((ev.data as { epoch?: unknown }).epoch ?? 0);
     const maxId = Number(
       (ev.data as { max_event_id?: unknown }).max_event_id ?? 0
     );
-    epoch = be;
     // id 持久化且跨重启连续: 正常保留 lastEventId 精确续传(不因进程重启清零、避免整段重放)。
     // 仅当手里游标越过后端最大 id(库被重置/清空)才归零, 否则下一次连接会跳过全部新事件。
     // 无游标(首连或库重置后)时不再把游标一步播种到 maxId(中途断线会跳过未送达帧), 改记历史丢弃界:
@@ -258,7 +252,6 @@ async function connect(): Promise<void> {
   lastRecvAt = Date.now();
 
   const q = new URLSearchParams({ last_event_id: String(lastEventId) });
-  if (epoch !== null) q.set('epoch', String(epoch));
 
   headerTimer = window.setTimeout(() => {
     console.warn('[sessionEvents] 响应头超时，重连');

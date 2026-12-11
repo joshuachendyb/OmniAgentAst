@@ -12,6 +12,7 @@
 # 2026-12-05 - 小欧 - 删除 EVENT_BG_SHELL_DONE: 后台终态并入 task_ended(带 kind), 事件模型归一
 # 2026-12-08 - 小欧 - 游标播种失败改 fail-closed(不再从 0 起撞号丢事件), 交 main 降级; 明确单进程部署约束; 加 assert_single_worker 启动期断言 — 小欧-2026-12-08
 # 2026-12-08 小欧 - 屏障 set_result 加 done 守卫: flush 超时会 cancel barrier future, 写协程再 set_result 抛 InvalidStateError 且无 except 兜底会终结写协程致可靠通道静默死亡
+# 2026-12-11 小欧 - epoch 纪元往返整套删除: 持久化连续 id 后 epoch 不参与任何判断(前端回传后端从未读), 删字段+属性+ready回传, 库重置归零继续由游标越界判断负责 — 小欧 2026-12-11
 # 2026-12-11 小欧 - 慢消费者溢出改断开哨兵: 队列满不再弃最旧静默丢帧(不可再生事件会丢且前端不断线不知情), 而是清队列+入 __disconnect__ 哨兵强制断连, 前端凭持久游标重连回放补齐(已落库真源不丢) — 小欧 2026-12-11
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
@@ -35,7 +36,6 @@ event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 """
 import asyncio
 import os
-import time
 from typing import Any, Dict, Optional, Set
 
 from app.logger import logger
@@ -76,16 +76,10 @@ class EventBus:
     def __init__(self) -> None:
         self._subscribers: Set[asyncio.Queue] = set()
         self._next_id = 0
-        # epoch: 本进程内总线纪元。仅供前端观测; 因 id 已持久化且跨重启连续(播种自 DB 最大值),
-        # 前端不再据此丢弃游标, 只在"游标 > 库内最大 id"(库被重置)时归零。
-        self._epoch = int(time.time() * 1000)
+        # epoch 纪元字段已删(2026-12-11): id 持久化跨重启连续后其清游标职能被"游标>库内最大id"归零取代, 往返无消费纯误导 — 小欧 2026-12-11
         # 持久写通道: 单写协程顺序落库, 与实时广播解耦。None = 尚未启动(startup 前)。
         self._persist_q: Optional["asyncio.Queue"] = None
         self._writer_task: Optional["asyncio.Task"] = None
-
-    @property
-    def epoch(self) -> int:
-        return self._epoch
 
     @property
     def max_event_id(self) -> int:

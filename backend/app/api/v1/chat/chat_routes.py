@@ -233,7 +233,6 @@ async def _heartbeat_pump(q: "asyncio.Queue[dict]") -> None:
 async def chat_events_stream(
     request: Request,
     last_event_id: int = Query(0, ge=0, description="断点续传: 回放全局 id > N 的信封"),
-    epoch: Optional[int] = Query(None, description="总线纪元(仅观测); id 已持久化跨重启连续, 不再据此丢弃游标"),
 ):
     """全局生命周期事件流(SSE) — 商量 2026-11-24; 2026-12-07 升级为持久可靠流
 
@@ -256,7 +255,7 @@ async def chat_events_stream(
             max_id = await lifecycle_journal.max_id()
             # 首帧: 带库内最大 id, 前端据此判断手里游标是否越过(库被重置)而需归零
             yield _sse_frame({"event_id": 0, "type": "ready", "session_id": None,
-                              "data": {"epoch": bus.epoch, "max_event_id": max_id}})
+                              "data": {"max_event_id": max_id}})
             # 断点续传: 从 last_event_id 之后按全局 id 精确回放(分页), 不受 ring 容量限制
             # 游标越界(库被重置/清空, 客户端手里 id > 库内最大 id)则从库头重放, 防跳过全部新事件
             sent_max = 0 if last_event_id > max_id else last_event_id
