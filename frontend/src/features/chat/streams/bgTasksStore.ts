@@ -25,6 +25,7 @@
  * 编辑历史: 2026-12-07 小欧 - 失联阈值改用事件下发的 heartbeat_interval_s(start/心跳/current 均带),
  *   配置热更后随下一拍即时校正, 不再硬编码 20s
  * 编辑历史: 2026-12-08 小欧 - 终态清理改按 finishedAt 保留窗(60s): 原全量对账把重建的终态项全删, 现保留窗内保留、窗外清理, 终态图标/aria/淡出恢复正常且防增长
+ * 编辑历史: 2026-12-11 小欧 - 对账防吞增量综合整改: 对账在途事件缓冲+落盘后重放(计数深度, 多会话并发不提前冲刷); 重建保留旧项遥测(hbSeq/elapsed/payload/心跳间隔)并以落地时刻补 lastBeatAt; 终态缺 finishedAt 时补戳避免永不清理; 快照失败 5s 后单次重试 + sweep 内 60s 周期对账自愈 — 小欧 2026-12-11
  */
 import { useSyncExternalStore } from 'react';
 
@@ -75,6 +76,31 @@ let current: BgTaskView[] = EMPTY;
 const listeners = new Set<() => void>();
 /** 按会话分槽单飞: 不同会话的对账互不吞并（'' = 全量口） */
 const inflight = new Map<string, Promise<void>>();
+/** 对账在途事件缓冲: 快照落地前到达的增量先入缓冲, 对账完成后重放, 防清表重建吞掉窗口期新事件(计数深度: 多槽并发对账全部收口才冲刷) — 小欧 2026-12-11 */
+let eventBuffer: LifecycleEvent[] | null = null;
+let bufferDepth = 0;
+/** 最近一次对账发起时刻(ms): sweepStale 内周期对账(60s)据此自愈(溢出丢帧/快照失败/started 丢失的统一兜底) — 小欧 2026-12-11 */
+let lastReconcileAt = 0;
+const PERIODIC_RECONCILE_MS = 60_000;
+/** 快照失败重试已排队去重(按会话槽) */
+const retryScheduled = new Set<string>();
+function flushEventBufferIfIdle(): void {
+  if (bufferDepth > 0 || inflight.size > 0 || !eventBuffer) return;
+  const buffered = eventBuffer;
+  eventBuffer = null;
+  for (const ev of buffered) {
+    if (ev.type === 'task_heartbeat') applyHeartbeat(ev);
+    else applyEvent(ev);
+  }
+}
+function scheduleReconcileRetry(scope: string, sessionId?: string): void {
+  if (retryScheduled.has(scope)) return;
+  retryScheduled.add(scope);
+  window.setTimeout(() => {
+    retryScheduled.delete(scope);
+    void reconcile(sessionId);
+  }, 5000);
+}
 
 /** 已处理事件去重（双订阅/重连重放都只算一次）；有界，防长期运行的无界增长 */
 const seen = new Set<string>();
@@ -147,6 +173,10 @@ function remember(id: string): boolean {
 /** 事件增量（幂等）。非后台任务事件一律忽略；kind 缺失按 chat 处理（旧信封兜底）。
  *  更新一律替换对象(不原地改值) —— 单条订阅靠引用变化触发重渲。 */
 export function applyEvent(ev: LifecycleEvent): void {
+  if (eventBuffer) {
+    eventBuffer.push(ev); // 对账在途: 先缓冲后重放(去重在重放时统一做), 防清表吞窗口期增量 — 小欧 2026-12-11
+    return;
+  }
   if (
     ev.type !== 'task_started' &&
     ev.type !== 'task_status_changed' &&
@@ -217,6 +247,7 @@ export function applyEvent(ev: LifecycleEvent): void {
       }
       if (typeof d.finished_at === 'string' && d.finished_at)
         next.finishedAt = d.finished_at;
+      else if (!next.finishedAt) next.finishedAt = new Date().toISOString(); // 终态缺时间戳时以当前时刻补戳: 清理判据恒有限, 不永久驻留 — 小欧 2026-12-11
       if (kind === 'delegate') {
         if (typeof d.llm_call_count === 'number')
           next.llmCallCount = d.llm_call_count;
@@ -245,6 +276,10 @@ export function applyEvent(ev: LifecycleEvent): void {
  *  不能用 event_id 去重否则只认第一拍；收到新鲜心跳即清 stale。
  *  开始事件若丢 → 绝不凭空造图标，由生命周期 Journal 回放/快照对账补齐。 */
 export function applyHeartbeat(ev: LifecycleEvent): void {
+  if (eventBuffer) {
+    eventBuffer.push(ev); // 对账在途缓冲同 applyEvent(重放时 lastBeatAt 取重放时刻, 不误判失联) — 小欧 2026-12-11
+    return;
+  }
   if (ev.type !== 'task_heartbeat') return;
   const d = ev.data as {
     task_id?: unknown;
@@ -301,23 +336,34 @@ export function sweepStale(): void {
     }
   }
   if (changed) recompute();
+  // 周期自愈对账(统一兜底): 溢出丢帧/started 丢失/快照失败在 60s 内由下一次周期快照收口, 不必等终态或重连 — 小欧 2026-12-11
+  if (now - lastReconcileAt > PERIODIC_RECONCILE_MS) {
+    lastReconcileAt = now;
+    void reconcile();
+  }
 }
 
 /**
- * 快照对账（整体替换，不是累加）。
+ * 快照对账（按范围整体替换，不是累加）。
  * 传 sessionId 时只替换该会话范围（其他会话的增量项保留），不传则全量替换。
  * 单飞按会话分槽：不同会话并发对账互不吞并。
- * 替换时保留旧项二级(二级只随 task_ended 事件给, 快照没有)。
+ * 替换时保留旧项二级(二级只随 task_ended 事件给, 快照没有)与运行期遥测；
+ * 对账在途的增量事件先缓冲、落地后重放，不被清表吞掉 — 小欧 2026-12-11
  */
 export function reconcile(sessionId?: string): Promise<void> {
   const scope = sessionId ?? '';
   const running = inflight.get(scope);
   if (running) return running;
+  lastReconcileAt = Date.now();
+  if (!eventBuffer) eventBuffer = [];
+  bufferDepth += 1; // 在途事件先缓冲, 快照落地后重放(多槽并发计数深度, 全部收口才冲刷) — 小欧 2026-12-11
   const task = bgTaskApi
     .getBgTasks(sessionId, true)
     .then((r) => {
       // 先按内部复合键留存旧项二级(二级只随事件给, 快照没有), 再清会话范围;
       // 若先清后读, 旧项已被删除, 重连后浮层二级必丢。
+      // 同批留存旧视图全量: 重建时保遥测(hbSeq/elapsed/payload/心跳间隔)并以落地时刻补 lastBeatAt, 防重连后巡检空窗 — 小欧 2026-12-11
+      const oldViews = new Map(byKey);
       const oldLevel2 = new Map<
         string,
         Pick<BgTaskView, 'llmCallCount' | 'toolChain' | 'artifacts'>
@@ -342,6 +388,7 @@ export function reconcile(sessionId?: string): Promise<void> {
         if (it.kind !== 'shell' && it.kind !== 'delegate') continue;
         const key = taskKeyOf(it.kind, it.task_id);
         const old = oldLevel2.get(key);
+        const oldView = oldViews.get(key);
         byKey.set(key, {
           taskKey: key,
           kind: it.kind,
@@ -355,10 +402,19 @@ export function reconcile(sessionId?: string): Promise<void> {
             ref: it.result?.ref ?? '',
             summary: it.result?.summary ?? '',
           },
-          finishedAt: it.finished_at_iso ?? null,
+          // 终态缺 finished_at_iso 时以重建时刻补戳(保留窗从此刻起算, 不按开始时间提前删, 也不永久驻留) — 小欧 2026-12-11
+          finishedAt:
+            it.finished_at_iso ??
+            oldView?.finishedAt ??
+            (isTerminal(it.state) ? new Date().toISOString() : null),
           llmCallCount: old?.llmCallCount,
           toolChain: old?.toolChain,
           artifacts: old?.artifacts,
+          hbSeq: oldView?.hbSeq,
+          elapsedS: oldView?.elapsedS,
+          runtimePayload: oldView?.runtimePayload,
+          heartbeatIntervalS: oldView?.heartbeatIntervalS,
+          lastBeatAt: oldView?.lastBeatAt ?? Date.now(),
         });
       }
       // 2026-12-08 小欧 终态清理改为按 finishedAt 保留窗: 原条件全量对账(sessionId===undefined)恒真,
@@ -368,15 +424,19 @@ export function reconcile(sessionId?: string): Promise<void> {
       for (const [k, v] of byKey) {
         if (!isTerminal(v.state)) continue;
         const end = v.finishedAt ? Date.parse(v.finishedAt) : NaN;
-        if (Number.isFinite(end) && end < cutoff) byKey.delete(k);
+        // 无有限时间戳的终态项直接删(重建/事件路径均已补戳, 此处仅兜不可用项防永久驻留) — 小欧 2026-12-11
+        if (!Number.isFinite(end) || end < cutoff) byKey.delete(k);
       }
       recompute();
     })
     .catch((e) => {
       console.warn('[bgTasks] 快照对账失败(保留增量):', e);
+      scheduleReconcileRetry(scope, sessionId); // 失败不只告警: 5s 后单次重试(周期对账再兜底) — 小欧 2026-12-11
     })
     .finally(() => {
       inflight.delete(scope);
+      bufferDepth -= 1;
+      flushEventBufferIfIdle();
     });
   inflight.set(scope, task);
   return task;

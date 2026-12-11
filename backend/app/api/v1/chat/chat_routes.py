@@ -275,6 +275,8 @@ async def chat_events_stream(
                 if await request.is_disconnected():
                     break
                 _ev = await q.get()   # 心跳保证 ≤ HEARTBEAT_SECONDS 必返回, 断开不会被无限挂住
+                if _ev.get("type") == "__disconnect__":
+                    break  # 总线溢出哨兵: 强制断连让前端凭游标重连回放(哨兵由 event_bus 溢出时入队) — 小欧 2026-12-11
                 eid = _ev.get("event_id", -1)
                 # 去重: 回放与实时可能重叠; 心跳/ping 的 id<=0 不参与游标也不去重
                 if eid > 0 and eid <= sent_max:

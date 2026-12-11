@@ -12,6 +12,7 @@
 # 2026-12-05 - 小欧 - 删除 EVENT_BG_SHELL_DONE: 后台终态并入 task_ended(带 kind), 事件模型归一
 # 2026-12-08 - 小欧 - 游标播种失败改 fail-closed(不再从 0 起撞号丢事件), 交 main 降级; 明确单进程部署约束; 加 assert_single_worker 启动期断言 — 小欧-2026-12-08
 # 2026-12-08 小欧 - 屏障 set_result 加 done 守卫: flush 超时会 cancel barrier future, 写协程再 set_result 抛 InvalidStateError 且无 except 兜底会终结写协程致可靠通道静默死亡
+# 2026-12-11 小欧 - 慢消费者溢出改断开哨兵: 队列满不再弃最旧静默丢帧(不可再生事件会丢且前端不断线不知情), 而是清队列+入 __disconnect__ 哨兵强制断连, 前端凭持久游标重连回放补齐(已落库真源不丢) — 小欧 2026-12-11
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -25,7 +26,8 @@ event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 可靠性模型(2026-12-07 升级):
   · 不可再生事件: 落库为真源, 实时投递只是"叫醒", 丢了由回放补齐(不再依赖对账);
   · 可再生事件(心跳): at-least-once 广播 + 丢弃保最新, 丢拍无害;
-  · 订阅者队列满仍弃最旧保最新, 但真源已落库, 不再造成事实缺失。
+  · 订阅者队列满改清队列+__disconnect__ 哨兵强制断连: SSE 端点凭持久游标重连回放补齐,
+    常驻消费者(如 WebPush sink)收到哨兵重订阅新队列——均不自认丢帧且能自愈。
 
 设计约束: publish 必须同步、无 await、O(订阅者数), 允许在 asyncio.Lock 内调用
   (任务诞生广播发生在 task_registry.register_task 的锁内); 落库由独立单写协程异步完成。
@@ -38,7 +40,7 @@ from typing import Any, Dict, Optional, Set
 
 from app.logger import logger
 
-# 单订阅者队列上限: 满了弃最旧, 防慢消费者拖垮生产者
+# 单订阅者队列上限: 满了清队列+断连哨兵(不静默弃帧), 强制订阅者凭真源重连/重订阅自愈, 防慢消费者拖垮生产者
 _SUB_QUEUE_MAX = 256
 # 心跳间隔(秒): SSE 端点据此保活, 同时作为"客户端断开检测"的节拍器
 HEARTBEAT_SECONDS = 20
@@ -123,11 +125,14 @@ class EventBus:
             try:
                 q.put_nowait(ev)
             except asyncio.QueueFull:
-                # 慢消费者: 弃最旧保最新 —— 实时投递尽力而为; 真源已落库/可回放(绝不让生产者被拖住)
+                # 慢消费者溢出: 不再弃最旧静默丢帧(不可再生事件会丢且连接不断开前端无从知晓), 改清队列+断开哨兵强制断连 —— 前端凭持久游标重连回放补齐; 同步操作不阻塞生产者 — 小欧 2026-12-11
+                logger.warning(f"[EventBus] 订阅者队列溢出({_SUB_QUEUE_MAX}), 强制断连 type={event_type}")
+                self._subscribers.discard(q)
                 try:
-                    q.get_nowait()
-                    q.put_nowait(ev)
-                except Exception:  # 队列在竞态窗口内被取空, 忽略即可
+                    while not q.empty():
+                        q.get_nowait()
+                    q.put_nowait({"event_id": -2, "type": "__disconnect__", "session_id": None, "data": {}})
+                except Exception:
                     pass
         # 持久写: 队列无界(生命周期事件低频), 绝不丢; 落库异常由 writer 记 error, 不影响实时广播
         if event_id and self._persist_q is not None and event_type in PERSISTED_EVENT_TYPES:

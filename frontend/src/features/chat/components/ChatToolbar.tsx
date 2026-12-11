@@ -44,21 +44,26 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
 }) => {
   const activeTasks = useBgTasks();
   const terminalTasks = useTerminalTasks();
-  const tasks = React.useMemo(
-    () =>
-      sessionId
-        ? [...activeTasks, ...terminalTasks].filter(
-            (t) => t.sessionId === sessionId
-          )
-        : [],
-    [activeTasks, terminalTasks, sessionId]
-  );
-
-  const [openKey, setOpenKey] = useState<string | null>(null);
   const ownerTitleById = React.useMemo(
     () => new Map((ownerTasks ?? []).map((t) => [t.task_id, t.user_input])),
     [ownerTasks]
   );
+  // 无会话任务(root/直调, sessionId=null)按 owner 归属兜底显示: owner 是本会话任务时进顶栏(与后端 snapshot 的 owner 兜底同口径), 否则不显 — 小欧 2026-12-11
+  const tasks = React.useMemo(
+    () =>
+      sessionId
+        ? [...activeTasks, ...terminalTasks].filter(
+            (t) =>
+              t.sessionId === sessionId ||
+              (t.sessionId == null &&
+                t.ownerTaskId != null &&
+                ownerTitleById.has(t.ownerTaskId))
+          )
+        : [],
+    [activeTasks, terminalTasks, sessionId, ownerTitleById]
+  );
+
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const kindCount = React.useMemo(() => {
     const m = new Map<string, number>();
     tasks.forEach((t) => m.set(t.kind, (m.get(t.kind) ?? 0) + 1));

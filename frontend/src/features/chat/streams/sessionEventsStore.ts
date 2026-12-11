@@ -9,7 +9,9 @@
  *   chatStream*   = 任务内容：seq + Journal + after_seq 续传，不许丢。
  *   可靠性模型 = 落库为真源 + 断点续传（断线/重启后按 lastEventId 回放补齐）；
  *   重连对账保留为额外兜底, 不再是唯一可靠性来源。
- *   首次连接(无本地游标)以 ready 帧 max_event_id 播种, 不整段回放历史; 当前状态由对账快照负责。
+ *   游标经 sessionStorage 持久化(刷新不丢); 无游标首连以 ready 帧 max_event_id 为历史丢弃界
+ *   (id<=界的历史回放帧直接丢弃、不分发, 当前状态由 ready 后触发的对账快照负责),
+ *   游标只在帧真正送达/明确丢弃后推进 — 小欧 2026-12-11
  *
  * 心跳(task_heartbeat)可再生、不入库, 后端给 event_id=0 不占游标, 故不推进续传游标。
  *
@@ -17,6 +19,7 @@
  * 编辑历史: 2026-12-04 小欧 - 新增 bg_shell_done: 后台完成无条件播报, 收到即触发对账
  * 编辑历史: 2026-12-05 小欧 - 事件统一: 删 bg_shell_done(后台终态并入 task_ended+kind),
  *   LifecycleEvent.data 增 kind(任务事件 chat|shell|delegate; HITL 为 question|confirm) — 小欧-2026-12-05
+ * 编辑历史: 2026-12-11 小欧 - 游标诚实化三件套: ①lastEventId+discardUpTo 经 sessionStorage 持久化(刷新精确续传); ②ready 不再把游标播种到 maxId, 改记历史丢弃界(discardUpTo), 界内回放帧丢弃不分发、游标随送达推进, 断线中途不再跳帧; ③ready 到达即触发对账回调(首连/重连统一以快照收口当前状态, 历史事件不再逐帧消费防闪烁与对账风暴) — 小欧 2026-12-11
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
@@ -59,10 +62,67 @@ const reconcileHandlers = new Set<() => void>();
 let controller: AbortController | null = null;
 let running = false;
 let attempt = 0;
-/** 已处理的最大 event_id（续传起点）；0 = 从头回放 */
-let lastEventId = 0;
+/** 游标持久化键(sessionStorage): 刷新/重开页面后精确续传, 不因内存游标丢失整段重放 — 小欧 2026-12-11 */
+const CURSOR_STORAGE_KEY = 'omni-lifecycle-cursor-v1';
+interface StoredCursor {
+  epoch: number | null;
+  lastEventId: number;
+  discardUpTo: number;
+}
+function loadStoredCursor(): StoredCursor {
+  const fallback: StoredCursor = {
+    epoch: null,
+    lastEventId: 0,
+    discardUpTo: 0,
+  };
+  try {
+    if (typeof sessionStorage === 'undefined') return fallback;
+    const raw = sessionStorage.getItem(CURSOR_STORAGE_KEY);
+    if (!raw) return fallback;
+    const p = JSON.parse(raw) as Partial<StoredCursor>;
+    return {
+      epoch: typeof p.epoch === 'number' ? p.epoch : null,
+      lastEventId:
+        typeof p.lastEventId === 'number' && p.lastEventId > 0
+          ? p.lastEventId
+          : 0,
+      discardUpTo:
+        typeof p.discardUpTo === 'number' && p.discardUpTo > 0
+          ? p.discardUpTo
+          : 0,
+    };
+  } catch {
+    return fallback;
+  }
+}
+const _storedCursor = loadStoredCursor();
+/** 已送达的最大 event_id（续传起点）；0 = 尚无已送达帧。只在帧真正分发/明确丢弃后推进并落盘,
+ *  不再由 ready 一步播种到 maxId(那会让中途断线跳过未送达帧) — 小欧 2026-12-11 */
+let lastEventId = _storedCursor.lastEventId;
 /** 后端总线纪元：仅用于观测/诊断; id 已持久化跨重启连续, 不再据此清零游标 */
-let epoch: number | null = null;
+let epoch: number | null = _storedCursor.epoch;
+/** 首连/库重置时的历史丢弃界: id<=此值的回放帧直接丢弃不分发(当前状态归对账快照), 随丢弃推进游标, 追上界即清除 */
+let discardUpTo = _storedCursor.discardUpTo;
+function persistCursor(): void {
+  try {
+    sessionStorage.setItem(
+      CURSOR_STORAGE_KEY,
+      JSON.stringify({ epoch, lastEventId, discardUpTo })
+    );
+  } catch {
+    // sessionStorage 不可用(隐私模式等)仅内存游标, 功能降级为整段重放对账, 不抛
+  }
+}
+/** 触发全部对账回调(ready/重连成功时以快照收口当前状态); 单个回调异常不影响其他 — 小欧 2026-12-11 */
+function fireReconcileHandlers(): void {
+  reconcileHandlers.forEach((fn) => {
+    try {
+      fn();
+    } catch (e) {
+      console.warn('[sessionEvents] 对账回调异常:', e);
+    }
+  });
+}
 let lastRecvAt = 0;
 let watchdogTimer: number | null = null;
 let retryTimer: number | null = null;
@@ -112,14 +172,33 @@ function handleFrame(ev: LifecycleEvent): void {
     epoch = be;
     // id 持久化且跨重启连续: 正常保留 lastEventId 精确续传(不因进程重启清零、避免整段重放)。
     // 仅当手里游标越过后端最大 id(库被重置/清空)才归零, 否则下一次连接会跳过全部新事件。
-    if (lastEventId > maxId) lastEventId = 0;
-    // 首次连接(尚无游标)以库内最大 id 播种: 只续传本次连接之后的新事件, 不整段回放历史。
-    // 当前可见状态由各消费方的「对账」(快照唯一入口)负责, 而非重放历史事件流累积。
-    else if (lastEventId === 0) lastEventId = maxId;
+    // 无游标(首连或库重置后)时不再把游标一步播种到 maxId(中途断线会跳过未送达帧), 改记历史丢弃界:
+    // 界内回放帧直接丢弃不分发, 游标随每帧送达/丢弃诚实推进并落盘; 当前状态由下方对账快照负责。
+    if (lastEventId > maxId) {
+      lastEventId = 0;
+      discardUpTo = maxId;
+    } else if (lastEventId === 0) {
+      discardUpTo = maxId;
+    }
+    persistCursor();
+    fireReconcileHandlers(); // ready=连接就绪: 以快照为真源对账一次(首连/重连统一收口, 与下方丢弃界配合) — 小欧 2026-12-11
     return; // ready 不下发业务消费者
   }
   if (ev.type === 'ping') return; // 纯传输层保活
-  if (ev.event_id > lastEventId) lastEventId = ev.event_id;
+  // 历史丢弃界内回放帧: 不分发(快照已收口当前状态), lastEventId 仅内存推进、到界一次性落盘并清 discardUpTo;
+  //   期间刷新因 discardUpTo 已随 ready 落盘仍会重新丢弃, 无副作用 — 小欧 2026-12-11
+  if (ev.event_id > 0 && discardUpTo > 0 && ev.event_id <= discardUpTo) {
+    if (ev.event_id > lastEventId) lastEventId = ev.event_id;
+    if (lastEventId >= discardUpTo) {
+      discardUpTo = 0;
+      persistCursor();
+    }
+    return;
+  }
+  if (ev.event_id > lastEventId) {
+    lastEventId = ev.event_id;
+    persistCursor();
+  }
   emit(ev);
 }
 
@@ -193,16 +272,11 @@ async function connect(): Promise<void> {
     }
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
-    // 建连成功：重置退避计数并触发一次对账（补齐断线期间的事实，这是可靠性的真正来源）
+    // 建连成功：重置退避计数并触发一次对账（补齐断线期间的事实，这是可靠性的真正来源）；
+    // ready 帧到达时还会再触发一次, 两处由对账单飞去重 — 小欧 2026-12-11
     if (attempt > 0) {
       attempt = 0;
-      reconcileHandlers.forEach((fn) => {
-        try {
-          fn();
-        } catch (e) {
-          console.warn('[sessionEvents] 对账回调异常:', e);
-        }
-      });
+      fireReconcileHandlers();
     }
     await pump(res.body);
     // 正常 EOF（后端重启/网关 FIN）：不是"假死"，也要重连
