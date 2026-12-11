@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>后台任务胶囊图标 · A 与 E 对比 - 小许 2026-12-11</title>
+<style>
+  :root {
+    --info: #096dd9;
+    --accent-orange: #d4380d;
+    --pill-success: #237804;
+    --error-text: #a8071a;
+    --text-primary: #595959;
+    --text-weak: #888888;
+    --border: #d9d9d9;
+    --hover: #f0f0f0;
+    --bg: #f5f5f5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 32px 60px;
+    background: var(--bg);
+    color: #262626;
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 34px 0 12px; padding-left: 10px; border-left: 4px solid var(--info); }
+  .sub { color: var(--text-primary); margin: 0 0 18px; }
+  .note { color: var(--text-weak); font-size: 12px; }
+  code { background: #f0f0f0; padding: 1px 5px; border-radius: 3px; font-family: Consolas, monospace; font-size: 12px; }
+  .card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 30px; align-items: flex-end; }
+
+  /* ---- 图标容器（24 满格, padding 0, 圆角 8）---- */
+  .wrap { position: relative; display: inline-flex; width: 24px; height: 24px; }
+  .wrap.big { width: 72px; height: 72px; }
+  .wrap svg.art { width: 100%; height: 100%; display: block; }
+  .badge {
+    position: absolute; right: -3px; top: -3px;
+    width: 11px; height: 11px; pointer-events: none;
+  }
+  .big .badge { width: 24px; height: 24px; right: -6px; top: -6px; }
+
+  /* ---- 胶囊外壳（复刻 PillShell, 用于「放进顶栏」的样子）---- */
+  .shell {
+    display: inline-flex; align-items: center;
+    padding: 4px 8px; border-radius: 4px;
+    line-height: 16px; white-space: nowrap;
+    background: #fff; border: 1px solid transparent;
+    transition: background .2s; cursor: default;
+  }
+  .shell:hover { background: var(--hover); border-color: var(--border); }
+
+  /* ---- 说明标签 ---- */
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 100px; }
+  .cap { font-size: 12px; color: var(--text-primary); text-align: center; }
+  .token { font-size: 11px; color: var(--text-weak); font-family: Consolas, monospace; text-align: center; }
+  .demo-24 { width: 24px; height: 24px; border-radius: 8px; background: var(--info); display: inline-flex; align-items: center; justify-content: center; }
+  .demo-24 svg { width: 16px; height: 16px; }
+
+  /* ---- 表格 ---- */
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { border: 1px solid var(--border); padding: 10px 12px; text-align: center; vertical-align: middle; }
+  th { background: #fafafa; font-weight: 600; }
+  td.label { text-align: left; font-weight: 600; background: #fafafa; white-space: nowrap; }
+  td.left { text-align: left; }
+</style>
+</head>
+<body>
+
+<!-- ============ 角标 SVG 定义（取自 antd 5.12.0 同源路径） ============ -->
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-check" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm193.5 301.7l-210.6 292a31.8 31.8 0 01-51.7 0L318.5 484.9c-3.8-5.3 0-12.7 6.5-12.7h46.9c10.2 0 19.9 4.9 25.9 13.3l71.2 98.8 157.2-218c6-8.3 15.6-13.3 25.9-13.3H699c6.5 0 10.3 7.4 6.5 12.7z"/>
+  </symbol>
+  <symbol id="i-close" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M512 64c247.4 0 448 200.6 448 448S759.4 960 512 960 64 759.4 64 512 264.6 64 512 64zm0 76c-205.4 0-372 166.6-372 372s166.6 372 372 372 372-166.6 372-372-166.6-372-372-372z"/>
+    <path fill="currentColor" d="M640.01 338.83c.03 0 .05.01.09.06l45.02 45.01a.2.2 0 01.05.09.12.12 0 010 .07c0 .02-.01.04-.05.08L557.25 512l127.87 127.86a.27.27 0 01.05.06v.02a.12.12 0 010 .07c0 .03-.01.05-.05.09l-45.02 45.02a.2.2 0 01-.09.05.12.12 0 01-.07 0c-.02 0-.04-.01-.08-.05L512 557.25 384.14 685.12c-.04.04-.06.05-.08.05a.12.12 0 01-.07 0c-.03 0-.05-.01-.09-.05l-45.02-45.02a.2.2 0 01-.05-.09.12.12 0 010-.07c0-.02.01-.04.06-.08L466.75 512 338.88 384.14a.27.27 0 01-.05-.06l-.01-.02a.12.12 0 010-.07c0-.03.01-.05.05-.09l45.02-45.02a.2.2 0 01.09-.05.12.12 0 01.07 0c.02 0 .04.01.08.06L512 466.75l127.86-127.86c.04-.05.06-.06.08-.06a.12.12 0 01.07 0z"/>
+  </symbol>
+  <symbol id="i-exclamation" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm-32 232c0-4.4 3.6-8 8-8h48c4.4 0 8 3.6 8 8v272c0 4.4-3.6 8-8 8h-48c-4.4 0-8-3.6-8-8V296zm32 440a48.01 48.01 0 010-96 48.01 48.01 0 010 96z"/>
+  </symbol>
+</svg>
+
+<h1>后台任务胶囊图标 · A 与 E 对比</h1>
+<p class="sub">两个方案都是 <b>24×24、padding 0、圆角 8</b>（与发送钮同规格），色块铺满、白字形。<b>A</b> = 满格圆角方；<b>E</b> = 满格圆角方 + 内描边（色块内套一圈 45% 白的细框，做窗口层次）。图标为自绘 SVG，颜色吃状态令牌（运行蓝/完成绿/失败红/取消灰/失联橙）。</p>
+
+<!-- ============ 1. A vs E ============ -->
+<h2>一、A vs E（24px：放大 + 真实 + 放进胶囊）</h2>
+<div class="card">
+  <div class="row" id="compare"></div>
+  <p class="note" style="margin-top:16px">放大看：A 干净整块；E 多一圈内框，像「卡片/窗口」。真实 24px 看：E 的内框仍可见但变淡；放进胶囊（右）后 E 的层次在顶栏小尺寸下略糊一点。</p>
+</div>
+
+<!-- ============ 2. 全状态矩阵 ============ -->
+<h2>二、全状态矩阵（A / E 各状态配色）</h2>
+<div class="card" style="padding:0;overflow-x:auto">
+  <table>
+    <thead>
+      <tr>
+        <th style="min-width:110px">状态</th>
+        <th>A · 命令</th><th>A · 代理</th>
+        <th>E · 命令</th><th>E · 代理</th>
+        <th style="min-width:180px">视觉 / 令牌</th>
+      </tr>
+    </thead>
+    <tbody id="matrix"></tbody>
+  </table>
+</div>
+<p class="note">颜色与角标语义不变（沿用现状预览）：运行蓝、critical 转琥珀橙、失联琥珀橙+叹号、完成绿勾、失败红叉、取消灰、非活动灰化。心跳脉冲本页未演示，交互与配色逻辑不改，只换图标形状。</p>
+
+<!-- ============ 3. 16px 对照 ============ -->
+<h2>三、退到 16px 会怎样（决定小尺寸可读性）</h2>
+<div class="card">
+  <div class="row" id="small"></div>
+  <p class="note" style="margin-top:16px">如果胶囊最终仍用 16px 图标：A 的白字形更清楚；E 的内框与字形挤在一起，容易糊成一团。若确定走 24px，两者都够看，E 的层次才划算。</p>
+</div>
+
+<!-- ============ 4. 差异 ============ -->
+<h2>四、两者差异</h2>
+<div class="card" style="padding:0;overflow-x:auto">
+  <table>
+    <tr><th style="width:110px">项</th><th>A · 满格圆角方</th><th>E · 满格圆角方 + 内描边</th></tr>
+    <tr><td class="label">内框</td><td class="left">无</td><td class="left">有：内缩 1.6、圆角 6、白色 45%、线宽 0.9</td></tr>
+    <tr><td class="label">字形</td><td class="left">略大（无内框让位）</td><td class="left">略小（给内框留边）</td></tr>
+    <tr><td class="label">观感</td><td class="left">干净、整块、最像发送钮</td><td class="left">有层次、像窗口/卡片</td></tr>
+    <tr><td class="label">24px</td><td class="left">好</td><td class="left">好，层次可见</td></tr>
+    <tr><td class="label">16px</td><td class="left">清楚</td><td class="left">偏糊（细节挤）</td></tr>
+    <tr><td class="label">建议</td><td class="left">通用首选</td><td class="left">确定 24px 且想要层次时用</td></tr>
+  </table>
+</div>
+
+<script>
+const C = {
+  info:'#096dd9', orange:'#d4380d', green:'#237804',
+  red:'#a8071a', muted:'#595959', weak:'#888888'
+};
+
+// ---- 两套图标：frame + 字形（shell / delegate）----
+const VARIANTS = {
+  A: {
+    frame: c => `<rect width="24" height="24" rx="8" fill="${c}"/>`,
+    shell: `<path d="M6 6.5 L11 12 L6 17.5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.5" y="15" width="5" height="2.2" rx="1.1" fill="#fff"/>`,
+    delegate: `<path d="M12 8 V12 H6.5 V16 M12 12 H17.5 V16" stroke="#fff" stroke-width="2" fill="none"/><rect x="10" y="2.5" width="4" height="4" rx="1.2" fill="#fff"/><rect x="4.5" y="16" width="4" height="4" rx="1.2" fill="#fff"/><rect x="15.5" y="16" width="4" height="4" rx="1.2" fill="#fff"/>`
+  },
+  E: {
+    frame: c => `<rect width="24" height="24" rx="8" fill="${c}"/><rect x="1.6" y="1.6" width="20.8" height="20.8" rx="6" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width=".9"/>`,
+    shell: `<path d="M6 6.5 L10.5 12 L6 17.5" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12" y="15" width="4.5" height="2.1" rx="1.05" fill="#fff"/>`,
+    delegate: `<path d="M12 8.5 V12 H7 V15.5 M12 12 H17 V15.5" stroke="#fff" stroke-width="1.9" fill="none"/><rect x="10.2" y="3.5" width="3.6" height="3.6" rx="1.1" fill="#fff"/><rect x="5.2" y="15.5" width="3.6" height="3.6" rx="1.1" fill="#fff"/><rect x="15.2" y="15.5" width="3.6" height="3.6" rx="1.1" fill="#fff"/>`
+  }
+};
+
+function art(v, sym, color, viewSize){
+  const vb = viewSize === 'small' ? '0 0 24 24' : '0 0 24 24';
+  return `<svg class="art" viewBox="${vb}">${VARIANTS[v].frame(color)}${VARIANTS[v][sym]}</svg>`;
+}
+
+function badgeHtml(badge, big){
+  if (!badge) return '';
+  const color = badge === 'i-check' ? 'var(--pill-success)'
+    : badge === 'i-close' ? 'var(--error-text)'
+    : 'var(--accent-orange)';
+  return `<svg class="badge" style="color:${color}"><use href="#${badge}"/></svg>`;
+}
+
+function icon(v, sym, color, st, big){
+  st = st || {};
+  return `<span class="wrap${big ? ' big' : ''}">${art(v, sym, color)}${badgeHtml(st.badge, big)}</span>`;
+}
+
+// ---- 一、A vs E ----
+const compareEl = document.getElementById('compare');
+['A','E'].forEach(v => {
+  ['shell','delegate'].forEach(sym => {
+    const name = sym === 'shell' ? '命令任务' : '代理任务';
+    compareEl.insertAdjacentHTML('beforeend', `
+      <div class="cell">
+        ${icon(v, sym, C.info, {}, true)}
+        <span class="cap">${v} · ${name} · 放大</span>
+        <span class="token">72px 预览</span>
+      </div>`);
+  });
+  compareEl.insertAdjacentHTML('beforeend', `
+    <div class="cell" style="margin-left:16px">
+      ${icon(v, 'shell', C.info)}
+      ${icon(v, 'delegate', C.info)}
+      <span class="cap">${v} · 真实 24px</span>
+      <span class="token">padding 0 · 圆角 8</span>
+    </div>`);
+  compareEl.insertAdjacentHTML('beforeend', `
+    <div class="cell">
+      <span class="shell">${icon(v, 'shell', C.info)}</span>
+      <span class="shell" style="margin-left:6px">${icon(v, 'delegate', C.info)}</span>
+      <span class="cap">${v} · 放进胶囊</span>
+      <span class="token">PillShell 8×4</span>
+    </div>`);
+});
+
+// ---- 二、状态矩阵 ----
+const STATES = [
+  { name:'运行中 · fresh',    color:C.info,  badge:'',             desc:'INFO 蓝 #096dd9' },
+  { name:'运行中 · aging',    color:C.info,  badge:'',             desc:'INFO 蓝（不降透明，保 ≥3:1）' },
+  { name:'运行中 · critical', color:C.orange,badge:'',             desc:'ACCENT_ORANGE #d4380d · 将超时' },
+  { name:'疑似失联 stale',    color:C.orange,badge:'i-exclamation',desc:'琥珀橙 + 叹号 · 停脉冲' },
+  { name:'完成 holding',      color:C.green, badge:'i-check',      desc:'PILL_SUCCESS #237804 + 绿勾 · 15s' },
+  { name:'失败 holding',      color:C.red,   badge:'i-close',      desc:'ERROR_TEXT #a8071a + 红叉 · 15s' },
+  { name:'取消 holding',      color:C.muted, badge:'',             desc:'TEXT.PRIMARY #595959 · 15s' },
+  { name:'非活动 inactive',   color:C.weak,  badge:'',             desc:'TEXT.WEAK #888888 · 灰化保留' },
+];
+document.getElementById('matrix').innerHTML = STATES.map(st => `
+  <tr>
+    <td class="label">${st.name}</td>
+    <td>${icon('A','shell',st.color,st)}</td>
+    <td>${icon('A','delegate',st.color,st)}</td>
+    <td>${icon('E','shell',st.color,st)}</td>
+    <td>${icon('E','delegate',st.color,st)}</td>
+    <td class="token left">${st.desc}</td>
+  </tr>
+`).join('');
+
+// ---- 三、16px 对照 ----
+const smallEl = document.getElementById('small');
+['A','E'].forEach(v => {
+  ['shell','delegate'].forEach(sym => {
+    const name = sym === 'shell' ? '命令' : '代理';
+    smallEl.insertAdjacentHTML('beforeend', `
+      <div class="cell">
+        <span class="wrap" style="width:16px;height:16px">${art(v, sym, C.info)}</span>
+        <span class="cap">${v} · ${name} · 16px</span>
+        <span class="token">退到 16 的可读性</span>
+      </div>`);
+  });
+});
+</script>
+</body>
+</html>

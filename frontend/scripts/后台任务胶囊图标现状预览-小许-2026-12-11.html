@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>后台任务胶囊图标 · 现状预览（改后） - 小许 2026-12-11</title>
+<style>
+  :root {
+    --info: #096dd9;
+    --accent-orange: #d4380d;
+    --pill-success: #237804;
+    --error-text: #a8071a;
+    --text-primary: #595959;
+    --text-weak: #888888;
+    --border: #d9d9d9;
+    --hover: #f0f0f0;
+    --bg: #f5f5f5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 32px 60px;
+    background: var(--bg);
+    color: #262626;
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 34px 0 12px; padding-left: 10px; border-left: 4px solid var(--info); }
+  .sub { color: var(--text-primary); margin: 0 0 18px; }
+  .note { color: var(--text-weak); font-size: 12px; }
+  .card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 26px; align-items: flex-end; }
+
+  /* ---- 胶囊外壳（复刻 PillShell）---- */
+  .shell {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+    background: #fff;
+    border: 1px solid transparent;
+    transition: background .2s;
+    cursor: default;
+  }
+  .shell:hover { background: var(--hover); border-color: var(--border); }
+  /* ---- 图标本体（复刻 .bg-icon-color）---- */
+  .ico {
+    position: relative;
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    font-size: 14px;
+    color: var(--info);
+    transition: color .8s, opacity .8s;
+  }
+  .ico svg { width: 100%; height: 100%; display: block; }
+  /* ---- 心跳脉冲环（复刻 .bg-icon-pulse）---- */
+  .pulse {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 1.5px solid currentColor;
+    animation: bgIconPulse .9s ease-out forwards;
+    pointer-events: none;
+  }
+  @keyframes bgIconPulse {
+    0%   { transform: scale(.7);  opacity: .65; }
+    100% { transform: scale(2.2); opacity: 0; }
+  }
+  /* ---- 角标（复刻 .bg-icon-badge）---- */
+  .badge {
+    position: absolute; right: -4px; top: -4px;
+    width: 11px; height: 11px;
+    pointer-events: none;
+  }
+  /* ---- 状态配色 ---- */
+  .c-info   { color: var(--info); }
+  .c-orange { color: var(--accent-orange); }
+  .c-green  { color: var(--pill-success); }
+  .c-red    { color: var(--error-text); }
+  .c-muted  { color: var(--text-primary); }
+  .c-weak   { color: var(--text-weak); }
+
+  /* ---- 说明标签 ---- */
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 96px; }
+  .cap { font-size: 12px; color: var(--text-primary); text-align: center; }
+  .token { font-size: 11px; color: var(--text-weak); font-family: Consolas, monospace; text-align: center; }
+
+  /* ---- 表格 ---- */
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { border: 1px solid var(--border); padding: 10px 12px; text-align: center; vertical-align: middle; }
+  th { background: #fafafa; font-weight: 600; }
+  td.label { text-align: left; font-weight: 600; background: #fafafa; white-space: nowrap; }
+
+  /* ---- 动态演示区 ---- */
+  .demo { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  button {
+    padding: 7px 14px; border: 1px solid var(--info); background: #fff;
+    color: var(--info); border-radius: 4px; cursor: pointer; font-size: 13px;
+  }
+  button:hover { background: #e6f4ff; }
+  .stage { display: flex; gap: 30px; align-items: flex-end; padding: 14px 0; }
+  .legend { font-size: 12px; color: var(--text-primary); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+
+<!-- ============ 真实 antd 图标 SVG 定义（取自 node_modules/@ant-design/icons 5.12.0） ============ -->
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-shell" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M516 673c0 4.4 3.4 8 7.5 8h185c4.1 0 7.5-3.6 7.5-8v-48c0-4.4-3.4-8-7.5-8h-185c-4.1 0-7.5 3.6-7.5 8v48zm-194.9 6.1l192-161c3.8-3.2 3.8-9.1 0-12.3L321 345.9A7.95 7.95 0 00308 351v62.7c0 2.4 1 4.6 2.9 6.1L420.7 512l-109.8 92.2a8.1 8.1 0 00-2.9 6.1V673c0 6.8 7.9 10.5 13.1 6.1zM880 112H144c-17.7 0-32 14.3-32 32v736c0 17.7 14.3 32 32 32h736c17.7 0 32-14.3 32-32V144c0-17.7-14.3-32-32-32zm-40 728H184V184h656v656z"/>
+  </symbol>
+  <symbol id="i-delegate" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M908 640H804V488c0-4.4-3.6-8-8-8H548v-96h108c8.8 0 16-7.2 16-16V80c0-8.8-7.2-16-16-16H368c-8.8 0-16 7.2-16 16v288c0 8.8 7.2 16 16 16h108v96H228c-4.4 0-8 3.6-8 8v152H116c-8.8 0-16 7.2-16 16v288c0 8.8 7.2 16 16 16h288c8.8 0 16-7.2 16-16V656c0-8.8-7.2-16-16-16H292v-88h440v88H620c-8.8 0-16 7.2-16 16v288c0 8.8 7.2 16 16 16h288c8.8 0 16-7.2 16-16V656c0-8.8-7.2-16-16-16zm-564 76v168H176V716h168zm84-408V140h168v168H428zm420 576H680V716h168v168z"/>
+  </symbol>
+  <symbol id="i-fallback" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z"/>
+    <path fill="currentColor" d="M623.6 316.7C593.6 290.4 554 276 512 276s-81.6 14.5-111.6 40.7C369.2 344 352 380.7 352 420v7.6c0 4.4 3.6 8 8 8h48c4.4 0 8-3.6 8-8V420c0-44.1 43.1-80 96-80s96 35.9 96 80c0 31.1-22 59.6-56.1 72.7-21.2 8.1-39.2 22.3-52.1 40.9-13.1 19-19.9 41.8-19.9 64.9V620c0 4.4 3.6 8 8 8h48c4.4 0 8-3.6 8-8v-22.7a48.3 48.3 0 0130.9-44.8c59-22.7 97.1-74.7 97.1-132.5.1-39.3-17.1-76-48.3-103.3zM472 732a40 40 0 1080 0 40 40 0 10-80 0z"/>
+  </symbol>
+  <symbol id="i-check" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm193.5 301.7l-210.6 292a31.8 31.8 0 01-51.7 0L318.5 484.9c-3.8-5.3 0-12.7 6.5-12.7h46.9c10.2 0 19.9 4.9 25.9 13.3l71.2 98.8 157.2-218c6-8.3 15.6-13.3 25.9-13.3H699c6.5 0 10.3 7.4 6.5 12.7z"/>
+  </symbol>
+  <symbol id="i-close" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M512 64c247.4 0 448 200.6 448 448S759.4 960 512 960 64 759.4 64 512 264.6 64 512 64zm0 76c-205.4 0-372 166.6-372 372s166.6 372 372 372 372-166.6 372-372-166.6-372-372-372z"/>
+    <path fill="currentColor" d="M640.01 338.83c.03 0 .05.01.09.06l45.02 45.01a.2.2 0 01.05.09.12.12 0 010 .07c0 .02-.01.04-.05.08L557.25 512l127.87 127.86a.27.27 0 01.05.06v.02a.12.12 0 010 .07c0 .03-.01.05-.05.09l-45.02 45.02a.2.2 0 01-.09.05.12.12 0 01-.07 0c-.02 0-.04-.01-.08-.05L512 557.25 384.14 685.12c-.04.04-.06.05-.08.05a.12.12 0 01-.07 0c-.03 0-.05-.01-.09-.05l-45.02-45.02a.2.2 0 01-.05-.09.12.12 0 010-.07c0-.02.01-.04.06-.08L466.75 512 338.88 384.14a.27.27 0 01-.05-.06l-.01-.02a.12.12 0 010-.07c0-.03.01-.05.05-.09l45.02-45.02a.2.2 0 01.09-.05.12.12 0 01.07 0c.02 0 .04.01.08.06L512 466.75l127.86-127.86c.04-.05.06-.06.08-.06a.12.12 0 01.07 0z"/>
+  </symbol>
+  <symbol id="i-exclamation" viewBox="64 64 896 896">
+    <path fill="currentColor" d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm-32 232c0-4.4 3.6-8 8-8h48c4.4 0 8 3.6 8 8v272c0 4.4-3.6 8-8 8h-48c-4.4 0-8-3.6-8-8V296zm32 440a48.01 48.01 0 010-96 48.01 48.01 0 010 96z"/>
+  </symbol>
+</svg>
+
+<h1>后台任务胶囊图标 · 现状预览（改后）</h1>
+<p class="sub">两个胶囊图标 = <b>命令任务 shell</b>（CodeOutlined）与 <b>代理任务 delegate</b>（ApartmentOutlined）。图标 SVG 取自项目 node_modules 的 antd 5.12.0，与线上代码完全一致；外壳、脉冲、角标、配色按 <code>BgTaskIcon.tsx</code> 复刻。</p>
+
+<!-- ============ 1. 改前 vs 改后 ============ -->
+<h2>一、改前 vs 改后（两个任务类型）</h2>
+<div class="card">
+  <div class="row">
+    <div class="cell">
+      <span class="shell"><span class="ico c-info" style="font-size:14px">⚙</span></span>
+      <span class="cap">改前 · 命令任务</span>
+      <span class="token">Unicode '⚙' U+2699</span>
+    </div>
+    <div class="cell">
+      <span class="shell"><span class="ico c-info" style="font-size:14px">⑂</span></span>
+      <span class="cap">改前 · 代理任务</span>
+      <span class="token">Unicode '⑂' U+2442</span>
+    </div>
+    <div class="cell" style="margin-left:24px">
+      <span class="shell"><span class="ico c-info"><svg><use href="#i-shell"/></svg><span class="pulse"></span></span></span>
+      <span class="cap">改后 · 命令任务</span>
+      <span class="token">CodeOutlined + 心跳脉冲</span>
+    </div>
+    <div class="cell">
+      <span class="shell"><span class="ico c-info"><svg><use href="#i-delegate"/></svg><span class="pulse"></span></span></span>
+      <span class="cap">改后 · 代理任务</span>
+      <span class="token">ApartmentOutlined + 心跳脉冲</span>
+    </div>
+  </div>
+  <p class="note" style="margin-top:14px">改后为纯图标无文字，hover/focus 才出详情浮层；脉冲环每次心跳闪一次（动画 0.9s），心跳停则停。</p>
+</div>
+
+<!-- ============ 2. 全状态矩阵 ============ -->
+<h2>二、两个胶囊图标 · 全状态矩阵</h2>
+<div class="card" style="padding:0;overflow-x:auto">
+  <table>
+    <thead>
+      <tr>
+        <th style="min-width:110px">状态</th>
+        <th>命令任务 shell</th>
+        <th>代理任务 delegate</th>
+        <th style="min-width:190px">视觉 / 令牌</th>
+      </tr>
+    </thead>
+    <tbody id="matrix"></tbody>
+  </table>
+</div>
+
+<!-- ============ 3. 动态演示 ============ -->
+<h2>三、动态演示（点击触发）</h2>
+<div class="card">
+  <div class="demo">
+    <button onclick="fireHeartbeat()">❤ 触发一次心跳（看脉冲）</button>
+    <button onclick="setDemo('stale')">切到失联态</button>
+    <button onclick="setDemo('holding')">切到完成高亮</button>
+    <button onclick="setDemo('inactive')">切到灰化保留</button>
+    <button onclick="setDemo('active')">恢复运行中</button>
+  </div>
+  <div class="stage">
+    <div class="cell">
+      <span class="shell"><span class="ico c-info" id="demo-shell"><svg><use href="#i-shell"/></svg></span></span>
+      <span class="cap" id="demo-label">命令任务 · active/fresh</span>
+    </div>
+    <div class="cell">
+      <span class="shell"><span class="ico c-info" id="demo-delegate"><svg><use href="#i-delegate"/></svg></span></span>
+      <span class="cap">代理任务 · 同状态</span>
+    </div>
+    <div class="legend" id="demo-desc">INFO 蓝 #096dd9 · 心跳脉冲 + 新鲜度渐变</div>
+  </div>
+  <p class="note">新鲜度：距上次心跳 &lt;50% 间隔 = fresh（蓝）；50%~85% = aging（仍蓝，不降透明以免跌破 3:1）；&gt;85% = critical（琥珀橙）。失联停脉冲、加叹号角标；完成高亮绿勾保持 15 秒后转灰化保留。</p>
+</div>
+
+<script>
+// 状态定义：与主图标 class、角标、说明一一对应
+const STATES = [
+  { key:'active-fresh',  name:'运行中 · fresh',   cls:'c-info',   badge:'',             desc:'INFO 蓝 #096dd9 · 刚收到心跳', pulse:true },
+  { key:'active-aging',  name:'运行中 · aging',   cls:'c-info',   badge:'',             desc:'INFO 蓝（不降透明，保 ≥3:1）', pulse:true },
+  { key:'active-critical',name:'运行中 · critical',cls:'c-orange', badge:'',            desc:'ACCENT_ORANGE #d4380d · 心跳将超时', pulse:true },
+  { key:'stale',         name:'疑似失联 stale',   cls:'c-orange', badge:'i-exclamation', desc:'琥珀橙 + 感叹号角标 · 停脉冲', pulse:false },
+  { key:'holding-done',  name:'完成 holding',     cls:'c-green',  badge:'i-check',      desc:'PILL_SUCCESS #237804 + 绿勾 · 15s', pulse:false },
+  { key:'holding-fail',  name:'失败 holding',     cls:'c-red',    badge:'i-close',      desc:'ERROR_TEXT #a8071a + 红叉 · 15s', pulse:false },
+  { key:'holding-cancel',name:'取消 holding',     cls:'c-muted',  badge:'',             desc:'TEXT.PRIMARY #595959 · 15s', pulse:false },
+  { key:'inactive',      name:'非活动 inactive',  cls:'c-weak',   badge:'',             desc:'TEXT.WEAK #888888 · 灰化静态保留', pulse:false },
+];
+
+function iconHtml(sym, st){
+  const badge = st.badge
+    ? `<svg class="badge" style="color:${badgeColor(st)}"><use href="#${st.badge}"/></svg>`
+    : '';
+  const pulse = st.pulse ? '<span class="pulse"></span>' : '';
+  return `<span class="shell"><span class="ico ${st.cls}"><svg><use href="#${sym}"/></svg>${pulse}${badge}</span></span>`;
+}
+function badgeColor(st){
+  if (st.badge === 'i-check') return 'var(--pill-success)';
+  if (st.badge === 'i-close') return 'var(--error-text)';
+  if (st.badge === 'i-exclamation') return 'var(--accent-orange)';
+  return 'currentColor';
+}
+
+// 渲染矩阵
+document.getElementById('matrix').innerHTML = STATES.map(st => `
+  <tr>
+    <td class="label">${st.name}</td>
+    <td>${iconHtml('i-shell', st)}</td>
+    <td>${iconHtml('i-delegate', st)}</td>
+    <td class="token" style="text-align:left">${st.desc}</td>
+  </tr>
+`).join('');
+
+// ---- 动态演示 ----
+const demoState = {
+  'active':     { cls:'c-info',    badge:'',             desc:'INFO 蓝 #096dd9 · 心跳脉冲 + 新鲜度渐变', pulse:true },
+  'stale':      { cls:'c-orange',  badge:'i-exclamation',desc:'琥珀橙 #d4380d + 感叹号角标 · 停脉冲',    pulse:false },
+  'holding':    { cls:'c-green',   badge:'i-check',      desc:'PILL_SUCCESS 绿勾高亮 · 保持 15 秒',      pulse:false },
+  'inactive':   { cls:'c-weak',    badge:'',             desc:'TEXT.WEAK 灰 · 静态保留可见',            pulse:false },
+};
+function paintDemo(){
+  const s = demoState[_cur];
+  ['demo-shell','demo-delegate'].forEach((id, i) => {
+    const el = document.getElementById(id);
+    el.className = 'ico ' + s.cls;
+    const sym = i === 0 ? 'i-shell' : 'i-delegate';
+    let html = `<svg><use href="#${sym}"/></svg>`;
+    if (s.pulse) html += '<span class="pulse"></span>';
+    if (s.badge) html += `<svg class="badge" style="color:${badgeColor(s)}"><use href="#${s.badge}"/></svg>`;
+    el.innerHTML = html;
+  });
+  document.getElementById('demo-desc').textContent = s.desc;
+  document.getElementById('demo-label').textContent = '命令任务 · ' + _cur;
+}
+let _cur = 'active';
+function setDemo(k){ _cur = k; paintDemo(); }
+function fireHeartbeat(){
+  if (_cur !== 'active') setDemo('active');
+  const els = document.querySelectorAll('#demo-shell .pulse, #demo-delegate .pulse');
+  els.forEach(el => { el.style.animation='none'; void el.offsetWidth; el.style.animation=''; });
+}
+paintDemo();
+</script>
+</body>
+</html>

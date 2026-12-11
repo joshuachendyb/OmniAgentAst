@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>后台任务胶囊图标 · 24px 满格方案 - 小许 2026-12-11</title>
+<style>
+  :root{--blue:#096dd9;--bg:#f5f5f5;--border:#d9d9d9;--text:#595959;--weak:#888}
+  *{box-sizing:border-box}
+  body{margin:0;padding:28px 32px 60px;background:var(--bg);color:#262626;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.6}
+  h1{font-size:22px;margin:0 0 6px}
+  h2{font-size:16px;margin:34px 0 12px;padding-left:10px;border-left:4px solid var(--blue)}
+  .sub{color:var(--text);margin:0 0 8px}
+  .note{color:var(--weak);font-size:12px}
+  .key{background:#fff8e6;border:1px solid #ffe58f;border-radius:6px;padding:10px 14px;font-size:13px;margin:12px 0 4px}
+  .card{background:#fff;border:1px solid var(--border);border-radius:8px;padding:18px 20px;margin-bottom:16px}
+  .head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+  .badge-letter{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--blue);color:#fff;font-weight:700;font-size:14px;flex:none}
+  .gname{font-size:16px;font-weight:700}
+  .desc{color:var(--text);font-size:13px;margin:2px 0 14px}
+  .pair{display:flex;gap:36px;flex-wrap:wrap;align-items:flex-end}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:8px}
+  .art-large{width:72px;height:72px}
+  .art-large svg,.art-24 svg,.art-16 svg{width:100%;height:100%;display:block}
+  .cap{font-size:12px;color:var(--text);text-align:center}
+  .token{font-size:11px;color:var(--weak);font-family:Consolas,monospace;text-align:center}
+  .vs{font-size:12px;color:var(--weak);align-self:center}
+  .pick{margin-left:auto;font-size:12px;color:var(--weak)}
+  table{border-collapse:collapse;width:100%;background:#fff}
+  th,td{border:1px solid var(--border);padding:10px 12px;text-align:left;vertical-align:top}
+  th{background:#fafafa}
+  /* 真实尺寸容器: 24 满格(无内边距) / 16 对照 / 现状胶囊(8×4 内边距) */
+  .box-24{width:24px;height:24px;border-radius:8px;overflow:hidden;line-height:0;display:inline-flex}
+  .box-16{width:16px;height:16px;border-radius:4px;overflow:hidden;line-height:0;display:inline-flex}
+  .art-24{width:24px;height:24px;color:var(--blue)}
+  .art-16{width:16px;height:16px;color:var(--blue)}
+  .pill{padding:4px 8px;border-radius:4px;background:#fff;border:1px solid var(--border);line-height:0;display:inline-flex;align-items:center}
+  .ctx{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:#fafafa;border:1px dashed var(--border);border-radius:6px;padding:14px 16px;margin-top:6px}
+  .ctx-label{font-size:12px;color:var(--weak);width:100%}
+  .sendref{width:24px;height:24px;border-radius:8px;background:var(--blue);display:inline-flex;align-items:center;justify-content:center}
+  .sendref svg{width:16px;height:16px}
+</style>
+</head>
+<body>
+<h1>后台任务 · 胶囊图标 · 24px 满格方案</h1>
+<p class="sub">左 = 命令任务（shell），右 = 代理任务（delegate）。本版按你的要求：图标做成 <b>24×24、padding 0</b>，尺寸与输入框右下角的发送钮完全一致。每组同时给出 24 与 16 两个真实尺寸，方便对比「放大到 24 是否更丰满」。</p>
+<div class="key">发送钮基准（SubmitActions.tsx）：按钮 24×24、padding 0、圆角 Radius.LG=8、白色 ↑ 图标 16。下面 24 版就是对齐它：外框 24、圆角 8、图标铺满、白字形。</div>
+
+<h2>与发送钮并排（真实尺寸）</h2>
+<div class="card">
+  <div class="ctx">
+    <span class="ctx-label">同一行对比：发送钮 vs 24 满格图标（命令 / 代理）vs 16 满格 vs 现状</span>
+    <div class="cell"><span class="sendref"><svg viewBox="0 0 1024 1024"><path fill="#fff" d="M890.5 755.3L537.9 269.2c-12.8-17.6-39-17.6-51.7 0L133.5 755.3A18.6 18.6 0 00148 784h733c13.5 0 21.1-15.3 12.5-26.2l-3-5.5zM512 216l343 445H169l343-445z"/></svg></span><span class="token">发送钮 24</span></div>
+    <div class="cell"><span class="box-24"><span class="art-24"><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="currentColor"/><path d="M6 6.5 L11 12 L6 17.5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.5" y="15" width="5" height="2.2" rx="1.1" fill="#fff"/></svg></span></span><span class="token">24 · 命令</span></div>
+    <div class="cell"><span class="box-24"><span class="art-24"><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="currentColor"/><path d="M12 8 V12 H6.5 V16 M12 12 H17.5 V16" stroke="#fff" stroke-width="2" fill="none"/><rect x="10" y="2.5" width="4" height="4" rx="1.2" fill="#fff"/><rect x="4.5" y="16" width="4" height="4" rx="1.2" fill="#fff"/><rect x="15.5" y="16" width="4" height="4" rx="1.2" fill="#fff"/></svg></span></span><span class="token">24 · 代理</span></div>
+    <div class="cell"><span class="box-16"><span class="art-16"><svg viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="currentColor"/><path d="M4 4.5 L7.5 8 L4 11.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="8.5" y="10" width="3.5" height="1.6" rx=".8" fill="#fff"/></svg></span></span><span class="token">16 · 命令</span></div>
+    <div class="cell"><span class="pill"><span class="art-16" style="color:var(--weak)"><svg viewBox="64 64 896 896"><path fill="currentColor" d="M516 673c0 4.4 3.4 8 7.5 8h185c4.1 0 7.5-3.6 7.5-8v-48c0-4.4-3.4-8-7.5-8h-185c-4.1 0-7.5 3.6-7.5 8v48zM880 112H144c-17.7 0-32 14.3-32 32v736c0 17.7 14.3 32 32h736c17.7 0 32-14.3 32-32V144c0-17.7-14.3-32-32-32zm-40 728H184V184h656v656z"/></svg></span></span><span class="token">现状</span></div>
+  </div>
+</div>
+
+<h2>5 组 24 满格变体</h2>
+<div id="groups"></div>
+
+<h2>24 与 16 怎么取舍</h2>
+<div class="card" style="padding:0;overflow-x:auto">
+<table>
+  <tr><th style="width:90px">项</th><th>24 满格</th><th>16 满格</th></tr>
+  <tr><td>与发送钮一致</td><td>完全一致（24/圆角8/图标铺满）</td><td>尺寸偏小，但同色同形</td></tr>
+  <tr><td>顶栏占位</td><td>比原胶囊(24 高)一致，横排多任务时略占宽</td><td>最省空间</td></tr>
+  <tr><td>丰满度</td><td>最高，色块面积大、白字形舒展</td><td>够用，细节要刻意简化</td></tr>
+  <tr><td>可点热区</td><td>天然达标（≥24）</td><td>需另加透明热区补到 24+</td></tr>
+</table>
+</div>
+<p class="note">回复「选 A」/「选 B」… 定下后我落地到 BgTaskIcon.tsx：24 满格自绘 SVG、padding 0、圆角 8，颜色继续吃 phaseColor（运行蓝/完成绿/失败红/取消灰/失联橙），并保留脉冲与角标。若担心横排占宽，也可做成 24 热区 + 16 视觉的折中。</p>
+
+<script>
+const B = '#096dd9', W = '#ffffff';
+const variants = [
+  {
+    id:'A', name:'24 满格圆角方', pick:'推荐',
+    desc:'24 外框、圆角 8、白字形。与发送钮同一规格，色块最饱满，白线在 24 下最舒展。',
+    shell:`<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="${B}"/><path d="M6 6.5 L11 12 L6 17.5" stroke="${W}" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.5" y="15" width="5" height="2.2" rx="1.1" fill="${W}"/></svg>`,
+    delegate:`<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="${B}"/><path d="M12 8 V12 H6.5 V16 M12 12 H17.5 V16" stroke="${W}" stroke-width="2" fill="none"/><rect x="10" y="2.5" width="4" height="4" rx="1.2" fill="${W}"/><rect x="4.5" y="16" width="4" height="4" rx="1.2" fill="${W}"/><rect x="15.5" y="16" width="4" height="4" rx="1.2" fill="${W}"/></svg>`
+  },
+  {
+    id:'B', name:'24 满格圆', pick:'圆润',
+    desc:'24 正圆打底。最亲和，但方形任务语义变软。',
+    shell:`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="${B}"/><path d="M7 7.5 L10.5 12 L7 16.5" stroke="${W}" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12" y="15" width="4.5" height="2" rx="1" fill="${W}"/></svg>`,
+    delegate:`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="${B}"/><path d="M12 9 V12 H7.5 V15 M12 12 H16.5 V15" stroke="${W}" stroke-width="1.9" fill="none"/><rect x="10.2" y="4" width="3.6" height="3.6" rx="1.1" fill="${W}"/><rect x="5.7" y="15" width="3.6" height="3.6" rx="1.1" fill="${W}"/><rect x="14.7" y="15" width="3.6" height="3.6" rx="1.1" fill="${W}"/></svg>`
+  },
+  {
+    id:'C', name:'24 满格直角方', pick:'硬朗',
+    desc:'24 直角方。最工具/终端感，硬挺；与圆角 UI 略有反差。',
+    shell:`<svg viewBox="0 0 24 24"><rect width="24" height="24" fill="${B}"/><path d="M6 6.5 L11 12 L6 17.5" stroke="${W}" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.5" y="15" width="5" height="2.2" rx="1.1" fill="${W}"/></svg>`,
+    delegate:`<svg viewBox="0 0 24 24"><rect width="24" height="24" fill="${B}"/><path d="M12 8 V12 H6.5 V16 M12 12 H17.5 V16" stroke="${W}" stroke-width="2" fill="none"/><rect x="10" y="2.5" width="4" height="4" rx="0.6" fill="${W}"/><rect x="4.5" y="16" width="4" height="4" rx="0.6" fill="${W}"/><rect x="15.5" y="16" width="4" height="4" rx="0.6" fill="${W}"/></svg>`
+  },
+  {
+    id:'D', name:'24 满格圆角方 + 粗字形', pick:'最清晰',
+    desc:'形状同 A，白字形加粗一档。远看最清楚、不糊不断。',
+    shell:`<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="${B}"/><path d="M5.5 6 L11 12 L5.5 18" stroke="${W}" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.5" y="14.6" width="5.5" height="2.8" rx="1.4" fill="${W}"/></svg>`,
+    delegate:`<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="${B}"/><path d="M12 7.5 V12 H6 V16 M12 12 H18 V16" stroke="${W}" stroke-width="2.5" fill="none"/><rect x="9.4" y="1.8" width="5.2" height="5.2" rx="1.6" fill="${W}"/><rect x="3.8" y="15.8" width="5.2" height="5.2" rx="1.6" fill="${W}"/><rect x="15" y="15.8" width="5.2" height="5.2" rx="1.6" fill="${W}"/></svg>`
+  },
+  {
+    id:'E', name:'24 满格圆角方 + 内描边', pick:'有层次',
+    desc:'色块内套一圈淡白细框，做窗口/卡片层次。24 下比 16 更能容纳，但细节仍偏多。',
+    shell:`<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="${B}"/><rect x="1.6" y="1.6" width="20.8" height="20.8" rx="6" fill="none" stroke="${W}" stroke-opacity=".45" stroke-width=".9"/><path d="M6 6.5 L10.5 12 L6 17.5" stroke="${W}" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12" y="15" width="4.5" height="2.1" rx="1.05" fill="${W}"/></svg>`,
+    delegate:`<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="8" fill="${B}"/><rect x="1.6" y="1.6" width="20.8" height="20.8" rx="6" fill="none" stroke="${W}" stroke-opacity=".45" stroke-width=".9"/><path d="M12 8.5 V12 H7 V15.5 M12 12 H17 V15.5" stroke="${W}" stroke-width="1.9" fill="none"/><rect x="10.2" y="3.5" width="3.6" height="3.6" rx="1.1" fill="${W}"/><rect x="5.2" y="15.5" width="3.6" height="3.6" rx="1.1" fill="${W}"/><rect x="15.2" y="15.5" width="3.6" height="3.6" rx="1.1" fill="${W}"/></svg>`
+  }
+];
+
+document.getElementById('groups').innerHTML = variants.map(g => `
+  <div class="card">
+    <div class="head"><span class="badge-letter">${g.id}</span><span class="gname">${g.name}</span><span class="pick">${g.pick}</span></div>
+    <p class="desc">${g.desc}</p>
+    <div class="pair">
+      <div class="cell"><div class="art-large">${g.shell}</div><span class="cap">命令任务 · 放大</span></div>
+      <div class="cell"><div class="art-large">${g.delegate}</div><span class="cap">代理任务 · 放大</span></div>
+      <span class="vs">↓ 真实尺寸 ↓</span>
+      <div class="cell"><span class="box-24"><span class="art-24" style="color:${B}">${g.shell}</span></span><span class="token">命令 · 24px</span></div>
+      <div class="cell"><span class="box-24"><span class="art-24" style="color:${B}">${g.delegate}</span></span><span class="token">代理 · 24px</span></div>
+      <div class="cell"><span class="box-16"><span class="art-16" style="color:${B}">${g.shell}</span></span><span class="token">命令 · 16px</span></div>
+      <div class="cell"><span class="box-16"><span class="art-16" style="color:${B}">${g.delegate}</span></span><span class="token">代理 · 16px</span></div>
+    </div>
+  </div>
+`).join('');
+</script>
+</body>
+</html>
