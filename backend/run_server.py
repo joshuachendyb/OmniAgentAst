@@ -225,6 +225,17 @@ def _deploy_resources(base: Path) -> None:
     _deploy_one(src_base / "OmniAgent.md", base / "OmniAgent.md", "OmniAgent.md")
     # SubagentTools.md — 子Agent授权边界与提示词真源; 缺失时回退空清单 → 授权边界退化
     _deploy_one(src_base / "SubagentTools.md", base / "SubagentTools.md", "SubagentTools.md")
+    # promptassets/ — 摘要模板与子Agent边界固定目录; 逐文件按 mtime 刷, 保留用户改动 — 小欧 2026-12-11
+    _src_pa = src_base / "promptassets"
+    if _src_pa.is_dir():
+        dst_pa = base / "promptassets"
+        try:
+            dst_pa.mkdir(exist_ok=True)
+            for _f in _src_pa.iterdir():
+                if _f.is_file():
+                    _deploy_one(_f, dst_pa / _f.name, f"promptassets/{_f.name}")
+        except OSError as e:
+            print(f"[run_server] ⚠️ _deploy_resources: FAILED promptassets -> {dst_pa}: {e}", flush=True)
     # CloseOmniAgent.bat — 一键停服兜底脚本; 用户可能改过端口, 按 mtime 刷新保留其改动
     _deploy_one(src_base / "CloseOmniAgent.bat", base / "CloseOmniAgent.bat", "CloseOmniAgent.bat")
 

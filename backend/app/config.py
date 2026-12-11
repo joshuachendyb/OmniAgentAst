@@ -26,6 +26,7 @@
 # 2026-11-03 小欧 - 撤销双键(北京老陈令: 一个值即可): 键回到单键 logging.level, LOG_LEVEL env 注入同步 — 小欧-2026-11-03
 # 2026-11-24 商量 - 新增 get_max_concurrent_tasks(): agent.max_concurrent_tasks(默认3, 非正数/非数字回落默认), 供 agent 任务并发闸门取值 — 商量-2026-11-24
 # 2026-11-29 小欧 - 清理死常量: 删除零引用的 DEFAULT_CONFIG_FILENAME / DEFAULT_TOOLS_CONFIG_FILENAME(tools.yaml 随 tool_config.py 移除后已无任何消费方) — 小欧-2026-11-29
+# 2026-12-11 小欧 - 新增 get_promptassets_dir/resolve_prompt_asset: prompt 资产固定目录解析点, 文件名只取 basename 并限定目录内 — 小欧-2026-12-11
 
 import functools
 import os
@@ -322,4 +323,31 @@ def get_config_path(filename: str = "config.yaml") -> str:
     if env_path:
         return str(Path(env_path))
     return str(_get_code_root() / "config" / filename)
+
+
+PROMPTASSETS_DIRNAME = "promptassets"
+
+
+def get_promptassets_dir() -> str:
+    """prompt 资产固定目录(代码库根下 promptassets/) — 小欧 2026-12-11
+    与 config 路径无关: 改 OMNI_CONFIG_PATH 不改变此目录。
+    """
+    return str(_get_code_root() / PROMPTASSETS_DIRNAME)
+
+
+def resolve_prompt_asset(filename: Optional[str], default_filename: str) -> str:
+    """把配置文件名解析为 promptassets/ 下的绝对路径 — 小欧 2026-12-11
+    只接受 basename: 含目录分隔符/盘符/.. 的一律拒绝并回落 default_filename;
+    解析后再 relative_to 兜底, 确保落点在 promptassets/ 内(不读任意文件)。
+    """
+    base_dir = Path(get_promptassets_dir())
+    name = str(filename).strip() if filename else ""
+    if not name or name in (".", "..") or "/" in name or "\\" in name or ":" in name:
+        name = default_filename
+    path = (base_dir / name).resolve()
+    try:
+        path.relative_to(base_dir.resolve())
+    except ValueError:
+        path = base_dir / default_filename
+    return str(path)
 

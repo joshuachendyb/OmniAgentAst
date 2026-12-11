@@ -163,6 +163,11 @@ PASS3_ARG_MAX_CHARS = 200    # 截断后字符串字段最大长度
 # 可选范围: 越小越省 token 但可能丢细节, 越大越保真但增加 LLM 输入; 建议 1000~5000。
 SUMMARY_FEED_MAX_CHARS = 2000  # 喂 LLM 的单条 tool content 截断上限字符(防二次胀窗, 14.9.4②「截断喂」)
 
+# 意义: SUMMARY_MIN_CHARS/摘要正文最小长度, 低于即判垃圾弃用(走零退化保留原历史)。
+# 默认值依据: 200 字, 七段结构摘要的极低下限; 可由 tuning.compaction.summary_min_chars 覆盖。
+# 可选范围: 过小易收下无信息摘要, 过大易把有效摘要误弃; 建议 100~1000。
+SUMMARY_MIN_CHARS = 200  # 摘要正文最小字符数(过短一律弃用)
+
 # 2026-10-07 北京老陈 - 摘要前是否清零旧轮 tool 结果(接 prune.prune_tool_output_keeping_tail)
 # 意义: True=保尾区原样 + 更早的 tool 清零, 省 38%(实测 205 条省 48890 tok), 代价是摘要丢失旧轮工具原文;
 #       False=全量喂, 保真但每次压缩多烧约 51689 tok。质量存疑时置 False 即刻回退。

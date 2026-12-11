@@ -38,13 +38,16 @@
 #   _SUMMARY_TAIL_USER 文案「六段」→「七段」(语言保持中文不动, 10-07 实测背景在案) — 小欧-2026-11-01
 # 2026-11-03 小欧 - log_and_print 增 level 参数: 摘要结构校验未过(丢弃用原历史)显式传 level="WARNING" — 小欧-2026-11-03
 # 2026-12-01 opencode - 两摘要函数调用 call_llm_text_task 显式传 notice_kind="summarizing": 重试通知解耦后仅摘要需可见重试
+# 2026-12-11 小欧 - 模板外置接入: 尾句/段清单/段正则改由 summary_prompt 加载结果驱动(_SUMMARY_SECTIONS 降为兜底),
+#   加尾条角色断言; 旧摘要不重校验, 只管新生成摘要 — 小欧-2026-12-11
+# 2026-12-11 小欧 - 三堂会审整改: 收尾指令改用 summary_prompt.SUMMARY_TAIL_USER 单源, 删除本模块重复常量
+#   与死 fallback(spec.tail_user 恒非空) — 小欧-2026-12-11
 """compaction.summary — C4: 锚定摘要压缩 + 增量块式锚定摘要(降本变体) — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「锚定/增量块摘要引擎」(调 LLM, 产出摘要文本, 不破坏原库)。
          触发/剪枝/装配/切分分别在 trigger.py / prune.py / assembler.py / split_turn.py。
 依据: [4] 14.9.4② / 14.9.6 C5。
 """
-import re
 from typing import Dict, List, Optional
 
 from app.config import (
@@ -53,52 +56,40 @@ from app.config import (
 from app.logger import (
     log_and_print,  # 2026-10-12 小欧 - 校验拒绝改 log-print（北京老陈令）: 只写日志文件则控制台无据可查 — 小欧-2026-10-12
 )
-from app.services.agent.compaction.summary_prompt import SUMMARY_TEMPLATE
-from app.services.agent.compaction_constants import SUMMARY_FEED_MAX_CHARS
+from app.services.agent.compaction.summary_prompt import SUMMARY_TEMPLATE, get_summary_spec
+from app.services.agent.compaction_constants import SUMMARY_FEED_MAX_CHARS, SUMMARY_MIN_CHARS
 from app.services.agent.llm_call import (
     call_llm_text_task,  # 2026-10-20 16:2x 小欧 通用纯文本调用迁至 llm_call(SRP归位, 北京老陈裁定), 本模块改薄引用
 )
 
-# 摘要收尾指令(防"半截对话→续写", 见文件头编辑历史)
-_SUMMARY_TAIL_USER = "以下是本次需要摘要的历史对话内容。请按 system 指定格式输出七段摘要。"
+# 收尾指令单源: spec.tail_user(来自 summary_prompt 模板 %%TAIL%% 之下, 缺省为内建同值) — 小欧-2026-12-11
 
 
-# 七段标记(与 SUMMARY_TEMPLATE 同源, 改模板即改此处) — 小欧 2026-10-12 / 2026-11-01 七段化
-# 2026-10-25 小欧 段名去冒号(北京老陈令): Agents-A1 用 ## 段名 格式(无冒号), 原 "段名:" 子串匹配失败致摘要被误弃;
-#   段名列表去冒号, 既供正则匹配, 也供子串兜底 — 小欧-2026-10-25
-# 2026-10-26 小沈: 段名对齐 opencode 描述(Critical Context→Important Details, 删 Next Steps, 增 Summary), 与 summary_prompt.py 同源 — 小沈-2026-10-26
-# 2026-11-01 小欧: 七段定音(北京老陈亲定): Goal→Previous Task Goal, Key Decisions→Task Plan and Decisions, 新增 Important Context, 顺序随模板 — 小欧-2026-11-01
-_SUMMARY_SECTIONS = ("Previous Task Goal", "Task Plan and Decisions", "Important Details",
-                     "Progress", "Summary", "Important Context", "Relevant Files")
-_SUMMARY_MIN_CHARS = 200  # 缺省; 优先读 tuning.compaction.summary_min_chars（与本文件配置化口径一致）
+# 七段标记已收口到 summary_prompt: 段清单/段正则由模板加载结果(spec)运行时提供, 本模块不持有副本。
+# 2026-10-12~2026-11-01 的段名演进史见 summary_prompt.py 头部; 2026-12-11 小欧 删本地 _SUMMARY_SECTIONS 死副本(单源) — 小欧-2026-12-11
 _REFUSAL_PREFIXES = ("抱歉", "对不起", "很抱歉")
 
-# 2026-10-25 小欧 段标记正则(北京老陈令): 容忍三种段名形式 — ## 段名 / 段名: / **段名:** ;
-#   前缀容忍 #{1,6} / - / ** , 段名后跟(:/换行/行尾)零宽断言; 与去冒号子串兜底双重保险 — 小欧-2026-10-25
-_SECTION_RE = re.compile(
-    r'(?:^|\n)\s*'                                      # 行首/换行后 + 可选空白
-    r'(?:#{1,6}\s+|-\s+)?'                             # 可选前缀: ##/###/-
-    r'\**\s*'                                            # 可选 ** 前缀(加粗)
-    r'(' + '|'.join(re.escape(s) for s in _SUMMARY_SECTIONS) + r')'
-    r'\s*\**\s*'                                        # 可选 ** 后缀
-    r'(?=[:]|\n|$)',                                    # 后跟(:/换行/行尾), 零宽断言
-    re.IGNORECASE
-)
+
+def _assert_tail_role(feed: List[Dict], tail: str) -> None:
+    """收尾指令必须是最后一条 user 消息(防角色错位) — 小欧 2026-12-11"""
+    last = feed[-1] if feed else {}
+    if not last or last.get("role") != "user" or tail not in str(last.get("content", "")):
+        raise ValueError("compaction.summary: feed 尾条必须是含收尾指令的 user 消息")
 
 
 def _sections_complete(t: str) -> bool:
-    """七段标记是否齐全 — 2026-10-25 小欧 双重校验(北京老陈令)
+    """段标记是否齐全(段清单/正则来自模板加载结果) — 2026-10-25 小欧 双重校验
 
     方法1(正则): 精确匹配段名, 容忍 ## 段名 / 段名: / **段名:** 三种形式;
     方法2(子串): 正则未全中时, 退化为段名子串查(最宽松, 段名本身出现即算);
-    任一方法找全七段即通过。"""
-    # 方法1: 正则匹配
-    found = {m.group(1).lower() for m in _SECTION_RE.finditer(t)}
-    if found == {s.lower() for s in _SUMMARY_SECTIONS}:
+    任一方法找全段名清单即通过。"""
+    spec = get_summary_spec()
+    sections = spec.sections
+    found = {m.group(1).lower() for m in spec.section_re.finditer(t)}
+    if found == {s.lower() for s in sections}:
         return True
-    # 方法2: 段名子串兜底(最宽松)
     tl = t.lower()
-    return all(s.lower() in tl for s in _SUMMARY_SECTIONS)
+    return all(s.lower() in tl for s in sections)
 
 
 def _valid_summary_or_empty(text: str, src_len: int = 0) -> str:
@@ -110,7 +101,7 @@ def _valid_summary_or_empty(text: str, src_len: int = 0) -> str:
     """
     t = (text or "").strip()
     reason = ""
-    _min = int(get_config().get('tuning.compaction.summary_min_chars', _SUMMARY_MIN_CHARS))
+    _min = int(get_config().get('tuning.compaction.summary_min_chars', SUMMARY_MIN_CHARS))
     if not t:
         reason = "空响应"
     elif len(t) < _min:
@@ -155,7 +146,7 @@ def estimate_feed_tokens(messages: List[Dict],
     输入: messages 消息列表; feed_max 缺省读 tuning.compaction.summary_feed_max_chars。
     输出: int —— _build_feed 后的 token 估算(复用 MessageBuilder._estimate_tokens 单点)。
     前置条件: 无。
-    口径边界: 不含 SUMMARY_TEMPLATE/_SUMMARY_TAIL_USER 固定开销(保守偏差, 判定略偏低→略晚触发)。 — 小欧-2026-10-31
+    口径边界: 不含 SUMMARY_TEMPLATE/SUMMARY_TAIL_USER 固定开销(保守偏差, 判定略偏低→略晚触发)。 — 小欧-2026-10-31
     关联逻辑: 与 generate_* 的构造口径同源; tool 输出占历史体积九成以上(实测 93.86%),
       原文估会远超 feed, 用原文做门限必虚报 → 误触发 → 白丢早段轮次。
     """
@@ -176,11 +167,14 @@ async def generate_anchored_summary(llm_agent, messages: List[Dict]) -> str:
     前置条件: 由 react_cycle._compact_injected_history await 调用(仅在 start 超窗判定后), 不放宽安全门;
               tools=None 走 Text 模式不触发工具; 首参必须是 agent 对象而非 llm_client
     """
+    spec = get_summary_spec()
+    tail = spec.tail_user
     feed: List[Dict] = []
     _feed_max = int(get_config().get('tuning.compaction.summary_feed_max_chars', SUMMARY_FEED_MAX_CHARS))  # 小欧 2026-09-23 compaction配置化
     # 2026-10-31 小欧: 截断循环收口 _build_feed(与增量函数/门限估算同一口径) — 小欧-2026-10-31
     feed = _build_feed(messages, _feed_max)
-    feed = [{"role": "system", "content": SUMMARY_TEMPLATE}, *feed, {"role": "user", "content": _SUMMARY_TAIL_USER}]
+    feed = [{"role": "system", "content": spec.template or SUMMARY_TEMPLATE}, *feed, {"role": "user", "content": tail}]
+    _assert_tail_role(feed, tail)
     _src_len = sum(len(str(m.get("content") or "")) for m in messages)
     return _valid_summary_or_empty(await call_llm_text_task(llm_agent, feed, notice_kind="summarizing"), _src_len)
 
@@ -197,13 +191,16 @@ async def generate_chunked_summary(llm_agent, new_block: List[Dict],
     前置条件: 同 generate_anchored_summary(须放开 R4、首参 agent 对象); 与 C4 区别仅在不重喂全量历史,
           只 new_block(tool 输出截断 2000) + [往次摘要]。
     """
-    feed: List[Dict] = [{"role": "system", "content": SUMMARY_TEMPLATE}]
+    spec = get_summary_spec()
+    tail = spec.tail_user
+    feed: List[Dict] = [{"role": "system", "content": spec.template or SUMMARY_TEMPLATE}]
     if previous_summary:
         feed.append({"role": "assistant", "content": f"[往次摘要]: {previous_summary}"})
     _feed_max2 = int(get_config().get('tuning.compaction.summary_feed_max_chars', SUMMARY_FEED_MAX_CHARS))  # 小欧 2026-09-23 compaction配置化
     # 2026-10-31 小欧: 截断循环收口 _build_feed(与全量函数/门限估算同一口径) — 小欧-2026-10-31
     feed += _build_feed(new_block, _feed_max2)
-    feed.append({"role": "user", "content": _SUMMARY_TAIL_USER})
+    feed.append({"role": "user", "content": tail})
+    _assert_tail_role(feed, tail)
     _src_len = sum(len(str(m.get("content") or "")) for m in new_block)
     if previous_summary:
         _src_len += len(previous_summary)

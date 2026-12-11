@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
-**最后更新时间**: 2026-12-09
+**最后更新时间**: 2026-12-11
 **严禁^^ 写又臭又长的更新说明
 ---
 
@@ -327,6 +327,13 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `decode_bytes` | 解码单源入口：按判定结果解码一次，产生替换符时置 `lossy/suspect` 并附原因；空输入返回 ("", 判定) | raw: bytes | Tuple[str, TextEncodingVerdict] |
 | `decode_with_encoding` | 按指定编码严格解码（仅回退采样尾部不完整序列），供"用户显式指定编码"路径 | raw: bytes, encoding: str | Tuple[Optional[str], int（替换符数）] |
 | `detect_file_encoding` | 文件入口：多读 8 字节避免采样切断多字节字符，再走 `resolve_text_encoding` | path: Path | TextEncodingVerdict |
+
+### 1.29 配置与资源路径（app/config.py）
+
+| 函数名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `get_promptassets_dir` | prompt 资产固定目录唯一解析点 = 代码库根下 `promptassets/`；只随 `get_code_root()` 变化，与 `OMNI_CONFIG_PATH` 无关 | 无 | str |
+| `resolve_prompt_asset` | 把配置文件名解析为 `promptassets/` 下绝对路径：只取 basename，拒绝目录分隔符/盘符/`..`（非字符串先转字符串），解析后 `relative_to` 兜底确保落点在目录内，非法回落默认名 | filename: Optional[str], default_filename: str | str |
 | `TextEncodingVerdict` | 判定结果（NamedTuple）：encoding/confidence/suspect/reason/alternatives/bom/lossy | — | NamedTuple |
 | `DEFAULT_SAMPLE_BYTES` | 判定采样上限 64KB（文件入口另加 8 字节尾部余量） | — | int |
 
@@ -1116,6 +1123,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
+| v5.59 | 2026-12-11 18:55:00 | **§1.29 新登记配置资源路径解析**: `app/config.py` 的 `get_promptassets_dir`/`resolve_prompt_asset`（promptassets 固定目录 + 文件名 basename 防穿越解析，摘要模板与子Agent边界两加载器共用单源） | 小欧 |
 | v5.58 | 2026-12-09 23:42:12 | **§4.9 新登记遍历跳过目录判定**: `tool_constants.is_skip_dir`（`SKIP_DIRS` 补 `.ruff_cache/.pytest_cache/.mypy_cache` + `SKIP_DIR_PREFIXES` 的 `.venv-` 前缀），grep/listdir/find 遍历剪枝统一走该助手；grep 同批修无后缀二进制内容探测、正文替换符分桶与 UTF-16 豁免收紧（见 `test_grep_suspect_realworld.py` r01–r07） | 小欧 |
 | v5.57 | 2026-12-06 12:13:48 | **文本编码判定/解码单源整改**: 新增 §1.28 `text_encoding.py`(`resolve_text_encoding` 评分制判定 / `decode_bytes` / `decode_with_encoding` / `detect_file_encoding` / `TextEncodingVerdict`, BOM 签名优先、suspect 与 lossy 解耦)与 §4.7 `file_encoding.py`(`ReadOutcome`/`LinesOutcome`/单次判定单次解码, safe_read_lines 增 error 通道)；§4.1 移除误挂的 4 个 file_encoding 条目并同步 `_decode_bytes_safe` 单源口径 | 小欧 |
 | v5.56 | 2026-12-02 10:52:32 | **记忆系统整改与术语统一**: 四类记忆、删除/恢复/待确认/移除口语化, 工具错误码 READ→GET/WRITE→CREATE/FORGET→DELETE, 函数说明同步; 签名与行为不变 | opencode |

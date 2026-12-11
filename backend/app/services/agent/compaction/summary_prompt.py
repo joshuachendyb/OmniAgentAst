@@ -11,13 +11,32 @@
 #   "exact context needed to continue" 自 Details 挪入 Important Context; [往次摘要] 标签字面不译(summary.py 注入字面一致) — 小欧-2026-11-01
 # 2026-11-01 小欧 - 头部指令段回退中文(北京老陈令): 角色句/铁规句保持原中文形态(10-07 实测100%命中载体, 仅六段→七段数量词联动),
 #   各段字段描述维持英文定音不变; 末尾增量指令句同回退中文(与头部同属指令段, 不拆二态) — 小欧-2026-11-01
+# 2026-12-11 小欧 - 外置: 模板正文迁至 promptassets/compaction_summary_template.txt, 本模块保留 SUMMARY_TEMPLATE 兜底常量;
+#   新增 get_summary_spec() 行规则加载/校验/原子缓存(剥注释→%%TAIL%%切分→L1/L2解析→运行时正则), 校验失败回退内建 — 小欧-2026-12-11
+# 2026-12-11 小欧 - 三堂会审整改: %%TAIL%% 须独占一行; L2 子项可整体缺省, 且至多归属唯一 L1 段(结构判定) — 小欧-2026-12-11
 """compaction.summary_prompt — C4 摘要模板 — 小欧 2026-08-16 / 小健 2026-08-17
 
-职责(单一职责): 仅承载「锚定摘要固定结构模板」。不包含任何压缩/裁剪业务逻辑。
+职责(单一职责): 承载「锚定摘要固定结构模板」的兜底常量与文件加载器。
+                不包含任何压缩/裁剪业务逻辑。
 依据: [4] 14.9.4①(compaction.ts:43-78) —— 强制输出 Markdown 结构七段, 保留精确文件路径/命令/
       错误串/标识符, 用简短 bullet 不用长段落, 不提及压缩过程本身。
-2026-11-01 小欧: 六段→七段(段名/顺序/描述 北京老陈亲定); 段名变更必同步 summary.py _SUMMARY_SECTIONS。
+2026-11-01 小欧: 六段→七段(段名/顺序/描述 北京老陈亲定)。
+2026-12-11 小欧: 模板正文外置到 promptassets/(txt 行规则), 代码常量降级为兜底源;
+  段清单唯一真源 = 模板正文(SUMMARY_TEMPLATE/txt), 运行时由 _L1_RE 解析, summary.py 不再持有副本 — 小欧-2026-12-11
 """
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional, Pattern, Tuple
+
+from app.config import get_config, resolve_prompt_asset
+from app.logger import logger
+
+SUMMARY_TEMPLATE_FILENAME = "compaction_summary_template.txt"
+SUMMARY_TAIL_MARKER = "%%TAIL%%"
+SUMMARY_TAIL_USER = "以下是本次需要摘要的历史对话内容。请按 system 指定格式输出七段摘要。"
+
 SUMMARY_TEMPLATE = """你是专业的汇总分析助手。
 根据**历史对话数据**。
 铁规:严格按照下面的格式顺序输出七段 Markdown 摘要.
@@ -33,4 +52,146 @@ SUMMARY_TEMPLATE = """你是专业的汇总分析助手。
 - Important Context: [exact context needed to continue the work — working environment state, pending dependencies, unresolved questions, anything the next session must know; or "(none)"]
 - Relevant Files: [file or directory path: why it matters, or "(none)"]
 如果提供了[往次摘要]，必须基于增量信息重写全部摘要: 务必删除过期或已被纠正的信息, 不重复不遗漏。"""
-#
+
+# 行首规则: L1 = "- <段名>:"; L2 = 两空格以上 + "[n] <子项>:" — 小欧 2026-12-11
+_L1_RE = re.compile(r'^\s*-\s*([A-Za-z][A-Za-z ]+?)\s*:', re.MULTILINE)
+_L2_RE = re.compile(r'^\s{2,}\[\d+\]\s*([A-Za-z][A-Za-z ]+?)\s*:', re.MULTILINE)
+_L1_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z ]+$')
+
+
+@dataclass(frozen=True)
+class SummaryPromptSpec:
+    """一次加载的模板快照(正文/尾句/段清单/段正则 同一对象原子替换) — 小欧 2026-12-11"""
+    template: str
+    tail_user: str
+    sections: Tuple[str, ...]
+    section_re: Pattern[str]
+
+
+def _build_section_re(sections: Tuple[str, ...]) -> Pattern[str]:
+    """按解析出的段清单运行时构建段标记正则(容忍 ##/段名:/**段名:**) — 小欧 2026-12-11"""
+    return re.compile(
+        r'(?:^|\n)\s*'
+        r'(?:#{1,6}\s+|-\s+)?'
+        r'\**\s*'
+        r'(' + '|'.join(re.escape(s) for s in sections) + r')'
+        r'\s*\**\s*'
+        r'(?=[:]|\n|$)',
+        re.IGNORECASE,
+    )
+
+
+def _fallback_spec() -> SummaryPromptSpec:
+    # 段清单由模板正文派生(单一真源), 不另维护手抄常量 — 小欧-2026-12-11
+    sections = tuple(m.group(1).strip() for m in _L1_RE.finditer(SUMMARY_TEMPLATE))
+    return SummaryPromptSpec(
+        template=SUMMARY_TEMPLATE,
+        tail_user=SUMMARY_TAIL_USER,
+        sections=sections,
+        section_re=_build_section_re(sections),
+    )
+
+
+def _strip_leading_comment(text: str) -> str:
+    """丢弃文件最前的 <!-- --> 注释块(可跨行)及其后空行 — 小欧 2026-12-11"""
+    s = text.lstrip("\ufeff \t\r\n")
+    while s.startswith("<!--"):
+        end = s.find("-->")
+        if end == -1:
+            return s
+        s = s[end + 3:].lstrip()
+    return s
+
+
+def _parse_template(text: str, path: str) -> Optional[SummaryPromptSpec]:
+    """按 txt 行规则解析模板; 任一结构校验失败返回 None(调用方回退内建) — 小欧 2026-12-11"""
+    body = _strip_leading_comment(text.replace("\r\n", "\n").replace("\r", "\n"))
+    if not body.strip():
+        logger.warning(f"[summary_prompt] 模板正文为空, 回退内建: {path}")
+        return None
+    lines = body.split("\n")
+    marker_rows = [i for i, ln in enumerate(lines) if ln.strip() == SUMMARY_TAIL_MARKER]
+    if len(marker_rows) != 1:
+        logger.warning(f"[summary_prompt] {SUMMARY_TAIL_MARKER} 缺失/重复/未独占一行, 回退内建: {path}")
+        return None
+    cut = marker_rows[0]
+    template = "\n".join(lines[:cut]).strip()
+    tail_user = "\n".join(lines[cut + 1:]).strip()
+    if not template:
+        logger.warning(f"[summary_prompt] 模板正文为空, 回退内建: {path}")
+        return None
+    if not tail_user:
+        logger.warning(f"[summary_prompt] 收尾指令为空, 回退内建: {path}")
+        return None
+    l1 = list(_L1_RE.finditer(template))
+    sections = tuple(m.group(1).strip() for m in l1)
+    if not sections:
+        logger.warning(f"[summary_prompt] 模板无 L1 段名行, 回退内建: {path}")
+        return None
+    if len({s.lower() for s in sections}) != len(sections):
+        logger.warning(f"[summary_prompt] 模板段名重复, 回退内建: {path}")
+        return None
+    if any(not _L1_NAME_RE.match(s) for s in sections):
+        logger.warning(f"[summary_prompt] 模板段名非法, 回退内建: {path}")
+        return None
+    l2 = list(_L2_RE.finditer(template))
+    l2_names = [m.group(1).strip() for m in l2]
+    if len({s.lower() for s in l2_names}) != len(l2_names):
+        logger.warning(f"[summary_prompt] 模板 L2 子项重复, 回退内建: {path}")
+        return None
+    owners = set()
+    for m in l2:
+        prior = [x.start() for x in l1 if x.start() < m.start()]
+        if not prior:
+            logger.warning(f"[summary_prompt] 模板 L2 子项未挂在 L1 下, 回退内建: {path}")
+            return None
+        owners.add(max(prior))
+    if len(owners) > 1:
+        logger.warning(f"[summary_prompt] 模板 L2 子项分散在多个 L1 段下, 回退内建: {path}")
+        return None
+    return SummaryPromptSpec(
+        template=template,
+        tail_user=tail_user,
+        sections=sections,
+        section_re=_build_section_re(sections),
+    )
+
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_KEY: Optional[Tuple[str, int, int]] = None
+_CACHE_SPEC: Optional[SummaryPromptSpec] = None
+
+
+def _load(path: str) -> SummaryPromptSpec:
+    """按 (路径, mtime_ns, size) 缓存; 内容变更整体重建后原子替换 — 小欧 2026-12-11"""
+    global _CACHE_KEY, _CACHE_SPEC
+    try:
+        st = Path(path).stat()
+    except OSError:
+        logger.warning(f"[summary_prompt] 模板文件缺失, 回退内建: {path}")
+        return _fallback_spec()
+    key = (path, st.st_mtime_ns, st.st_size)
+    with _CACHE_LOCK:
+        if _CACHE_KEY == key and _CACHE_SPEC is not None:
+            return _CACHE_SPEC
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")  # 严格 UTF-8, 不做 GBK 猜测
+    except (OSError, UnicodeDecodeError) as e:
+        logger.warning(f"[summary_prompt] 模板读取/解码失败, 回退内建: {path}: {e}")
+        return _fallback_spec()
+    spec = _parse_template(text, path) or _fallback_spec()
+    with _CACHE_LOCK:
+        _CACHE_KEY = key
+        _CACHE_SPEC = spec
+    return spec
+
+
+def get_summary_spec() -> SummaryPromptSpec:
+    """加载并校验压缩摘要模板(按 mtime 热更新, 校验失败回退内建常量) — 小欧 2026-12-11"""
+    filename = None
+    try:
+        filename = get_config().get("tuning.compaction.summary_template_filename")
+    except Exception as e:  # 配置异常不得中断压缩主链
+        logger.warning(f"[summary_prompt] 读取模板配置失败, 用默认文件名: {e}")
+    path = resolve_prompt_asset(filename, SUMMARY_TEMPLATE_FILENAME)
+    return _load(path)

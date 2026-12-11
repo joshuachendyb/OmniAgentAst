@@ -39,6 +39,8 @@ $distExe  = Join-Path $distDir "OmniAgentBackend.exe"
 $distWeb  = Join-Path $distDir "_internal\web\index.html"
 $distVer  = Join-Path $distDir "_internal\version.txt"
 $distSubagentTools = Join-Path $distDir "_internal\SubagentTools.md"
+$distPromptTemplate = Join-Path $distDir "_internal\promptassets\compaction_summary_template.txt"
+$distPromptSubagent = Join-Path $distDir "_internal\promptassets\SubagentTools.md"
 $distCloseScript = Join-Path $distDir "_internal\CloseOmniAgent.bat"
 $buildCommitFile = Join-Path $backend "build\.build_commit"
 
@@ -248,10 +250,14 @@ function Sync-ConfigFiles {
         @{ src = (Join-Path $backend "config.yaml.example"); dst = (Join-Path $distDir "_internal\config.yaml.example") },
         @{ src = (Join-Path $root "OmniAgent.md"); dst = (Join-Path $distDir "_internal\OmniAgent.md") },
         @{ src = (Join-Path $root "SubagentTools.md"); dst = (Join-Path $distDir "_internal\SubagentTools.md") },
+        @{ src = (Join-Path $root "promptassets\compaction_summary_template.txt"); dst = (Join-Path $distDir "_internal\promptassets\compaction_summary_template.txt") },
+        @{ src = (Join-Path $root "promptassets\SubagentTools.md"); dst = (Join-Path $distDir "_internal\promptassets\SubagentTools.md") },
         @{ src = (Join-Path $root "CloseOmniAgent.bat"); dst = (Join-Path $distDir "_internal\CloseOmniAgent.bat") }
     )
     foreach ($pair in $files) {
         if (Test-Path $pair.src) {
+            $dstParent = Split-Path $pair.dst -Parent
+            if (-not (Test-Path $dstParent)) { New-Item $dstParent -ItemType Directory -Force | Out-Null }
             Copy-Item $pair.src $pair.dst -Force
             $copied += (Split-Path $pair.src -Leaf)
         }
@@ -447,6 +453,14 @@ if (Test-Path $distVer) {
 if (Test-Path $distSubagentTools) {
     Write-OK "子Agent授权边界: _internal/SubagentTools.md (已嵌入)"
 } else { Write-Err "子Agent授权边界缺失: _internal/SubagentTools.md"; exit 1 }
+
+if (Test-Path $distPromptTemplate) {
+    Write-OK "摘要模板: _internal/promptassets/compaction_summary_template.txt (已嵌入)"
+} else { Write-Err "摘要模板缺失: _internal/promptassets/compaction_summary_template.txt"; exit 1 }
+
+if (Test-Path $distPromptSubagent) {
+    Write-OK "prompt资产子Agent边界: _internal/promptassets/SubagentTools.md (已嵌入)"
+} else { Write-Err "prompt资产子Agent边界缺失: _internal/promptassets/SubagentTools.md"; exit 1 }
 
 if (Test-Path $distCloseScript) {
     Write-OK "停服脚本: _internal/CloseOmniAgent.bat (已嵌入)"

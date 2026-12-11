@@ -800,12 +800,19 @@ tuning:
     keep_recent_rounds: 5          # 裁剪时最近 N 个 FC 工具步不参与裁剪, 范围 5-20
     tools_token_reserve: 30000     # tools schema 占用输入 token, 从裁剪预算扣除防超窗 400
 
-  # 压缩（3 键，开局超容时压成摘要）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
+  # 压缩（6 键，开局超容时压成摘要）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   # 2026-12-05 小欧 - keep_tail 无消费方(装配函数未接主链路), 已从注册表/模板/真配置一并移除
+  # 2026-12-11 小欧 - 新增 summary_template_filename(代码根 promptassets/) 与 tuning.subagent.baseline_filename;
+  #   两键同步登记 settings_registry(tuning 组设置页可见可改) — 小欧-2026-12-11
   compaction:
     start_enabled: true            # 开局旧对话太长时先压成摘要再干活;关=不压直接硬删
     start_limit_ratio: 0.5         # 压缩摘要限制系数(0.5=占容量一半就压);只管开局这一次
     summary_feed_max_chars: 2000   # 压摘要前单条工具结果超N字先砍;防超长撑爆
+    summary_min_chars: 200         # 摘要短于此字数判无效、弃用并保留原历史(零退化)
+    summary_prune_tool_output: true   # 摘要前清旧轮 tool 输出省 token;关=全量喂入更保真但更费
+    summary_template_filename: compaction_summary_template.txt   # 压缩摘要模板文件名(代码根 promptassets/ 下);缺/错自动回退内建
+  subagent:
+    baseline_filename: SubagentTools.md   # 子Agent边界文件名(代码根 promptassets/ 下);缺则回退旧位置
 
   # 连接保活/任务清理/缓存/事件流水保留（5 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   # 组名 stream_task→live_front — 小欧-2026-09-24

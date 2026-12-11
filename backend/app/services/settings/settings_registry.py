@@ -644,13 +644,30 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="裁剪时最近 N 个 FC 工具步(assistant.tool_calls+tool)不参与裁剪，第 N+1 步起按预算整轮裁"),
         _item("tuning.trim.tools_token_reserve", "int", "tools 定义预留", 30000, range_=[5000, 80000],
               notice="tools schema 占用的输入 token 预留；不足则 messages 裁至预算仍会超 context_length 致LLM报400错误"),
-        # --- 开局压缩 Compaction（超容压摘要，3 键；keep_tail 无消费方已移除）---
+        # --- 开局压缩 Compaction（超容压摘要，6 键；keep_tail 无消费方已移除）---
         _item("tuning.compaction.start_enabled", "bool", "开局压缩开关", True,
               notice="任务刚开始如果发现以前的对话太长装不下，先自动压成一段摘要再开始干活；关掉则不压、直接硬删"),
         _item("tuning.compaction.start_limit_ratio", "float", "压缩摘要限制系数", 0.5, range_=[0.1, 0.95],
               notice="压缩摘要的限制系数（0.5=占到一半就压）：开局时旧对话占到记忆容量这个比例才值得压；只管任务开头这一次，任务跑起来后归上面的「裁剪」管"),
         _item("tuning.compaction.summary_feed_max_chars", "int", "单条截断(字符)", 2000, range_=[100, 10000],
               notice="压成摘要前，单条工具结果超过这么多字先砍掉再给模型看（防超长输出把摘要过程撑爆）；调大=摘要更全但更费"),
+        # 2026-12-11 小欧 - 摘要前清旧轮 tool 输出开关: 与 compaction_constants.SUMMARY_PRUNE_TOOL_OUTPUT 同源。
+        _item("tuning.compaction.summary_prune_tool_output", "bool", "摘要前清旧工具输出", True,
+              notice="压缩成摘要前，把较早轮次的工具输出清零、只保尾部原样，可大幅省 token（实测约 38%）；代价是摘要丢失旧轮工具原文，质量存疑时可关闭改全量喂入"),
+        # 2026-12-11 小欧 - 摘要最小长度: 低于此值的摘要视为垃圾弃用、保留原历史(零退化)。
+        _item("tuning.compaction.summary_min_chars", "int", "摘要最小长度(字符)", 200, range_=[50, 2000],
+              notice="生成的摘要短于这么多字就判定无效、丢弃并用原历史（防 LLM 只吐一两句空话就把整段对话压缩掉）；调大更严格但可能误弃有效摘要"),
+        # 2026-12-11 小欧 - 摘要模板文件名(代码根 promptassets/ 下): 只填文件名, 不填路径;
+        #   文件缺/结构非法时加载器自动回退内建模板并告警, 改错名字不会瘫痪压缩, 但也不会生效。
+        _item("tuning.compaction.summary_template_filename", "text", "摘要模板文件名",
+              "compaction_summary_template.txt",
+              notice="压缩摘要模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置模板并告警"),
+        # --- 子智能体 Subagent（边界文案文件，1 键）---
+        # 2026-12-11 小欧 - 子Agent工具边界/提示词文件名(代码根 promptassets/ 下): 只填文件名;
+        #   缺则回退旧位置并告警, 再缺按空清单 fail-closed(不硬编码回落)。
+        _item("tuning.subagent.baseline_filename", "text", "子Agent边界文件名",
+              "SubagentTools.md",
+              notice="子智能体工具边界与提示词文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。缺失时回退旧位置，仍缺则按空清单（仅保留只读能力）"),
         # --- 流连接与缓存（保活/任务保留/结果缓存/会话显示名缓存/事件流水保留，5 键；原名 stream_task）---
         _item("tuning.live_front.heartbeat_interval", "float", "保活间隔(秒)", 25.0, range_=[5, 25],
               notice="任务执行中如果一会儿没新内容，每隔这么多秒主动给页面发一个「我还活着」的信号，防止页面误以为断了自动重连；必须明显小于页面的 60 秒断线判定，也要小于顶栏状态灯的 30 秒静默判据，否则白保活（上限 25 秒 = 60 秒窗口内至少 2 次心跳，且留 5 秒余量给状态判据）"),
