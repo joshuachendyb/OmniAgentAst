@@ -12,6 +12,7 @@
   2026-12-10 增补: system 改首条 developer 项(对齐 opencode lowerConversation)、历史 reasoning sidecar 回放为 reasoning 项并带 store:false+include 无状态头、parallel_tool_calls 仅显式禁用时透传、temperature/top_p/effort 全局缺省停发 — 小欧 2026-12-10
   2026-12-11 小欧 - 个性透传恢复与缺省哨兵: 请求体中出现的 temperature/top_p/reasoning_effort 视为显式个性值透传(全局缺省已在合并层停发、不再到达此处), 值="default" 或 reasoning.effort="default" 时不发该字段(不选变体、不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
   2026-12-11 小欧 - 档位大小写归一兜底: 直达调用方(探针等绕过合并层)传来的 reasoning_effort/reasoning.effort 做 strip+lower 后发出, temperature/top_p 的 default 哨兵判定大小写不敏感(主归一在 base_service 合并层, 此处防旁路大写值吃上游 400) — 小欧 2026-12-11
+  2026-12-11 小欧 - reasoning 回放保真: sidecar 携带 reasoning_text 明文(subq)时回放 reasoning.content(与 summary 并存), 无该字段的旧 sidecar 行为不变 — 小欧 2026-12-11
 """
 import json
 from typing import Any, Dict, List, Optional
@@ -149,6 +150,8 @@ def _convert_messages(messages: List[Any]) -> List[Dict[str, Any]]:
             if _ri.get("id"):
                 _ritem["id"] = _ri["id"]
             _ritem["summary"] = [{"type": "summary_text", "text": str(_t)} for _t in (_ri.get("summary") or [])]
+            if _ri.get("content"):
+                _ritem["content"] = [{"type": "reasoning_text", "text": str(_t)} for _t in _ri["content"]]
             if _ri.get("encrypted_content"):
                 _ritem["encrypted_content"] = _ri["encrypted_content"]
             items.append(_ritem)

@@ -69,6 +69,7 @@ FC-only重构: 删除mode参数, tools不为None时始终注入 — 小沈 2026-
    _request_via_stream_collect 归一(opencli Responses 原生模型用), 未选中保持原非流式直通 — 小欧-2026-12-10
 编辑历史: 2026-12-10 小欧 - 推理状态闭环：completed 帧透传 reasoning_items sidecar（done 未捕获时的回放兜底）; _adapt_request 非 Responses 路径剥除 _reasoning_items（chat 通道不带内部凭据，Responses 转换在同函数消费在先）
 编辑历史: 2026-12-11 小欧 - completed 文本保底改逐 item 判定(_state.text_seen(content_item_id)): 原全局 saw_text_delta 会误丢多 message 中仅发整段的后段文本 — 小欧-2026-12-11
+编辑历史: 2026-12-11 小欧 - Responses 失败终态显式抛错: response.failed/error 事件与 completed status=failed 不再静默丢弃伪装完成(截断轮次按 LLMResponseError 走既有重试分类); response.incomplete 事件按 length 终帧收尾 — 小欧-2026-12-11
 """
 
 import asyncio  # 2026-09-20 小欧 软配额信号量 — 小欧-2026-09-20
@@ -115,6 +116,7 @@ from app.llm.responses_stream import (  # v3.7.1 模块化: /responses 协议归
     _fold_emit_delta,
     _norm_responses_delta,
     _responses_completed_eval,
+    _responses_error_message,
 )
 from app.logger import logger
 
@@ -729,9 +731,16 @@ class LLMClient:
                         if not isinstance(_ev, dict):
                             yield _body   # 非 JSON 行原样透传(防内容丢失)
                             continue
-                        if _ev.get("type") == "response.completed":
+                        if _ev.get("type") in ("response.failed", "error", "response.error"):
+                            # 失败终态显式抛错走既有重试分类, 禁静默截断伪装完成 — 小欧 2026-12-11
+                            raise LLMResponseError(message=_responses_error_message(_ev))
+                        if _ev.get("type") in ("response.completed", "response.incomplete"):
                             # v3.7.1 终帧: 单遍扫描 output 得文本快照+finish_reason/usage, 与 chat 流末帧同构 — 小欧 2026-09-24
                             _cfull, _meta = _responses_completed_eval(_ev)
+                            if _meta.get("error_message"):
+                                raise LLMResponseError(message=_meta["error_message"])
+                            if _ev.get("type") == "response.incomplete":
+                                _meta["finish_reason"] = "length"
                             if _cfull and not _state.text_seen(_meta.get("content_item_id")):
                                 yield _chat_frame({"content": _cfull})
                             if _meta.get("reasoning_items"):
