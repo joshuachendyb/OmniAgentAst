@@ -168,6 +168,10 @@ key 全局唯一，加载自检重复直接拒启。
       会话任务并发上限→并发会话数上限(同会话串行, 并发会话数=并发会话任务数);
       显示小节名加括注说明覆盖范围, 与前端 SettingsGroup.tsx 同口径 — 小欧-2026-12-05
     2026-12-11 小欧 - llm.sampling.reasoning_effort 全局下拉增 default 缺省哨兵选项: 选 default 时全局不注入该字段、走各上游缺省档(对齐 opencode variant="default"→undefined; 后端 base_service 已按此翻译, 本项仅放行保存与界面可选); 模型可调档位列表(DEFAULT_PARAM_OPTIONS)不加 default、少数派真值仍只许模型级配置 — 小欧-2026-12-11
+    2026-12-11 小欧 - 配置对账整改: 补登记 tuning.refs.* 四项 / tuning.task_hub.heartbeat_interval_s;
+      模板补齐 media 四项 / security 两项; security.hitl.tool_lists.* 四项 readonly=True 真只读; 删除死配置 tuning.agent.plugins_dir; 旧键不留(禁 backward) — 小欧-2026-12-11
+    2026-12-11 小欧 - 三堂会审整改: media 四项与 tool_lists 字面量不回填模板(缺省跟随常量真源/名单恒取工具常量, 防双真源漂移);
+      readonly 项前端渲染订正为 span+复制(SettingRow), 原"禁用 textarea"注释不实已改 — 小欧-2026-12-11
 
 """
 from typing import Any, Dict, List, Optional
@@ -180,6 +184,10 @@ from app.attachments.attachment_service import MAX_FILE_BYTES as _MEDIA_INLINE_D
 from app.attachments.extract import MAX_TEXT_URLS
 from app.constants import PUBLIC_IMAGE_PROXY as _PUBLIC_IMAGE_DEFAULT_PROXY
 from app.constants import PUBLIC_IMAGE_UPLOAD_URL as _PUBLIC_IMAGE_DEFAULT_ENDPOINT
+from app.constants import REF_INTERJECT_RATIO as _REF_INTERJECT_RATIO
+from app.constants import REF_REJECT_RATIO as _REF_REJECT_RATIO
+from app.constants import REF_SINGLE_RATIO as _REF_SINGLE_RATIO
+from app.constants import REF_TOTAL_RATIO as _REF_TOTAL_RATIO
 
 _MEDIA_INLINE_DEFAULT_MB = max(1, _MEDIA_INLINE_DEFAULT_BYTES // 1024 // 1024)
 
@@ -406,23 +414,27 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               ", ".join(_READONLY_PREFIXES),
               notice="当前生效的完整清单(共 %d 条, 逗号分隔), 命中的命令**免弹窗且免沙箱预检**, 直接执行。删掉某项=该前缀不再豁免(收紧); 整框清空=回退内置默认清单。新增前缀请自行确保是纯只读命令 —— 写操作前缀等于开后门" % len(_READONLY_PREFIXES)),
         # 2026-10-20 小欧 - 路径工具四类归类名单(北京老陈令: 按只读命令白名单的形式在设置页可见)。
-        #   只读展示, 不支持设置页修改 —— 真值源是 tool_constants 判定名单, 展示与判定同源;
-        #   若放开编辑会让"展示归类"与"实际放行/拦截"两套口径漂移, 故 readonly=True 且取值不做插值。
-        # 2026-10-20 小欧 - 显示样式统一(北京老陈令): type 由 readonly 改 textarea + 保留 readonly=True,
-        #   前端按"禁用 textarea"渲染(与只读命令白名单同外观不可编辑); 后端 _item_data readonly 分支
-        #   不受 type 影响(仍返 comma-joined 同源值), update_settings 仍因 readonly 不生效。
+        #   只读展示, 不支持设置页修改 —— registry/template 默认值取 tool_constants 判定名单, 展示与判定同源;
+        #   若放开编辑会让"展示归类"与"实际放行/拦截"两套口径漂移, 故 readonly=True。
+        # 2026-10-20 小欧 - 显示样式统一(北京老陈令): type 由 readonly 改 textarea + 保留 readonly=True;
+        #   2026-12-11 小欧 三堂会审订正: 前端 SettingRow 对 readonly 项恒渲染 span+复制按钮(不分 textarea);
+        #   后端 _item_data 对 tool_lists 恒返 registry 默认(=工具常量), update_settings 仍因 readonly 不生效。
         _item("security.hitl.tool_lists.read", "textarea", "只读工具名单",
               ", ".join(sorted(_READ_PATH_TOOLS)),
-              notice="当前代码内置的只读工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 READ_PATH_TOOLS" % len(_READ_PATH_TOOLS)),
+              notice="当前代码内置的只读工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 READ_PATH_TOOLS" % len(_READ_PATH_TOOLS),
+              readonly=True),
         _item("security.hitl.tool_lists.write", "textarea", "写入工具名单",
               ", ".join(sorted(_WRITE_PATH_TOOLS)),
-              notice="当前代码内置的写入工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 WRITE_PATH_TOOLS" % len(_WRITE_PATH_TOOLS)),
+              notice="当前代码内置的写入工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 WRITE_PATH_TOOLS" % len(_WRITE_PATH_TOOLS),
+              readonly=True),
         _item("security.hitl.tool_lists.delete", "textarea", "删除工具名单",
               ", ".join(sorted(_DELETE_PATH_TOOLS)),
-              notice="当前代码内置的删除工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 DELETE_PATH_TOOLS" % len(_DELETE_PATH_TOOLS)),
+              notice="当前代码内置的删除工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 DELETE_PATH_TOOLS" % len(_DELETE_PATH_TOOLS),
+              readonly=True),
         _item("security.hitl.tool_lists.dual", "textarea", "双动作工具名单",
               ", ".join(sorted(_DUAL_PATH_TOOLS)),
-              notice="当前代码内置的双动作工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 DUAL_PATH_TOOLS" % len(_DUAL_PATH_TOOLS)),
+              notice="当前代码内置的双动作工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 DUAL_PATH_TOOLS" % len(_DUAL_PATH_TOOLS),
+              readonly=True),
         # ── 信任段 ──
         # 2026-10-18 小欧 - 本项此前只有代码侧读取(trust_db._ttl_expiry 读 security.trust.ttl_days,
         #   默认 90), 本表未注册, 设置页无从展示/修改。补注册后该项可见可改。
@@ -595,6 +607,17 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="请求结束后先留着不断开的连接条数，下次请求直接复用、省去重新连的时间；0=用完就断（更省资源，但下次会慢一点）"),
         _item("tuning.llm_net.stream_total_timeout", "int", "单次总时长上限(秒)", 500, range_=[60, 3600],
               notice="一次回答从开始到结束的总时间上限，到点强制掐断（防模型卡住永远不出结果）。与上面「等待回复间隔」分工：本项管总时长，上面管字与字的间隔"),
+
+        # --- 引用预算（refs，4 键；占比分母=预算基准，非法/越界回落默认）---
+        _item("tuning.refs.single_ratio", "float", "引用单条上限比例", _REF_SINGLE_RATIO, range_=[0.01, 1.0],
+              notice="每条引用最多占预算基准的多少；超过会先压缩或降级。必须落在 (0,1]，非法值回落默认"),
+        _item("tuning.refs.total_ratio", "float", "引用合计上限比例", _REF_TOTAL_RATIO, range_=[0.01, 1.0],
+              notice="一批引用合计最多占预算基准的多少；超过会等比压缩，仍超则拒绝。必须落在 (0,1]，非法值回落默认"),
+        _item("tuning.refs.reject_ratio", "float", "引用拒绝线比例", _REF_REJECT_RATIO, range_=[0.01, 1.0],
+              notice="压缩后仍超过预算基准的多少就整批拒绝；应不小于合计上限。必须落在 (0,1]，非法值回落默认"),
+        _item("tuning.refs.interject_ratio", "float", "插话引用上限比例", _REF_INTERJECT_RATIO, range_=[0.01, 1.0],
+              notice="插话中单条与合计共用的预算比例；超过直接拒绝。必须落在 (0,1]，非法值回落默认"),
+
         # --- 并发上限与排队（进程闸门 + LLM软池排队 + 后台任务分类配额）---
         _item("tuning.concurrency.soft_pool_wait_timeout", "float", "排队最多等(秒)", 30.0, range_=[5, 120],
               notice="同时请求达到上限时新请求先排队，最多等这么多秒；等超了就熔断本次调用、直接失败（不放行也不挤占连接池，防雪崩）。与上面「等空闲连接超时」分工：本项管应用层排队，那边管网络连接层"),
@@ -624,6 +647,8 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="已结束任务在内存台账里最多保留多少条，供断线重连后的状态对账；只影响内存台账，不动数据库与输出文件。0=不保留"),
         _item("tuning.task_hub.terminal_retain_seconds", "int", "终态台账保留(秒)", 300, range_=[0, 3600],
               notice="已结束任务在内存台账里最多保留多少秒，与上面条数先到者生效；只影响对账窗口，不动数据库与输出文件。0=立即过期"),
+        _item("tuning.task_hub.heartbeat_interval_s", "float", "任务心跳间隔(秒)", 20.0, range_=[2, 300],
+              notice="运行中任务每隔这么多秒下发一次心跳，前端据此判断任务是否失联；调大更省流量但更晚发现断线，调小更灵敏但更频繁。非法/过小值回落默认或合法下限"),
         # --- 智能体行为（卡死保护 + 工具禁用名单，2 键；短答收尾门槛已取消 2026-12-10）---
         _item("tuning.agent.max_chunks_without_promote", "int", "卡死保护上限", 50, range_=[10, 200],
               notice="模型一直往外吐零碎字却始终不给完整回答，累计吐够这么多次就判定卡死、强制结束任务（防止白白烧配额）"),

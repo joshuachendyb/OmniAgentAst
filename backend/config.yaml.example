@@ -666,10 +666,6 @@ agent:
   subagent_timeout_s: 3600
   # 子Agent嵌套委托深度上限(1~2,缺省1)：与超时配置同段相邻，设置项 agent.subagent_max_delegate_depth — 小欧 2026-12-02
   subagent_max_delegate_depth: 1
-  # 进程内同时执行的 agent 任务上限 — 2026-11-24 商量
-  #   超出在此排队等许可(不新增 queued 状态, DB 仍为 executing=已受理未完成)。
-  #   防多会话同跑重任务撞 LLM API 限流/文件锁冲突/CPU 打满; 单机建议 2~4, 写 0 或非数字按默认 3。
-  max_concurrent_tasks: 3
 
 # 日志配置
 logging:
@@ -685,6 +681,8 @@ logging:
 #   该项只决定是否弹窗请用户确认(人工确认链路);
 #   危险防护(磁盘根/项目根/系统目录删除硬底线、系统保护进程、危险命令)无条件生效, 不受本项影响。
 security:
+  access_token: null                  # registry 默认 None=不启用共享口令; 登录后经 /auth/token 设置, 或用 OMNI_ACCESS_TOKEN 注入
+  access_token_allowlist: ""          # registry 默认空; 可填可信 IP/CIDR, 本机始终免口令。⚠️白名单内等于无鉴权, 可读全部密钥
   system:
     confirm_dangerous_ops: true      # 仅 UX 层: 保存设置时再多问一次(防误触), 与后端拦截无关
     enabled: true                    # 安全模块总闸: 关=不做路径/命令权限判定, 工具直接执行(参数合法性初查与工具直调兜底仍生效)
@@ -702,6 +700,10 @@ security:
     dual_path_confirm: true           # 双路径操作确认: 关=copy/move 的授权请求直接放行
     shell_path_confirm: true          # shell 命令确认: 关=bash 命令内路径授权不判定、直接放行
     auto_confirm_delay: 10            # 自动确认弹窗倒计时(秒), 到时没人点就自动放行
+
+    # tool_lists.read/write/delete/dual: 只读展示项, 值唯一真源 = app/tools/tool_constants.py 四名单,
+    #   刻意不在模板落字面量(防双真源漂移); 设置页恒显 registry 默认 — 小欧-2026-12-11 三堂会审整改
+
     timeout: 120                      # 人工确认弹窗最长等待(秒), 超时按弹窗设定处理方式收尾
     shell_readonly_prefixes: ""    # 留空=用内置只读免确认名单; 填则覆盖(每行或逗号分隔)
   trust:
@@ -764,14 +766,21 @@ tuning:
     max_keepalive: 5               # 空闲保留连接条数供复用;0=用完即断
     stream_total_timeout: 500      # 单次回答从头到尾总时长上限,到点强制掐断(与间隔超时分工:本管总长)
 
+  # 引用预算（4 键）— 占比分母=预算基准; 非法/越界回落默认
+  refs:
+    single_ratio: 0.20             # 单条引用上限 = 预算基准 × N
+    total_ratio: 0.40              # 一批引用合计上限 = 预算基准 × N; 超过先等比压缩
+    reject_ratio: 0.60             # 压缩后仍超预算基准 × N 则整批拒绝
+    interject_ratio: 0.05          # 插话单条与合计上限 = 预算基准 × N; 超过直接拒绝
+
   # 并发配额（4 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   concurrency:
     soft_pool_wait_timeout: 30.0   # 排队最多等N秒,超时熔断本次调用直接失败(不放行也不挤占连接池,防雪崩) — 小欧-2026-11-20
     shell_max_processes: 10        # 同时执行的shell子进程总数上限(每个约40MB),跑完即销毁不常驻 — 小欧-2026-11-06
     task_hub_global_max: 32        # 全部活跃后台任务硬上限(未来兜底;当前分类之和16,不可达);0=不限制总上限 — 小欧-2026-12-05
     task_hub_kind_max:             # 分类配额: chat 由 _TASK_GATE 排队执行, shell/delegate 超出拒绝并提示稍后 — 小欧-2026-12-05
-      chat: 3                      # 会话任务并发(旧键 agent.max_concurrent_tasks 迁移期作缺省)
-      shell: 5                     # 后台命令并发(旧键 shell_max_background 迁移期作缺省)
+      chat: 3                      # 会话任务并发
+      shell: 5                     # 后台命令并发
       delegate: 8                  # 后台子 Agent 并发(此前无上限)
 
   # 后台命令结果文件（2 键）— 商量-2026-11-13
@@ -784,12 +793,12 @@ tuning:
     finalize_timeout_seconds: 8    # 取消后看护窗口(必须>宿主收尾5秒):超时强制收敛为 cancelled/killed 并保留槽位到执行体退出 — 小欧-2026-12-05
     terminal_retain_count: 64      # 终态台账保留条数(断线重连对账用,与秒数先到者生效);0=不保留 — 小欧-2026-12-05
     terminal_retain_seconds: 300   # 终态台账保留秒数(只影响内存台账,不动DB与输出文件);0=立即过期 — 小欧-2026-12-05
+    heartbeat_interval_s: 20       # 运行中任务心跳间隔(秒);非法/过小值回落默认或合法下限
 
   # Agent 循环参数 — 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   agent:
     max_chunks_without_promote: 50 # 一直吐零碎字却不给完整回答,累计N次判卡死强制结束(防白烧配额)
     disabled_tools: "skill, patch, execute"  # 禁用工具名单: 模型调用时提示「禁止使用」并点明全组(防反复试错); 不影响已注册正常工具; 清空=不禁用任何工具 — 小欧-2026-11-10 / 2026-11-18 商量: question 已实现, 移除 / 2026-12-02 小欧: 移除 subagent(该功能已上线)
-    plugins_dir: ""                # 插件 manifest 目录；空=回落代码库根/plugins；新增 Agent 放 manifest 即可不改代码 — 小欧-2026-11-28
 
   # 裁剪（3 键，每轮循环自动执行）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   # 裁剪（5 键，loop 每轮评估）— 小欧-2026-10-25

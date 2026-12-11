@@ -68,6 +68,8 @@ settings_service — 设置页 6 组服务（3.1 前门：读独立+写复用旧
     2026-09-28 - 小欧 - 内部读键 range_→range 随 registry 键名统一（边界校验两处）
     2026-11-12 - 小欧 - 读回值按档位吸附: range 项(step>1)读取时向最近档位就近归一, 禁 13/15 这类游离半档落盘;
       连续型 range(step=1)不吸附, 严守既有行为。
+  2026-12-11 - 小欧 - 三堂会审整改: security.hitl.tool_lists.* 只读展示恒取 registry 默认(即 tool_constants 判定名单),
+    不读 config raw — 杜绝 yaml 存量旧字面量与实际放行口径漂移 — 小欧-2026-12-11
 """
 import json
 import math
@@ -179,6 +181,10 @@ def _item_data(key: str, item: Dict[str, Any], raw: Dict[str, Any]) -> Tuple[Any
     # 2026-09-21 小欧 修 B5: readonly 项一律 source='ro'（原实现 app.theme 只读却标 yaml，
     # 与 config_path/version 的 ro 语义不一致，前端误判可编辑）。
     if item.get("readonly"):
+        # 2026-12-11 小欧 三堂会审整改: tool_lists 展示恒取 registry 默认(=tool_constants 判定名单单一真源),
+        #   yaml 存量字面量(旧模板抄写)一律不采用, 展示与实际放行永远同源。
+        if key.startswith("security.hitl.tool_lists."):
+            return item["default"], "ro"
         raw_val = _get_dotted(raw, key, item["default"])
         return (raw_val if raw_val is not None else item["default"]), "ro"
     raw_val = _get_dotted(raw, key, item["default"])

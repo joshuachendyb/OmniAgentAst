@@ -220,6 +220,8 @@
 #   不再让看护等满窗口误标 killed/进僵尸集。
 # 2026-12-08 小欧 - 运行中心跳: 任务执行期间每 15s 经 db_ops.heartbeat_task 刷新 chat_tasks.heartbeat_at,
 #   供启动收尾识别本任务仍活着; 协程随任务创建, finally 首步取消, 异常只告警不阻断。
+# 2026-12-11 小欧 - 三堂会审整改: 并发闸门阀值唯一真源改述为 hub.capacity(chat)(即 tuning.concurrency.task_hub_kind_max.chat),
+#   get_max_concurrent_tasks/agent.max_concurrent_tasks 旧键已删(禁 backward), 历史行原文保留不删 — 小欧-2026-12-11
 
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
@@ -308,7 +310,7 @@ _STEP_FLUSH_TIMEOUT_SEC = 120.0
 
 # 进程内 agent 任务并发闸门(惰性单例) — 2026-11-24 商量
 #   病根: 此前无任何并发上限(running_tasks 多键并存 + asyncio 同进程并发), 多会话同跑重任务
-#     会撞 LLM API 限流/文件锁冲突/CPU 打满, 且无背压、无提示。阀值读 agent.max_concurrent_tasks(默认3)。
+#     会撞 LLM API 限流/文件锁冲突/CPU 打满, 且无背压、无提示。阀值读 hub.capacity(chat) 即 tuning.concurrency.task_hub_kind_max.chat(默认3)。
 #   惰性创建: 不在导入期绑定事件循环(模块导入可能早于 loop), 首次调用时建。
 #   2026-12-05 小欧(全系统整改): 配置热更兑现 — 上限变化时仅在闸门全空闲时重建, 不丢等待队列。
 _TASK_GATE: Optional[asyncio.Semaphore] = None

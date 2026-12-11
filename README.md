@@ -696,9 +696,9 @@ location /api/ {
 |------|--------|------|------|
 | LLM 语义参数 | `tuning.llm.` | 5 | tool_choice, stream_max_retries, response_fallback, response_retries, stream_options |
 | LLM 网络/超时/连接池 | `tuning.llm_net.` | 7 | read_timeout, connect_timeout, write_timeout, pool_timeout, max_connections, max_keepalive, stream_total_timeout |
-| 并发配额 | `tuning.concurrency.` | 3 | soft_pool_wait_timeout, shell_max_processes, shell_max_background |
+| 并发配额 | `tuning.concurrency.` | 4 | soft_pool_wait_timeout, shell_max_processes, task_hub_global_max, task_hub_kind_max |
 | 后台/前台命令输出与保留（tuning 直属键） | `tuning.shell_*` | 3 | shell_bg_max_output_mb, shell_bg_result_retain_hours, shell_fg_max_output_mb |
-| Agent 循环参数 | `tuning.agent.` | 3 | max_chunks_without_promote, disabled_tools, plugins_dir |
+| Agent 循环参数 | `tuning.agent.` | 2 | max_chunks_without_promote, disabled_tools |
 | 裁剪 | `tuning.trim.` | 5 | max_rounds, trigger_ratio, compaction_buffer, keep_recent_rounds, tools_token_reserve |
 | 压缩 | `tuning.compaction.` | 4 | start_enabled, start_limit_ratio, summary_feed_max_chars, keep_tail |
 | 前后端之间的流/任务/缓存 | `tuning.live_front.` | 5 | heartbeat_interval, task_timeout_hours, tool_cache_ttl, max_cache_size, journal_retention_days |

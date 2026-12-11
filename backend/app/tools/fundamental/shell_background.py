@@ -63,6 +63,8 @@
 # 2026-12-07 小欧 - 结果入口对齐设计 6.3: 终态上报改 result{ref: 输出文件, summary: ""}, 取代扁平 result_ref
 # 2026-12-07 小欧 - 缺口③: shell 启动返回的 shell_id/output_file 由错塞 llm_data.metrics 改为归 data
 #   (定位指针, 与 delegate 的 delegate_id 同范式); metrics 只留统计, 结束"内部 id 当标签画"噪音。
+# 2026-12-11 小欧 - 删除 tuning.concurrency.shell_max_background 旧键回退, 并发上限唯一真源 task_hub_kind_max.shell(禁 backward) — 小欧-2026-12-11
+# 2026-12-11 小欧 - 三堂会审整改: _BG_MAX 导入期取值改 _load_bg_max() 健壮归一(null/非数字/小数/布尔回落5) — 小欧-2026-12-11
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -104,11 +106,22 @@ _TASK_HUB = None
 _TASK_RECORD = None
 _KIND_SHELL = "shell"
 
-# 2026-12-05 小欧 - 配置键迁移: 新键优先, 旧键作缺省(与 Hub.capacity 同口径);
-#   物理闸门上限仍在导入期冻结, Hub 逻辑配额可热更, 实际上限 = min(二者)。
-_BG_MAX = max(1, int(get_config().get(
-    "tuning.concurrency.task_hub_kind_max.shell",
-    get_config().get("tuning.concurrency.shell_max_background", 5))))
+# 物理闸门上限仍在导入期冻结, Hub 逻辑配额可热更, 实际上限 = min(二者)。
+# 2026-12-11 小欧 - 三堂会审整改: 导入期取值健壮化 — null/非数字/小数/布尔一律回落 5, 杜绝 int() 在导入期抛错拖垮整应用启动 — 小欧-2026-12-11
+def _load_bg_max() -> int:
+    raw = get_config().get("tuning.concurrency.task_hub_kind_max.shell", 5)
+    if isinstance(raw, bool):
+        return 5
+    try:
+        value = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 5
+    if isinstance(raw, float) and raw != value:
+        return 5
+    return max(1, value)
+
+
+_BG_MAX = _load_bg_max()
 _BG_SEM = threading.BoundedSemaphore(_BG_MAX)
 _BG_SIDECAR_SUFFIX = ".bat"   # cmd 后台启动脚本后缀(与输出文件同目录同名)
 # 取消兜底终止专用池: 容量=后台并发上限(需要终止的任务数天然不超过后台并发数)。

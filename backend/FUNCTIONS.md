@@ -622,7 +622,8 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
 | `run_agent_gated` | 并发闸门包装：超限在此排队等许可，取得后执行 `run_agent_in_background`；编排层唯一任务启动出口（`stream_orchestrator._create_and_launch_task`） | 同 `run_agent_in_background`（*args/**kwargs 透传） | None |
-| `_task_gate` | 取并发闸门单例（惰性，不在导入期绑定事件循环）；阀值读 `agent.max_concurrent_tasks`（默认 3，非正数回落默认） | 无 | asyncio.Semaphore |
+| `_task_gate` | 取并发闸门单例（惰性，不在导入期绑定事件循环）；阀值读 `tuning.concurrency.task_hub_kind_max.chat`（默认 3，非法值回落默认，热更生效） | 无 | asyncio.Semaphore |
+| `check_config_registry`（`backend/scripts/check_config_registry.py`） | 配置键对账脚本：registry/模板/.get 读取三方对齐 + 已删旧键门禁 + tool_lists 常量漂移校验；真实配置缺键仅告警。2026-12-11 小欧 三堂会审整改定案 | real_config_path? | (failures, warnings) |
 
 
 ### 3.17 记忆系统（`app/services/memory/`）(2026-11-29 新增 §一期, 小欧 [63]; 2026-11-30 二期扩充; 2026-12-01 小欧 签名核对订正)

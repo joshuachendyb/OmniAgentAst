@@ -17,6 +17,7 @@
 // 2026-11-01 小欧 - secret 行 chip 文案精准化：「已配置/未配置」→「已保存/未保存」——chip 对象是
 //   密钥状态，与 ③ 区状态贴「密钥已保存」同一术语族，不再借用「配置」一词 — 小欧-2026-11-01
 // 2026-11-09 小欧 - providerWrite 改 const 并删零调用方的 __setProviderWrite 测试注入口 — 小欧-2026-11-09
+// 2026-12-11 小欧 - 三堂会审整改: readonly 长名单行内换行(overflowWrap), 防窄屏横溢 — 小欧-2026-12-11
 import React, { useState } from 'react';
 import { Button, Grid, Input, InputNumber, Select, Slider, Switch } from 'antd';
 import { FontSize, Colors, Spacing } from '@/utils/stepStyles';
@@ -121,7 +122,8 @@ export const SettingRow: React.FC<Props> = ({
     if (item.readonly) {
       return (
         <span>
-          <span style={{ fontSize: FontSize.CODE }}>{String(value ?? '')}</span>
+          {/* 2026-12-11 小欧 三堂会审整改: 只读长名单(tool_lists 等)行内换行, 防窄屏横溢 — 小欧-2026-12-11 */}
+          <span style={{ fontSize: FontSize.CODE, overflowWrap: 'anywhere' }}>{String(value ?? '')}</span>
           <Button
             type="link"
             icon={<CopyIcon />}

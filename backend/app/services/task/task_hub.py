@@ -37,6 +37,9 @@
 #   ②取消意图判定并入登记锁、cancel 意图写入并入匹配锁, 消除"扫描-写意图/登记-查意图"TOCTOU;
 #   ③finish 锁外终态补偿采样, 收尾 exit_code/尾部落台账; ④心跳常驻协程改 spawn_bg;
 #   ⑤attach_loop 启动失败回滚标志。 — 小欧-2026-12-08
+# 2026-12-11 小欧 配置对账整改: chat 并发缺省不再读 agent.max_concurrent_tasks 旧键;
+#   shell 并发不再读 tuning.concurrency.shell_max_background 旧键回退, 唯一真源 task_hub_kind_max.shell;
+#   登记 tuning.task_hub.heartbeat_interval_s 设置项(禁 backward) — 小欧-2026-12-11
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -149,7 +152,6 @@ class TaskHub:
         self._cancel_intents: Dict[str, float] = {}
         # 内部指标环(供端点查询; 仍写结构化日志, 两者不互斥)
         self._metrics: "deque[Dict[str, Any]]" = deque(maxlen=_METRIC_RING_MAX)
-        self._legacy_key_warned = False   # 旧配置键迁移告警只发一次, 防刷屏
         self._heartbeat_started = False    # 心跳循环随首次绑定主循环只启动一次
 
     # ── 生命周期 ────────────────────────────────────────────────
@@ -190,38 +192,29 @@ class TaskHub:
 
     # ── 配额 ────────────────────────────────────────────────────
 
-    def capacity(self, kind: str) -> int:
-        """分类配额上限(读配置, 热更生效)。chat 旧键迁移期作缺省。"""
-        default = _KIND_DEFAULTS.get(kind, 0)
-        if kind == KIND_CHAT:
-            default = get_config().get_max_concurrent_tasks(default)
-            key = "tuning.concurrency.task_hub_kind_max.chat"
-        else:
-            key = f"tuning.concurrency.task_hub_kind_max.{kind}"
-        value = get_config().get(key, None)
-        if value is None and kind == KIND_SHELL:
-            # 一次性迁移: 旧键作新键缺省, 删除旧键后不留双写
-            value = get_config().get("tuning.concurrency.shell_max_background", None)
-            if value is not None and not self._legacy_key_warned:
-                self._legacy_key_warned = True
-                logger.warning(
-                    "[TaskHub] 配置键迁移提示: tuning.concurrency.shell_max_background "
-                    "已由 tuning.concurrency.task_hub_kind_max.shell 取代, 请更新配置后删除旧键")
-        if value is None:
+    @staticmethod
+    def _coerce_nonneg_int(value: Any, default: int) -> int:
+        """配额整数归一(2026-12-11 小欧 三堂会审整改): 布尔/小数/非数字回落默认, 不静默截断。"""
+        if value is None or isinstance(value, bool):
             return default
         try:
-            return max(0, int(value))     # 0 是合法的"停用"配置, 不能当缺省
+            ivalue = int(value)
         except (TypeError, ValueError):
             return default
+        if isinstance(value, float) and value != ivalue:
+            return default
+        return max(0, ivalue)
+
+    def capacity(self, kind: str) -> int:
+        """分类配额上限(读配置, 热更生效)。"""
+        default = _KIND_DEFAULTS.get(kind, 0)
+        key = f"tuning.concurrency.task_hub_kind_max.{kind}"
+        value = get_config().get(key, None)
+        return self._coerce_nonneg_int(value, default)  # 0 是合法的"停用"配置, 不能当缺省
 
     def global_capacity(self) -> int:
         value = get_config().get("tuning.concurrency.task_hub_global_max", None)
-        if value is None:
-            return _GLOBAL_DEFAULT
-        try:
-            return max(0, int(value))     # 0=禁用全局上限, 不得被 or 吞成缺省
-        except (TypeError, ValueError):
-            return _GLOBAL_DEFAULT
+        return self._coerce_nonneg_int(value, _GLOBAL_DEFAULT)  # 0=禁用全局上限, 不得被 or 吞成缺省
 
     def acquire_slot(self, kind: str) -> bool:
         """创建执行体前预占逻辑槽位; 超限返回 False(拒绝, 不是排队)。"""

@@ -27,6 +27,7 @@
 # 2026-11-24 商量 - 新增 get_max_concurrent_tasks(): agent.max_concurrent_tasks(默认3, 非正数/非数字回落默认), 供 agent 任务并发闸门取值 — 商量-2026-11-24
 # 2026-11-29 小欧 - 清理死常量: 删除零引用的 DEFAULT_CONFIG_FILENAME / DEFAULT_TOOLS_CONFIG_FILENAME(tools.yaml 随 tool_config.py 移除后已无任何消费方) — 小欧-2026-11-29
 # 2026-12-11 小欧 - 新增 get_promptassets_dir/resolve_prompt_asset: prompt 资产固定目录解析点, 文件名只取 basename 并限定目录内 — 小欧-2026-12-11
+# 2026-12-11 小欧 - 删除 get_max_concurrent_tasks 与 agent.max_concurrent_tasks 旧键读取, 并发配额唯一真源 tuning.concurrency.task_hub_kind_max.chat(禁 backward) — 小欧-2026-12-11
 
 import functools
 import os
@@ -197,19 +198,6 @@ class Config:
         """
         steps = to_int_or(self.get('agent.max_steps'), default)
         return steps if steps > 0 else default
-
-    def get_max_concurrent_tasks(self, default: int = 3) -> int:
-        """同时在跑的 agent 任务上限 — 2026-11-24 商量
-
-        2026-11-24 商量 - 新增: 进程内 agent 任务并发闸门阀值。此前无任何并发限制,
-        running_tasks 按 task_id 多键并存、asyncio 同进程并发, 多会话同时跑重任务会撞
-        LLM API 限流/文件锁冲突/CPU 打满且无背压无提示。闸门消费方见
-        agent_runner.run_agent_gated(超出在此排队, 不新增 queued 状态)。
-
-        归一: None/非数字/0/负数 → default(与 get_max_steps 同款, 调用处无需各写兜底)。
-        """
-        n = to_int_or(self.get('agent.max_concurrent_tasks'), default)
-        return n if n > 0 else default
 
     def get_project_root(self) -> str:
         """获取项目根目录配置 — 小欧 2026-08-10 ①改兜底
