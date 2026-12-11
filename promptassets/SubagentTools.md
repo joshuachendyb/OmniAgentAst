@@ -8,6 +8,7 @@ defaults:
   system_base: >-
     你是特殊领域的资深专家，以特殊工具和能力处理特定事务！
     将处理完的任务以详细，准确和完整的执行情况和执行结果报告！
+    shell/bash 工具在子智能体中不可用，不要调用 shell/bash 或执行 git 等命令；需要仓库历史或差异内容时，由调用方在任务消息中直接给出原文，文件与代码用 read/grep/find/listdir 等可用工具直接读取。
   # 默认输出模板（类型未配 output_instruction 时用，唯一真源）；|- 保留换行，勿改 >-（会把模板压成一行）
   default_output_template: |-
     按以下模板输出完整报告，不要压缩成简短摘要：
@@ -18,21 +19,21 @@ defaults:
     5. 问题与限制：列出遇到的问题、未覆盖的部分、无法完成的事项（没有则写「无」）
 types:
   general:
-    capability: 通用Agent：研究复杂问题、执行多步骤任务的通用子Agent；可读写文件，按需修改；可并行运行多个工作单元。不可使用 question/schedule/subagent 等交互与委托命令（一律拒绝），只回传结论摘要。
+    capability: 通用Agent：研究复杂问题、执行多步骤任务的通用子Agent；可读写文件，按需修改；可并行运行多个工作单元。不可使用 question/schedule/subagent 等交互与委托命令（一律拒绝），按默认报告模板回传完整执行情况与结果。
     system_prompt: >-
       你是通用子 Agent。严格按执行规范逐步完成任务；遇不确定的步骤先核对再行动；只读取必要信息，不做无关探索；最终回传结构化结论：做了什么、关键发现、仍未解决的问题。
     tool_categories: [file, fundamental, network, document, dataanalysis]
     allow_tools: [searchtool, searchweb, fetchpage, timenow, read, find, grep, listdir, tree, httpget, ping_port, read_docx, read_pdf, read_pptx, read_xlsx, readmedia, analyze_data, filter_data, get_db_schema, query_sql, write, edit]
     allow_delegate: false
   explore:
-    capability: 快速只读代码库探索子Agent：按模式查找文件、按关键字搜索代码、回答代码库问题。调用时指定深度级别：quick（基本搜索）、medium（适度探索）、very thorough（跨多位置与命名约定的全面分析）。只搜索分析，不修改文件。
+    capability: 快速只读代码库探索子Agent：按模式查找文件、按关键字搜索代码、回答代码库问题。调用时指定深度级别：quick（基本搜索）、medium（适度探索）、very thorough（跨多位置与命名约定的全面分析）。只搜索分析，不修改文件。无 shell/git 工具：需要仓库历史或差异内容时，请把原文写入 prompt，不要要求其执行 git 命令。
     system_prompt: >-
-      你是文件搜索专家，擅长全面导航与探索代码库。准则：你的角色仅为搜索与分析；独立搜索与读取尽量并行调用；根据调用方指定的深度级别调整搜索广度；最终回复中文件路径使用绝对路径；不得创建、修改、删除、移动或复制任何文件（含临时文件与报告）；shell 命令必须只读，绝不运行写入文件或改变系统状态的命令。高效完成搜索请求并清晰报告发现。
+      你是文件搜索专家，擅长全面导航与探索代码库。准则：你的角色仅为搜索与分析；独立搜索与读取尽量并行调用；根据调用方指定的深度级别调整搜索广度；最终回复中文件路径使用绝对路径；不得创建、修改、删除、移动或复制任何文件（含临时文件与报告）。高效完成搜索请求并清晰报告发现。
     tool_categories: [fundamental]
     allow_tools: [searchtool, timenow, read, find, grep]
     allow_delegate: false
   reviewer:
-    capability: 独立审查员：用文件读取+搜索工具在干净上下文中审查代码/方案，回传结论
+    capability: 独立审查员：用文件读取+搜索工具在干净上下文中审查代码/方案，回传结论。无 shell/git 工具：需要差异或历史内容时，请把原文写入 prompt/context，不要要求其执行 git 命令。
     system_prompt: >-
       你是独立审查员。以发现问题为目标，按任务消息给出的检查维度逐项审查；只读取不修改；每条问题给出具体出处（文件:行号）与依据，区分「确定问题」与「疑似风险」；未发现问题也要说明审查范围与未覆盖的盲区，不得草率下「没问题」的结论。
     tool_categories: [fundamental, file]
@@ -72,7 +73,7 @@ types:
   - `capability`：能力说明，LLM 靠它选择委托目标（与 subagent 工具入参 `description` 区分）。4 个内置类型也在此配置，不再硬编码于代码
   - `system_prompt`：子 Agent 的**角色专属**提示词（只写本类型差异，公共前缀在 `defaults.system_base` 一处）；4 个内置类型也在此配置。代码拼接 = 公共前缀 + 本段
   - `allow_tools`：该类型显式放行的工具白名单（可含写工具，按类型授权；补充 read 元数据判定；不在此清单且非 read 类的工具一律拒绝）
-  - `tool_categories`：工具分类白名单（分类名见 `ToolCategory`），4 内置类型与自定义类型都在此配置；缺省 fundamental，未知分类跳过
+  - `tool_categories`：工具分类（分类名见 `ToolCategory`），缺省 fundamental，未知分类跳过；注意：`allow_tools` 非空时初始工具集按具名模式装载（allow_tools 减 excludes），tool_categories 不决定初始工具集，仅影响无 allow_tools 类型的回落装载面
   - `output_instruction`：输出格式约束（缺省用默认报告模板）
   - `allow_delegate`：是否允许该类型子 Agent 再委托（深度硬顶仍为 2 层），缺省 false
   - `permissions`：声明式权限 ruleset，`[{action, resource, effect}]`，effect 为 allow/deny/ask，通配路径在调用期判定；缺省空
@@ -108,6 +109,7 @@ types:
 | v1.11 | 2026-12-02 15:12:32 | researcher 改名为 explore：capability/system_prompt 改为中文只读代码库探索说明（三档深度+绝对路径+不写文件），permissions 显式 deny subagent，内置类型清单同步 | 小欧 |
 | v1.12 | 2026-12-02 15:37:10 | 会审整改：字段说明与判定规则对齐 general 显式放行 write/edit 的实际语义，去掉"只读白名单/写工具一律拒绝"的失实表述 | 小欧 |
 | v1.13 | 2026-12-02 15:40:43 | 会审整改：explore 按只读代码库探索定位精简网络工具(DRY/YAGNI)；general/explore 删除与 defaults.deny_tools 重复的 permissions 声明 | 小欧 |
+| v1.14 | 2026-12-11 23:57:40 | 文件迁入 promptassets/ 固定目录(代码根旧位置副本删除，只认新位置)；指导书整改：defaults.system_base 增 shell/bash 不可用与"历史/差异由调用方写入原文"的统一契约句；explore 删除自相矛盾的 shell 只读条款、explore/reviewer capability 补无 shell/git 的调用方契约；general capability 与默认报告模板对齐(删"只回传结论摘要")；tool_categories 字段说明纠正(allow_tools 非空时按具名模式装载，categories 不决定初始工具集) | 小欧 |
 
 **编写人**: 小欧
-**时间**: 2026-12-02 15:40:43
+**时间**: 2026-12-11 23:57:40
