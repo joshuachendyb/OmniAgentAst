@@ -103,6 +103,7 @@
 # 2026-11-15 小欧 - 复核整改: ①自杀拦截文案与口径同步(受保护进程→杀自己人/无边界杀进程);
 #   ②_SHELL_TOOLS 硬编码三名单(含两个已不存在的旧名、缺合法别名 shell)改用 is_shell_tool 单源,
 #   别名 shell 调用确认标签重新按命令内实际动作取档。
+# 2026-12-12 小欧 - 子代理上下文自动放行: _settle_confirm 在委托根任务上下文内置位时 needs_confirm 自动确认(无人应答, 禁止挂起), blocked 不变; 父任务确认流不变 — 小欧-2026-12-12
 
 """
 工具安全检查器 — 执行前安全检查（Safety层入口）
@@ -453,7 +454,14 @@ class PathToolSafetyChecker:
         沙箱预检口径单源: 需确认即需预检。
         口径分三处各写一遍时后人新增加确认产地无参照可抄, 必然抄错 auto_confirm/sandbox_required
         的组合(该走沙箱却没走 / 不该走却走了), 故收口于此。
+        子代理上下文(委托根任务已置位): 需确认项自动放行(无人应答), blocked 不变 — 小欧 2026-12-12
         """
+        if result.needs_confirm and not bypass:
+            try:
+                from app.tools.context import get_delegate_root_task
+                bypass = get_delegate_root_task() is not None
+            except Exception:
+                pass
         result.auto_confirm = result.needs_confirm and bypass
         result.sandbox_required = result.needs_confirm
         return result

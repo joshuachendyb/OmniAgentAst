@@ -320,11 +320,11 @@ class StructuredToolError(Exception):
 class ToolRetryEngine:
     """统一工具重试引擎 — 绑定Agent的工具字典"""
 
-    def __init__(self, tools: Dict[str, Callable], unavailable_tools=None):
-        # unavailable_tools: 本代理被禁用的工具名集合(构造期 excluded); 内部按别名规范名存储,
+    def __init__(self, tools: Dict[str, Callable], denied_tools=None):
+        # denied_tools: 本代理被禁用的工具名集合(构造期 excluded); 内部按别名规范名存储,
         # 供 _prepare_execution 区分"被禁用"与"不存在" — 小欧 2026-12-11
         self._tools = tools
-        self._unavailable = {TOOL_NAME_ALIASES.get(str(_n), str(_n)) for _n in (unavailable_tools or ())}
+        self._denied = {TOOL_NAME_ALIASES.get(str(_n), str(_n)) for _n in (denied_tools or ())}
 
     async def _execute_tool_once(self, tool: Callable, normalized_input: Dict[str, Any],
                                 timeout: Optional[float], action: str = "") -> Any:
@@ -516,7 +516,7 @@ class ToolRetryEngine:
         tool = self._tools.get(action)
         if tool is None:
             _avail = sorted(self._tools.keys())
-            if action in self._unavailable:
+            if action in self._denied:
                 # 全局存在但本代理被禁用: 明示禁用语义+可用替代(禁搜索注入绕过拒绝面的提示), 防同名重试空转 — 小欧 2026-12-11
                 return None, build_error(
                     data={},

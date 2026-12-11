@@ -21,6 +21,7 @@ Updated: 小健 - 2026-06-18 删除 _categories_config_cache（DRY原则）
    2026-11-28 小欧 - 增 allow_delegate / system_prompt_prefix 显式形参: 替代委托运行器的实例猴子补丁
      (sub_agent._allow_delegate=... / 覆盖 _get_system_prompt), 控制位与提示词前缀走构造期契约
     2026-11-29 小欧 - 形参改名 track_task→own_task_record（透传 BaseAgent，实义=是否为本 Agent 新建台账行），行为零变更
+  2026-12-12 小欧 - ToolRetryEngine 构造透传 excluded_tools 为 denied_tools: 引擎据此区分"被禁工具"与"不存在"并给出可用替代 — 小欧-2026-12-12
 """
 from typing import Any, Optional, Set
 
@@ -92,8 +93,8 @@ class UniversalAgent(BaseAgent):
         self._tool_loader.init_tools(initial_categories=initial_categories,
                                      excluded_tools=excluded_tools,
                                      tool_names=tool_names)
-        # unavailable=构造期排除集(子代理拒绝面): 引擎据此区分"被禁用"与"不存在"并给出可用替代 — 小欧 2026-12-11
-        self._retry_engine = ToolRetryEngine(self._tools_dict, unavailable_tools=excluded_tools)
+        # denied=构造期排除集(子代理拒绝面): 引擎据此区分"被禁用"与"不存在"并给出可用替代 — 小欧 2026-12-11
+        self._retry_engine = ToolRetryEngine(self._tools_dict, denied_tools=excluded_tools)
 
         self.prompts = PromptBuilder()
         self._tool_cache = TTLCache(ttl=self.TOOL_CACHE_TTL)

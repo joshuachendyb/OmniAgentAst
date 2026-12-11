@@ -82,6 +82,7 @@
 
  2026-12-07 小欧 - 结果入口对齐设计 6.3: Hub 终态改 result{ref, summary}, delegate 的 200 字摘要落
    summary(ref 留空), 取代扁平 result_ref。
+  2026-12-12 小欧 - 子代理工具判定全局复盘: _delegate_allowed_tool 分类禁令绝对、具名禁令可被类型 allow_tools 显式覆盖(confirm 类工具不再整类否决); _delegate_blocking_tool 删除 confirm_fn 单独触发(仅文案供给, 判定权在执行层三线门); brief 不可用清单改为扣除本类型已授权项与判定同源 — 小欧-2026-12-12
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -268,24 +269,29 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
                 )
 
 
-def _is_delegate_readonly(name: str, meta, deny_categories, deny_tools, allow_tools) -> bool:
-    """子智能体只读判定：三份清单均来自 SubagentTools.md（代码无硬编码）— 小欧 2026-11-29"""
+def _delegate_allowed_tool(name: str, meta, deny_categories, deny_tools, allow_tools) -> bool:
+    """子智能体工具放行判定：三份清单均来自 SubagentTools.md（代码无硬编码）— 小欧 2026-11-29
+    2026-12-12 全局复盘: 分类禁令绝对(deny_categories 不可被任何类型覆盖); 具名禁令(deny_tools)
+    可被该类型 allow_tools 显式授权覆盖(如 bash), 确认语义交执行层逐命令三线门(HIGH拦/MEDIUM走确认/路径线),
+    不再以工具级 confirm_fn 一票否决整类工具 — 小欧-2026-12-12"""
     if meta is None or not meta.visible_to_llm:
         return False
-    if name in deny_tools or meta.category in deny_categories:
-        return False
-    if meta.needs_confirmation or meta.confirm_fn is not None:
+    if meta.category in deny_categories:
         return False
     if name in allow_tools:
         return True
+    if name in deny_tools:
+        return False
+    if meta.needs_confirmation or meta.confirm_fn is not None:
+        return False
     return meta.action_kind == "read"
 
 
-def _find_unattended_blocker(sub_agent, *, allow_delegate: bool = False) -> Optional[str]:
+def _delegate_blocking_tool(sub_agent, *, allow_delegate: bool = False) -> Optional[str]:
     """剩余工具里出现"需人工确认/交互"者即返回其名 — 子智能体没有前端出口，宁可拒绝委托
 
-    覆盖面：AGENT 分类 + needs_confirmation/confirm_fn；不可见工具跳过；精确 allow_delegate 只放行 subagent 委托工具。
-    只读面另由 _is_delegate_readonly 与 _excluded 同源过滤；写/未知工具默认拒绝。
+    覆盖面：AGENT 分类 + needs_confirmation(恒需确认者)；confirm_fn 仅文案供给不阻断；不可见工具跳过；精确 allow_delegate 只放行 subagent 委托工具。
+    放行集另由 _delegate_allowed_tool 与 _excluded 同源过滤；写/未知工具默认拒绝。
     """
     for name in list(sub_agent._tools_dict.keys()):
         meta = tool_registry.get_tool(name)
@@ -297,7 +303,9 @@ def _find_unattended_blocker(sub_agent, *, allow_delegate: bool = False) -> Opti
         # 精确多层委托只放行 subagent 委托工具；AGENT 下的 question/schedule 等仍拒
         if name == "subagent" and allow_delegate:
             continue
-        if meta.category is ToolCategory.AGENT or meta.needs_confirmation or meta.confirm_fn is not None:
+        # confirm_fn 仅供确认弹窗文案供给(判定权在执行层三线门, bash 即此形态), 不构成阻断;
+        # 真正无人值守不可达者 = AGENT 分类交互工具 + needs_confirmation 恒需确认的工具 — 小欧 2026-12-11
+        if meta.category is ToolCategory.AGENT or meta.needs_confirmation:
             return name
     return None
 
@@ -722,17 +730,17 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     sub_categories = config.effective_categories()
     _allow_nested = bool(config.allow_delegate)
 
-    # 只读白名单求差：边界来自项目根目录 SubagentTools.md（每次委托重读，改文件免重启）— 小欧 2026-11-29
-    # 显式 allowlist + read 元数据均可放行，未知/写/需人工确认仍 fail-closed。
+    # 放行判定求差：边界来自 promptassets/SubagentTools.md（每次委托重读，改文件免重启）— 小欧 2026-11-29
+    # 分类禁令绝对，allow_tools 显式授权可覆盖具名禁令，其余 read 元数据放行，未放行一律 fail-closed — 小欧 2026-12-12
     _deny_cats, _deny_tools, _allow_map = load_baseline()
     _allow_tools = _allow_map.get(agent_id, set())   # 按子智能体类型取各自的放行清单 — 小欧 2026-11-29
     _registered: set = set(tool_registry.get_all_implementations())
-    _readonly_registered = {
+    _allowed_registered_tools = {
         _name
         for _name in _registered
-        if _is_delegate_readonly(_name, tool_registry.get_tool(_name), _deny_cats, _deny_tools, _allow_tools)
+        if _delegate_allowed_tool(_name, tool_registry.get_tool(_name), _deny_cats, _deny_tools, _allow_tools)
     }
-    _excluded = _deny_tools | (_registered - _readonly_registered)
+    _excluded = _deny_tools | (_registered - _allowed_registered_tools)
 
     # 声明式 ruleset（构造期层）：deny 的工具名并入排除清单，allow 的工具名并入白名单 — 小欧 2026-11-29
     #   本层只处理 resource 为纯工具名的规则；带通配(如 *.env)的路径规则由 tool_executor 在调用期层判定（已实现，见下注）
@@ -776,20 +784,22 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
 
     # 两路消息统一由 subagent_config.build_subagent_messages 组装(system=brief+prompt参数+输出要求, user=description+context) — 小欧 2026-11-29
     _system_prompt, sub_task = build_subagent_messages(config, task, description, context)
-    # 不可用工具明示: 与拒绝名单同一真源(_deny_tools 含别名展开), 防模型幻觉调用被禁工具(如 shell→bash)空转 — 小欧 2026-12-11
+    # 不可用工具明示: 与拒绝名单同一真源(_deny_tools 含别名展开), 类型显式授权的具名工具从清单扣除(与 _delegate_allowed_tool 同口径) — 小欧 2026-12-11
     from app.tools.tools_alias_mapper import TOOL_NAME_ALIASES as _TNA
-    _deny_all = sorted(set(_deny_tools) | {a for a, c in _TNA.items() if c in _deny_tools})
+    _eff_deny = {d for d in _deny_tools if d not in _allow_tools}
+    _deny_all = sorted(set(_eff_deny) | {a for a, c in _TNA.items() if c in _eff_deny})
     if _deny_all:
         _system_prompt += ("\n\n## 不可用工具\n下列工具(含别名) 在本子智能体中被禁用, 不要调用: "
-                           + ", ".join(_deny_all)
-                           + "; 需要查看文件与代码时, 用 read/grep/find/listdir 等可用工具直接读取, 不要执行 git/shell 命令。")
+                           + ", ".join(_deny_all) + "。")
+        if "bash" in _deny_all:
+            _system_prompt += "需要查看文件与代码时直接读取文件内容, 不要执行 git/shell 命令。"
     try:
         sub_agent = SubagentAgent(
             llm_client=_llm_client,
             task_id=sub_task_id,
             initial_categories=sub_categories,
-            excluded_tools=_excluded,   # 只读：名单拒绝 ∪ (已注册全集 - 只读放行)，未知/写工具默认拒绝
-            tool_names=_names,  # 名粒度放行：config.tool_names + ruleset allow，构造前生效；不能扩大只读面
+            excluded_tools=_excluded,   # 拒绝∪(已注册全集 - 放行集)，未放行工具默认拒绝
+            tool_names=_names,  # 名粒度放行：config.tool_names + ruleset allow，构造前生效；不能扩大放行面
             own_task_record=config.own_task_record,   # 与设计一致：子过程默认不落 tasks 台账；仅显式配置才建行
             allow_delegate=_allow_nested,   # 嵌套委托许可走构造期显式形参，运行器按 agent.allow_delegate 读取
             system_prompt_prefix=_system_prompt,  # 子智能体brief + prompt 参数，整条作 system 消息
@@ -808,7 +818,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
                 "error_message": f"子智能体构造失败: {e}"}
 
     # 配置层已扣分类，这里按工具元数据兜底：剩余工具若有需确认/交互者，直接拒绝委托
-    _blocked = _find_unattended_blocker(sub_agent, allow_delegate=_allow_nested)
+    _blocked = _delegate_blocking_tool(sub_agent, allow_delegate=_allow_nested)
     if _blocked:
         await _close_quietly(_sub_client)
         return {"status": "error", "error_type": "blocked_tools",
