@@ -164,7 +164,7 @@ PASS3_ARG_MAX_CHARS = 200    # 截断后字符串字段最大长度
 SUMMARY_FEED_MAX_CHARS = 2000  # 喂 LLM 的单条 tool content 截断上限字符(防二次胀窗, 14.9.4②「截断喂」)
 
 # 意义: SUMMARY_MIN_CHARS/摘要正文最小长度, 低于即判垃圾弃用(走零退化保留原历史)。
-# 默认值依据: 200 字, 七段结构摘要的极低下限; 可由 tuning.compaction.summary_min_chars 覆盖。
+# 默认值依据: 200 字, 段落结构摘要的极低下限; 可由 tuning.compaction.summary_min_chars 覆盖。
 # 可选范围: 过小易收下无信息摘要, 过大易把有效摘要误弃; 建议 100~1000。
 SUMMARY_MIN_CHARS = 200  # 摘要正文最小字符数(过短一律弃用)
 

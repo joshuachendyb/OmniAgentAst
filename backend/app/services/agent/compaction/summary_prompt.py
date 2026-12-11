@@ -23,6 +23,7 @@
 2026-11-01 小欧: 六段→七段(段名/顺序/描述 北京老陈亲定)。
 2026-12-11 小欧: 模板正文外置到 promptassets/(txt 行规则), 代码常量降级为兜底源;
   段清单唯一真源 = 模板正文(SUMMARY_TEMPLATE/txt), 运行时由 _L1_RE 解析, summary.py 不再持有副本 — 小欧-2026-12-11
+# 2026-12-11 小欧 - 三堂会审整改: L1 行须顶格(防描述行伪标题误认)、段名字符集放宽(字母数字空格下划线连字符)、未闭合注释块判无效回退(防注释原文进模板) — 小欧-2026-12-11
 """
 import re
 import threading
@@ -54,9 +55,9 @@ SUMMARY_TEMPLATE = """你是专业的汇总分析助手。
 如果提供了[往次摘要]，必须基于增量信息重写全部摘要: 务必删除过期或已被纠正的信息, 不重复不遗漏。"""
 
 # 行首规则: L1 = "- <段名>:"; L2 = 两空格以上 + "[n] <子项>:" — 小欧 2026-12-11
-_L1_RE = re.compile(r'^\s*-\s*([A-Za-z][A-Za-z ]+?)\s*:', re.MULTILINE)
-_L2_RE = re.compile(r'^\s{2,}\[\d+\]\s*([A-Za-z][A-Za-z ]+?)\s*:', re.MULTILINE)
-_L1_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z ]+$')
+_L1_RE = re.compile(r'^-\s*([A-Za-z][A-Za-z0-9 _-]+?)\s*:', re.MULTILINE)
+_L2_RE = re.compile(r'^\s{2,}\[\d+\]\s*([A-Za-z][A-Za-z0-9 _-]+?)\s*:', re.MULTILINE)
+_L1_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9 _-]+$')
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,7 @@ def _strip_leading_comment(text: str) -> str:
     while s.startswith("<!--"):
         end = s.find("-->")
         if end == -1:
-            return s
+            return ""   # 未闭合注释块判无效: 调用方回退内建, 防注释原文混入模板
         s = s[end + 3:].lstrip()
     return s
 

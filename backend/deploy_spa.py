@@ -132,7 +132,7 @@ def _report(target: Path, dist: Path) -> None:
     ver = internal / 'version.txt'
     if ver.exists():
         print(f'  版本标识:  {ver.read_text(encoding="utf-8").splitlines()[0]}')
-    print(f'  子Agent边界: {"存在" if (internal / "SubagentTools.md").exists() else "缺失"}')
+    print(f'  子Agent边界: {"存在" if (internal / "promptassets" / "SubagentTools.md").exists() else "缺失"}')
     print(f'  prompt资产:  {"存在" if (internal / "promptassets").is_dir() else "缺失"}')
     print(f'  使用说明:  {"存在" if (target / "OmniAgent使用说明.md").exists() else "缺失"}')
     print(f'  停服脚本:  {"存在" if (target / "CloseOmniAgent.bat").exists() else "缺失"}')

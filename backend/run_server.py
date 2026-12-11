@@ -223,8 +223,7 @@ def _deploy_resources(base: Path) -> None:
     _deploy_one(src_base / "config.yaml.example", base / "config.yaml.example", "config.yaml.example")
     # OmniAgent.md — 项目规则文件注入 System Prompt; 缺失时程序只建空文件 → 规则不生效
     _deploy_one(src_base / "OmniAgent.md", base / "OmniAgent.md", "OmniAgent.md")
-    # SubagentTools.md — 子Agent授权边界与提示词真源; 缺失时回退空清单 → 授权边界退化
-    _deploy_one(src_base / "SubagentTools.md", base / "SubagentTools.md", "SubagentTools.md")
+    # 子Agent边界主文件在 promptassets/(下方部署块), 根目录旧副本已于三堂会审整改删除 — 小欧 2026-12-11
     # promptassets/ — 摘要模板与子Agent边界固定目录; 逐文件按 mtime 刷, 保留用户改动 — 小欧 2026-12-11
     _src_pa = src_base / "promptassets"
     if _src_pa.is_dir():

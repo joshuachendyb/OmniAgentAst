@@ -812,7 +812,7 @@ tuning:
     summary_prune_tool_output: true   # 摘要前清旧轮 tool 输出省 token;关=全量喂入更保真但更费
     summary_template_filename: compaction_summary_template.txt   # 压缩摘要模板文件名(代码根 promptassets/ 下);缺/错自动回退内建
   subagent:
-    baseline_filename: SubagentTools.md   # 子Agent边界文件名(代码根 promptassets/ 下);缺则回退旧位置
+    baseline_filename: SubagentTools.md   # 子Agent边界文件名(代码根 promptassets/ 下);缺则按空清单
 
   # 连接保活/任务清理/缓存/事件流水保留（5 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   # 组名 stream_task→live_front — 小欧-2026-09-24

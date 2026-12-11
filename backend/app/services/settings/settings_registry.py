@@ -667,7 +667,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         #   缺则回退旧位置并告警, 再缺按空清单 fail-closed(不硬编码回落)。
         _item("tuning.subagent.baseline_filename", "text", "子Agent边界文件名",
               "SubagentTools.md",
-              notice="子智能体工具边界与提示词文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。缺失时回退旧位置，仍缺则按空清单（仅保留只读能力）"),
+              notice="子智能体工具边界与提示词文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。缺失则按空清单（仅保留只读能力）"),
         # --- 流连接与缓存（保活/任务保留/结果缓存/会话显示名缓存/事件流水保留，5 键；原名 stream_task）---
         _item("tuning.live_front.heartbeat_interval", "float", "保活间隔(秒)", 25.0, range_=[5, 25],
               notice="任务执行中如果一会儿没新内容，每隔这么多秒主动给页面发一个「我还活着」的信号，防止页面误以为断了自动重连；必须明显小于页面的 60 秒断线判定，也要小于顶栏状态灯的 30 秒静默判据，否则白保活（上限 25 秒 = 60 秒窗口内至少 2 次心跳，且留 5 秒余量给状态判据）"),

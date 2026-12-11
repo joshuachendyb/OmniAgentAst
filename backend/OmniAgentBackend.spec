@@ -136,8 +136,7 @@ a = Analysis(
         (str(REPO / "version.txt"), "."),
         (str(BACKEND / "config.yaml.example"), "."),
         (str(REPO / "OmniAgent.md"), "."),  # 项目规则文件 — 小欧 2026-10-24
-        (str(REPO / "SubagentTools.md"), "."),  # 子Agent授权边界配置(运行期从代码根读取) — 小欧 2026-11-29
-        (str(REPO / "promptassets"), "promptassets"),  # prompt 资产固定目录: 摘要模板 + 子Agent边界 — 小欧 2026-12-11
+        (str(REPO / "promptassets"), "promptassets"),  # prompt 资产固定目录: 摘要模板 + 子Agent边界(根目录旧副本已删) — 小欧 2026-12-11
         (str(REPO / "CloseOmniAgent.bat"), "."),  # 停服兜底脚本(启动期部署到 exe 同级) — 小欧 2026-11-29
     ] + _frontend_datas + _datas,
     # aiosqlite / sqlalchemy.dialects.sqlite.aiosqlite 不显式声明 — 小欧 2026-11-29:

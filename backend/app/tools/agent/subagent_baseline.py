@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
 # 2026-12-11 小欧 - 文件迁入 promptassets/ 固定目录: _resolve_path 优先新解析点, 根目录旧位置仅作迁移回退并告警 — 小欧-2026-12-11
+# 2026-12-11 小欧 - 三堂会审整改: 删除根目录旧位置回退链(迁移结束), 文件只认 promptassets/, 缺失仍 fail-closed 空清单 — 小欧-2026-12-11
 """subagent_baseline — 读取子智能体边界文件 SubagentTools.md（YAML frontmatter），按子智能体 类型解析工具边界 — 小欧 2026-11-29
 
-定位: 优先代码根 `promptassets/`(固定目录), 缺时回退代码根旧位置并告警(迁移兼容) — 小欧 2026-12-11
+定位: 代码根 `promptassets/`(固定目录), 缺失按空清单 fail-closed(无回退) — 小欧 2026-12-11
 模式照 project_context.py（get_code_root 定位 + 大小写不敏感）；解析用 yaml.safe_load 读 frontmatter，稳定可靠。
 frontmatter 结构：defaults(共享禁止清单) + types(每类型 allow_tools)。代码内不写死任何名单。
 文件缺失/格式错误返回空清单（不回落硬编码），写/删/未知工具由 action_kind 元数据判定拒绝（fail-closed）。
 """
-import os
 from typing import Dict, Set, Tuple
 
 import yaml
 
-from app.config import get_code_root, get_config, resolve_prompt_asset
+from app.config import get_config, resolve_prompt_asset
 from app.logger import logger
 from app.tools.agent.subagent_config import BUILTIN_AGENT_IDS
 from app.tools.tool_types import ToolCategory
@@ -20,37 +20,14 @@ from app.tools.tool_types import ToolCategory
 BASELINE_FILE = "SubagentTools.md"
 
 
-def _resolve_in_root() -> str:
-    """旧位置(代码库根)大小写不敏感定位 — 迁移回退用 — 小欧 2026-12-11"""
-    root = get_code_root()
-    direct = os.path.join(root, BASELINE_FILE)
-    if os.path.isfile(direct):
-        return direct
-    try:
-        for name in os.listdir(root):
-            if name.lower() == BASELINE_FILE.lower() and os.path.isfile(os.path.join(root, name)):
-                return os.path.join(root, name)
-    except OSError as e:
-        logger.warning(f"[subagent_baseline] 查找 {BASELINE_FILE} 失败: {e}")
-    return direct
-
-
 def _resolve_path() -> str:
-    """优先 promptassets/(固定目录), 缺时回退代码库根旧位置并告警 — 小欧 2026-11-29 / 2026-12-11"""
+    """promptassets/(固定目录)内定位边界文件; 缺失由 load_baseline 按空清单 fail-closed — 小欧 2026-11-29 / 2026-12-11"""
     try:
         filename = get_config().get("tuning.subagent.baseline_filename")
     except Exception as e:  # 配置异常不得改变授权口径, 回退默认文件名
-        logger.warning(f"[subagent_baseline] 读取 baseline_file 配置失败, 用默认文件名: {e}")
+        logger.warning(f"[subagent_baseline] 读取 baseline_filename 配置失败, 用默认文件名: {e}")
         filename = None
-    asset = resolve_prompt_asset(filename, BASELINE_FILE)
-    if os.path.isfile(asset):
-        return asset
-    legacy = _resolve_in_root()
-    if os.path.isfile(legacy):
-        logger.warning(
-            f"[subagent_baseline] {BASELINE_FILE} 未在 promptassets/ 中找到, 回退代码库根旧位置: {legacy}")
-        return legacy
-    return asset
+    return resolve_prompt_asset(filename, BASELINE_FILE)
 
 
 def _parse_frontmatter(text: str) -> dict:

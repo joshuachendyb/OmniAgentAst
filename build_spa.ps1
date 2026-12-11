@@ -38,7 +38,6 @@ $distDir  = Join-Path $backend "dist\OmniAgentBackend"
 $distExe  = Join-Path $distDir "OmniAgentBackend.exe"
 $distWeb  = Join-Path $distDir "_internal\web\index.html"
 $distVer  = Join-Path $distDir "_internal\version.txt"
-$distSubagentTools = Join-Path $distDir "_internal\SubagentTools.md"
 $distPromptTemplate = Join-Path $distDir "_internal\promptassets\compaction_summary_template.txt"
 $distPromptSubagent = Join-Path $distDir "_internal\promptassets\SubagentTools.md"
 $distCloseScript = Join-Path $distDir "_internal\CloseOmniAgent.bat"
@@ -249,7 +248,6 @@ function Sync-ConfigFiles {
         @{ src = (Join-Path $root "version.txt"); dst = (Join-Path $distDir "_internal\version.txt") },
         @{ src = (Join-Path $backend "config.yaml.example"); dst = (Join-Path $distDir "_internal\config.yaml.example") },
         @{ src = (Join-Path $root "OmniAgent.md"); dst = (Join-Path $distDir "_internal\OmniAgent.md") },
-        @{ src = (Join-Path $root "SubagentTools.md"); dst = (Join-Path $distDir "_internal\SubagentTools.md") },
         @{ src = (Join-Path $root "promptassets\compaction_summary_template.txt"); dst = (Join-Path $distDir "_internal\promptassets\compaction_summary_template.txt") },
         @{ src = (Join-Path $root "promptassets\SubagentTools.md"); dst = (Join-Path $distDir "_internal\promptassets\SubagentTools.md") },
         @{ src = (Join-Path $root "CloseOmniAgent.bat"); dst = (Join-Path $distDir "_internal\CloseOmniAgent.bat") }
@@ -449,10 +447,6 @@ if (Test-Path $distVer) {
     $ver = Get-Content $distVer -TotalCount 1
     Write-OK "版本标识: $ver"
 } else { Write-Err "版本标识缺失: _internal/version.txt"; exit 1 }
-
-if (Test-Path $distSubagentTools) {
-    Write-OK "子Agent授权边界: _internal/SubagentTools.md (已嵌入)"
-} else { Write-Err "子Agent授权边界缺失: _internal/SubagentTools.md"; exit 1 }
 
 if (Test-Path $distPromptTemplate) {
     Write-OK "摘要模板: _internal/promptassets/compaction_summary_template.txt (已嵌入)"
