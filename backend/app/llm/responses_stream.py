@@ -11,6 +11,7 @@
 #   2026-12-11 小欧 逐 item 去重(Bug A/B/C/D/E 整治): 文本/推理增量与整段标记改按 item_id 分桶(原全局布尔致 done-only 三连发、多 message 后段丢失、completed 只取首条), 多 part 文本全段拼接 — 小欧 2026-12-11
 #   2026-12-11 小欧 终态与保真补齐: refusal 归一为正文、message phase 帧透传(回放仍不带 phase 防 muse 拒)、sidecar 带 reasoning_text 内容并用流式摘要补全、usage 保留 cached/reasoning 明细、failed 状态 meta.error_message 供消费侧抛错 — 小欧 2026-12-11
 #   2026-12-11 小欧 三堂会审整改: 分桶键升级 item+output/content/summary 索引并增整段对账后缀补发(多 part/缺 id 混合形态不丢不重)、删无消费的 phase 透传与帧内 phase 字段、非字符串文本守卫、usage 明细非 dict 守卫、失败错误三要素(code/type)透传供分类器判可重试 — 小欧 2026-12-11
+#   2026-12-11 小欧 提交后复审: 推理整段有索引对账候选取同 item 同 part 全部 kind 累积, 修 delta/done kind 漂移致整段重发(探针 S1/S2 实测复现, summary/text 内容相同即已送达) — 小欧 2026-12-11
 
 import json
 from typing import Any, Dict, Optional, Set
@@ -358,7 +359,9 @@ def _fold_emit_delta(norm: Dict, st: _DeltaFoldState) -> Optional[Dict]:
         _full = str(norm["reasoning_full"])
         _part_acc = st.reasoning_acc.get(_key, "")
         if _sub:
-            _suffix = _unsent_suffix(_full, [_part_acc])
+            # 有索引: 对账候选取同 item 同 part 全部 kind 的累积(summary/text 互为别名时内容相同即已送达, 防 kind 漂移重发) — 小欧 2026-12-11 复审
+            _cands = [_v for (_bb, _ss, _kk), _v in st.reasoning_acc.items() if _bb == _b and _ss == _sub]
+            _suffix = _unsent_suffix(_full, _cands)
         elif _had:
             _suffix = _full[len(_part_acc):] if _part_acc and _full.startswith(_part_acc) else ""
         else:
