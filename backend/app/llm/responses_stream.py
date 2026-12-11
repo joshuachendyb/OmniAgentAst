@@ -8,20 +8,20 @@
 # 编辑历史: 2026-12-10 小欧 推理状态闭环捕获侧: reasoning 项 done/completed 提取 sidecar(id/encrypted_content/summary) 透传帧层供回放; usage 键名归一(input/output→prompt/completion)
 #   2026-12-11 小欧 补 reasoning_text.delta 归一: 明文推理增量(subq 实测)入推理通道, done 整段快照不取防与增量重复 — 小欧 2026-12-11
 #   2026-12-11 小欧 reasoning done 兜底对齐 opencode onReasoningDone: reasoning_text.done/reasoning_summary_text.done/reasoning.done 整段仅全程无推理增量时入推理通道, 补 reasoning.delta 别名增量 — 小欧 2026-12-11
+#   2026-12-11 小欧 逐 item 去重(Bug A/B/C/D/E 整治): 文本/推理增量与整段标记改按 item_id 分桶(原全局布尔致 done-only 三连发、多 message 后段丢失、completed 只取首条), 多 part 文本全段拼接 — 小欧 2026-12-11
 
 import json
 from typing import Dict, Optional, Set
 
 
-def _first_output_text(content) -> Optional[str]:
-    """message.content 兼容 str(整体文本)/list(output_text 块), 取首段文本 — 小欧 2026-09-24 v3.7(修复 str 快照识别失效)
+def _output_text_of(content) -> Optional[str]:
+    """message.content 兼容 str(整体文本)/list(output_text 块), 全部文本段按序拼接 — 小欧 2026-09-24 v3.7(修复 str 快照识别失效); 2026-12-11 改全段拼接(原只取首段, 多 part 时后续段丢失)
     v3.7.1(小欧 2026-09-24) 已查 FUNCTIONS.md 无同能公用函数(text_utils 仅 XML 提取), 复用优先合规。"""
     if isinstance(content, str):
         return content or None
-    for cp in content or []:
-        if isinstance(cp, dict) and cp.get("type") == "output_text" and cp.get("text"):
-            return cp["text"]
-    return None
+    _parts = [cp["text"] for cp in content or []
+              if isinstance(cp, dict) and cp.get("type") == "output_text" and cp.get("text")]
+    return "".join(_parts) or None
 
 
 def _tool_meta(name, call_id, item_id, arguments, *, full=False, is_new=False) -> Dict:
@@ -82,16 +82,25 @@ def _chat_frame(delta: Dict, *, finish_reason: Optional[str] = None,
 
 
 class _DeltaFoldState:
-    """responses 流 chat delta 折叠状态(文本增量标记/工具建档表/参数增量去重集) — 小欧 2026-09-24 v3.7.1
-    函数化(主循环瘦身): 集中承载逐帧 emit 的去重状态, 供 _fold_emit_delta 单点读写。"""
+    """responses 流 chat delta 折叠状态(逐 item 文本/推理去重表/工具建档表/参数去重集) — 小欧 2026-09-24 v3.7.1
+    函数化(主循环瘦身): 集中承载逐帧 emit 的去重状态, 供 _fold_emit_delta 单点读写。
+    2026-12-11 改逐 item 分桶: 原全局布尔标记跨 message 污染(后一 message done 整段被误丢)且整段发出不置位致三连发, 改按 item_id 分桶对齐 opencode 逐 item 去重。"""
 
-    __slots__ = ("saw_text_delta", "saw_reasoning_delta", "tool_idx", "saw_tool_args_idx")
+    __slots__ = ("text_delta_items", "text_full_items", "reasoning_delta_items",
+                 "reasoning_full_items", "tool_idx", "saw_tool_args_idx")
 
     def __init__(self):
-        self.saw_text_delta = False             # 已 emit 过文本增量(delta): 其后整段文本快照丢弃防重复
-        self.saw_reasoning_delta = False        # 已 emit 过推理增量(delta): 其后 reasoning done 整段丢弃防重复(对齐 opencode onReasoningDone)
-        self.tool_idx: Dict[str, int] = {}      # 工具 item_id→稳定 index(并行工具不串槽)
-        self.saw_tool_args_idx: Set[int] = set()  # 已 emit 参数增量的 index 集(按工具分开, 防误弃其余工具快照)
+        self.text_delta_items: Set[str] = set()       # 已 emit 过文本增量的 item_id 集(无 id 事件归 "" 桶)
+        self.text_full_items: Set[str] = set()        # 已 emit 过文本整段的 item_id 集(防同 item 多帧快照连发)
+        self.reasoning_delta_items: Set[str] = set()  # 已 emit 过推理增量的 item_id 集
+        self.reasoning_full_items: Set[str] = set()   # 已 emit 过推理整段的 item_id 集
+        self.tool_idx: Dict[str, int] = {}            # 工具 item_id→稳定 index(并行工具不串槽)
+        self.saw_tool_args_idx: Set[int] = set()      # 已 emit 参数增量的 index 集(按工具分开, 防误弃其余工具快照)
+
+    def text_seen(self, item_id) -> bool:
+        """该 item 的文本是否已 emit 过(增量或整段任一) — 小欧 2026-12-11"""
+        _k = item_id or ""
+        return _k in self.text_delta_items or _k in self.text_full_items
 
 
 def _norm_responses_delta(data: Dict) -> Dict:
@@ -109,22 +118,22 @@ def _norm_responses_delta(data: Dict) -> Dict:
     et = data.get("type")
     if et == "response.output_text.delta":
         d = data.get("delta")
-        return {"content": d} if d else {}
+        return {"content": d, "item_id": data.get("item_id")} if d else {}
     if et in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.reasoning.delta"):   # 推理三增量别名同走推理通道: summary_text(OpenAI)/reasoning_text 明文(subq 实测 2026-12-11)/reasoning 别名, 均对齐 opencode — 小欧 2026-12-11
         d = data.get("delta")
-        return {"reasoning": d} if d else {}
-    if et in ("response.reasoning_text.done", "response.reasoning_summary_text.done", "response.reasoning.done"):   # 推理整段收尾: 仅作全程无增量时的兜底源(消费侧按 saw_reasoning_delta 择一防重复, 同 opencode onReasoningDone) — 小欧 2026-12-11
+        return {"reasoning": d, "item_id": data.get("item_id")} if d else {}
+    if et in ("response.reasoning_text.done", "response.reasoning_summary_text.done", "response.reasoning.done"):   # 推理整段收尾: 仅作该 item 全程无增量时的兜底源(消费侧按 item 分桶择一防重复, 同 opencode onReasoningDone) — 小欧 2026-12-11
         t = data.get("text")
-        return {"reasoning_full": t} if t else {}
+        return {"reasoning_full": t, "item_id": data.get("item_id")} if t else {}
     # v3.6 文本整段快照保底识别(仅流全程无 delta 增量时由消费侧作唯一来源) — 小欧 2026-09-24
     if et == "response.output_text.done":
         t = data.get("text")
-        return {"content_full": t} if t else {}
+        return {"content_full": t, "item_id": data.get("item_id")} if t else {}
     if et == "response.content_part.done":
         part = data.get("part") or {}
         if part.get("type") == "output_text":
             t = part.get("text")
-            return {"content_full": t} if t else {}
+            return {"content_full": t, "item_id": data.get("item_id")} if t else {}
     if et == "response.output_item.added":
         item = data.get("item") or {}
         if item.get("type") == "function_call":
@@ -148,8 +157,8 @@ def _norm_responses_delta(data: Dict) -> Dict:
                                        item.get("id") or item.get("call_id"),
                                        item.get("arguments") or "", full=True)}
         if item.get("type") == "message":   # v3.6 文本快照保底; v3.7 兼容 str/list content — 小欧 2026-09-24
-            t = _first_output_text(item.get("content"))
-            return {"content_full": t} if t else {}
+            t = _output_text_of(item.get("content"))
+            return {"content_full": t, "item_id": item.get("id")} if t else {}
     return {}
 
 
@@ -178,6 +187,7 @@ def _responses_completed_eval(ev: Dict) -> tuple:
     否则 stop; 同时顺路提取 message 文本快照(content_full, 兼容 str/list); usage 取 response.usage(实证位置)。"""
     resp = ev.get("response") or {}
     content_full = None
+    content_item_id = None
     fr = "stop"
     reasoning_items = []  # 2026-12-10 小欧 completed 回放兜底收集（done 事件未捕获时的补来源）
     if resp.get("incomplete_details"):
@@ -192,14 +202,20 @@ def _responses_completed_eval(ev: Dict) -> tuple:
                 _ri = _reasoning_item_of(oi)
                 if _ri:
                     reasoning_items.append(_ri)
-            elif oi.get("type") == "message" and content_full is None:
-                content_full = _first_output_text(oi.get("content"))
+            elif oi.get("type") == "message":
+                # 取最后一条有文本的 message(多 message 时 final 在后; 原只取首条会把 commentary 当全文) — 小欧 2026-12-11
+                _mt = _output_text_of(oi.get("content"))
+                if _mt:
+                    content_full = _mt
+                    content_item_id = oi.get("id") or ""
     usage = resp.get("usage")
     meta: Dict = {"finish_reason": fr}
     if usage:
         meta["usage"] = _normalize_usage(usage)
     if reasoning_items:
         meta["reasoning_items"] = reasoning_items
+    if content_item_id is not None:
+        meta["content_item_id"] = content_item_id
     return content_full, meta
 
 
@@ -208,17 +224,25 @@ def _fold_emit_delta(norm: Dict, st: _DeltaFoldState) -> Optional[Dict]:
     函数化(主循环瘦身): 文本增量→快照保底→推理增量→工具(建档/增量/整段按 index 去重)的
     emit 决策与状态读写收敛为单点, 主循环只剩"解析+落底 _chat_frame"两行。"""
     if norm.get("content"):
-        st.saw_text_delta = True
+        st.text_delta_items.add(norm.get("item_id") or "")
         return {"content": norm["content"]}
     if norm.get("content_full"):
-        # 整段文本快照保底: 全程无文本增量才作唯一来源(有增量→丢弃防重复)
-        return {"content": norm["content_full"]} if not st.saw_text_delta else None
+        # 整段文本快照保底: 同 item 无增量且整段未发过才作唯一来源(逐 item 分桶, 防同 item 多帧快照连发) — 小欧 2026-12-11
+        _k = norm.get("item_id") or ""
+        if st.text_seen(_k):
+            return None
+        st.text_full_items.add(_k)
+        return {"content": norm["content_full"]}
     if norm.get("reasoning_full"):
-        # 推理整段兜底: 全程无推理增量才作唯一来源(有增量则丢弃防重复, 同 content_full 口径) — 小欧 2026-12-11
-        return {"reasoning_content": norm["reasoning_full"]} if not st.saw_reasoning_delta else None
+        # 推理整段兜底: 同 item 无推理增量且整段未发过才发(逐 item 分桶, 同 content_full 口径) — 小欧 2026-12-11
+        _k = norm.get("item_id") or ""
+        if _k in st.reasoning_delta_items or _k in st.reasoning_full_items:
+            return None
+        st.reasoning_full_items.add(_k)
+        return {"reasoning_content": norm["reasoning_full"]}
     if norm.get("reasoning"):
         # v3.7 reasoning 增量: 独立通道, 与正文 content 互不干扰, 消费侧走 is_reasoning
-        st.saw_reasoning_delta = True
+        st.reasoning_delta_items.add(norm.get("item_id") or "")
         return {"reasoning_content": norm["reasoning"]}
     if norm.get("reasoning_item"):
         # 2026-12-10 小欧 推理状态闭环捕获：done 项 sidecar 直透帧层（不进显示通道，消费侧累积落历史回放）
