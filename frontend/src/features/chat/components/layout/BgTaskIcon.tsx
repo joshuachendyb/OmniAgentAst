@@ -1,10 +1,12 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 一任务一图标胶囊(两态/兜底图标/键盘可达/终态淡出)。
 // 编辑历史: 2026-12-07 小欧 - 加疑似失联态: stale 时灰化不呼吸, ariaLabel 报"疑似失联", 不当作活动态。
 // 编辑历史: 2026-12-11 小许 - 胶囊视觉升级(2026-12-10 定案): Unicode 字符换 antd 矢量图标; 固定呼吸换心跳驱动脉冲+新鲜度渐变; 终态 holding 按成败分色高亮 15 秒后转灰化保留(取消 8s 淡出幽灵占位); stale 琥珀橙+感叹号角标; 1s 秒拍全站共享 - 小许-2026-12-11
+// 编辑历史: 2026-12-11 小许 - 图标改 24 满格实心(E 组定案): 细线 antd 字形换自绘 24×24 色块(圆角 8 + 45% 白内框), 白字形画在色块上; 胶囊去内边距对齐输入框发送钮(24/padding 0); 角标改白底状态色 - 小许-2026-12-11
+// 编辑历史: 2026-12-11 小许 - 字形抽到共享图标组件 BgTaskKindIcon(src/components/BgTaskKindIcon): 本文件只留胶囊外壳与状态逻辑 - 小许-2026-12-11
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
- * 纯图标无文字; 按 kind 选矢量图标: shell CodeOutlined / delegate ApartmentOutlined / 未知 QuestionCircleOutlined 兜底;
+ * 纯图标无文字; 图标由 BgTaskKindIcon 绘制(24×24 满格实心色块 + 内描边, shell/delegate 白字形);
  * 主语义两态: active(心跳驱动脉冲+新鲜度渐变) / inactive(灰化静态保留), 终态另有 holding 过渡(按成败分色高亮 15 秒);
  * hover/focus 出单条浮层(受控, 父层管理开合); click/Enter 激活(二期接抽屉, 一期不传);
  * 不做 opacity 淡出, 灰化图标由 store 终态保留窗自然清理。
@@ -14,36 +16,28 @@
  */
 import React, { useEffect, useState } from 'react';
 import {
-  ApartmentOutlined,
   CheckCircleFilled,
-  CloseCircleOutlined,
-  CodeOutlined,
+  CloseCircleFilled,
   ExclamationCircleFilled,
-  QuestionCircleOutlined,
 } from '@ant-design/icons';
 
 import { PillShell } from '@/components/Layout/PillShell';
+import { BgTaskKindIcon, BG_TASK_ICON_BOX } from '@/components/BgTaskKindIcon';
 import { BgHoverPopover } from './BgHoverPopover';
 import {
   DEFAULT_HEARTBEAT_INTERVAL_S,
   type BgTaskView,
 } from '@/features/chat/streams/bgTasksStore';
-import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
+import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const HOLDING_MS = 15000;
 
-const ICON_BY_KIND: Record<string, React.ReactNode> = {
-  shell: <CodeOutlined />,
-  delegate: <ApartmentOutlined />,
-};
-const FALLBACK_ICON = <QuestionCircleOutlined />;
-
 const ICON_CSS = `
 @keyframes bgIconPulse { 0% { transform: scale(.7); opacity: .65; } 100% { transform: scale(2.2); opacity: 0; } }
-.bg-icon-pulse { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid currentColor; animation: bgIconPulse .9s ease-out forwards; pointer-events: none; }
+.bg-icon-pulse { position: absolute; inset: 0; border-radius: ${Radius.LG}px; border: 1.5px solid currentColor; animation: bgIconPulse .9s ease-out forwards; pointer-events: none; }
 .bg-icon-color { position: relative; display: inline-flex; transition: color .8s, opacity .8s; }
-.bg-icon-badge { position: absolute; right: -${Spacing.XS}px; top: -${Spacing.XS}px; font-size: ${FontSize.CAPTION}px; }
+.bg-icon-badge { position: absolute; right: -${Spacing.XS}px; top: -${Spacing.XS}px; display: inline-flex; align-items: center; justify-content: center; width: ${Spacing.LG}px; height: ${Spacing.LG}px; border-radius: 50%; background: ${Colors.BG.PRIMARY}; font-size: ${FontSize.CAPTION}px; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { .bg-icon-pulse { animation: none; } .bg-icon-color { transition: none; } }
 `;
 const ICON_STYLE_ID = 'bg-icon-style';
@@ -157,9 +151,17 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
           : activeColor;
   const holdingBadge =
     phase !== 'holding' ? null : task.state === 'failed' ? (
-      <CloseCircleOutlined className="bg-icon-badge" aria-hidden />
+      <CloseCircleFilled
+        className="bg-icon-badge"
+        style={{ color: Colors.ERROR_TEXT }}
+        aria-hidden
+      />
     ) : task.state === 'cancelled' ? null : (
-      <CheckCircleFilled className="bg-icon-badge" aria-hidden />
+      <CheckCircleFilled
+        className="bg-icon-badge"
+        style={{ color: Colors.PILL_SUCCESS }}
+        aria-hidden
+      />
     );
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
 
@@ -175,6 +177,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       }
       tooltip={<span />}
       ariaHaspopup
+      dense
       popover={{
         open,
         onOpenChange,
@@ -208,14 +211,22 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         data-task-key={task.taskKey}
         aria-hidden
         className="bg-icon-color"
-        style={{ fontSize: FontSize.PRIMARY, color: phaseColor }}
+        style={{
+          width: BG_TASK_ICON_BOX,
+          height: BG_TASK_ICON_BOX,
+          color: phaseColor,
+        }}
       >
-        {ICON_BY_KIND[task.kind] ?? FALLBACK_ICON}
+        <BgTaskKindIcon kind={task.kind} color={phaseColor} />
         {!isTerminal && !stale && (
           <span key={pulseKey} className="bg-icon-pulse" aria-hidden />
         )}
         {stale && (
-          <ExclamationCircleFilled className="bg-icon-badge" aria-hidden />
+          <ExclamationCircleFilled
+            className="bg-icon-badge"
+            style={{ color: Colors.ACCENT_ORANGE }}
+            aria-hidden
+          />
         )}
         {holdingBadge}
       </span>

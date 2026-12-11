@@ -2,6 +2,7 @@
 // 编辑历史: 2026-08-28 小欧 - ②B/b1: 去Space冗余+删zIndex100残留, gap统一
 // 编辑历史: 2026-12-07 小欧 - 新建会话左侧逐条渲染后台任务图标(会话级过滤/空态不渲染/浮层互斥/定位信号), 不新增插槽
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 同 kind 多图标加序号角标; 发起任务显示任务名(ownerTasks 解析); 图标区超量横向滚动防挤走主按钮 - 小许-2026-12-11
+// 编辑历史: 2026-12-11 小许 - 序号角标由右上移右下: 图标改 24 满格去内边距后, 右上与状态角标(完成/失败/失联)重叠 - 小许-2026-12-11
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -97,7 +98,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                   aria-hidden
                   style={{
                     position: 'absolute',
-                    top: -Spacing.XS,
+                    bottom: -Spacing.XS,
                     right: -Spacing.XS,
                     minWidth: Spacing.LG,
                     padding: `0 ${Spacing.XS / 2}px`,

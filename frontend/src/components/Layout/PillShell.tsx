@@ -11,6 +11,7 @@
 //   16+pad8=24 与顶栏 Button/Select 同高, 三胶囊不再各自声明字号 — 小欧-2026-11-03
 // 编辑历史: 2026-12-07 小欧 - 新增可选键盘 prop 与 Popover 受控分支(承载交互式浮层); 不传保持原行为
 // 编辑历史: 2026-12-08 小欧 - 交互浮层键盘可达: trigger 加 focus(Tab 聚焦即开)、补 aria-expanded — 小欧-2026-12-08
+// 编辑历史: 2026-12-11 小许 - 新增 dense: 去容器内边距, 供「图标本身即内容块」的胶囊(后台任务胶囊 24px 对齐发送钮) — 小许-2026-12-11
 import React, { type CSSProperties, type ReactNode } from 'react';
 import { Popover, Tooltip } from 'antd';
 import type { TooltipProps } from 'antd';
@@ -70,6 +71,8 @@ interface PillShellProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLSpanElement>) => void;
   /** 有交互式浮层时表达可展开语义(不传=原行为) */
   ariaHaspopup?: boolean;
+  /** 紧凑: 去容器内边距(图标本身即内容块时用, 不传=原 4/8 内边距) */
+  dense?: boolean;
   /** 交互式浮层分支(antd Popover 受控); 不传=纯展示胶囊维持 Tooltip 不变 */
   popover?: {
     open: boolean;
@@ -90,6 +93,7 @@ export const PillShell: React.FC<PillShellProps> = ({
   tabIndex,
   onKeyDown,
   ariaHaspopup,
+  dense,
   popover,
   children,
 }) => {
@@ -106,6 +110,7 @@ export const PillShell: React.FC<PillShellProps> = ({
       aria-expanded={popover ? popover.open : undefined}
       style={{
         ...SHELL_STYLE,
+        padding: dense ? 0 : SHELL_STYLE.padding,
         cursor: busy ? 'default' : onClick ? 'pointer' : 'help',
       }}
       onMouseEnter={(e) => {
