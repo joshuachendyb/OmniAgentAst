@@ -9,6 +9,7 @@
 #   没有 owner_task_id/session_id, 直推会弹出"会话 的任务已结束"的空通知 — 小欧-2026-12-05
 # 2026-12-06 - 小欧 - 字段命名统一: task_ended 载荷的 task_id/status 改 owner_task_id/state,
 #   与 Hub 事件/TaskRecord/前端 store 同名; 通知载荷 key 保持 task_id/status(外部契约)不变。
+# 2026-12-11 小欧 - 总线慢消费者溢出改哨兵断连后, 订阅者已被摘除且队列弃用; 本常驻消费者收到 __disconnect__ 须重订阅新队列, 否则推送静默死亡(SSE 端点靠重连, sink 无重连需自愈) — 小欧 2026-12-11
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -197,6 +198,11 @@ async def run_webpush_sink() -> None:
     try:
         while True:
             ev = await q.get()
+            if ev.get("type") == "__disconnect__":
+                # 总线溢出哨兵: 本消费者的旧队列已被清洗并摘除, 重订阅新队列继续消费(否则永久收不到事件) — 小欧 2026-12-11
+                bus.unsubscribe(q)
+                q = bus.subscribe()
+                continue
             if ev.get("type") not in _ALLOWED:
                 continue
             data = ev.get("data") or {}
