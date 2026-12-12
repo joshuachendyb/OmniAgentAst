@@ -29,6 +29,7 @@
 # 2026-12-12 小欧 - 主常量恢复 start 专属并与 start.txt 逐字同步; loop 未接入本文件（此前误同步 loop 内容已撤回） — 小欧-2026-12-12
 # 2026-12-12 小欧 - 配置准备就绪但运行时不接入 loop: 设置双键与打包双文件仅作准备, 本文件仍只按 start 键加载 start 模板 — 小欧-2026-12-12
 # 2026-12-12 小欧 - 三堂会审整改: 历史记录行移出 docstring 归位为文件头注释; 模板缺失告警改同一路径只报一次(防配置 stale 时每次压缩刷屏, 回退行为不变) — 小欧-2026-12-12
+# 2026-12-12 小欧 - 诊断日志补齐: 解析失败警告带具体原因(标记处数/重名段名/非法段名/子项宿主段), 成功加载打 info(路径+段清单), 回退内建点明原因, 路径解析与缓存命中打 debug — 小欧-2026-12-12
 import re
 import threading
 from dataclasses import dataclass
@@ -145,7 +146,7 @@ def _parse_template(text: str, path: str) -> Optional[SummaryPromptSpec]:
     lines = body.split("\n")
     marker_rows = [i for i, ln in enumerate(lines) if ln.strip() == SUMMARY_TAIL_MARKER]
     if len(marker_rows) != 1:
-        logger.warning(f"[summary_prompt] {SUMMARY_TAIL_MARKER} 缺失/重复/未独占一行, 回退内建: {path}")
+        logger.warning(f"[summary_prompt] {SUMMARY_TAIL_MARKER} 应恰有1处独占行, 实际{len(marker_rows)}处(0=缺失或未独占行, >1=重复), 回退内建: {path}")
         return None
     cut = marker_rows[0]
     template = "\n".join(lines[:cut]).strip()
@@ -162,15 +163,16 @@ def _parse_template(text: str, path: str) -> Optional[SummaryPromptSpec]:
         logger.warning(f"[summary_prompt] 模板无 L1 段名行, 回退内建: {path}")
         return None
     if len({s.lower() for s in sections}) != len(sections):
-        logger.warning(f"[summary_prompt] 模板段名重复, 回退内建: {path}")
+        logger.warning(f"[summary_prompt] 模板段名重复: {sorted({s.lower() for s in sections if [x.lower() for x in sections].count(s.lower()) > 1})}, 回退内建: {path}")
         return None
-    if any(not _L1_NAME_RE.match(s) for s in sections):
-        logger.warning(f"[summary_prompt] 模板段名非法, 回退内建: {path}")
+    bad_names = [s for s in sections if not _L1_NAME_RE.match(s)]
+    if bad_names:
+        logger.warning(f"[summary_prompt] 模板段名非法(仅限字母/数字/空格/下划线/连字符且须字母开头): {bad_names}, 回退内建: {path}")
         return None
     l2 = list(_L2_RE.finditer(template))
     l2_names = [m.group(1).strip() for m in l2]
     if len({s.lower() for s in l2_names}) != len(l2_names):
-        logger.warning(f"[summary_prompt] 模板 L2 子项重复, 回退内建: {path}")
+        logger.warning(f"[summary_prompt] 模板 L2 子项重复: {sorted({s.lower() for s in l2_names if [x.lower() for x in l2_names].count(s.lower()) > 1})}, 回退内建: {path}")
         return None
     owners = set()
     for m in l2:
@@ -180,7 +182,7 @@ def _parse_template(text: str, path: str) -> Optional[SummaryPromptSpec]:
             return None
         owners.add(max(prior))
     if len(owners) > 1:
-        logger.warning(f"[summary_prompt] 模板 L2 子项分散在多个 L1 段下, 回退内建: {path}")
+        logger.warning(f"[summary_prompt] 模板 L2 子项分散在 {len(owners)} 个段下(只许挂一个段), 宿主段: {[sections[[m.start() for m in l1].index(o)] for o in sorted(owners)]}, 回退内建: {path}")
         return None
     return SummaryPromptSpec(
         template=template,
@@ -209,13 +211,18 @@ def _load(path: str) -> SummaryPromptSpec:
         key = (st.st_mtime_ns, st.st_size)
         cached = _CACHE.get(path)
         if cached is not None and cached[0] == key:
+            logger.debug(f"[summary_prompt] 模板缓存命中: {path}")
             return cached[1]
         try:
             text = Path(path).read_text(encoding="utf-8-sig")  # 严格 UTF-8, 不做 GBK 猜测
         except (OSError, UnicodeDecodeError) as e:
             logger.warning(f"[summary_prompt] 模板读取/解码失败, 回退内建: {path}: {e}")
             return _fallback_spec()
-        spec = _parse_template(text, path) or _fallback_spec()
+        spec = _parse_template(text, path)
+        if spec is None:
+            logger.warning(f"[summary_prompt] 模板校验未过, 已回退内建兜底模板(具体原因见上一条解析警告): {path}")
+            return _fallback_spec()
+        logger.info(f"[summary_prompt] 模板已从文件加载: {path} sections={list(spec.sections)}")
         _CACHE[path] = (key, spec)
         return spec
 
@@ -229,4 +236,5 @@ def get_summary_spec() -> SummaryPromptSpec:
     except Exception as e:  # 配置异常不得中断压缩主链
         logger.warning(f"[summary_prompt] 读取模板配置失败, 用默认文件名: {e}")
     path = resolve_prompt_asset(filename, SUMMARY_TEMPLATE_FILENAME)
+    logger.debug(f"[summary_prompt] 模板路径解析: 配置值={filename!r} -> {path}")
     return _load(path)
