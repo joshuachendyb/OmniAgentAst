@@ -416,7 +416,8 @@ class ToolRetryEngine:
         小欧 2026-07-05: 新增 action_name/action_params 参数，LLM 能看到哪个工具/参数失败
         小欧 2026-07-23: 新增 hint 参数"""
         _head = message.replace("：", ":", 1).split(":", 1)[0].strip() if (":" in message or "：" in message) else ""
-        _suffix = _head if 0 < len(_head) <= 20 else ""
+        # 2026-12-12 小欧 - 短句只取中文场景短语: 英文异常/键名(KeyError、ValueError、url 等)进 message 即技术噪声, 真因已在 detail — 小欧-2026-12-12
+        _suffix = _head if 0 < len(_head) <= 20 and any("\u4e00" <= ch <= "\u9fff" for ch in _head) else ""
         return build_error(
             data={},
             llm_data=build_synthetic_llm_data(
