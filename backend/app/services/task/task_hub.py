@@ -40,6 +40,7 @@
 # 2026-12-11 小欧 配置对账整改: chat 并发缺省不再读 agent.max_concurrent_tasks 旧键;
 #   shell 并发不再读 tuning.concurrency.shell_max_background 旧键回退, 唯一真源 task_hub_kind_max.shell;
 #   登记 tuning.task_hub.heartbeat_interval_s 设置项(禁 backward) — 小欧-2026-12-11
+# 2026-12-12 小欧 - 配额归一委托全局助手 app.utils.coerce 单源(含非有限/布尔防御, 原本地拷贝删除); chat 配额钳下限 1(0 会令信号量永久排队, 与设置范围下限对齐) — 小欧-2026-12-12
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -194,23 +195,19 @@ class TaskHub:
 
     @staticmethod
     def _coerce_nonneg_int(value: Any, default: int) -> int:
-        """配额整数归一(2026-12-11 小欧 三堂会审整改): 布尔/小数/非数字回落默认, 不静默截断。"""
-        if value is None or isinstance(value, bool):
-            return default
-        try:
-            ivalue = int(value)
-        except (TypeError, ValueError):
-            return default
-        if isinstance(value, float) and value != ivalue:
-            return default
-        return max(0, ivalue)
+        """配额整数归一: 委托全局助手 app.utils.coerce.coerce_nonneg_int 单一真源(2026-12-12 小欧, 含 .inf/bool/小数防御)。"""
+        from app.utils.coerce import coerce_nonneg_int
+
+        return coerce_nonneg_int(value, default)
 
     def capacity(self, kind: str) -> int:
         """分类配额上限(读配置, 热更生效)。"""
         default = _KIND_DEFAULTS.get(kind, 0)
         key = f"tuning.concurrency.task_hub_kind_max.{kind}"
         value = get_config().get(key, None)
-        return self._coerce_nonneg_int(value, default)  # 0 是合法的"停用"配置, 不能当缺省
+        coerced = self._coerce_nonneg_int(value, default)
+        # 2026-12-12 小欧 - chat 配额钳下限 1: 0 会令 Semaphore(0) 永久排队(假停用语义), 与 registry 范围 [1,32] 对齐; 其余 kind 保留 0=停用语义
+        return max(1, coerced) if kind == KIND_CHAT else coerced
 
     def global_capacity(self) -> int:
         value = get_config().get("tuning.concurrency.task_hub_global_max", None)

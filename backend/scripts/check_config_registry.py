@@ -5,6 +5,7 @@
   2026-12-11 小欧 - 新建: 配置键三方对账(registry/模板/真实配置/.get 读取) — 小欧-2026-12-11
   2026-12-11 小欧 - 三堂会审整改: 消除自证循环(别名接收者追踪+动态键前缀检查+解析失败计失败+
     真实配置缺键降为告警+tool_lists 常量漂移校验+不引私有函数) — 小欧-2026-12-11
+  2026-12-12 小欧 - 默认值三方比对(registry vs 模板)+refs 子键字面量扫查+别名不动点追踪+冻结态模板路径订正 — 小欧-2026-12-12
 """
 from __future__ import annotations
 
@@ -32,6 +33,12 @@ GET_EXEMPTIONS: Dict[str, str] = {
     "ai": "provider section; dynamic provider keys are not individually registered",
     "media": "media section; registered child keys are checked separately",
     "tuning.refs": "refs section; registered ratios are checked separately",
+}
+
+# 默认值可合法不一致(模板占位/部署端口), 逐键注明(2026-12-12 小欧) — 其余键 registry 默认必须与模板字面量一致
+DEFAULT_DIFF_EXEMPTIONS: Dict[str, str] = {
+    "security.hitl.shell_readonly_prefixes": "template ships empty placeholder; real config supplies the prefix list",
+    "network.cors_origins": "template ships deployment port 2000; registry default is the vite dev port 5173",
 }
 
 # 键可合法缺席于模板(值由运行时注入/常量真源供给), 逐键注明 — 小欧-2026-12-11
@@ -124,25 +131,31 @@ def _factory_kind(node: ast.AST) -> Optional[str]:
 
 
 def _collect_aliases(tree: ast.AST) -> Dict[str, str]:
+    # 2026-12-12 小欧 - 不动点追踪: 别名链(a=b 别名接收者)迭代到稳定, 不再只追一层
     aliases: Dict[str, str] = {}
-    for node in ast.walk(tree):
-        targets: List[ast.AST] = []
-        value: Optional[ast.AST] = None
-        if isinstance(node, ast.Assign):
-            targets = list(node.targets)
-            value = node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            targets = [node.target]
-            value = node.value
-        if value is None:
-            continue
-        kind = _factory_kind(value)
-        if kind is None:
-            continue
-        for target in targets:
-            name = _unparse(target)
-            if name:
-                aliases[name] = kind
+    for _pass in range(8):
+        changed = False
+        for node in ast.walk(tree):
+            targets: List[ast.AST] = []
+            value: Optional[ast.AST] = None
+            if isinstance(node, ast.Assign):
+                targets = list(node.targets)
+                value = node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets = [node.target]
+                value = node.value
+            if value is None:
+                continue
+            kind = _factory_kind(value) or aliases.get(_unparse(value))
+            if kind is None:
+                continue
+            for target in targets:
+                name = _unparse(target)
+                if name and aliases.get(name) != kind:
+                    aliases[name] = kind
+                    changed = True
+        if not changed:
+            break
     return aliases
 
 
@@ -199,12 +212,30 @@ def scan_get_calls(app_dir: Path) -> tuple[List[GetCall], List[str]]:
     return calls, errors
 
 
+def scan_ratio_literal_keys(app_root: Path) -> set:
+    """扫查 _ratio_of(cfg, "子键") 字面量调用, 返回子键集合(2026-12-12 小欧)。"""
+    keys: set = set()
+    for path in sorted(app_root.rglob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=str(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "_ratio_of" and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)):
+                keys.add(node.args[1].value)
+    return keys
+
+
 def check_config_registry(
     real_config_path: Optional[Path] = None,
 ) -> tuple[List[str], List[str]]:
     code_root = Path(get_code_root())
     frozen_dir = get_frozen_dir()
-    template_path = (frozen_dir or code_root) / "backend" / "config.yaml.example"
+    # 2026-12-12 小欧 - 冻结态模板落 exe 同级(run_server._deploy_resources), 非 frozen/backend/; 开发态在代码根 backend/ 下
+    template_path = (frozen_dir / "config.yaml.example") if frozen_dir else (code_root / "backend" / "config.yaml.example")
     actual_config_path = real_config_path or Path(get_config_path())
 
     registry_keys = set(REGISTRY_INDEX)
@@ -237,6 +268,27 @@ def check_config_registry(
             failures.append(f"tool_list registry default drifted from constants: {key}")
         if key in template_flat and template_flat[key] != expected:
             failures.append(f"tool_list template literal drifted from constants: {key}")
+
+    # 默认值漂移校验(2026-12-12 小欧): registry 默认与模板字面量(归一数值/空容器后)必须一致, 豁免清单逐键注明
+    def _norm(v: Any) -> Any:
+        if isinstance(v, float) and v.is_integer():
+            return int(v)
+        if isinstance(v, (list, tuple)) and not v:
+            return ""
+        return v.strip() if isinstance(v, str) else v
+
+    for key in sorted(registry_keys & template_keys - set(DEFAULT_DIFF_EXEMPTIONS)):
+        if _norm(REGISTRY_INDEX[key].get("default")) != _norm(template_flat[key]):
+            failures.append(
+                f"default drifted registry={REGISTRY_INDEX[key].get('default')!r} template={template_flat[key]!r}: {key}")
+
+    # refs 子键字面量扫查(2026-12-12 小欧): _ratio_of(cfg, "子键") 须与 registry tuning.refs.* 键集对账, 字符串间接读取不再成盲区
+    refs_used = scan_ratio_literal_keys(BACKEND_ROOT / "app")
+    refs_registered = {k[len("tuning.refs."):] for k in registry_keys if k.startswith("tuning.refs.")}
+    for sub in sorted(refs_used - refs_registered):
+        failures.append(f"_ratio_of literal not registered: tuning.refs.{sub}")
+    for sub in sorted(refs_registered - refs_used):
+        failures.append(f"registered tuning.refs key never read via _ratio_of: tuning.refs.{sub}")
 
     scanned_calls, parse_errors = scan_get_calls(BACKEND_ROOT / "app")
     failures.extend(parse_errors)

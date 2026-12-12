@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
-**最后更新时间**: 2026-12-11
+**最后更新时间**: 2026-12-12
 **严禁^^ 写又臭又长的更新说明
 ---
 
@@ -28,6 +28,12 @@
 | `ensure_timestamp_milliseconds` | 确保时间戳转为毫秒 | ts_value | int |
 | `timestamp_for_filename` | 文件名时间戳 YYYYMMDD_HHMMSS | 无 | str |
 | `now_str` | 当前时间格式化字符串，默认 YYYY-MM-DD HH:MM:SS | fmt | str |
+
+### 1.1b 数值归一（coerce.py）— 小欧 2026-12-12
+
+| 函数名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `coerce_nonneg_int` | 配置归一为非负整数：None/bool/非有限(.inf)/小数/非数字回落默认 | value, default | int |
 
 ### 1.2 通用函数（display_utils.py）
 
@@ -477,6 +483,7 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `trim_budget_base` | **loop 裁剪预算基准唯一真源**：`ctx - tuning.trim.compaction_buffer - tuning.trim.tools_token_reserve`。消费方 `MessageBuilder._trim_signal`（信号三元组）、`trim_conv_threshold`、`trim_queue_budget`、`refs.limits.budget_base_of`（引用域同口径） | ctx: int | int |
 | `trim_conv_threshold` | **loop 裁剪触发阈值唯一真源**：`int(trim_budget_base(ctx) × tuning.trim.trigger_ratio)`。消费方 `_trim_signal` 的 abs_trigger 判定 | ctx: int | int |
 | `trim_queue_budget` | **loop 裁剪队列预算唯一真源**：`int(trim_budget_base(ctx) × trigger_ratio²)`（触发线之上再乘一次系数，保证裁完必低于触发线，否则裁了仍触发即死循环）。消费方 `trim_history`（再扣保护区占用） | ctx: int | int |
+| `get_summary_spec` / `SummaryPromptSpec` | 摘要模板加载单源（`summary_prompt.py`，2026-12-12 小欧补登）：读 promptassets txt→剥头注→分级校验→原子快照缓存（锁内 stat+读，mtime 热更，校验失败回退内建）；spec 必填贯穿 `_valid_summary_or_empty`，禁默认重载双快照 | 无 | SummaryPromptSpec |
 | `fmt_tok` | **token 体积紧凑文案唯一真源**（`services/agent/agent_utils.py`）：`<1000` 原值、`≥1000` 折K一位、`≥1_000_000` 折M一位，带 `tok` 单位（如 `500tok`/`38.0Ktok`/`1.5Mtok`）。2026-11-07 小欧 新建收口：消费方 `start_step` 摘要提示（全量/增量两路 log_print+SSE notice）、`react_step` 裁剪 notice、`refs.notice._tokens_text`（引用回执文案）——原各处原始 int 内联或 `_tokens_text` 私有只到k档，DRY 收口为公有 K/M 两档 | n: int | str |
 
 > 落点说明(2026-10-08 小欧): 真实 205 条实测，未降本 feed 135362 tok；本策略降至 86472 tok（省 36%）且摘要保住可核对的具体数字/签名/时间戳（纯全清零版 83673 tok 但摘要仅 1521 字符且失掉证据）。开关见 `compaction_constants.SUMMARY_PRUNE_TOOL_OUTPUT`，置 False 即刻回退全量喂。
@@ -1136,6 +1143,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
+| v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |
 | v5.61 | 2026-12-11 21:59:07 | **§1.30 新登记 Responses 流归一助手**: `llm/responses_stream.py` 的 `_output_text_of`/`_norm_responses_delta`/`_fold_emit_delta`+`_DeltaFoldState`/`_responses_completed_eval`/`_responses_error_message`（逐 item 去重、refusal 与失败终态、sidecar 保真） | 小欧 |
 | v5.60 | 2026-12-11 20:08:44 | **三堂会审整改**: §1.28 表格两行归位；promptassets 解析点口径不变（子Agent边界删根目录回退、只认 promptassets/） | 小欧 |

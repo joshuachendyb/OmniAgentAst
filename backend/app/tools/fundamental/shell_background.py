@@ -65,6 +65,7 @@
 #   (定位指针, 与 delegate 的 delegate_id 同范式); metrics 只留统计, 结束"内部 id 当标签画"噪音。
 # 2026-12-11 小欧 - 删除 tuning.concurrency.shell_max_background 旧键回退, 并发上限唯一真源 task_hub_kind_max.shell(禁 backward) — 小欧-2026-12-11
 # 2026-12-11 小欧 - 三堂会审整改: _BG_MAX 导入期取值改 _load_bg_max() 健壮归一(null/非数字/小数/布尔回落5) — 小欧-2026-12-11
+# 2026-12-12 小欧 - _load_bg_max 委托全局助手单源归一(含非有限/布尔防御), 本地拷贝删除, 导入期绝不抛错 — 小欧-2026-12-12
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -109,16 +110,11 @@ _KIND_SHELL = "shell"
 # 物理闸门上限仍在导入期冻结, Hub 逻辑配额可热更, 实际上限 = min(二者)。
 # 2026-12-11 小欧 - 三堂会审整改: 导入期取值健壮化 — null/非数字/小数/布尔一律回落 5, 杜绝 int() 在导入期抛错拖垮整应用启动 — 小欧-2026-12-11
 def _load_bg_max() -> int:
+    # 2026-12-12 小欧 - 委托全局助手单源(含 .inf/bool/小数防御), 导入期绝不抛错
+    from app.utils.coerce import coerce_nonneg_int
+
     raw = get_config().get("tuning.concurrency.task_hub_kind_max.shell", 5)
-    if isinstance(raw, bool):
-        return 5
-    try:
-        value = int(raw)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return 5
-    if isinstance(raw, float) and raw != value:
-        return 5
-    return max(1, value)
+    return max(1, coerce_nonneg_int(raw, 5))
 
 
 _BG_MAX = _load_bg_max()

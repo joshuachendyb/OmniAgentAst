@@ -9,6 +9,7 @@
 #   配置键 tuning.refs.* 仍可覆盖, 数值零变更 — 小欧-2026-10-31
 # 2026-11-03 小欧 - 阈值比例非法回落默认 WARNING→INFO(配置容错) — 小欧-2026-11-03
 # 2026-12-11 小欧 - 三堂会审整改: 四比例增单调钳制 single<=total<=reject, 交叉违规取相邻合法值并告警(手改 YAML 同样生效) — 小欧-2026-12-11
+# 2026-12-12 小欧 - _ratio_of 补防御: bool 拒绝(true 被 float() 当 1.0)、非有限过滤(.inf) — 小欧-2026-12-12
 """services.refs.limits — 引用预算阈值的唯一真源
 
 职责(单一职责): 由「本次生效模型的 context_length」派生出引用链路需要的全部阈值:
@@ -17,6 +18,7 @@
   browse_service.py:112 两处独立取值, 口径已分家); 本模块成为唯一入口, 改阈值只改一处。
 不读盘、不裁内容: 纯计算; 磁盘读取与内容降级归 resolver/budget, 职责边界不越。
 """
+import math
 from dataclasses import dataclass
 
 from app.config import get_config
@@ -68,12 +70,15 @@ def _ratio_of(cfg: dict, key: str, default: float) -> float:
     "引用不挤占上下文"的约束, 故非法值一律回落默认并留 warning 可查。
     """
     raw = cfg.get(key, default)
+    if isinstance(raw, bool):  # 2026-12-12 小欧 - bool 不是比例: true 会被 float() 静默当 1.0 全放
+        logger.info("[refs] 阈值比例非法(%s=%r), 回落默认 %s", key, raw, default)
+        return default
     try:
         value = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.info("[refs] 阈值比例非法(%s=%r), 回落默认 %s", key, raw, default)  # 2026-11-03 小欧: 配置容错, 降 INFO
         return default
-    if not 0 < value <= 1:
+    if not math.isfinite(value) or not 0 < value <= 1:  # 2026-12-12 小欧 - .inf 同样回落
         logger.warning("[refs] 阈值比例越界(%s=%s), 回落默认 %s", key, value, default)
         return default
     return value
