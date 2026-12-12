@@ -18,6 +18,15 @@
 #   timeout=None 按 app.proc_host.DEFAULT_TIMEOUT 单一上限; 客户端函数级惰性导入防循环。
 
 # 2026-11-26 - 小欧 - 目录归位: 由 app/utils 迁入 app/proc 进程域包, 仅改导入路径, 逻辑零变化。
+
+# 2026-12-13 小欧 - text 未指定编码改走 text_codec 自动判定解码: locale 首选编码在 UTF8 模式下恒 utf-8,
+#   GBK 控制台输出(ping)严格解码崩 UnicodeDecodeError; 显式 encoding/errors 时沿用原口径
+
+# 2026-12-13 小欧 - 订正同日自动解码契约破口: stdout/stderr 恢复纯文本(subprocess.run 等价),
+#   元组进 stdout 会让全部 `in`/str 调用方静默失效(阶段五契约测试实证), 属退化非新契约。
+#   三堂会审再订正: verdict 全仓零消费方, 不挂 stdout_verdict/stderr_verdict 属性(YAGNI), _decode_out 直返文本。
+
+
 """proc_io — 零线程子进程管道 I/O — 小欧 2026-11-04
 
 【为什么自研】`Popen.communicate()` 每次调用都会 `Thread.start()` 1~3 条 `_readerthread`
@@ -181,6 +190,15 @@ def _decode(data: bytes, encoding, errors):
     return data.decode(encoding, errors or "strict")
 
 
+def _decode_out(data: bytes, encoding, errors, auto: bool):
+    # 2026-12-13 小欧 - 未指定编码走统一自动判定(text_codec 单一真源), 不再赌 locale 首选编码
+    if auto:
+        from app.utils.text_codec import decode_text_normalized
+        text, _verdict = decode_text_normalized(data)  # verdict 无消费方, 只取文本
+        return text
+    return _decode(data, encoding, errors)
+
+
 def run(args, *, timeout=None, cwd=None, env=None, shell=False,
         encoding=None, errors=None, text=False, capture_output=True, creationflags=0):
     """`subprocess.run` 的等价入口(只覆盖本库实际用到的参数) — 2026-11-04 小欧
@@ -195,7 +213,10 @@ def run(args, *, timeout=None, cwd=None, env=None, shell=False,
         超时→TimeoutExpired(携带已读输出)。
     capture_output 仅为签名兼容(恒为 True)。
     """
-    if text and encoding is None:
+    # 2026-12-13 小欧 - UTF8 模式下 locale 首选编码恒 utf-8, GBK 控制台输出严格解码必崩;
+    #   未指定编码且未指定 errors 时改自动判定解码, 显式指定时沿用原口径(严格)。
+    _auto_decode = text and encoding is None and errors is None
+    if text and encoding is None and not _auto_decode:
         encoding = locale.getpreferredencoding(False)
     if shell:
         raise ValueError("proc_io.run 已收敛到进程宿主, 不支持 shell=True: 请显式传 argv")
@@ -203,8 +224,8 @@ def run(args, *, timeout=None, cwd=None, env=None, shell=False,
         raise ValueError(
             f"proc_io.run 宿主路径仅支持 CREATE_NO_WINDOW(宿主已默认启用), "
             f"无法透传 creationflags={creationflags}")
-    from app.proc.constants import DEFAULT_TIMEOUT  # 函数级: 保持本模块 import 零副作用
     from app.proc import client as host_client  # 函数级: client 亦惰性导入本模块, 防循环
+    from app.proc.constants import DEFAULT_TIMEOUT  # 函数级: 保持本模块 import 零副作用
     if timeout is None:
         timeout = DEFAULT_TIMEOUT
     try:
@@ -217,10 +238,9 @@ def run(args, *, timeout=None, cwd=None, env=None, shell=False,
         raise OSError(str(e)) from e
     if truncated:
         err_b += TRUNCATED_NOTE     # 截断必须对调用方可见(subprocess.run 不会静默丢)
+    # 2026-12-13 小欧 - stdout/stderr 恒纯文本(subprocess.run 等价契约); verdict 无消费方不挂属性
+    _out_text = _decode_out(out_b, encoding, errors, _auto_decode)
+    _err_text = _decode_out(err_b, encoding, errors, _auto_decode)
     if timed_out:
-        raise subprocess.TimeoutExpired(args, timeout,
-                                        output=_decode(out_b, encoding, errors),
-                                        stderr=_decode(err_b, encoding, errors))
-    return subprocess.CompletedProcess(args, rc,
-                                       stdout=_decode(out_b, encoding, errors),
-                                       stderr=_decode(err_b, encoding, errors))
+        raise subprocess.TimeoutExpired(args, timeout, output=_out_text, stderr=_err_text)
+    return subprocess.CompletedProcess(args, rc, stdout=_out_text, stderr=_err_text)

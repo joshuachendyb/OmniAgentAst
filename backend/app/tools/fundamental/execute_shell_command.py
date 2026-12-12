@@ -267,7 +267,7 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
        │
        ├── shell_type="cmd" ─────────────────────────────────────
        │   │
-       │   ├── [入] .bat文件写入 locale.getpreferredencoding()
+       │   ├── [入] .bat文件写入 _bat_encoding()(GetOEMCP 真实代码页)
        │   │   2026-07-07 小欧 修复
        │   │   改为gbk匹配cmd.exe OEM代码页,避免中文乱码
        │   │   (原用utf-8写, cmd.exe按gbk读,中文全乱)
@@ -329,6 +329,15 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
 #   import 排序 I001、E701 多语句、W293 空行空白全部清零。
 # 2026-12-08 小欧 - status.message 收敛为三态词; warning 用完成但有警告
 # 2026-12-08 小欧 - warning detail 复用 _warn_msg(与 summary 同源); summary 保持原文
+
+# 2026-12-13 小欧 - bat 编码判定改 locale.getpreferredencoding(False): UTF8 模式下(True)恒返 utf-8
+#   会把 GBK bat 写成 UTF-8 致 cmd 中文命令乱码失败, (False) 取系统 ANSI 与控制台代码页一致
+
+# 2026-12-13 小欧 - 再订正: UTF8 模式下 (False) 同样返 utf-8(不取 ANSI), 上述判定有误;
+#   bat 编码改 _bat_encoding() 取 GetOEMCP 真值(cmd 实际代码页), 前台/后台两写入点共用。
+#   三堂会审同步: 顶部 cmd 分支流程图 [入] 行同步为 _bat_encoding(), 与代码一致。
+
+
 import locale
 import os
 import re
@@ -338,6 +347,17 @@ import threading
 import time as _time_mod
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
+
+
+def _bat_encoding() -> str:
+    """cmd 读 .bat 的代码页 = OEMCP; UTF8 模式下 locale 首选恒 utf-8 不可信 — 小欧 2026-12-13"""
+    try:
+        import ctypes
+        return f"cp{ctypes.windll.kernel32.GetOEMCP()}"
+    except Exception:
+        return locale.getpreferredencoding(False)
+
+
 
 # 2026-11-06 小欧 - 去池化: 每条命令独立子进程, 跑完即销毁; 全局仅一个并发信号量管内存。
 #   拿名额有界等待(用工具剩余 timeout), 拿不到明确失败; try/finally 必还, 卡死只毁自己这次调用。
@@ -1390,7 +1410,7 @@ def shell(
                 if shell_type == "cmd":
                     # 启动脚本路径走 shell_background.bat_sidecar_path(与清理侧同一单源)
                     bat_path = shell_background.bat_sidecar_path(outfile)
-                    with open(bat_path, "w", encoding=locale.getpreferredencoding(), errors="replace") as f:
+                    with open(bat_path, "w", encoding=_bat_encoding(), errors="replace") as f:
                         f.write('@echo off\r\n' + cmd + '\r\n' + 'exit /b %errorlevel%\r\n')
                     # 原实现是 f'"{bat_path}"' + shell=True, 多一层 cmd 解析; 改 list 由宿主直接 CreateProcessW
                     return ["cmd.exe", "/c", bat_path], _sanitize_env()
@@ -1468,7 +1488,7 @@ def shell(
             # 写入 .bat 执行，绕过 cmd.exe /c 的引号解析 bug — 小欧 2026-07-05
             # cmd.exe读.bat用的是系统OEM编码(中文Win=gbk)，utf-8写入会乱 — 小欧 2026-07-07
             # 2026-11-20 小欧: 落点改会话 temp 目录(用完即弃), 唯一文件名仍由 mkstemp 保证
-            bat_encoding = locale.getpreferredencoding()
+            bat_encoding = _bat_encoding()
             bat_fd, bat_path = tempfile.mkstemp(suffix='.bat', text=True, dir=get_tool_dir("temp"))
             try:
                 with os.fdopen(bat_fd, 'w', encoding=bat_encoding, errors='replace') as f:
