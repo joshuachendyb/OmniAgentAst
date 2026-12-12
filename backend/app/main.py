@@ -109,6 +109,7 @@
 #   限定主循环, tools 层不反向依赖 services, 统一经启动代码注入(与既有通知路由同范式)。
 # 2026-12-06 小欧 - 后台通知路由模块改名 bg_shell_notifier→background_notifier(通用路由 shell/subagent 共用), startup import 路径同步; ruff 清 I001 import 排序(5处)
 # 2026-12-06 13:58 小欧 - 命名整改: notify_bg_shell_done→handle_shell_completion(shell完成编排,名副实), startup 注入同步
+# 2026-12-12 小欧 - 生命周期持久通道播种前移至 sink/定时器拉起之前(startup 最前段): 杜绝播种窗口内 publish 占号不落库、播种回绕复用 id
 
 import asyncio
 import sys
@@ -727,6 +728,13 @@ async def startup_event():
     db.init()
     logger.info(f"[启动耗时] db.init: {time.time()-_t0:.3f}s")
 
+    # 2026-12-12 小欧 - 生命周期持久通道播种+起写协程前移到一切事件生产者(sink/定时器)之前: 杜绝播种窗口内 publish 占 id 又不落库、播种回绕复用 id
+    try:
+        from app.services.task.event_bus import start_lifecycle_persistence
+        await start_lifecycle_persistence()
+    except Exception as _e:
+        logger.error(f"[EventBus] 生命周期持久通道启动失败(可靠通道降级): {_e!r}")
+
     # 2026-11-29 小欧 - WebPush sink: 事件内核第二个出口(DB 建表完成后拉起, 强引用防 GC) — 小欧-2026-11-29
     from app.services.push.webpush_sink import run_webpush_sink
     global _webpush_sink_ref
@@ -764,13 +772,6 @@ async def startup_event():
     _start_cleanup_task()
     logger.info(f"[启动耗时] _start_cleanup_task: {time.time()-_t2:.3f}s")
     _start_journal_retention_task()   # [63] 3.6.7：Journal 保留期清理；保留期读 tuning.live_front 配置
-    # 2026-12-07 小欧 - 生命周期事件持久写通道: 播种全局游标(DB 最大值)+起单写协程。
-    #   必须早于对外服务就绪, 否则 _next_id 从 0 起可能与库内 id 重号; 失败降级不阻断启动(实时流仍可用)。
-    try:
-        from app.services.task.event_bus import start_lifecycle_persistence
-        await start_lifecycle_persistence()
-    except Exception as _e:
-        logger.error(f"[EventBus] 生命周期持久通道启动失败(可靠通道降级): {_e!r}")
     _start_monitoring_retention_task()  # 2026-11-03 xiaoou: monitoring.db retention (http/metrics 7d, task/llm 30d), never on request path
     # 2026-11-03 小欧 - chat_retention 启动参数: 只读 system.chat_retention_days(单一真源, 禁 backward),
     #   get_config() 单次; int() 失败降级 0 仅告警, 不让坏值抛穿启动。

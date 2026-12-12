@@ -14,6 +14,7 @@
 # 2026-12-08 小欧 - 屏障 set_result 加 done 守卫: flush 超时会 cancel barrier future, 写协程再 set_result 抛 InvalidStateError 且无 except 兜底会终结写协程致可靠通道静默死亡
 # 2026-12-11 小欧 - epoch 纪元往返整套删除: 持久化连续 id 后 epoch 不参与任何判断(前端回传后端从未读), 删字段+属性+ready回传, 库重置归零继续由游标越界判断负责 — 小欧 2026-12-11
 # 2026-12-11 小欧 - 慢消费者溢出改断开哨兵: 队列满不再弃最旧静默丢帧(不可再生事件会丢且前端不断线不知情), 而是清队列+入 __disconnect__ 哨兵强制断连, 前端凭持久游标重连回放补齐(已落库真源不丢) — 小欧 2026-12-11
+# 2026-12-12 小欧 - 播种改 max 防回绕(启动窗口已分配号不被覆盖); flush 改返回完成与否并记错(深度/最大号), 超时不再静默吞; 写队列积压节流告警 — 小欧-2026-12-12
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -149,7 +150,7 @@ class EventBus:
         #   INSERT OR IGNORE 会静默吞掉新事件。此处 fail-closed 交给 main 走"可靠通道不可用"降级
         #   (实时广播仍可用, 仅不落库/不可回放), 由 main 记错并跳过启动。
         try:
-            self._next_id = await lifecycle_journal.max_id()
+            self._next_id = max(self._next_id, await lifecycle_journal.max_id())  # 2026-12-12 小欧 - 防播种竞态回绕: 播种前已分配的 id 不得被覆盖复用
         except Exception as exc:
             logger.error(f"[EventBus] 游标播种失败, 拒绝启动持久通道(防 id 重号丢事件): {exc!r}")
             raise
@@ -184,19 +185,25 @@ class EventBus:
                         f"id={ev.get('event_id')} type={ev.get('type')}: {exc!r}")
             finally:
                 q.task_done()
+                _depth = q.qsize()  # 2026-12-12 小欧 - 无界队列深度告警(节流: 每跨千报一次), 防写滞后静默堆积
+                if _depth >= 1000 and _depth % 1000 == 0:
+                    logger.warning(f"[EventBus] 持久写队列积压 depth={_depth} max_id={self._next_id}")
 
-    async def flush(self, timeout: float = 3.0) -> None:
+    async def flush(self, timeout: float = 3.0) -> bool:
         """屏障: 等待此前入队事件全部落库。供 SSE 回放前收敛, 消除"已发布未落库"与
-        "回放已读库"之间的缝隙。写通道未启动或无积压时立即返回。— 小欧-2026-12-07
+        "回放已读库"之间的缝隙。写通道未启动或无积压时立即返回 True。
+        返回 False=屏障未完成(队列中仍有事件未落库), 调用方须重试或保留水位, 不得静默放行。— 小欧-2026-12-07, 2026-12-12 小欧 改返回值契约
         """
         if self._persist_q is None:
-            return
+            return True
         fut = asyncio.get_running_loop().create_future()
         self._persist_q.put_nowait((_Q_BARRIER, fut))
         try:
             await asyncio.wait_for(fut, timeout)
-        except Exception:
-            pass    # 屏障超时不阻断连接: 回放/实时仍可用, 仅极小概率漏一帧(对账仍兜底)
+            return True
+        except Exception as exc:
+            logger.error(f"[EventBus] flush 屏障超时未完成 depth={self._persist_q.qsize()} max_id={self._next_id}: {exc!r}")  # 2026-12-12 小欧 - 超时不再吞没: 记错并回 False 由调用方处置
+            return False
 
     async def stop_persistence(self) -> None:
         """停机时并入 STOP 标记, 排空在途事件后退出。— 小欧-2026-12-07"""

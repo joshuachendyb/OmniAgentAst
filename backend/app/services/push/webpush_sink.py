@@ -11,6 +11,7 @@
 #   与 Hub 事件/TaskRecord/前端 store 同名; 通知载荷 key 保持 task_id/status(外部契约)不变。
 # 2026-12-11 小欧 - 总线慢消费者溢出改哨兵断连后, 订阅者已被摘除且队列弃用; 本常驻消费者收到 __disconnect__ 须重订阅新队列, 否则推送静默死亡(SSE 端点靠重连, sink 无重连需自愈) — 小欧 2026-12-11
 # 2026-12-11 小欧 - 统一消费者不变式: 逐条事件处理隔离失败(单条异常只记日志跳过, 常驻循环永生) + 水位 last_seen_int 诚实推进(处理前推进, 毒丸不循环) + 溢出重订阅后经落库真源补放缺口 — 小欧 2026-12-11
+# 2026-12-12 小欧 - 可靠性收口: 读订阅瞬时故障上抛不伪装空订阅; 水位改处理成功后推进(全部带号事件推进), 失败保留下一帧重试一次; 补放屏障两次未完成保留水位; 逐订阅并发推送; "永生"表述限定为单条失败不退出循环 — 小欧-2026-12-12
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -89,11 +90,12 @@ async def _read_subs() -> List[Dict[str, Any]]:
             for r in rows
         ]
 
+    # 2026-12-12 小欧 - DB 瞬时故障向上抛, 不得伪装成"无订阅"被水位推进吞掉推送; 调用方按保留水位重试
     try:
         return await db.atxn("chat", _q)
     except Exception as e:
         logger.warning(f"[WebPush] 读取订阅失败: {e!r}")
-        return []
+        raise
 
 
 def _normalize_kind(raw: Any) -> str:
@@ -211,11 +213,15 @@ async def _process_event(ev: Dict[str, Any]) -> None:
     sub_claim = subject()
     payload = json.dumps(item, ensure_ascii=False)
     ev_type = ev.get("type")
-    for sub in subs:
-        if not _type_enabled(ev_type, data, sub["types"]):
-            continue
-        bad = await _push_one(sub, payload, private_pem, sub_claim)
-        if bad:
+    # 2026-12-12 小欧 - 逐订阅并发推送: 单条 10s 超时不再串行拖住整批
+    targets = [s for s in subs if _type_enabled(ev_type, data, s["types"])]
+    results = await asyncio.gather(
+        *(_push_one(s, payload, private_pem, sub_claim) for s in targets),
+        return_exceptions=True)
+    for sub, res in zip(targets, results):
+        if isinstance(res, Exception):
+            logger.warning(f"[WebPush] 推送异常 endpoint={sub['endpoint'][:48]}: {res!r}")
+        elif res:
             await _delete_sub(sub["endpoint"])
 
 
@@ -225,7 +231,9 @@ async def _replay_missed(last_seen: int) -> int:
     先 flash 屏障等在途事件落库再分页回放; 回放期间新队列照常收实时帧, 主循环按水位去重防重叠双推 — 小欧 2026-12-11"""
     from app.services.task import lifecycle_journal
 
-    await bus.flush()
+    # 2026-12-12 小欧 - 屏障未完成不得读库补放: 重试一次仍未完成抛错, 调用方保留水位待下次重试(不密封缺口)
+    if not await bus.flush() and not await bus.flush():
+        raise RuntimeError("[WebPush] flush 屏障两次未完成, 保留水位待重试")
     sent_max = last_seen
     while True:
         rows = await lifecycle_journal.read_after(sent_max)
@@ -238,8 +246,9 @@ async def _replay_missed(last_seen: int) -> int:
                         {"event_id": eid, "type": etype, "session_id": sid, "data": payload})
                 except asyncio.CancelledError:
                     raise
-                except Exception as exc:  # 单条失败只记日志跳过, 不中断补放其余事件 — 小欧 2026-12-11
+                except Exception as exc:  # 2026-12-12 小欧 - 单条失败不推进水位并停止本轮补放(瞬时故障可待下次重试; 毒丸由下次溢出时同样停在此条, 不再静默跳过)
                     logger.warning(f"[WebPush] 补放单条失败 id={eid} type={etype}: {exc!r}")
+                    return sent_max
             if eid > sent_max:
                 sent_max = eid
         if len(rows) < lifecycle_journal.PAGE_SIZE:
@@ -250,9 +259,10 @@ async def _replay_missed(last_seen: int) -> int:
 async def run_webpush_sink() -> None:
     """常驻消费: 启动时拿一条队列, cancel 时 finally 退订。由 main.startup_event 经 spawn_bg 拉起。
 
-    消费者永生不变式: 逐条处理失败只记日志跳过(水位处理前推进, 毒丸不循环), 循环本身不因单条异常退出;
+    消费者不变式: 单条失败不退出循环(2026-12-12 小欧 订正"永生"表述——外层异常仍退出循环并退订, 由启动监督拉起); 水位仅在处理成功后推进, 失败事件保留待下一帧前重试一次;
     溢出哨兵时重订阅新队列并经落库真源补放缺口(_replay_missed) — 小欧 2026-12-11"""
     q = bus.subscribe()
+    pending_ev = None  # 2026-12-12 小欧 - 处理失败保留的事件: 下一帧处理前重试一次, 再失败丢弃防毒丸头堵
     last_seen = bus.max_event_id  # 启动水位: 只消费订阅之后的新事件(与 SSE 端首连丢弃历史同口径, 不补推历史通知) — 小欧 2026-12-11
     logger.info("[WebPush] sink 已启动, 等待 task_ended / hitl_pending")
     try:
@@ -268,21 +278,37 @@ async def run_webpush_sink() -> None:
                     raise
                 except Exception as exc:  # 补放失败不杀循环: 下一条实时优先, 下次溢出再补 — 小欧 2026-12-11
                     logger.warning(f"[WebPush] 溢出补放失败(继续实时消费): {exc!r}")
-                continue
-            if ev.get("type") not in _ALLOWED:
+                pending_ev = None  # 补放已从落库真源覆盖缺口(含保留事件), 清保留
                 continue
             _eid = ev.get("event_id")
-            if isinstance(_eid, int) and _eid > 0:
-                if _eid <= last_seen:
-                    continue  # 回放/实时重叠去重(水位已处理过) — 小欧 2026-12-11
-                last_seen = _eid  # 处理前先推进水位: 单条失败不重试不循环(毒丸隔离), 失败已记日志 — 小欧 2026-12-11
+            _has_id = isinstance(_eid, int) and _eid > 0
+            if pending_ev is not None:  # 2026-12-12 小欧 - 上一帧失败先重试一次(瞬时 DB 故障自愈); 再失败丢弃并推进至其 id, 防毒丸永久头堵
+                _piv = pending_ev.get("event_id")
+                try:
+                    await _process_event(pending_ev)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning(f"[WebPush] 保留事件重试仍失败丢弃 id={_piv}: {exc!r}")
+                if isinstance(_piv, int) and _piv > last_seen:
+                    last_seen = _piv
+                pending_ev = None
+            if ev.get("type") not in _ALLOWED:
+                if _has_id and _eid > last_seen:  # 2026-12-12 小欧 - 水位对全部带 id 事件推进: 非白名单只跳过处理, 不跳水位
+                    last_seen = _eid
+                continue
+            if _has_id and _eid <= last_seen:
+                continue  # 回放/实时重叠去重(水位已处理过) — 小欧 2026-12-11
             try:
                 await _process_event(ev)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # 单条异常隔离: 记录跳过, 常驻循环永生(原外层 except 会整循环退出) — 小欧 2026-12-11
+            except Exception as exc:  # 单条异常隔离: 保留水位待下一帧重试一次, 不推进(2026-12-12 小欧)
                 logger.warning(f"[WebPush] 单条事件处理失败已跳过 type={ev.get('type')}: {exc!r}")
+                pending_ev = ev
                 continue
+            if _has_id:  # 成功后才推进水位 — 小欧 2026-12-12
+                last_seen = _eid
     except asyncio.CancelledError:
         raise
     except Exception as e:

@@ -41,6 +41,7 @@
 # 2026-12-07 - 小欧 - 新增两个只读端点: current 取单条运行态快照, output 取展开态输出采样;
 #   二者共用 Hub 采样构造, 不建常驻轮询、不改任何台账状态。
 # 2026-12-07 - 小欧 - output 端点 delegate 摘要改读 result.summary(对齐设计 6.3 的 result{ref, summary})
+# 2026-12-12 - 小欧 - SSE 回放前 flush 屏障未完成时重试一次(屏障改返回是否完成, 超时不再静默放行漏帧)
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -250,8 +251,9 @@ async def chat_events_stream(
         q = bus.subscribe()
         heartbeat = asyncio.create_task(_heartbeat_pump(q))
         try:
-            # 屏障: 等订阅前已入队的事件全部落库, 消除"回放读库"与"实时队列"之间的缝隙
-            await bus.flush()
+            # 屏障: 等订阅前已入队的事件全部落库, 消除"回放读库"与"实时队列"之间的缝隙; 2026-12-12 小欧 - 首访未完成重试一次(再等至多 3 秒)仍超时才放行并已记错
+            if not await bus.flush():
+                await bus.flush()
             max_id = await lifecycle_journal.max_id()
             # 首帧: 带库内最大 id, 前端据此判断手里游标是否越过(库被重置)而需归零
             yield _sse_frame({"event_id": 0, "type": "ready", "session_id": None,
