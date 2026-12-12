@@ -3,6 +3,7 @@
 // 编辑历史: 2026-11-02 小欧 - 版式定稿: 白色卡片浮层(浅底文字令牌), 字号收14/12两档, 键值行改栅格40px对齐 — 小欧-2026-11-02
 // 编辑历史: 2026-12-07 小欧 - 新增可选 sections 分区列表变体(作 Popover 内容), 不传保持原行为
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: minWidth 用 min() 防极窄屏撑破; 分组小标题 TERTIARY(2.85:1)→MUTED(5.74:1); ok 状态点改 PILL_SUCCESS 深绿(2.27→5.59:1) - 小许-2026-12-11
+// 编辑历史: 2026-12-12 小欧 - ok 状态点色收敛至 tone.ts 的 TONE_COLOR 单源(深绿), 本文件不再自带第二真源三元式 - 小欧-2026-12-12
 import React, { type CSSProperties } from 'react';
 import {
   Spacing,
@@ -97,7 +98,7 @@ export const PillTip: React.FC<PillTipProps> = ({
           width: DOT_SIZE,
           height: DOT_SIZE,
           borderRadius: '50%',
-          background: tone === 'ok' ? Colors.PILL_SUCCESS : TONE_COLOR[tone],
+          background: TONE_COLOR[tone], // 2026-12-12 小欧 - 点色单源走 TONE_COLOR(ok 深绿在 tone.ts 收敛)
           flex: '0 0 auto',
         }}
       />

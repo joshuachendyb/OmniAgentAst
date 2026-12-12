@@ -1,6 +1,7 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 单条浮层(base 全显 + delegate 二级分区 + 耗时本地重算 + 定位)。
 // 编辑历史: 2026-12-07 小欧 - 状态文案加疑似失联: 通道健康下心跳缺失 K 拍时报"疑似失联", 不误报运行中。
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: tone 按状态精确映射(运行中蓝/失联 alert/完成 ok/失败 error/取消 neutral); 浮层整体限高单滚动; 调用链超 8 项折叠; shell 结果传 outputFile; 发起任务显示任务名; 浮层加 role=dialog - 小许-2026-12-11
+// 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); paused 文案入 STATE_TEXT 统一映射(删行尾特判) — 小欧-2026-12-12
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -19,12 +20,11 @@ import {
   type PillTipSection,
 } from '@/components/Layout/PillTip';
 import { BgOutputPanel } from './BgOutputPanel';
-import type { BgTaskView } from '@/features/chat/streams/bgTasksStore';
-
-const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+import { BG_TERMINAL, type BgTaskView } from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
 
 const STATE_TEXT: Record<string, string> = {
   running: '后台运行中',
+  paused: '已暂停', // 2026-12-12 小欧 - paused 入统一映射, 不再行尾特判
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',
@@ -70,7 +70,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   onLocate,
   ownerTitle,
 }) => {
-  const isTerminal = TERMINAL.has(task.state);
+  const isTerminal = BG_TERMINAL.has(task.state);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (isTerminal || !task.startedAt) return;
@@ -82,8 +82,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   const stateText =
     !isTerminal && task.stale
       ? '疑似失联（心跳超时）'
-      : (STATE_TEXT[task.state] ??
-        (task.state === 'paused' ? '已暂停' : '未知'));
+      : (STATE_TEXT[task.state] ?? '未知'); // 2026-12-12 小欧 - paused 已入映射表, 兜底只剩未知态
   const reasonText = task.reason
     ? (REASON_TEXT[task.reason] ?? task.reason)
     : '';

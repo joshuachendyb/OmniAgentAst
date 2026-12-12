@@ -22,6 +22,7 @@
  * 编辑历史: 2026-12-11 小欧 - 游标诚实化三件套: ①lastEventId+discardUpTo 经 sessionStorage 持久化(刷新精确续传); ②ready 不再把游标播种到 maxId, 改记历史丢弃界(discardUpTo), 界内回放帧丢弃不分发、游标随送达推进, 断线中途不再跳帧; ③ready 到达即触发对账回调(首连/重连统一以快照收口当前状态, 历史事件不再逐帧消费防闪烁与对账风暴) — 小欧 2026-12-11
  * 编辑历史: 2026-12-11 小欧 - 水位源头去重: event_id<=已送达水位且非心跳的帧不再 emit(回放/实时重叠帧在源头拦掉, 下游消费者去重保留为二道防线); 活帧越过丢弃界时顺手清界并落盘 — 小欧 2026-12-11
  * 编辑历史: 2026-12-11 小欧 - epoch 纪元往返整套删除: 持久化连续 id 后 epoch 不参与任何判断(库重置归零由游标越界负责), 删存储字段/连接参数/ready 读取, 存储旧值多余 epoch 字段读时自然忽略 — 小欧 2026-12-11
+ * 编辑历史: 2026-12-12 小欧 - 活帧水位落盘改至 emit 分发之后(与"送达后推进"承诺一致, 分发抛错时水位不落盘可重放) — 小欧-2026-12-12
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
@@ -195,9 +196,9 @@ function handleFrame(ev: LifecycleEvent): void {
   if (ev.event_id > lastEventId) {
     lastEventId = ev.event_id;
     if (discardUpTo > 0 && lastEventId >= discardUpTo) discardUpTo = 0; // 活帧越过丢弃界即追赶完成, 界值顺手清掉防陈旧界留存 — 小欧 2026-12-11
-    persistCursor();
   }
-  emit(ev);
+  emit(ev); // 2026-12-12 小欧 - 先分发后落盘: 与"帧真正送达后推进"承诺一致, emit 抛错时水位不落盘可重放
+  persistCursor();
 }
 
 /** 读流：按行拆 data: 帧（与 chatStreamTransport 的 processSSEData 同风格，但独立解析器：

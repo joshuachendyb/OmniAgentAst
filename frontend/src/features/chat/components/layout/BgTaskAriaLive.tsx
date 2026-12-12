@@ -1,4 +1,5 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 独立常驻 aria-live 播报(启动/终态, 不逐秒)。
+// 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本) — 小欧-2026-12-12
 /**
  * BgTaskAriaLive - 后台任务读屏播报节点(常驻、视觉隐藏)
  *
@@ -11,10 +12,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 import {
+  BG_TERMINAL,
   useBgTasks,
   useTerminalTasks,
   type BgTaskView,
-} from '@/features/chat/streams/bgTasksStore';
+} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
 
 const VISUALLY_HIDDEN: React.CSSProperties = {
   position: 'absolute',
@@ -27,8 +29,6 @@ const VISUALLY_HIDDEN: React.CSSProperties = {
   whiteSpace: 'nowrap',
   border: 0,
 };
-
-const BG_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
 function startText(t: BgTaskView): string {
   return t.kind === 'delegate' ? '后台委托已开始' : '后台命令已开始';

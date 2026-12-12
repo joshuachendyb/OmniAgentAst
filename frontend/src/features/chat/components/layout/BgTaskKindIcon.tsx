@@ -1,4 +1,5 @@
 // 编辑历史: 2026-12-11 小许 - 新建: 后台任务胶囊图标(24 满格实心色块 + 45% 白内框 + 白字形), shell/delegate 两型; 自 BgTaskIcon 抽出统一维护 - 小许-2026-12-11
+// 编辑历史: 2026-12-12 小欧 - 组件归位本目录 layout/: 唯一消费方为 BgTaskIcon, 不再以共享组件名义置于 components 根 - 小欧-2026-12-12
 import React from 'react';
 import { Colors, Radius } from '@/utils/stepStyles';
 

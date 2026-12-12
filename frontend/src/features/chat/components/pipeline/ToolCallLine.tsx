@@ -74,6 +74,7 @@
 
 // 编辑历史: 2026-12-07 小欧 - 缺口③联动: 后台任务键改从 tool_result.data 取(shell_id/delegate_id), 指针由后端归 data、metrics 不再含指针 — 小欧-2026-12-07
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 状态点色文分离(圆点保语义色、文字 TEXT.PRIMARY 达 AA); 运行中蓝/完成深绿/stale 琥珀橙; 终态保留 1.5s→5s; 点击先滚顶部图标入视野 - 小许-2026-12-11
+// 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本, 与其余五处同源) — 小欧-2026-12-12
 
 /**
  * ToolCallLine - 工具调用内联弱化行 + HITL 高亮边框
@@ -89,7 +90,7 @@
 import React, { useEffect, useState } from 'react';
 import type { ExecutionStep } from '../../../../types/execution';
 import { CollapsibleText } from './CollapsibleText';
-import { useBgTaskByKey } from '../../streams/bgTasksStore';
+import { BG_TERMINAL, useBgTaskByKey } from '../../streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
 import { useBgFloat } from '../layout/BgFloatContext';
 import ToolResultRenderer from '../ToolResultRenderer';
 // 2026-10-13 小欧 - 新增两组件与浮层壳/尺寸令牌 — 小欧 2026-10-13
@@ -133,8 +134,6 @@ const GENERATION_TOOLS: ReadonlySet<string> = new Set([
   'generate_image',
   'generate_video',
 ]);
-
-const BG_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
 /** 从工具结果 raw_data 层拼后台任务键(shell:/delegate:); 拼不出返回空。
  *  tool_result 元素键是 raw_data(原始 data), 不是 data —— 2026-12-08 小欧 修正取值键 */

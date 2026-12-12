@@ -3,6 +3,7 @@
 // 编辑历史: 2026-12-11 小许 - 胶囊视觉升级(2026-12-10 定案): Unicode 字符换 antd 矢量图标; 固定呼吸换心跳驱动脉冲+新鲜度渐变; 终态 holding 按成败分色高亮 15 秒后转灰化保留(取消 8s 淡出幽灵占位); stale 琥珀橙+感叹号角标; 1s 秒拍全站共享 - 小许-2026-12-11
 // 编辑历史: 2026-12-11 小许 - 图标改 24 满格实心(E 组定案): 细线 antd 字形换自绘 24×24 色块(圆角 8 + 45% 白内框), 白字形画在色块上; 胶囊去内边距对齐输入框发送钮(24/padding 0); 角标改白底状态色 - 小许-2026-12-11
 // 编辑历史: 2026-12-11 小许 - 字形抽到共享图标组件 BgTaskKindIcon(src/components/BgTaskKindIcon): 本文件只留胶囊外壳与状态逻辑 - 小许-2026-12-11
+// 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); 图标组件依赖改本目录相对路径(组件已归位 layout) — 小欧-2026-12-12
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -22,15 +23,14 @@ import {
 } from '@ant-design/icons';
 
 import { PillShell } from '@/components/Layout/PillShell';
-import { BgTaskKindIcon, BG_TASK_ICON_BOX } from '@/components/BgTaskKindIcon';
+import { BgTaskKindIcon, BG_TASK_ICON_BOX } from './BgTaskKindIcon'; // 2026-12-12 小欧 - 单一消费方组件归位 layout, 不再冒充共享组件
 import { BgHoverPopover } from './BgHoverPopover';
 import {
+  BG_TERMINAL,
   DEFAULT_HEARTBEAT_INTERVAL_S,
   type BgTaskView,
-} from '@/features/chat/streams/bgTasksStore';
+} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
-
-const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const HOLDING_MS = 15000;
 
 const ICON_CSS = `
@@ -95,7 +95,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   onActivate,
   ownerTitle,
 }) => {
-  const isTerminal = TERMINAL.has(task.state);
+  const isTerminal = BG_TERMINAL.has(task.state);
   // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 琥珀橙告警
   const stale = !isTerminal && task.stale === true;
   const tick = useSecondTick(); // 订阅共享秒拍, 触发下方 ratio 每秒重算

@@ -27,6 +27,7 @@
  * 编辑历史: 2026-12-08 小欧 - 终态清理改按 finishedAt 保留窗(60s): 原全量对账把重建的终态项全删, 现保留窗内保留、窗外清理, 终态图标/aria/淡出恢复正常且防增长
  * 编辑历史: 2026-12-11 小欧 - 对账防吞增量综合整改: 对账在途事件缓冲+落盘后重放(计数深度, 多会话并发不提前冲刷); 重建保留旧项遥测(hbSeq/elapsed/payload/心跳间隔)并以落地时刻补 lastBeatAt; 终态缺 finishedAt 时补戳避免永不清理; 快照失败 5s 后单次重试 + sweep 内 60s 周期对账自愈 — 小欧 2026-12-11
  * 编辑历史: 2026-12-11 小欧 - 对账入口再加固: 取数经 Promise.resolve().then 发起(同步抛错也进 catch/finally 回收缓冲深度) + 清表前校验 success 与 items 数组形状(坏形状保留增量不清空) — 小欧 2026-12-11
+ * 编辑历史: 2026-12-12 小欧 - 新增并导出终态集合 BG_TERMINAL 单源(全前端共用, 禁组件自备副本) — 小欧-2026-12-12
  */
 import { useSyncExternalStore } from 'react';
 
@@ -69,7 +70,7 @@ export interface BgTaskView {
   lastBeatAt?: number;
 }
 
-const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+export const BG_TERMINAL = new Set(['completed', 'failed', 'cancelled']); // 2026-12-12 小欧 - 终态集合单源(全前端共用, 禁各组件自备副本)
 const EMPTY: BgTaskView[] = [];
 
 const byKey = new Map<string, BgTaskView>();
@@ -121,7 +122,7 @@ const TERMINAL_RETENTION_MS = 60_000;
 const parseIntervalS = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
 
-const isTerminal = (state: string): boolean => TERMINAL.has(state);
+const isTerminal = (state: string): boolean => BG_TERMINAL.has(state);
 
 const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
   a.length === b.length &&

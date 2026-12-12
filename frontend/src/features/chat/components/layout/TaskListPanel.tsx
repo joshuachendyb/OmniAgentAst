@@ -64,6 +64,7 @@
 // 编辑历史: 2026-11-21 小欧 - 后台完成通知正文前缀由「[系统通知]」改为「[后台通知]」: 上文 11-14 条目所称
 //   "正文自带前缀可区分"改以新前缀为准; 消息种类判定仍走 msg_kind=system_notice, 本文件零逻辑变更 — 小欧-2026-11-21
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 后台任务数徽标去硬编码(#f0f7ff/6/3/1px 5px)改令牌, 归零改真淡出(opacity 160ms) - 小许-2026-12-11
+// 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); 状态色/选中底/面板底硬编码收敛 Colors 令牌(值不变) — 小欧-2026-12-12
 
 /**
  * TaskListPanel - 左侧任务清单面板
@@ -110,7 +111,7 @@ import { copyTextToClipboard } from '@/utils/clipboard';
 import { showSuccess, handleError } from '@/services/error/handler';
 // 2026-10-21 小杨 - 推荐行 + 引用台账行
 import { chatStreamStore } from '../../streams/chatStreamStore';
-import { useBgTasks } from '../../streams/bgTasksStore';
+import { BG_TERMINAL, useBgTasks } from '../../streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
 // 2026-10-22 小欧 - 引用入口统一（选区走 quoteSelection，与文件页口径一致）
 import { quoteWithToast } from '@/features/refs/quoteToast';
 import { labelOf, refKeyOf } from '@/features/refs/identity';
@@ -128,7 +129,7 @@ const TASK_STATUS_LABEL: Record<string, { name: string; color: string }> = {
   completed: { name: '已完成', color: Colors.TEXT.TERTIARY },
   executing: { name: '执行中', color: Colors.PRIMARY },
   paused: { name: '已暂停', color: Colors.WARNING },
-  failed: { name: '失败', color: '#ff4d4f' },
+  failed: { name: '失败', color: Colors.ERROR }, // 2026-12-12 小欧 - 收敛硬编码至 Colors.ERROR(值不变)
   cancelled: { name: '已取消', color: Colors.TEXT.TERTIARY },
 };
 
@@ -156,8 +157,7 @@ interface TaskListPanelProps {
 // 2026-11-16 小欧: 从 TaskListPanel 的 tasks.map 内抽离, 包 React.memo +
 //   字段级自定义比较; SSE 流式/父级高频重渲时既得任务不再全量重建 DOM — 小欧-2026-11-16
 // ──────────────────────────────────────────────────────────────
-/** 后台任务终态集(与 store 口径一致; 仅用于徽标计数过滤) */
-const BG_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+/** 后台任务终态判定: 用 store 单源 BG_TERMINAL(仅用于徽标计数过滤) — 小欧 2026-12-12 */
 
 /** 任务行后台任务数徽标(命令+代理合计一个 ●N): 0 不渲染; 归零短暂延时淡出; 点击不误选任务 */
 const BgCountBadge: React.FC<{ count: number }> = ({ count }) => {
@@ -254,7 +254,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
       style={{
         padding: '8px 10px', // 2026-10-27 小欧 v1.1: 10px/12px→8px/10px，更紧凑
         cursor: 'pointer',
-        backgroundColor: active ? '#e6f4ff' : 'transparent', // 2026-09-09 小欧 优化: 选中态浅蓝背景
+        backgroundColor: active ? Colors.INFO_BG : 'transparent' /* 2026-12-12 小欧 - 收敛至 Colors.INFO_BG(值不变) */, // 2026-09-09 小欧 优化: 选中态浅蓝背景
         borderLeft: active
           ? `3px solid ${Colors.PRIMARY}` // 2026-09-09 小欧 优化: 选中左边框2→3px，更醒目
           : '3px solid transparent', // 非选中: 透明占位保持对齐
@@ -286,7 +286,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
             style={{
               fontSize: FontSize.CAPTION,
               color: Colors.TEXT.PRIMARY,
-              backgroundColor: '#f5f5f5',
+              backgroundColor: Colors.PANEL_BG,
               padding: '1px 5px',
               borderRadius: 3,
             }}
@@ -333,7 +333,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
               style={{
                 fontSize: FontSize.CAPTION,
                 color: Colors.INFO,
-                backgroundColor: '#f5f5f5',
+                backgroundColor: Colors.PANEL_BG,
                 padding: '1px 5px',
                 borderRadius: 3,
               }}
@@ -349,7 +349,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
             style={{
               fontSize: FontSize.CAPTION,
               color: Colors.SUCCESS,
-              backgroundColor: '#f5f5f5',
+              backgroundColor: Colors.PANEL_BG,
               padding: '1px 5px',
               borderRadius: 3,
             }}
@@ -364,7 +364,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
             style={{
               fontSize: FontSize.CAPTION,
               color: Colors.TEXT.PRIMARY,
-              backgroundColor: '#f5f5f5',
+              backgroundColor: Colors.PANEL_BG,
               padding: '1px 5px',
               borderRadius: 3,
             }}
