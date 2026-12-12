@@ -3,6 +3,7 @@ import { TONE_COLOR, type Tone } from '@/utils/tone';
 
 /** 状态→tone 唯一映射: failed→error/completed→ok/stale→alert/paused 与 cancelled→neutral/running 与 started→info; stale 优先于运行态 — 小欧-2026-12-12 */
 export function bgTaskTone(state: string, stale?: boolean): Tone {
+  if (state === 'paused') return 'neutral'; // 已暂停优先: 暂停无心跳, 不因 stale 误报失联色(与 isEffectiveStale 同口径)
   if (stale) return 'alert';
   switch (state) {
     case 'failed':
@@ -30,6 +31,6 @@ export const BG_STATE_LABEL: Record<string, string> = {
   running: '后台运行中',
   paused: '已暂停',
   completed: '已完成',
-  failed: '失败',
+  failed: '已失败',
   cancelled: '已取消',
 };

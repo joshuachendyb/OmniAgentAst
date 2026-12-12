@@ -4,6 +4,8 @@
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); paused 文案入 STATE_TEXT 统一映射(删行尾特判) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 状态文案与 tone 改用 streams/bgTaskState 单源(BG_STATE_LABEL/bgTaskTone, 与胶囊/工具行同口径): paused 取 neutral 灰不再走运行中蓝 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 行序按北京老陈定版: 状态→所属任务(截断20字)→开始时间→label→耗时, 终态加结束时间→输出结果(shell取outfile目录/delegate取summary); 容器挂 panel-scroll 细滚动条 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改: 标题行放任务名(类目标题降副说明)/失联行显已无心跳秒数/所属任务与命令补全文提示/浮层内 Esc 关闭回调/输出区独立限高滚动 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 秒拍仅在打开且非终态时运行(关闭即停, 重开对齐当前时刻); 失联口径收口 isEffectiveStale(暂停/终态不算); 删 STATE_TEXT 别名直引 BG_STATE_LABEL; 打开时键盘/触屏激活则把焦点移入对话框(tabIndex -1), 鼠标悬停不抢焦点 — 小欧-2026-12-12
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -14,7 +16,7 @@
  * @author 小欧
  * @date 2026-12-07
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   PillTip,
@@ -24,14 +26,15 @@ import {
 import { BgOutputPanel } from './BgOutputPanel';
 import {
   BG_TERMINAL,
+  isEffectiveStale,
   type BgTaskView,
-} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
+} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源 + 有效失联口径
 import {
   BG_STATE_LABEL,
   bgTaskTone,
 } from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源
+import { Colors, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
 
-const STATE_TEXT = BG_STATE_LABEL; // 2026-12-12 小欧 - 文案改引单源(含 paused=已暂停), 不再本地手写映射
 const REASON_TEXT: Record<string, string> = {
   timeout: '超时',
   oversize: '输出超限',
@@ -63,6 +66,8 @@ interface BgHoverPopoverProps {
   /** 浮层开合(与图标同源; 控制输出面板是否拉取) */
   open: boolean;
   onLocate?: (taskKey: string) => void;
+  /** 浮层内 Esc 关闭(焦点回触发图标由消费方处理) — 小欧 2026-12-12 */
+  onClose?: () => void;
   /** 发起任务名(由页面任务列表解析, 缺省只显 ID) */
   ownerTitle?: string;
 }
@@ -71,21 +76,41 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   task,
   open,
   onLocate,
+  onClose,
   ownerTitle,
 }) => {
   const isTerminal = BG_TERMINAL.has(task.state);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // 秒拍仅在浮层打开且非终态时运行(关闭即停, 不再后台每秒重渲), 重开先对齐当前时刻 — 小欧 2026-12-12
   useEffect(() => {
-    if (isTerminal || !task.startedAt) return;
+    if (!open || isTerminal) return;
+    setNowMs(Date.now());
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [isTerminal, task.startedAt]);
+  }, [open, isTerminal]);
+  // 打开时若触发图标持有焦点(键盘 Enter/触屏点按), 把焦点移入对话框便于 Tab 到定位/复制; 鼠标悬停(body 聚焦)不抢焦点 — 小欧 2026-12-12
+  useEffect(() => {
+    if (!open) return;
+    const trigger = document
+      .querySelector(`[data-task-key="${CSS.escape(task.taskKey)}"]`)
+      ?.closest<HTMLElement>('[role="button"]');
+    if (trigger && trigger.contains(document.activeElement)) {
+      rootRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, task.taskKey]);
 
-  // 心跳缺失(通道健康下 K 拍)优先报疑似失联, 不把静止标记当运行中
-  const stateText =
-    !isTerminal && task.stale
-      ? '疑似失联（心跳超时）'
-      : (STATE_TEXT[task.state] ?? '未知'); // 2026-12-12 小欧 - paused 已入映射表, 兜底只剩未知态
+  // 心跳缺失(通道健康下 K 拍)优先报疑似失联并显已无心跳时长, 不把静止标记当运行中; 暂停/终态不算失联 — 小欧 2026-12-12
+  const stale = isEffectiveStale(task.state, task.stale);
+  const staleSeconds =
+    task.lastBeatAt != null
+      ? Math.max(0, Math.floor((nowMs - task.lastBeatAt) / 1000))
+      : null;
+  const stateText = stale
+    ? staleSeconds != null
+      ? `疑似失联（已 ${staleSeconds}s 无心跳）`
+      : '疑似失联（心跳超时）'
+    : (BG_STATE_LABEL[task.state] ?? '未知'); // 文案单源(含 paused=已暂停), 兜底只剩未知态
   const reasonText = task.reason
     ? (REASON_TEXT[task.reason] ?? task.reason)
     : '';
@@ -101,7 +126,8 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
     };
     const ownerRaw = (ownerTitle ?? '（未知任务）').replace(/\s+/g, ' ').trim();
-    const ownerShort = ownerRaw.length > 20 ? `${ownerRaw.slice(0, 20)}…` : ownerRaw;
+    const ownerShort =
+      ownerRaw.length > 20 ? `${ownerRaw.slice(0, 20)}…` : ownerRaw;
     const rows: PillTipRow[] = [
       {
         label: '状态',
@@ -110,6 +136,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       {
         label: '所属任务',
         value: task.ownerTaskId ? ownerShort : '—',
+        title: task.ownerTaskId ? ownerRaw : undefined,
       },
     ];
     const started = timeText(task.startedAt);
@@ -118,6 +145,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       label: task.kind === 'delegate' ? '任务' : '命令',
       value: task.label || '（无摘要）',
       mono: true,
+      title: task.label || undefined,
     });
     const elapsed = formatElapsed(task.startedAt, task.finishedAt, nowMs);
     if (elapsed) rows.push({ label: '耗时', value: elapsed });
@@ -162,11 +190,23 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     return rows.length ? [{ title: '代理明细', rows }] : undefined;
   }, [task.kind, task.llmCallCount, task.toolChain, task.artifacts]);
 
+  const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
+  const popTitle = task.label
+    ? task.label.length > 36
+      ? `${task.label.slice(0, 36)}…`
+      : task.label
+    : kindLabel;
+
   return (
     <div
+      ref={rootRef}
+      tabIndex={-1}
       className="panel-scroll"
       role="dialog"
       aria-label={`后台任务详情：${task.label}`}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose?.();
+      }}
       style={{
         maxWidth: 'min(320px, calc(100vw - 32px))',
         maxHeight: 'min(70vh, 520px)',
@@ -174,8 +214,9 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       }}
     >
       <PillTip
-        tone={bgTaskTone(task.state, !isTerminal && task.stale)} // 2026-12-12 小欧 - tone 走 bgTaskState 单源(paused=neutral)
-        title={task.kind === 'delegate' ? '代理任务' : '命令任务'}
+        tone={bgTaskTone(task.state, stale)} // 2026-12-12 小欧 - tone 走 bgTaskState 单源(paused=neutral, 有效失联才 alert)
+        title={popTitle}
+        subtitle={kindLabel}
         rows={baseRows}
         sections={sections}
         action={
@@ -184,11 +225,31 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
             : undefined
         }
       />
-      <BgOutputPanel
-        taskKey={task.taskKey}
-        open={open}
-        outputFile={task.kind === 'shell' ? task.result.ref : undefined}
-      />
+      {open && (
+        <div style={{ marginTop: Spacing.SM }}>
+          <div
+            style={{
+              fontSize: FontSize.SECONDARY,
+              fontWeight: FontWeight.BOLD,
+              color: Colors.TEXT.MUTED,
+              marginBottom: Spacing.XS,
+            }}
+          >
+            输出
+          </div>
+          <div
+            className="panel-scroll"
+            style={{ maxHeight: 180, overflowY: 'auto' }}
+          >
+            <BgOutputPanel
+              taskKey={task.taskKey}
+              open={open}
+              finished={isTerminal}
+              outputFile={task.kind === 'shell' ? task.result.ref : undefined}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

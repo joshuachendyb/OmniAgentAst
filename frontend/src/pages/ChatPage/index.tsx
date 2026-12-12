@@ -69,6 +69,7 @@
 // 编辑历史: 2026-12-05 小欧 - 挂载/切会话补一次后台任务快照对账, 断线缺口有权威兜底 — 小欧-2026-12-05
 // 编辑历史: 2026-12-07 小欧 - 后台任务浮层定位信号与读屏播报: 页面层持有定位状态,
 //   经 Provider 下发打开回调, 常驻挂载 aria-live 节点, 与图标/浮层生命周期解耦
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 浮层「定位」找不到目标行时给可见提示(不再静默), 走 chatMessages 统一提示入口 — 小欧-2026-12-12
 
 import React, {
   useState,
@@ -111,6 +112,7 @@ import { BgTaskAriaLive } from '../../features/chat/components/layout/BgTaskAria
 import type { BgFloatSignal } from '../../features/chat/components/ChatToolbar';
 import AuthorizationModal from '../../components/AuthorizationModal';
 import { Colors } from '@/utils/stepStyles';
+import { showWarning } from '../../utils/chatMessages'; // 2026-12-12 小欧 - 定位失败可见提示, 走统一提示入口
 
 const ChatPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -126,14 +128,22 @@ const ChatPage: React.FC = () => {
   const handleOpenBgFloat = useCallback((taskKey: string) => {
     setBgFloatSignal({ taskKey, nonce: Date.now() });
   }, []);
-  // 浮层「定位」: 滚到对应工具行(容器带 data-task-key)
+  // 浮层「定位」: 滚到对应工具行(容器带 data-task-key); 尊重减动效偏好; 找不到时给可见提示 — 小欧 2026-12-12
   const handleLocateBgTask = useCallback((taskKey: string) => {
     const el = document.querySelector(
       `[data-task-key="${CSS.escape(taskKey)}"]`
     );
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!(el instanceof HTMLElement)) {
+      showWarning('未找到对应的任务行');
+      return;
     }
+    const reduceMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+    el.scrollIntoView({
+      behavior: reduceMotion ? 'auto' : 'smooth',
+      block: 'center',
+    });
   }, []);
   // 2026-11-02 小欧 - 左列最新任务锚点 ref（传入 useChatPanels → TaskListPanel 滚动定位）
   const latestTaskRef = useRef<HTMLDivElement | null>(null);

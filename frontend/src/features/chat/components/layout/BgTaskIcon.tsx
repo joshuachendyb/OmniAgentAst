@@ -5,6 +5,8 @@
 // 编辑历史: 2026-12-11 小许 - 字形抽到共享图标组件 BgTaskKindIcon(src/components/BgTaskKindIcon): 本文件只留胶囊外壳与状态逻辑 - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); 图标组件依赖改本目录相对路径(组件已归位 layout) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 状态色改用 streams/bgTaskState 单源(与浮层/工具行同口径); 新增 paused 分支: 中性灰静态、不脉冲、aria 报已暂停, 不再按运行中 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改: 触屏 pointerup 切换浮层/定位先关浮层/终态 aria 报成败与任务名/取消减号角标区别于 paused/色块走 PILL 深档与 ACCENT_ORANGE 达对比/脉冲 scale1.6/终态退订秒拍 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 失联口径收口 isEffectiveStale(暂停/终态不算失联); 阶段着色抽 resolvePhaseColor 纯函数; 终态文案改引 BG_STATE_LABEL 单源(与浮层/工具行一致, 删本地副本); 删 void tick 哑表达式与 tooltip 哑值; 删 pointerup 切换(交互归 PillShell 统一模型) — 小欧-2026-12-12
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -21,6 +23,7 @@ import {
   CheckCircleFilled,
   CloseCircleFilled,
   ExclamationCircleFilled,
+  MinusCircleFilled,
 } from '@ant-design/icons';
 
 import { PillShell } from '@/components/Layout/PillShell';
@@ -29,14 +32,18 @@ import { BgHoverPopover } from './BgHoverPopover';
 import {
   BG_TERMINAL,
   DEFAULT_HEARTBEAT_INTERVAL_S,
+  isEffectiveStale,
   type BgTaskView,
-} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
-import { bgTaskColor } from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态色单源
+} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源 + 有效失联口径
+import {
+  BG_STATE_LABEL,
+  bgTaskColor,
+} from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态色/文案单源
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 const HOLDING_MS = 15000;
 
 const ICON_CSS = `
-@keyframes bgIconPulse { 0% { transform: scale(.7); opacity: .65; } 100% { transform: scale(2.2); opacity: 0; } }
+@keyframes bgIconPulse { 0% { transform: scale(.7); opacity: .65; } 100% { transform: scale(1.6); opacity: 0; } }
 .bg-icon-pulse { position: absolute; inset: 0; border-radius: ${Radius.LG}px; border: 1.5px solid currentColor; animation: bgIconPulse .9s ease-out forwards; pointer-events: none; }
 .bg-icon-color { position: relative; display: inline-flex; transition: color .8s, opacity .8s; }
 .bg-icon-badge { position: absolute; right: -${Spacing.XS}px; top: -${Spacing.XS}px; display: inline-flex; align-items: center; justify-content: center; width: ${Spacing.LG}px; height: ${Spacing.LG}px; border-radius: 50%; background: ${Colors.BG.PRIMARY}; font-size: ${FontSize.CAPTION}px; line-height: 1; }
@@ -63,9 +70,10 @@ const ensureTicker = (): void => {
     tickListeners.forEach((fn) => fn());
   }, 1000);
 };
-const useSecondTick = (): number => {
+const useSecondTick = (enabled: boolean): number => {
   const [tick, setTick] = useState(tickValue);
   useEffect(() => {
+    if (!enabled) return;
     ensureTicker();
     const fn = (): void => setTick(tickValue);
     tickListeners.add(fn);
@@ -76,9 +84,27 @@ const useSecondTick = (): number => {
         tickTimer = null;
       }
     };
-  }, []);
+  }, [enabled]);
   return tick;
 };
+
+type IconPhase = 'active' | 'holding' | 'inactive';
+
+/** 阶段着色唯一决策(优先级: 暂停 > 灰化 > 终态高亮 > 失联 > 运行新鲜度), 抽函数降嵌套便于复核 — 小欧 2026-12-12 */
+function resolvePhaseColor(
+  state: string,
+  phase: IconPhase,
+  flags: { paused: boolean; stale: boolean; activeColor: string }
+): string {
+  if (flags.paused) return Colors.PILL_CANCELLED; // 白字 7:1
+  if (phase === 'inactive') return Colors.TEXT.WEAK;
+  if (phase === 'holding') {
+    if (state === 'failed') return Colors.PILL_ERROR;
+    if (state === 'cancelled') return Colors.PILL_CANCELLED;
+    return bgTaskColor(state);
+  }
+  return flags.stale ? Colors.ACCENT_ORANGE : flags.activeColor;
+}
 
 interface BgTaskIconProps {
   task: BgTaskView;
@@ -99,19 +125,16 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
 }) => {
   const isTerminal = BG_TERMINAL.has(task.state);
   const isPaused = task.state === 'paused'; // 2026-12-12 小欧 - 已暂停单列: 非终态但不按运行中(灰静态/不脉冲/aria 已暂停)
-  // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 琥珀橙告警
-  const stale = !isTerminal && task.stale === true;
-  const tick = useSecondTick(); // 订阅共享秒拍, 触发下方 ratio 每秒重算
-  void tick;
+  // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 琥珀橙告警。口径唯一 isEffectiveStale(暂停/终态不算) — 小欧 2026-12-12
+  const stale = isEffectiveStale(task.state, task.stale);
+  useSecondTick(!isTerminal); // 终态无需秒拍(退订省顶栏周期重渲), 非终态订阅共享秒拍触发 ratio 重算
 
   useEffect(() => {
     injectIconStyle();
   }, []);
 
   // 三阶段: active → holding(终态高亮 15s) → inactive(灰化保留)
-  const [phase, setPhase] = useState<'active' | 'holding' | 'inactive'>(
-    'active'
-  );
+  const [phase, setPhase] = useState<IconPhase>('active');
   useEffect(() => {
     if (!isTerminal) {
       setPhase('active');
@@ -139,45 +162,65 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   const tier = ratio < 0.5 ? 'fresh' : ratio < 0.85 ? 'aging' : 'critical';
   const activeColor = tier === 'critical' ? Colors.ACCENT_ORANGE : Colors.INFO;
 
-  // 三阶段着色(2026-12-12 小欧 改走 bgTaskState 单源): paused 中性灰优先 / inactive 灰 / holding 按状态色 / stale alert 色 / active 新鲜度渐变(本组件差异项保留)
-  const phaseColor = isPaused
-    ? bgTaskColor(task.state)
-    : phase === 'inactive'
-      ? Colors.TEXT.WEAK
-      : phase === 'holding'
-        ? bgTaskColor(task.state)
-        : task.stale
-          ? bgTaskColor(task.state, true)
-          : activeColor;
-  const holdingBadge =
-    phase !== 'holding' ? null : task.state === 'failed' ? (
-      <CloseCircleFilled
-        className="bg-icon-badge"
-        style={{ color: bgTaskColor(task.state) }}
-        aria-hidden
-      />
-    ) : task.state === 'cancelled' ? null : (
-      <CheckCircleFilled
-        className="bg-icon-badge"
-        style={{ color: bgTaskColor(task.state) }}
-        aria-hidden
-      />
-    );
+  // 三阶段着色(状态色单源, 图标块白字形走深档达对比): 决策全部收在 resolvePhaseColor — 小欧 2026-12-12
+  const phaseColor = resolvePhaseColor(task.state, phase, {
+    paused: isPaused,
+    stale,
+    activeColor,
+  });
+  // 终态角标: holding 按成败(成勾/败叉/取消减号), inactive 后仅取消保留减号(与同灰 paused 区分) — 小欧 2026-12-12
+  const cancelledBadge = (
+    <MinusCircleFilled
+      className="bg-icon-badge"
+      style={{ color: Colors.PILL_CANCELLED }}
+      aria-hidden
+    />
+  );
+  const terminalBadge =
+    phase === 'holding' ? (
+      task.state === 'failed' ? (
+        <CloseCircleFilled
+          className="bg-icon-badge"
+          style={{ color: Colors.PILL_ERROR }}
+          aria-hidden
+        />
+      ) : task.state === 'cancelled' ? (
+        cancelledBadge
+      ) : (
+        <CheckCircleFilled
+          className="bg-icon-badge"
+          style={{ color: bgTaskColor(task.state) }}
+          aria-hidden
+        />
+      )
+    ) : phase === 'inactive' && task.state === 'cancelled' ? (
+      cancelledBadge
+    ) : null;
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
+  // 终态文案单源(与浮层/工具行同口径): 不再本地手写三分支 — 小欧 2026-12-12
+  const terminalText = BG_STATE_LABEL[task.state] ?? '已结束';
+  // 浮层内 Esc: 关闭并把焦点送回触发图标 — 小欧 2026-12-12
+  const handleCloseAndRefocus = (): void => {
+    onOpenChange(false);
+    const inner = document.querySelector(
+      `[data-task-key="${CSS.escape(task.taskKey)}"]`
+    );
+    const trigger = inner?.closest<HTMLElement>('[role="button"]');
+    trigger?.focus();
+  };
 
   return (
     <PillShell
       role="button"
       ariaLabel={
         isTerminal
-          ? `${kindLabel}已结束`
+          ? `${kindLabel}${terminalText}：${task.label}`
           : isPaused
             ? `${kindLabel}已暂停：${task.label}` // 2026-12-12 小欧 - paused 报已暂停, 不再误报运行中
             : stale
               ? `${kindLabel}疑似失联：${task.label}`
               : `${kindLabel}运行中：${task.label}`
       }
-      tooltip={<span />}
       ariaHaspopup
       dense
       popover={{
@@ -186,7 +229,15 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         content: (
           <BgHoverPopover
             task={task}
-            onLocate={onLocate}
+            onLocate={
+              onLocate
+                ? (k) => {
+                    onOpenChange(false); // 定位先关浮层, 防浮层盖住已滚到的目标 — 小欧 2026-12-12
+                    onLocate(k);
+                  }
+                : undefined
+            }
+            onClose={handleCloseAndRefocus}
             open={open}
             ownerTitle={ownerTitle}
           />
@@ -203,6 +254,9 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         if (onActivate && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           onActivate(task.taskKey);
+        } else if (!onActivate && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault(); // 无激活回调时 Enter/Space 切换浮层 — 小欧 2026-12-12
+          onOpenChange(!open);
         }
       }}
       onClick={onActivate ? () => onActivate(task.taskKey) : undefined}
@@ -226,11 +280,11 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         {stale && (
           <ExclamationCircleFilled
             className="bg-icon-badge"
-            style={{ color: bgTaskColor(task.state, true) }}
+            style={{ color: Colors.ACCENT_ORANGE }}
             aria-hidden
           />
         )}
-        {holdingBadge}
+        {terminalBadge}
       </span>
     </PillShell>
   );

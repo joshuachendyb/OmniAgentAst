@@ -5,12 +5,14 @@
 // 编辑历史: 2026-09-02 小欧 - 44case审计修复: TB-03 taskCount加??0兜底防undefined闪烁 — 小欧-2026-09-02
 // 编辑历史: 2026-09-12 小欧 - 三堂会审修复: 删私有TokenTriple改复用stepStyles.ts公用TokenLayer(DRY, 消类型碎片), formatTriple语义不变 — 小欧-2026-09-12
 // 编辑历史: 2026-11-13 商量 - 会话累计/链累计 token 数字改 K/M 折算显示(复用公用 formatTokenK, 与 TitleBlock/TaskInfoBar 同口径; 单值缺失仍显 '-') — 商量-2026-11-13
+// 编辑历史: 2026-12-12 小欧 - 顶栏不再展示链累计 token(北京老陈定案: 意义不大), 删 chainTokens prop 与展示行; 链累计数据仍由右栏任务信息区消费, 数据链路不删 — 小欧-2026-12-12
 /**
- * TopbarStats - 顶栏会话级聚合信息（任务数/会话累计token/链累计token/创建更新时间悬浮）
+ * TopbarStats - 顶栏会话级聚合信息（任务数/会话累计token/创建更新时间悬浮）
  *
  * 【小欧 2026-08-26 8.1】三分归位原则②：会话级信息展示只在顶栏（4.5.1）。
  * 生效模型徽标由 8.13 useModelLayer + 既有 ModelPicker 承载，不在本组件重复。
  * 2026-09-01 北京老陈定案：顶栏两个 token 都显示，前面 session 会话累计，后面 chain 链累计。
+ * 2026-12-12 北京老陈改定：链累计意义不大，顶栏只留会话累计；链累计仍在右栏任务信息区展示。
  *
  * @author 小欧
  * @date 2026-08-26
@@ -38,7 +40,6 @@ const formatTriple = (t: TokenLayer): string => {
 interface TopbarStatsProps {
   taskCount: number;
   sessionTokens: TokenLayer; // 2026-09-01 小欧: 会话累计 token(前, TokenLayer复用) — 小欧-2026-09-12
-  chainTokens: TokenLayer; // 2026-09-01 小欧: 链累计 token(后, TokenLayer复用) — 小欧-2026-09-12
   createdAt?: string;
   updatedAt?: string;
 }
@@ -46,7 +47,6 @@ interface TopbarStatsProps {
 const TopbarStats: React.FC<TopbarStatsProps> = ({
   taskCount,
   sessionTokens,
-  chainTokens,
   createdAt,
   updatedAt,
 }) => {
@@ -67,12 +67,6 @@ const TopbarStats: React.FC<TopbarStatsProps> = ({
         style={{ fontSize: FontSize.SECONDARY }}
       >
         会话累计 {formatTriple(sessionTokens)}
-      </Typography.Text>
-      <Typography.Text
-        type="secondary"
-        style={{ fontSize: FontSize.SECONDARY }}
-      >
-        链累计 {formatTriple(chainTokens)}
       </Typography.Text>
       {timeTip && (
         <Tooltip

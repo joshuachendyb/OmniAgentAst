@@ -319,6 +319,11 @@ export function applyHeartbeat(ev: LifecycleEvent): void {
   recompute();
 }
 
+/** 有效失联唯一口径: store 标记 stale 且非终态、非暂停(暂停任务无心跳, 不算失联) — 小欧 2026-12-12 */
+export function isEffectiveStale(state: string, stale?: boolean): boolean {
+  return stale === true && state !== 'paused' && !isTerminal(state);
+}
+
 /** 失联 sweep（壳层定时驱动）：通道健康时，运行中且超过 K 拍无心跳 → stale；
  *  通道断时清所有 stale（不误标），真相交给重连对账。 */
 export function sweepStale(): void {
@@ -328,7 +333,8 @@ export function sweepStale(): void {
   for (const [k, v] of byKey) {
     if (isTerminal(v.state)) continue;
     let stale = false;
-    if (healthy && v.lastBeatAt !== undefined) {
+    // 暂停任务无心跳, 不算失联, 同时清掉暂停前遗留的 stale — 小欧 2026-12-12
+    if (v.state !== 'paused' && healthy && v.lastBeatAt !== undefined) {
       const intervalS = v.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
       stale = now - v.lastBeatAt > STALE_CYCLES * intervalS * 1000;
     }

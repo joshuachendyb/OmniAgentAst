@@ -4,6 +4,10 @@
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 同 kind 多图标加序号角标; 发起任务显示任务名(ownerTasks 解析); 图标区超量横向滚动防挤走主按钮 - 小许-2026-12-11
 // 编辑历史: 2026-12-11 小许 - 序号角标由右上移右下: 图标改 24 满格去内边距后, 右上与状态角标(完成/失败/失联)重叠 - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 图标区取消横向滚动与半屏限宽, 就近挨排(北京老陈令: 几个图标直接排列, 不加滚动) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 图标区改不设上限横向滚动(北京老陈定案: 超宽滚动、新建会话按钮不被挤走; 内边距留角标/脉冲空间防纵向裁切) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 图标区改为向左填满: 工具栏占满可用宽, 图标自左向右排满再横向滚动, 新建会话按钮固定不缩 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 方向纠正(北京老陈令): 图标锚定新建会话按钮左侧向左填充(首图标 marginLeft:auto 贴靠按钮, 超宽左滚), 非从左边起排 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 同 kind 序号改一趟遍历预计算(原逐图标 slice+filter 为 O(n²)) — 小欧-2026-12-12
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -65,10 +69,16 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
   );
 
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const kindCount = React.useMemo(() => {
-    const m = new Map<string, number>();
-    tasks.forEach((t) => m.set(t.kind, (m.get(t.kind) ?? 0) + 1));
-    return m;
+  // 同 kind 总数与逐条序号一趟遍历产出(原每图标 slice+filter 为 O(n²)) — 小欧 2026-12-12
+  const { kindCount, serialByKey } = React.useMemo(() => {
+    const kindCount = new Map<string, number>();
+    const serialByKey = new Map<string, number>();
+    tasks.forEach((t) => {
+      const n = (kindCount.get(t.kind) ?? 0) + 1;
+      kindCount.set(t.kind, n);
+      serialByKey.set(t.taskKey, n);
+    });
+    return { kindCount, serialByKey };
   }, [tasks]);
   useEffect(() => {
     if (bgFloatSignal) setOpenKey(bgFloatSignal.taskKey);
@@ -76,18 +86,39 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
 
   return (
     <div
-      style={{ display: 'inline-flex', alignItems: 'center', gap: Spacing.LG }}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: Spacing.LG,
+        flex: 1,
+        minWidth: 0,
+        width: '100%',
+      }}
     >
       {tasks.length > 0 && (
         <div
+          className="panel-scroll"
           style={{
-            display: 'inline-flex',
+            display: 'flex',
             alignItems: 'center',
             gap: Spacing.MD,
+            overflowX: 'auto',
+            overflowY: 'hidden',
+            flex: 1,
+            minWidth: 0,
+            padding: `${Spacing.SM}px ${Spacing.XS}px`,
           }}
         >
           {tasks.map((t, i) => (
-            <span key={t.taskKey} style={{ position: 'relative' }}>
+            <span
+              key={t.taskKey}
+              style={{
+                position: 'relative',
+                flexShrink: 0,
+                // 首图标自动左距: 图标群贴靠右侧新建会话按钮向左填充; 超宽时自动边距归零、横向滚动不丢左侧图标 — 小欧 2026-12-12
+                marginLeft: i === 0 ? 'auto' : undefined,
+              }}
+            >
               <BgTaskIcon
                 task={t}
                 open={openKey === t.taskKey}
@@ -114,8 +145,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                     background: Colors.INFO,
                   }}
                 >
-                  {tasks.slice(0, i).filter((x) => x.kind === t.kind).length +
-                    1}
+                  {serialByKey.get(t.taskKey)}
                 </span>
               )}
             </span>
@@ -127,6 +157,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
         onClick={onNewSession}
         size="small"
         type="primary"
+        style={{ flexShrink: 0 }}
       >
         新建会话
       </Button>

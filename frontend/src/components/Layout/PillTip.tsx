@@ -4,6 +4,7 @@
 // 编辑历史: 2026-12-07 小欧 - 新增可选 sections 分区列表变体(作 Popover 内容), 不传保持原行为
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: minWidth 用 min() 防极窄屏撑破; 分组小标题 TERTIARY(2.85:1)→MUTED(5.74:1); ok 状态点改 PILL_SUCCESS 深绿(2.27→5.59:1) - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - ok 状态点色收敛至 tone.ts 的 TONE_COLOR 单源(深绿), 本文件不再自带第二真源三元式 - 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改: 动作改原生 button(Enter/Space 与焦点样式原生可达, 内边距扩命中区); 键值行支持全文 title 提示(截断值可看全) — 小欧-2026-12-12
 import React, { type CSSProperties } from 'react';
 import {
   Spacing,
@@ -12,6 +13,7 @@ import {
   Colors,
   BorderWidth,
   FontFamily,
+  Radius,
 } from '../../utils/stepStyles';
 import { TONE_COLOR, type Tone } from '../../utils/tone';
 
@@ -35,6 +37,8 @@ export interface PillTipRow {
   group?: string;
   /** 值异常时的语义色(正常值不着色, 保持灰阶克制) — 2026-11-02 小欧 */
   tone?: Exclude<Tone, 'neutral'>;
+  /** 全文提示(值被截断时悬停看全, 如所属任务名/命令) — 小欧 2026-12-12 */
+  title?: string;
 }
 
 export interface PillTipItem {
@@ -103,6 +107,7 @@ export const PillTip: React.FC<PillTipProps> = ({
         }}
       />
       <span
+        title={title}
         style={{
           fontSize: FontSize.PRIMARY,
           fontWeight: FontWeight.BOLD,
@@ -134,7 +139,7 @@ export const PillTip: React.FC<PillTipProps> = ({
           // 2026-11-02 小欧 - 分组条: 只在组名变化时出现, 首组不加上边距(分隔线已隔开)
           const showGroup = !!row.group && row.group !== rows[idx - 1]?.group;
           return (
-            <React.Fragment key={row.label}>
+            <React.Fragment key={`${row.label}-${idx}`}>
               {showGroup && (
                 <div
                   style={{
@@ -158,6 +163,7 @@ export const PillTip: React.FC<PillTipProps> = ({
               >
                 <span style={LABEL_STYLE}>{row.label}</span>
                 <span
+                  title={row.title}
                   style={{
                     fontSize: row.mono ? FontSize.CODE : FontSize.SECONDARY,
                     fontFamily: row.mono ? FontFamily.MONO : undefined,
@@ -222,9 +228,9 @@ export const PillTip: React.FC<PillTipProps> = ({
           >
             {sec.title}
           </div>
-          {sec.rows.map((row) => (
+          {sec.rows.map((row, ridx) => (
             <div
-              key={row.label}
+              key={`${row.label}-${ridx}`}
               style={{
                 display: 'grid',
                 gridTemplateColumns: `${LABEL_COL_W}px 1fr`,
@@ -234,6 +240,7 @@ export const PillTip: React.FC<PillTipProps> = ({
             >
               <span style={LABEL_STYLE}>{row.label}</span>
               <span
+                title={row.title}
                 style={{
                   fontSize: row.mono ? FontSize.CODE : FontSize.SECONDARY,
                   fontFamily: row.mono ? FontFamily.MONO : undefined,
@@ -253,24 +260,23 @@ export const PillTip: React.FC<PillTipProps> = ({
     {action && (
       <>
         <div style={RULE_STYLE} />
-        <span
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
           aria-label={action.label}
           onClick={(e) => {
             e.stopPropagation();
             action.onAction();
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              action.onAction();
-            }
-          }}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
             gap: Spacing.XS,
+            padding: `${Spacing.XS}px ${Spacing.SM}px`,
+            margin: `-${Spacing.XS}px -${Spacing.SM}px`,
+            background: 'none',
+            border: 'none',
+            borderRadius: Radius.SM,
+            fontFamily: 'inherit',
             fontSize: FontSize.SECONDARY,
             fontWeight: FontWeight.MEDIUM,
             // 2026-11-02 小欧 - 动作链接用 INFO(#096dd9, 白底5.05:1达AA), PRIMARY(#1677ff)仅4.10:1不达 — 小欧-2026-11-02
@@ -280,7 +286,7 @@ export const PillTip: React.FC<PillTipProps> = ({
         >
           {action.label}
           <span aria-hidden>→</span>
-        </span>
+        </button>
       </>
     )}
   </div>

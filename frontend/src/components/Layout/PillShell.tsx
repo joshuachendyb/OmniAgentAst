@@ -12,7 +12,14 @@
 // 编辑历史: 2026-12-07 小欧 - 新增可选键盘 prop 与 Popover 受控分支(承载交互式浮层); 不传保持原行为
 // 编辑历史: 2026-12-08 小欧 - 交互浮层键盘可达: trigger 加 focus(Tab 聚焦即开)、补 aria-expanded — 小欧-2026-12-08
 // 编辑历史: 2026-12-11 小许 - 新增 dense: 去容器内边距, 供「图标本身即内容块」的胶囊(后台任务胶囊 24px 对齐发送钮) — 小许-2026-12-11
-import React, { type CSSProperties, type ReactNode } from 'react';
+// 编辑历史: 2026-12-12 小欧 - Popover 增指针切换(触屏可开, onPointerUp 透传)、hover 意图延迟 150ms、placement 可配(缺省 bottomLeft 防顶栏裁切) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二(交互模型统一): 悬停仅对鼠标指针生效(触屏不再被 hover 模拟与 focus 双重开合); 点击切换与点外关闭交 antd click trigger; 悬停延迟/移出延迟自管并可在进入浮层时取消; 删无调用方的 placement 与 onPointerUp(props YAGNI); tooltip 改可选(删哑值) — 小欧-2026-12-12
+import React, {
+  useEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { Popover, Tooltip } from 'antd';
 import type { TooltipProps } from 'antd';
 import {
@@ -37,6 +44,10 @@ const TOOLTIP_PROPS: Pick<TooltipProps, 'color' | 'styles'> = {
   },
 };
 
+/** 悬停意图延迟: 扫过图标不逐闪, 停稳才开; 移出稍缓以便鼠标进入浮层继续操作 */
+const HOVER_OPEN_DELAY_MS = 150;
+const HOVER_CLOSE_DELAY_MS = 200;
+
 /** 顶栏白底上的悬停浅灰(与侧栏底条 hover 同令牌) — 小欧-2026-11-03 */
 const HOVER_BG = Colors.BG.HOVER;
 
@@ -57,8 +68,8 @@ const SHELL_STYLE: CSSProperties = {
 interface PillShellProps {
   role: 'button' | 'img';
   ariaLabel: string;
-  /** 浮层内容(PillTip) */
-  tooltip: ReactNode;
+  /** 浮层内容(PillTip); 交互式浮层分支可省 */
+  tooltip?: ReactNode;
   /** 点击行为; 缺省=纯展示胶囊, 光标 help */
   onClick?: () => void;
   /** 忙态(检测中): 不显示悬停底色, 光标回落默认 */
@@ -97,6 +108,37 @@ export const PillShell: React.FC<PillShellProps> = ({
   popover,
   children,
 }) => {
+  // 交互模型(全设备统一): 鼠标悬停延迟开/移出延迟关(进浮层可取消); 点击切换与点外关闭交 antd click trigger;
+  // 键盘 Enter/Space 由调用方 keydown 切换。触屏不再受 hover 模拟与 focus 双重开合影响 — 小欧 2026-12-12
+  const hoverOpenTimer = useRef<number | null>(null);
+  const hoverCloseTimer = useRef<number | null>(null);
+  const clearHoverTimer = (t: React.MutableRefObject<number | null>): void => {
+    if (t.current !== null) {
+      window.clearTimeout(t.current);
+      t.current = null;
+    }
+  };
+  useEffect(
+    () => () => {
+      clearHoverTimer(hoverOpenTimer);
+      clearHoverTimer(hoverCloseTimer);
+    },
+    []
+  );
+  const scheduleHoverOpen = (): void => {
+    clearHoverTimer(hoverCloseTimer);
+    clearHoverTimer(hoverOpenTimer);
+    hoverOpenTimer.current = window.setTimeout(() => {
+      popover?.onOpenChange?.(true);
+    }, HOVER_OPEN_DELAY_MS);
+  };
+  const scheduleHoverClose = (): void => {
+    clearHoverTimer(hoverOpenTimer);
+    clearHoverTimer(hoverCloseTimer);
+    hoverCloseTimer.current = window.setTimeout(() => {
+      popover?.onOpenChange?.(false);
+    }, HOVER_CLOSE_DELAY_MS);
+  };
   // 交互式浮层走 Popover(受控 open, 键盘可进内容); 纯展示胶囊维持 Tooltip 不变, 其余胶囊零变化
   const inner = (
     <span
@@ -111,13 +153,15 @@ export const PillShell: React.FC<PillShellProps> = ({
       style={{
         ...SHELL_STYLE,
         padding: dense ? 0 : SHELL_STYLE.padding,
-        cursor: busy ? 'default' : onClick ? 'pointer' : 'help',
+        cursor: busy ? 'default' : onClick || popover ? 'pointer' : 'help',
       }}
-      onMouseEnter={(e) => {
+      onPointerEnter={(e) => {
         if (!busy) e.currentTarget.style.background = HOVER_BG;
+        if (popover && e.pointerType === 'mouse') scheduleHoverOpen();
       }}
-      onMouseLeave={(e) => {
+      onPointerLeave={(e) => {
         e.currentTarget.style.background = 'transparent';
+        if (popover && e.pointerType === 'mouse') scheduleHoverClose();
       }}
     >
       {children}
@@ -128,8 +172,18 @@ export const PillShell: React.FC<PillShellProps> = ({
       <Popover
         open={popover.open}
         onOpenChange={popover.onOpenChange}
-        content={popover.content}
-        trigger={['hover', 'focus']}
+        content={
+          <div
+            onPointerEnter={() => clearHoverTimer(hoverCloseTimer)}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'mouse') scheduleHoverClose();
+            }}
+          >
+            {popover.content}
+          </div>
+        }
+        trigger={['click']}
+        placement="bottomLeft"
         color={Colors.BG.PRIMARY}
         styles={{
           root: { maxWidth: PILL_TIP_ROOT_MAX_W },

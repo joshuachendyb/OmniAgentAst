@@ -1,5 +1,7 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 展开态输出面板(按需拉输出端点, 限长, 不显进度)。
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 错误文字改 ERROR_TEXT(达 AA); 去 <pre> 内层 maxHeight 滚动交浮层统一滚动; 有输出文件时补 read 读取指引 - 小许-2026-12-11
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改: 终态输出按 taskKey 缓存不重拉/错误可重试/输出文件文案改用户语+复制路径/输出文本单源提取(修 delegate 空摘要双提示) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 终态缓存加 LRU 上限防长会话无界增长; 终态重校验期间保留旧内容不闪空; 复制路径补失败态与定时器卸载清理 — 小欧-2026-12-12
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
@@ -9,10 +11,16 @@
  * @author 小欧
  * @date 2026-12-07
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { bgTaskApi, type BgTaskOutputResponse } from '@/services/api/task.api';
-import { Colors, FontSize } from '@/utils/stepStyles';
+import {
+  Colors,
+  FontSize,
+  FontWeight,
+  Radius,
+  Spacing,
+} from '@/utils/stepStyles';
 
 const HEAD_CHARS = 300;
 const TAIL_CHARS = 600;
@@ -23,6 +31,8 @@ interface BgOutputPanelProps {
   outputFile?: string;
   /** 是否展开(false 时清空、不拉取) */
   open: boolean;
+  /** 已终态(终态输出不变, 可命中模块缓存不重拉) — 小欧 2026-12-12 */
+  finished?: boolean;
 }
 
 /** 端点无台账时返回 {success,state:null}; 有台账 state 为字符串, 其余字段按 kind 部分给出 */
@@ -34,14 +44,44 @@ function clipOutput(text: string): string {
   return `${text.slice(0, HEAD_CHARS)}\n…（中间省略 ${text.length - HEAD_CHARS - TAIL_CHARS} 字）…\n${text.slice(-TAIL_CHARS)}`;
 }
 
+/** 输出文本单源: delegate 取摘要, 其余取尾部限长采样 — 小欧 2026-12-12 */
+function outputText(data: OutputResult): string {
+  return data.kind === 'delegate'
+    ? (data.summary ?? '')
+    : clipOutput(data.tail ?? '');
+}
+
+/** 终态输出缓存(taskKey→响应): 反复开关浮层不重拉; 运行中不入缓存; 上限防长会话无界增长(LRU: 命中重插) — 小欧 2026-12-12 */
+const TERMINAL_OUTPUT_CACHE_MAX = 100;
+const terminalOutputCache = new Map<string, OutputResult>();
+const rememberTerminalOutput = (key: string, res: OutputResult): void => {
+  terminalOutputCache.delete(key);
+  terminalOutputCache.set(key, res);
+  while (terminalOutputCache.size > TERMINAL_OUTPUT_CACHE_MAX) {
+    const oldest = terminalOutputCache.keys().next().value;
+    if (oldest === undefined) break;
+    terminalOutputCache.delete(oldest);
+  }
+};
+
 export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
   taskKey,
   outputFile,
   open,
+  finished,
 }) => {
   const [data, setData] = useState<OutputResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [copyState, setCopyState] = useState<'idle' | 'ok' | 'fail'>('idle');
+  const copyTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!open) {
@@ -50,13 +90,26 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
       setLoading(false);
       return;
     }
+    if (finished) {
+      const cached = terminalOutputCache.get(taskKey);
+      if (cached) {
+        rememberTerminalOutput(taskKey, cached);
+        setData(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
     bgTaskApi
       .getBgTaskOutput(taskKey)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          if (finished) rememberTerminalOutput(taskKey, res);
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled)
@@ -68,9 +121,28 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, taskKey]);
+  }, [open, taskKey, retryNonce, finished]);
 
   if (!open) return null;
+
+  // 终态重校验期间保留旧内容(不闪空), 失败/无数据时才回退提示 — 小欧 2026-12-12
+  const text = data && !error ? outputText(data) : '';
+  const handleCopyPath = (): void => {
+    if (!outputFile) return;
+    const done = (ok: boolean): void => {
+      setCopyState(ok ? 'ok' : 'fail');
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopyState('idle'), 1500);
+    };
+    if (!navigator.clipboard) {
+      done(false);
+      return;
+    }
+    void navigator.clipboard.writeText(outputFile).then(
+      () => done(true),
+      () => done(false)
+    );
+  };
 
   return (
     <div
@@ -84,14 +156,58 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
       {outputFile && (
         <div style={{ color: Colors.TEXT.MUTED, marginBottom: 4 }}>
           输出文件：{outputFile}
-          <div style={{ fontSize: FontSize.SECONDARY }}>
-            如需完整输出，用 read 工具读取此路径（建议按 offset/limit 分段）。
-          </div>
+          <button
+            type="button"
+            onClick={handleCopyPath}
+            style={{
+              marginLeft: Spacing.SM,
+              padding: `${Spacing.XS}px ${Spacing.SM}px`,
+              background: 'none',
+              border: 'none',
+              borderRadius: Radius.SM,
+              fontFamily: 'inherit',
+              fontSize: FontSize.SECONDARY,
+              fontWeight: FontWeight.MEDIUM,
+              color: Colors.INFO,
+              cursor: 'pointer',
+            }}
+          >
+            {copyState === 'ok'
+              ? '已复制'
+              : copyState === 'fail'
+                ? '复制失败'
+                : '复制路径'}
+          </button>
+          <div style={{ fontSize: FontSize.SECONDARY }}>完整输出见此文件。</div>
         </div>
       )}
-      {loading && <div style={{ color: Colors.TEXT.MUTED }}>读取输出…</div>}
-      {error && <div style={{ color: Colors.ERROR_TEXT }}>{error}</div>}
-      {!loading && !error && data && (
+      {loading && !data && (
+        <div style={{ color: Colors.TEXT.MUTED }}>读取输出…</div>
+      )}
+      {error && (
+        <div style={{ color: Colors.ERROR_TEXT }}>
+          {error}
+          <button
+            type="button"
+            onClick={() => setRetryNonce((n) => n + 1)}
+            style={{
+              marginLeft: Spacing.SM,
+              padding: `${Spacing.XS}px ${Spacing.SM}px`,
+              background: 'none',
+              border: 'none',
+              borderRadius: Radius.SM,
+              fontFamily: 'inherit',
+              fontSize: FontSize.SECONDARY,
+              fontWeight: FontWeight.MEDIUM,
+              color: Colors.INFO,
+              cursor: 'pointer',
+            }}
+          >
+            重试
+          </button>
+        </div>
+      )}
+      {!error && data && text && (
         <pre
           style={{
             margin: 0,
@@ -100,17 +216,12 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
             fontFamily: 'monospace',
           }}
         >
-          {data.kind === 'delegate'
-            ? (data.summary ?? '（暂无结果摘要）')
-            : clipOutput(data.tail ?? '')}
+          {text}
         </pre>
       )}
-      {!loading &&
-        !error &&
-        data &&
-        !(data.kind === 'delegate' ? data.summary : data.tail) && (
-          <div style={{ color: Colors.TEXT.MUTED }}>（暂无输出）</div>
-        )}
+      {!loading && !error && data && !text && (
+        <div style={{ color: Colors.TEXT.MUTED }}>（暂无输出）</div>
+      )}
     </div>
   );
 };

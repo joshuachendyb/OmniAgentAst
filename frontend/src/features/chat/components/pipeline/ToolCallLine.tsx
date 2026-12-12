@@ -91,7 +91,11 @@
 import React, { useEffect, useState } from 'react';
 import type { ExecutionStep } from '../../../../types/execution';
 import { CollapsibleText } from './CollapsibleText';
-import { BG_TERMINAL, useBgTaskByKey } from '../../streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
+import {
+  BG_TERMINAL,
+  isEffectiveStale,
+  useBgTaskByKey,
+} from '../../streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源 + 有效失联口径
 import { BG_STATE_LABEL, bgTaskColor } from '../../streams/bgTaskState'; // 2026-12-12 小欧 - 状态色/文案单源
 import { useBgFloat } from '../layout/BgFloatContext';
 import ToolResultRenderer from '../ToolResultRenderer';
@@ -160,7 +164,7 @@ function bgDotColor(state: string, stale?: boolean): string {
 
 /** 状态点文案(运行中按 kind 分化保留, 其余取 BG_STATE_LABEL 单源含 paused=已暂停; 未知态原样透传) — 小欧 2026-12-12 */
 function bgDotLabel(state: string, kind: string, stale?: boolean): string {
-  if (stale) return '疑似失联';
+  if (isEffectiveStale(state, stale)) return '疑似失联';
   if (state === 'running' || state === 'started')
     return kind === 'delegate' ? '后台委托中' : '后台运行中';
   return BG_STATE_LABEL[state] ?? state;
