@@ -43,6 +43,7 @@
 # 2026-12-11 小欧 - 三堂会审整改: 收尾指令改用 summary_prompt.SUMMARY_TAIL_USER 单源, 删除本模块重复常量
 #   与死 fallback(spec.tail_user 恒非空) — 小欧-2026-12-11
 # 2026-12-11 小欧 - 三堂会审整改: 删除恒真 _assert_tail_role; 同次生成校验透传同一 spec 快照(防中途改文件新旧清单错位) — 小欧-2026-12-11
+# 2026-12-12 小欧 - _sections_complete 的 spec 改必填(删默认重载分支): 类型层锁死与模板同一快照比较, 禁双快照漂移 — 小欧-2026-12-12
 """compaction.summary — C4: 锚定摘要压缩 + 增量块式锚定摘要(降本变体) — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「锚定/增量块摘要引擎」(调 LLM, 产出摘要文本, 不破坏原库)。
@@ -71,14 +72,12 @@ from app.services.agent.llm_call import (
 _REFUSAL_PREFIXES = ("抱歉", "对不起", "很抱歉")
 
 
-def _sections_complete(t: str, spec=None) -> bool:
+def _sections_complete(t: str, spec) -> bool:  # 2026-12-12 小欧 - spec 必填: 类型层锁死与模板同一快照比较, 禁默认重载(双快照漂移)
     """段标记是否齐全(段清单/正则来自模板加载结果) — 2026-10-25 小欧 双重校验
 
     方法1(正则): 精确匹配段名, 容忍 ## 段名 / 段名: / **段名:** 三种形式;
     方法2(子串): 正则未全中时, 退化为段名子串查(最宽松, 段名本身出现即算);
     任一方法找全段名清单即通过。"""
-    if spec is None:
-        spec = get_summary_spec()
     sections = spec.sections
     found = {m.group(1).lower() for m in spec.section_re.finditer(t)}
     if found == {s.lower() for s in sections}:

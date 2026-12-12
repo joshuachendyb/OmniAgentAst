@@ -24,6 +24,7 @@
 2026-12-11 小欧: 模板正文外置到 promptassets/(txt 行规则), 代码常量降级为兜底源;
   段清单唯一真源 = 模板正文(SUMMARY_TEMPLATE/txt), 运行时由 _L1_RE 解析, summary.py 不再持有副本 — 小欧-2026-12-11
 # 2026-12-11 小欧 - 三堂会审整改: L1 行须顶格(防描述行伪标题误认)、段名字符集放宽(字母数字空格下划线连字符)、未闭合注释块判无效回退(防注释原文进模板) — 小欧-2026-12-11
+# 2026-12-12 小欧 - 三项: _load stat+读+解析全程锁内(原子读防撕裂缓存键); 段名量词改 * 允许单字符段名; 头部注释按深度配对剥离(嵌套注释不再首个闭合截断) — 小欧-2026-12-12
 """
 import re
 import threading
@@ -55,9 +56,9 @@ SUMMARY_TEMPLATE = """你是专业的汇总分析助手。
 如果提供了[往次摘要]，必须基于增量信息重写全部摘要: 务必删除过期或已被纠正的信息, 不重复不遗漏。"""
 
 # 行首规则: L1 = "- <段名>:"; L2 = 两空格以上 + "[n] <子项>:" — 小欧 2026-12-11
-_L1_RE = re.compile(r'^-\s*([A-Za-z][A-Za-z0-9 _-]+?)\s*:', re.MULTILINE)
-_L2_RE = re.compile(r'^\s{2,}\[\d+\]\s*([A-Za-z][A-Za-z0-9 _-]+?)\s*:', re.MULTILINE)
-_L1_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9 _-]+$')
+_L1_RE = re.compile(r'^-\s*([A-Za-z][A-Za-z0-9 _-]*?)\s*:', re.MULTILINE)  # 2026-12-12 小欧 - 量词改 * 允许单字符段名
+_L2_RE = re.compile(r'^\s{2,}\[\d+\]\s*([A-Za-z][A-Za-z0-9 _-]*?)\s*:', re.MULTILINE)
+_L1_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9 _-]*$')
 
 
 @dataclass(frozen=True)
@@ -96,11 +97,25 @@ def _fallback_spec() -> SummaryPromptSpec:
 def _strip_leading_comment(text: str) -> str:
     """丢弃文件最前的 <!-- --> 注释块(可跨行)及其后空行 — 小欧 2026-12-11"""
     s = text.lstrip("\ufeff \t\r\n")
-    while s.startswith("<!--"):
-        end = s.find("-->")
-        if end == -1:
+    while s.startswith("<!--"):  # 2026-12-12 小欧 - 深度计数剥离: 嵌套注释按配对结束, 不再在首个 --> 截断
+        depth = 0
+        i = 0
+        closed = False
+        while i < len(s):
+            if s.startswith("<!--", i):
+                depth += 1
+                i += 4
+            elif s.startswith("-->", i):
+                depth -= 1
+                i += 3
+                if depth == 0:
+                    closed = True
+                    break
+            else:
+                i += 1
+        if not closed:
             return ""   # 未闭合注释块判无效: 调用方回退内建, 防注释原文混入模板
-        s = s[end + 3:].lstrip()
+        s = s[i:].lstrip()
     return s
 
 
@@ -166,25 +181,25 @@ _CACHE_SPEC: Optional[SummaryPromptSpec] = None
 def _load(path: str) -> SummaryPromptSpec:
     """按 (路径, mtime_ns, size) 缓存; 内容变更整体重建后原子替换 — 小欧 2026-12-11"""
     global _CACHE_KEY, _CACHE_SPEC
-    try:
-        st = Path(path).stat()
-    except OSError:
-        logger.warning(f"[summary_prompt] 模板文件缺失, 回退内建: {path}")
-        return _fallback_spec()
-    key = (path, st.st_mtime_ns, st.st_size)
+    # 2026-12-12 小欧 - stat+读+解析+存全程锁内(原子读): 杜绝锁外 stat 与锁外 read 撕裂窗口(旧 key 配新内容)
     with _CACHE_LOCK:
+        try:
+            st = Path(path).stat()
+        except OSError:
+            logger.warning(f"[summary_prompt] 模板文件缺失, 回退内建: {path}")
+            return _fallback_spec()
+        key = (path, st.st_mtime_ns, st.st_size)
         if _CACHE_KEY == key and _CACHE_SPEC is not None:
             return _CACHE_SPEC
-    try:
-        text = Path(path).read_text(encoding="utf-8-sig")  # 严格 UTF-8, 不做 GBK 猜测
-    except (OSError, UnicodeDecodeError) as e:
-        logger.warning(f"[summary_prompt] 模板读取/解码失败, 回退内建: {path}: {e}")
-        return _fallback_spec()
-    spec = _parse_template(text, path) or _fallback_spec()
-    with _CACHE_LOCK:
+        try:
+            text = Path(path).read_text(encoding="utf-8-sig")  # 严格 UTF-8, 不做 GBK 猜测
+        except (OSError, UnicodeDecodeError) as e:
+            logger.warning(f"[summary_prompt] 模板读取/解码失败, 回退内建: {path}: {e}")
+            return _fallback_spec()
+        spec = _parse_template(text, path) or _fallback_spec()
         _CACHE_KEY = key
         _CACHE_SPEC = spec
-    return spec
+        return spec
 
 
 def get_summary_spec() -> SummaryPromptSpec:

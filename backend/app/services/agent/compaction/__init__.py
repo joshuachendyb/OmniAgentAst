@@ -9,6 +9,7 @@
 #   2026-10-31 小欧 导出 truncate_tool_call_args(shrink_to_budget 第3级: 截 assistant 工具参数保首) — 小欧-2026-10-31
 #   2026-10-31 小欧 三堂会审整改: truncate_tool_call_args 导入源由 assembler 改为 split_turn(迁至原语所在模块),
 #     导出名/__all__ 不变, 消费方零改动 — 小欧-2026-10-31
+#   2026-12-12 小欧 删除 SUMMARY_TEMPLATE 再导出(无消费方, 模板真源在 summary_prompt)
 """compaction 压缩/裁剪模块 — 统一导出 — 小欧 2026-08-16 / 小健 2026-08-17
 
 模块能力集(14.9.2 目录树 + 14.9.6 归并总览):
@@ -46,8 +47,7 @@ from app.services.agent.compaction.summary import (
     generate_anchored_summary,
     generate_chunked_summary,
 )
-from app.services.agent.compaction.summary_prompt import SUMMARY_TEMPLATE
-from app.services.agent.compaction.trigger import (
+from app.services.agent.compaction.trigger import (  # 2026-12-12 小欧 - 删除 SUMMARY_TEMPLATE 再导出(无消费方, 模板真源在 summary_prompt)
     CompactionCooldown,
     should_compact_now,
 )
@@ -65,7 +65,6 @@ __all__ = [
     # 语义摘要
     "generate_anchored_summary",
     "generate_chunked_summary",
-    "SUMMARY_TEMPLATE",
     # 保尾切分
     "preserve_recent_budget",
     "find_tail_start",
