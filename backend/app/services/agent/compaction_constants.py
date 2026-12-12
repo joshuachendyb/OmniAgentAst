@@ -86,6 +86,10 @@ START_LIMIT_RATIO = 0.5
 #       ② 裁剪出口队列预算=预算×系数²(二次方), 队列只能用此预算
 #       与裁剪预算同源单口径 — 小欧 2026-10-25
 TRIM_TRIGGER_RATIO = 0.7  # 2026-12-12 小欧 - 缺省 0.8→0.5→0.7(北京老陈裁定, 与 registry 默认同值; 对齐行业 60-80% 区间) — 小欧-2026-12-12
+# 意义: loop 触发线上限(token) — 大窗口模型(1M/4M 级)下触发线不再随窗口等比放大, 有效触发线 = min(基准×系数, 本值)。
+# 依据: 北京老陈 2026-12-12 定案; 超过约 100K 后继续放大的长上下文对推理收益有限, 早裁更省。
+# 可选范围: 由 tuning.trim.trigger_max_tokens 覆盖, 设置页范围 10000-1000000, 缺省 100000。
+TRIM_TRIGGER_MAX_TOKENS = 100000
 # 意义: 输出预留缓冲区(OpenCode 式, 用于增量触发和预算裁剪)
 COMPACTION_BUFFER = 20000
 # 意义: tools 定义(schema)token 预留——trim_history 按预算裁 messages 时, tools 定义也占输入窗口,

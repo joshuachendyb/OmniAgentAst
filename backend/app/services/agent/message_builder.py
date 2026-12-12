@@ -167,8 +167,8 @@ from app.ref_slots import slot_writer
 from app.services.agent.agent_utils import (
     CHARS_PER_TOKEN,
     trim_budget_base,
-    trim_conv_threshold,
-    trim_queue_budget,
+    trim_exit_budget,  # 2026-12-12 小欧 - 出口 = min(队列预算, 触发线上限×系数²) — 小欧-2026-12-12
+    trim_trigger_line,  # 2026-12-12 小欧 - 触发线封顶(大窗口模型), 替代原 trim_conv_threshold 直接导入 — 小欧-2026-12-12
 )
 
 # 2026-11-11 小欧: 附件/URL 占位 wire 展开(expand_attachment_slots 在 wire 边界换 parts);
@@ -693,7 +693,7 @@ class MessageBuilder:
     #   | # | 条件 | 代码 |
     #   |---|------|------|
     #   | 1 | 增量触发 | rough - last_total_tokens > COMPACTION_BUFFER |
-    #   | 2 | 绝对值触发 | rough > trim_conv_threshold(ctx) |
+    #   | 2 | 绝对值触发 | rough > trim_trigger_line(ctx) = min(基准×系数, trigger_max_tokens) |
     #   | 3 | 消息数兜底 | msg_count > MAX_ROUNDS × 2 + 5 |
     #   | 守卫 | 新任务不裁 | msg_count <= 5 → return False |
     # 裁剪后达标标准(6条):
@@ -710,7 +710,7 @@ class MessageBuilder:
 
         三个触发条件(任一为真即 True):
         - 增量触发: 本轮粗估 - 上轮精确(last_total_tokens) > COMPACTION_BUFFER
-        - 绝对值触发: 粗估 > 触发阈值(裁剪预算 × 阈值调节系数, 唯一真源 agent_utils.trim_conv_threshold)
+        - 绝对值触发: 粗估 > 有效触发线(唯一真源 agent_utils.trim_trigger_line = min(裁剪预算 × 调节系数, trigger_max_tokens))
         - 消息数兜底: msg_count > MAX_ROUNDS×2+5
 
         msg_count 计数规则:
@@ -735,7 +735,7 @@ class MessageBuilder:
         裁剪预算(trim_budget_base) = MAX_CONTEXT_TOKENS - 输出缓冲 - tools预留 (三值均由 agent_utils 单点给出)
         阈值调节系数(tuning.trim.trigger_ratio) 用于两处:
           ① 裁剪入口(触发阈值) = 裁剪预算基准 × ratio (一次方) — agent_utils.trim_conv_threshold
-          ② 裁剪出口(队列预算) = 裁剪预算基准 × ratio² (二次方) — agent_utils.trim_queue_budget
+          ② 裁剪出口 = min(队列预算=裁剪预算基准 × ratio², 触发线上限 × ratio²) — agent_utils.trim_exit_budget
         第1轮无 last_total_tokens → 增量条件不成立, 只走绝对值 + 消息数。
         结果存储到 _trim_signal_result, 供 trim_history() 读取。
         返回 True 表示应触发裁剪。
@@ -748,11 +748,11 @@ class MessageBuilder:
             return False
         rough_current = self._estimate_tokens(self.conversation_history)
         # 预算链: 窗口(262144) - 输出缓冲(20000) - tools预留(30000) = 裁剪预算基准(212144)
-        # 触发阈值 = 基准 × 调节系数(唯一真源: agent_utils.trim_conv_threshold)
+        # 有效触发线 = min(基准 × 调节系数, trigger_max_tokens)(唯一真源: agent_utils.trim_trigger_line)
         trim_base = trim_budget_base(self.MAX_CONTEXT_TOKENS)
         delta_trigger = (self.last_total_tokens is not None and
                          rough_current - self.last_total_tokens > self._compaction_buffer)
-        abs_trigger = rough_current > trim_conv_threshold(self.MAX_CONTEXT_TOKENS)
+        abs_trigger = rough_current > trim_trigger_line(self.MAX_CONTEXT_TOKENS)  # 2026-12-12 小欧 - 触发线封顶(min(基准×系数, trigger_max_tokens)) — 小欧-2026-12-12
         msg_ceiling = self._max_rounds * TRIM_CEILING_ROUND_FACTOR + TRIM_CEILING_ROUNDS_MARGIN
         signal = delta_trigger or abs_trigger or msg_count > msg_ceiling
         self._trim_signal_result = (signal, rough_current, trim_base, delta_trigger, abs_trigger)
@@ -766,7 +766,7 @@ class MessageBuilder:
 
         编排职责(本方法): 读信号、守冷却、按出口预算调 compaction.trim_conv_history、
         更新裁剪标志位/释放量、复位冷却、打日志。纯列表手术见 trim_conv_history 的 docstring。
-        出口 = min(触发阈值, 队列预算); 实际发生裁剪才替换历史并复位冷却。
+        出口 = trim_exit_budget = min(队列预算, 触发线上限×系数²); 实际发生裁剪才替换历史并复位冷却。
 
         轮的定义(北京老陈 2026-12-12 确认): 任务轮 ⊃ 工具轮 —— 任务轮=一条 user 到下一 user
         之前(一个任务轮含很多工具轮); 工具轮=一次 loop=assistant(tool_calls)+tool 结果。
@@ -789,8 +789,7 @@ class MessageBuilder:
             # 局部 import 防循环依赖(message_builder 顶层不依赖 compaction) — 小欧 2026-10-25
             from app.services.agent.compaction.trim_conv_history import trim_history
 
-            exit_budget = min(trim_conv_threshold(self.MAX_CONTEXT_TOKENS),
-                              trim_queue_budget(self.MAX_CONTEXT_TOKENS))
+            exit_budget = trim_exit_budget(self.MAX_CONTEXT_TOKENS)  # min(队列预算, 触发线上限×系数²) — 小欧-2026-12-12
             working, did_trim = trim_history(
                 self.conversation_history, exit_budget, self._keep_recent_rounds, trim_base)
             if did_trim:

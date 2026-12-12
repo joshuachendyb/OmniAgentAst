@@ -43,6 +43,7 @@ from app.services.agent.compaction_constants import (
     COMPACTION_BUFFER,
     START_LIMIT_RATIO,
     TOOLS_TOKEN_RESERVE,
+    TRIM_TRIGGER_MAX_TOKENS,  # 2026-12-12 小欧 - 触发线上限(与 TRIM_TRIGGER_RATIO 同域) — 小欧-2026-12-12
     TRIM_TRIGGER_RATIO,
 )
 
@@ -122,6 +123,38 @@ def trim_conv_threshold(ctx: int) -> int:
         'tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO)))
 
 
+def trim_trigger_line(ctx: int) -> int:
+    """loop 有效触发线: min(裁剪触发阈值, 触发线上限) — 小欧 2026-12-12
+
+    适用场景: MessageBuilder._trim_signal 的绝对值触发判定, 及 trim_history 的出口取小项。
+    使用方法: 传运行时上下文窗口 token 数, 返回封顶后的触发线 token 数。
+    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: min(trim_conv_threshold(ctx), tuning.trim.trigger_max_tokens)。
+    前置条件: 无。
+    公式: 大窗口模型(1M/4M 级)下触发线封顶, 防触发线随窗口等比放大; 小窗口(阈值<上限)不封顶, 行为不变。
+    关联逻辑: 出口预算须与本函数同源取小(min(本值, trim_queue_budget)), 否则触发线低于出口会致裁完仍触发、每轮空转。
+    """
+    return min(trim_conv_threshold(ctx),
+               int(get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS)))
+
+
+def trim_exit_budget(ctx: int) -> int:
+    """loop 裁剪出口预算: min(队列预算, 触发线上限 × 系数²) — 小欧 2026-12-12
+
+    适用场景: MessageBuilder.trim_history 的出口(裁到多少以下才停)。
+    使用方法: 传运行时上下文窗口 token 数, 返回出口预算 token 数。
+    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: min(trim_queue_budget(ctx), trigger_max_tokens × 调节系数²)。
+    前置条件: 无; 结果 ≤ 0 时调用方按既有语义处理(无可裁即早退)。
+    公式: 大窗口下触发线封顶 100K, 出口按同一封顶再乘一次系数², 保持"出口低于触发线"不变式,
+      否则裁完仍触发, 每轮空转。
+    关联逻辑: 触发线见 trim_trigger_line; 队列预算见 trim_queue_budget。
+    """
+    _ratio = float(get_config().get('tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO))
+    _cap = int(get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS))
+    return min(trim_queue_budget(ctx), int(_cap * _ratio * _ratio))
+
+
 def trim_queue_budget(ctx: int) -> int:
     """loop 裁剪队列预算: 「可裁队列」能占用的 token 上限 — 小欧 2026-10-31
 
@@ -178,5 +211,6 @@ def fmt_tok(n: int) -> str:
 
 
 __all__ = ["estimate_tokens", "compress_summary_threshold",
-           "trim_budget_base", "trim_conv_threshold", "trim_queue_budget",
+           "trim_budget_base", "trim_conv_threshold", "trim_trigger_line", "trim_queue_budget",
+           "trim_exit_budget",
            "conv_threshold", "fmt_tok"]
