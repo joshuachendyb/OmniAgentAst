@@ -34,6 +34,7 @@
 // 编辑历史: 2026-11-20 小欧 - tip 标签改名并统一左对齐: 输入→输入模态/输出→输出模态/上下文→窗口上限/推理→当前推理/可调→推理选项; "推理选项"从推理值区内嵌 span 提为独立 grid 行与其他标签同列左对齐; 标签列宽常量 TIP_LABEL_COL_W=60 容纳4字, 卡宽248→260防值折行
 // 编辑历史: 2026-12-11 小欧 - 窗口上限双值显示: 模型参数已设个性 context_length 且与厂商最大值不同时显示"设置: 设置值 / 最大: 最大值", 未改只显示最大值; 个性值取 model_params.context_length(运行时生效值同源) — 小欧 2026-12-11
 // 编辑历史: 2026-12-11 小欧 - 推理选项来源分层: 模型有个性的选项显示个性的, 没有则显示全局设置下拉的实际选项(schema 下发), 写死兜底仅拉取失败时用; 后端兜底表/前端预设同步四值(含 default) — 小欧 2026-12-11
+// 编辑历史: 2026-12-12 小欧 - 推理档位标签查表前小写化(模型个性值与全局值同口径), 与后端校验/出网归一一致 — 小欧-2026-12-12
 /**
  * ModelPicker 组件 - 会话级模型覆盖(L2)选择器
  *
@@ -206,11 +207,11 @@ export const ModelMetaTip: React.FC<{
       effortValue = '关闭';
       effortSource = '模型';
     } else if (rawEffort !== '') {
-      effortValue = EFFORT_LABELS[String(rawEffort)] ?? String(rawEffort);
+      effortValue = EFFORT_LABELS[String(rawEffort).trim().toLowerCase()] ?? String(rawEffort); // 2026-12-12 小欧 - 查表前小写化, 与校验/出网层同口径
       effortSource = '模型';
     }
   } else if (globalEffort) {
-    effortValue = EFFORT_LABELS[globalEffort] ?? globalEffort;
+    effortValue = EFFORT_LABELS[globalEffort.trim().toLowerCase()] ?? globalEffort;
     effortSource = '缺省';
   }
   // 推理选项优先级: 模型个性选项(后端已按模型>厂商>全局兜底解析下发) > 全局设置选项 > 写死兜底(仅设置拉取失败时) — 小欧 2026-12-11

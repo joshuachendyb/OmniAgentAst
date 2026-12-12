@@ -741,7 +741,7 @@ llm:
     top_p: 1.0                # 核采样阈值：从概率质量前 p 的词中采样；1.0=不筛选
     frequency_penalty: 0      # 正值减少重复词频（更多样），负值增加重复词频（更聚焦），0=不启用
     presence_penalty: 0       # 正值惩罚已出现过的词（鼓励新话题），负值鼓励重复已出现的词，0=不启用
-    reasoning_effort: low     # 全局推理深度默认值: default=不发送该字段走上游缺省档(非档位值, 小欧 2026-12-11), 其余为所有推理模型都支持的核心值(low/medium/high).默认low
+    reasoning_effort: medium     # 全局推理深度默认值: default=不发送该字段走上游缺省档(非档位值, 小欧 2026-12-11), 其余为所有推理模型都支持的核心值(low/medium/high).默认medium(与 registry/消费方缺省同源, 小欧 2026-12-12)
     enable_thinking: true     # 思考开关默认值: 开=模型先思考再回答; 关=直接回答。单模型可在模型参数里覆盖
   context_length_default: 262144   # C类全局兜底（256K）：值域 200000~5000000 — 小欧-2026-12-10
 

@@ -9,6 +9,7 @@
 # 编辑历史: 2026-09-24 北京老陈 方案1: 删GATE_STUBS假tool与missing注入逻辑, ensure_gate_body只保留stream:true强制
 # 编辑历史: 2026-10-31 小欧 鉴权头改复用基类 auth_headers(空 api_key 不带 Authorization) — 小欧-2026-10-31
 
+# 编辑历史: 2026-12-12 小欧 to_responses_body 补个性采样透传(temperature/top_p 存在即发, reasoning_effort 非哨兵写 reasoning.effort, 照通用适配器形态) — 小欧-2026-12-12
 import logging
 import os
 import time
@@ -159,8 +160,23 @@ class OpencodeZenAdapter(ProviderAdapter):
                 flat.append({"type": "function", "name": fn["name"],
                              "description": fn.get("description", ""),
                              "parameters": fn.get("parameters", {})})
-        return {"model": model, "input": text,
-                "stream": True, "tools": flat}
+        # 2026-12-12 小欧 - 个性采样参数透传(照 opencli 形态): temperature/top_p 存在即发,
+        #   reasoning_effort 非哨兵写 reasoning.effort; 哨兵已在合并层摘除, 此处只做存在性判断
+        body: Dict = {"model": model, "input": text,
+                      "stream": True, "tools": flat}
+        for _k in ("temperature", "top_p"):
+            _v = chat_body.get(_k)
+            if _v is not None and not (isinstance(_v, str) and _v.strip().lower() in ("", "default")):
+                body[_k] = _v
+        _eff = chat_body.get("reasoning_effort")
+        if _eff and not (isinstance(_eff, str) and _eff.strip().lower() == "default"):
+            body["reasoning"] = {"effort": _eff.strip().lower() if isinstance(_eff, str) else _eff}
+        _rsn = chat_body.get("reasoning")
+        if isinstance(_rsn, dict) and _rsn.get("effort"):
+            _re = _rsn["effort"]
+            if not (isinstance(_re, str) and _re.strip().lower() in ("", "default")):
+                body["reasoning"] = {**_rsn, "effort": _re.strip().lower() if isinstance(_re, str) else _re}
+        return body
 
     @staticmethod
     def error_message_map() -> Dict[int, str]:

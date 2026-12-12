@@ -112,6 +112,7 @@
 # 2026-12-10 小欧 - _parse_sse_data透传 reasoning_item(s) 独立帧(StreamChunk.reasoning_items, 空正文不进显示通道; 供llm_call累积落历史回放) — 小欧-2026-12-10
 # 2026-12-11 小欧 - 全局缺省与模型个性分层停发: Responses 端点模型在无个性覆盖时不再注入全局 reasoning_effort/temperature/top_p(停发发生在合并层、来源在此可辨), 有个性值照常进入请求体; 个性值="default"(含 reasoning.effort="default")按缺省哨兵摘除该键(不选变体不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
 # 2026-12-11 小欧 - 推理档位字符串大小写归一: 合并层对全局与个性 reasoning_effort(含 reasoning.effort)做 strip+lower 后再比哨兵/出网(上游枚举严格小写, 手改配置大小写写错自动纠正; temperature/top_p 的 default 哨兵判定同口径大小写不敏感) — 小欧 2026-12-11
+# 2026-12-12 小欧 - 哨兵谓词改调适配基类单源 is_default_sentinel(空串并入, 本地内联删除); snapshot docstring 明示跨端点须传 inherit_missing=False(默认值不变, 同模型调用方依赖默认沿用) — 小欧-2026-12-12
 """
 LLM 核心模块 — BaseAIService
 
@@ -169,6 +170,7 @@ from app.logger import logger
 from app.utils.astream import (
     aclose_stream,  # 2026-10-08 小欧 - 提前退出时关上游 SDK 异步流(防连接池泄漏) — 小欧-2026-10-08
 )
+from app.llm.adapters.base import is_default_sentinel  # 2026-12-12 小欧 - 哨兵判定单源(空串并入), 本模块不再自写谓词
 from app.utils.json_utils import _normalize_tool_params, _try_fix_incomplete_json, parse_json
 
 
@@ -197,7 +199,7 @@ class BaseAIService:
             getattr(llm_model, "model", "") or "").endswith("/responses")  # 端点协议位唯一来源(适配器 endpoint_for) — 小欧 2026-12-11
 
         def _is_sentinel(v):
-            return isinstance(v, str) and v.strip().lower() == "default"  # 缺省哨兵大小写不敏感(手改 DEFAULT/Default 同样生效) — 小欧 2026-12-11
+            return is_default_sentinel(v)  # 2026-12-12 小欧 - 单源谓词(空串合并): 空串档位不再漏网直达上游
 
         if _is_sentinel(temperature):
             temperature = None  # 缺省哨兵=不覆盖(opencode variant="default"→undefined), 数字参数不发送字符串值 — 小欧 2026-12-11
@@ -340,7 +342,9 @@ class BaseAIService:
         个性参数(model_params/context_length), 否则沿用全局默认 provider(agnes) 会走错端点、
         用错 key、丢 reasoning_effort/context_length(api_base/api_key/model_params 缺一不可)。
         extra_body_params 由 __init__ 权威合并(顶层键用户优先, chat_template_kwargs 深合并,
-        保 enable_thinking:True 兜底), 此处仅直传不重复合并(DRY+KISS-DIRECT)。"""
+        保 enable_thinking:True 兜底), 此处仅直传不重复合并(DRY+KISS-DIRECT)。
+        跨端点换模型必须传 inherit_missing=False(小欧 2026-12-12): 默认 True 会把源实例已合并的
+        全局值重解释为目标模型个性值; 现行跨端点调用方(resolver/子代理)均已显式传 False。"""
         snap = BaseAIService(
             # 2026-10-31 - 小欧 - 原为 `api_key or self.api_key`: 空串被 or 成 self 的 key, 于是
             #   "目标 provider 没填 key"会静默拿全局默认 provider 的 key 去打别人的端点(凭据泄漏)。

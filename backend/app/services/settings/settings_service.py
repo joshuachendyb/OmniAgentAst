@@ -70,6 +70,7 @@ settings_service — 设置页 6 组服务（3.1 前门：读独立+写复用旧
       连续型 range(step=1)不吸附, 严守既有行为。
   2026-12-11 - 小欧 - 三堂会审整改: security.hitl.tool_lists.* 只读展示恒取 registry 默认(即 tool_constants 判定名单),
     不读 config raw — 杜绝 yaml 存量旧字面量与实际放行口径漂移 — 小欧-2026-12-11
+  2026-12-12 - 小欧 - 选项校验大小写归一: options 比较前 strip+lower 双侧归一, 与出网层同口径(大写手改值 API 保存不再被拒) — 小欧-2026-12-12
 """
 import json
 import math
@@ -347,7 +348,10 @@ def _validate_value(item: Dict[str, Any], value: Any) -> Optional[str]:
             k = (num - lo) / step
             if not math.isclose(k, round(k), rel_tol=1e-9, abs_tol=1e-9):
                 return f"{item['key']} 取值不满足步长 {step}"
-    if item.get("options") and value not in item["options"]:
+    # 2026-12-12 小欧 - 选项比较前大小写归一(与出网层一致): 手改大写 YAML 可纠正, API 保存同值不再被拒; 选项表本身为小写枚举
+    _cmp_opts = [o.strip().lower() if isinstance(o, str) else o for o in item.get("options") or []]
+    _cmp_val = value.strip().lower() if isinstance(value, str) else value
+    if item.get("options") and _cmp_val not in _cmp_opts:
         return f"{item['key']} 非法选项"
     if t == "model_ref":
         # 2026-09-22 小欧 修 S14：原只查 truthy，provider=[1] 等非 str 进 ModelRef(**value) 抛

@@ -220,6 +220,7 @@ current_model_ref 单源为结构化 ai.model_ref（2026-09-21 小欧 v4.20 收�
 #   opencli 的 Responses 原生模型经 OpenCliAdapter 选端点+转换出网(与聊天主链路同口径),
 #   用量侧兼容 input_tokens/input_tokens_details; 其余 provider 保持直发 Chat 现状 — 小欧-2026-12-10
 # 2026-12-11 小欧 - DEFAULT_PARAM_OPTIONS.reasoning_effort 增 default 缺省哨兵居首(与全局设置下拉四值同源同步, 前端预设表/悬浮卡兜底数组同批): default 不是线缆档位值, 选中时后端按不发送字段翻译, 不触发少数派值 400; 真线缆少数派值(none/minimal/xhigh/max)仍只许 per-model param_options — 小欧-2026-12-11
+# 2026-12-12 小欧 - 模型参数校验大小写归一: 与下拉选项表比较前 strip+lower 双侧归一, 与出网层同口径(大写手改值不再被拒) — 小欧-2026-12-12
 """
 import base64
 import os
@@ -412,7 +413,9 @@ def add_model(provider: str, model: str, label: str = "",
             raise ValueError(f"不支持的选项表: {k}须为非空string[]")
     for k, v in (model_params or {}).items():
         allow = allowed.get(k, DEFAULT_PARAM_OPTIONS.get(k))
-        if allow is not None and v not in allow:
+        cmp_v = v.strip().lower() if isinstance(v, str) else v  # 2026-12-12 小欧 - 校验前大小写归一, 与出网层一致, 不再大写被拒/小写放行双标
+        cmp_allow = [a.strip().lower() if isinstance(a, str) else a for a in allow] if allow is not None else None
+        if cmp_allow is not None and cmp_v not in cmp_allow:
             raise ValueError(f"不支持的配置项值: {k}={v!r}，允许{allow}")
     models = list(ai[provider].get("models", []) or [])
     if not all(isinstance(m, str) for m in models):

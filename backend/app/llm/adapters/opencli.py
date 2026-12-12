@@ -13,11 +13,12 @@
   2026-12-11 小欧 - 个性透传恢复与缺省哨兵: 请求体中出现的 temperature/top_p/reasoning_effort 视为显式个性值透传(全局缺省已在合并层停发、不再到达此处), 值="default" 或 reasoning.effort="default" 时不发该字段(不选变体、不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
   2026-12-11 小欧 - 档位大小写归一兜底: 直达调用方(探针等绕过合并层)传来的 reasoning_effort/reasoning.effort 做 strip+lower 后发出, temperature/top_p 的 default 哨兵判定大小写不敏感(主归一在 base_service 合并层, 此处防旁路大写值吃上游 400) — 小欧 2026-12-11
   2026-12-11 小欧 - reasoning 回放保真: sidecar 携带 reasoning_text 明文(subq)时回放 reasoning.content(与 summary 并存), 无该字段的旧 sidecar 行为不变 — 小欧 2026-12-11
+  2026-12-12 小欧 - 哨兵判定改用基类单源 is_default_sentinel(空串并入, 四处内联删除): 空串档位整键不发, 不再直达上游 — 小欧-2026-12-12
 """
 import json
 from typing import Any, Dict, List, Optional
 
-from app.llm.adapters.base import ProviderAdapter
+from app.llm.adapters.base import ProviderAdapter, is_default_sentinel  # 2026-12-12 小欧 - 哨兵判定单源
 
 # Responses 原生模型前缀通配(opencli 已配置且网关 catalog native_protocol=responses 的同类模型;
 # muse- 全系与 subq-savant- 后续版本自动覆盖, 新增异名 Responses 模型须在此显式补前缀) — 小欧 2026-12-10
@@ -254,15 +255,15 @@ class OpenCliAdapter(ProviderAdapter):
         # 2026-12-11 小欧 个性透传恢复: 全局缺省已在合并层停发(base_service), 请求体中出现的采样参数即显式个性值, 原样透传; 值="default" 为缺省哨兵不发字段(不选变体不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
         # 2026-12-11 小欧 档位大小写归一兜底: eff 档位字符串 strip+lower 后发出(上游枚举严格小写), temperature/top_p 的 default 判定大小写不敏感 — 小欧 2026-12-11
         _temp = chat_body.get("temperature")
-        if _temp is not None and not (isinstance(_temp, str) and _temp.strip().lower() == "default"):
+        if _temp is not None and not is_default_sentinel(_temp):
             body["temperature"] = _temp
         _top_p = chat_body.get("top_p")
-        if _top_p is not None and not (isinstance(_top_p, str) and _top_p.strip().lower() == "default"):
+        if _top_p is not None and not is_default_sentinel(_top_p):
             body["top_p"] = _top_p
         _rsn = chat_body.get("reasoning")
         if isinstance(_rsn, dict):
             _eff = _rsn.get("effort")
-            if isinstance(_eff, str) and _eff.strip().lower() == "default":
+            if is_default_sentinel(_eff):
                 pass  # 缺省哨兵: 整 reasoning 对象不发(不选变体不覆盖) — 小欧 2026-12-11
             elif isinstance(_eff, str):
                 body["reasoning"] = {**_rsn, "effort": _eff.strip().lower()}
@@ -270,6 +271,6 @@ class OpenCliAdapter(ProviderAdapter):
                 body["reasoning"] = _rsn
         elif chat_body.get("reasoning_effort"):
             _eff2 = chat_body["reasoning_effort"]
-            if not (isinstance(_eff2, str) and _eff2.strip().lower() == "default"):
+            if not is_default_sentinel(_eff2):
                 body["reasoning"] = {"effort": _eff2.strip().lower() if isinstance(_eff2, str) else str(_eff2)}
         return body

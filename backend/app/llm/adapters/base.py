@@ -22,10 +22,16 @@
 # 编辑历史: 2026-09-23 小欧 新建
 # 编辑历史: 2026-10-09 小欧 加 callTextForTask 钩子(纯文本任务定制调用, 默认不接管) — 小欧-2026-10-09
 # 编辑历史: 2026-10-31 小欧 新增 auth_headers(空 api_key 不携带 Authorization), static_headers 改为复用 — 小欧-2026-10-31
+# 编辑历史: 2026-12-12 小欧 新增 is_default_sentinel 哨兵判定单源(空串/default 大小写不敏感), 合并层与各适配器共用 — 小欧-2026-12-12
 
 from typing import Dict, Optional
 
 from app.utils.secret_utils import is_blank_secret  # 空密钥判定唯一权威 — 小欧 2026-10-31
+
+
+def is_default_sentinel(v: object) -> bool:
+    """缺省哨兵判定单源(小欧 2026-12-12): 空白串与 "default"(大小写不敏感)均为哨兵, 不得发出上游。"""
+    return isinstance(v, str) and v.strip().lower() in ("", "default")
 
 
 class ProviderAdapter:
