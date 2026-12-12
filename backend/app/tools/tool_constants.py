@@ -123,6 +123,7 @@
 # 2026-12-02 opencode - 记忆错误码随工具动词改名: READ→GET、WRITE→CREATE、FORGET→DELETE, 与工具名同口径。
 # 2026-12-03 01:05 小欧 - 新增 SELF_TIMED_TOOLS(subagent/question): 自管超时工具的父层通用保险丝作废, 超时由工具自己控制; 根治 subagent 被 default=60s 抢先掐断
 # 2026-12-03 08:10 小欧 - 订正 EXIT_CODE_MEANING: 3221225786 = 0xC000013A 实为 STATUS_CONTROL_C_EXIT(Ctrl+C 终止), 原误标 STATUS_DATATYPE_MISALIGNMENT
+# 2026-12-12 小欧 - 新增 ERR_SAFETY_INTERCEPTED/ERR_OUTPUT_TRUNCATED: 编排层体外合成llm_data的错误码单源, 供安全拦截与输出截断合成结果落status.code, 不在消费文件自造字符串
 """
 【工具层常量】— 工具函数运行时常量集中管理 — 北京老陈 2026-05-30
 
@@ -772,6 +773,8 @@ ERR_SCHEDULE = "ERR_SCHEDULE"
 # 2026-11-28 小欧 - 委托工具错误码，与 question/schedule 同属 AGENT 注册域，三态出口 status.code 复用
 ERR_DELEGATE = "ERR_DELEGATE"
 ERR_PERMISSION_DENIED = "ERR_PERMISSION_DENIED"  # 2026-11-29 小欧 - 子智能体权限ruleset拒绝，与委托工具同域
+ERR_SAFETY_INTERCEPTED = "ERR_SAFETY_INTERCEPTED"  # 2026-12-12 小欧 - 安全门拦截合成结果(编排层体外构建llm_data), 与权限拒绝分开供程序分类
+ERR_OUTPUT_TRUNCATED = "ERR_OUTPUT_TRUNCATED"  # 2026-12-12 小欧 - LLM输出截断合成结果(编排层体外构建llm_data), 真因在status.detail
 # 2026-11-30 小欧 - 记忆工具错误码，与 question/schedule/delegate 同属 AGENT 注册域
 ERR_MEMORY_SEARCH = "ERR_MEMORY_SEARCH"
 ERR_MEMORY_CREATE = "ERR_MEMORY_CREATE"

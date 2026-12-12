@@ -107,6 +107,10 @@
 # 2026-12-03 08:10 小欧 - 文档/代码一致性整改: docstring 两处过期保险丝公式 max(inner,CEILING)+BUFFER 更新为现行
 #   inner×(max_retries+1)+BUFFER; _validate_params 类型校验支持数组型 type(如 ["integer","null"])并显式排除 bool 冒充 integer/number。
 # 2026-12-11 小欧 - 工具未找到分语义: 别名归一后全局存在但当前代理不可用(如子代理禁 bash、模型幻觉 shell)回显"已被禁用+可用工具清单", 与全局不存在分开(防同名重试空转) — 小欧-2026-12-11
+# 2026-12-12 小欧 - _build_retry_error 的 status.message 恢复纯三态词"失败": 原拼真因全文属detail职责, 与summary/detail三份同文叠字; 真因仍在detail全量+summary前200字, 信息零丢失
+# 2026-12-12 小欧 - _build_retry_error/工具未找到/被禁用三处体外合成改走build_synthetic_llm_data统一出口(message纯"失败", 原两处message尾部要点已在detail/summary承载, 字段内容不变)
+# 2026-12-12 小欧 - 工具未找到/被禁用两处message经msg_suffix特殊追加固定短语(失败：工具未找到/失败：工具被禁用), 要点在message、真因细节仍在detail
+# 2026-12-12 小欧 - _build_retry_error的msg_suffix按message错误头自动提取短句(冒号前≤20字, 如参数验证失败/缺少必需参数), 无合格错误头时纯三态词
 
 """
 统一工具重试引擎 — 工具的外部重试机制
@@ -124,7 +128,7 @@ Author: 小沈 - 2026-05-27
   (grep 单行灾难回溯 20+分钟致 HTTP 全无响应); 改走独立有界执行器(16 槽位), 不侵蚀默认 executor
 """
 
-# 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-12 小欧 - status.message 纯三态词"失败"(真因全文在detail, 前200字在summary); 工具未找到/被禁用及重试错误经msg_suffix追加短句, 不拼真因全文
 import asyncio
 import inspect
 from typing import Any, Callable, Dict, Optional
@@ -147,7 +151,7 @@ from app.tools.tool_constants import (
     TOOL_TIMEOUTS,
 )
 from app.tools.tool_error_classifier import ToolErrorCategory, ToolErrorClassifier
-from app.tools.tool_response import build_error
+from app.tools.tool_response import build_error, build_synthetic_llm_data  # 2026-12-12 小欧 - 体外合成llm_data统一出口
 from app.tools.tools_alias_mapper import TOOL_NAME_ALIASES, normalize_params
 from app.utils.json_utils import (  # coerce_json: 反向类型容错复用(DRY, 与write_xlsx/analyze_data共用) — 小欧 2026-08-12
     coerce_json,
@@ -411,15 +415,13 @@ class ToolRetryEngine:
         """统一构建重试相关错误响应 — 小欧 2026-06-21 适配新3字段result
         小欧 2026-07-05: 新增 action_name/action_params 参数，LLM 能看到哪个工具/参数失败
         小欧 2026-07-23: 新增 hint 参数"""
+        _head = message.replace("：", ":", 1).split(":", 1)[0].strip() if (":" in message or "：" in message) else ""
+        _suffix = _head if 0 < len(_head) <= 20 else ""
         return build_error(
             data={},
-            llm_data={
-                "summary": message[:200],
-                "action": {"tool": action_name, "tool_zh": "", "params": action_params or {}},
-                "status": {"exec_code": "error", "message": f"失败：{message[:200]}", "code": code, "detail": message, "hint": hint or ""},
-                "duration_ms": 0,
-                "metrics": {},
-            },
+            llm_data=build_synthetic_llm_data(
+                "error", summary=message[:200], tool=action_name, params=action_params or {},
+                code=code, detail=message, hint=hint or "", msg_suffix=_suffix),
             other_data={"retry_count": retry_count},
             error_type=error_type or "unknown",
         )
@@ -520,25 +522,23 @@ class ToolRetryEngine:
                 # 全局存在但本代理被禁用: 明示禁用语义+可用替代(禁搜索注入绕过拒绝面的提示), 防同名重试空转 — 小欧 2026-12-11
                 return None, build_error(
                     data={},
-                    llm_data={
-                        "summary": f"工具 '{action}' 在当前代理中被禁用不可用, 重复调用不会成功; 可用工具: {', '.join(_avail[:30])}",
-                        "action": {"tool": action, "tool_zh": "", "params": {"action": action}},
-                        "status": {"exec_code": "error", "message": f"失败：工具 '{action}' 在当前代理中被禁用", "code": ERR_TOOL_NOT_FOUND, "detail": f"工具 '{action}' 被当前代理禁用(不是不存在)。可用工具: {_avail}。请直接改用上面列出的可用工具(如 read/grep/find/listdir)完成任务, 不要再调用该工具。", "hint": "该工具已被禁用, 搜索注入也拿不到。请改用可用工具(读文件/搜索用 read/grep/find/listdir)直接完成任务。"},
-                        "duration_ms": 0,
-                        "metrics": {},
-                    },
+                    llm_data=build_synthetic_llm_data(
+                        "error",
+                        summary=f"工具 '{action}' 在当前代理中被禁用不可用, 重复调用不会成功; 可用工具: {', '.join(_avail[:30])}",
+                        tool=action, params={"action": action}, code=ERR_TOOL_NOT_FOUND, msg_suffix="工具被禁用",
+                        detail=f"工具 '{action}' 被当前代理禁用(不是不存在)。可用工具: {_avail}。请直接改用上面列出的可用工具(如 read/grep/find/listdir)完成任务, 不要再调用该工具。",
+                        hint="该工具已被禁用, 搜索注入也拿不到。请改用可用工具(读文件/搜索用 read/grep/find/listdir)直接完成任务。"),
                     other_data={"retry_count": 0},
                     error_type="tool_not_found",
                 )
             return None, build_error(
                 data={},
-                llm_data={
-                    "summary": f"工具 '{action}' 未找到",
-                    "action": {"tool": action, "tool_zh": "", "params": {"action": action}},
-                    "status": {"exec_code": "error", "message": f"失败：工具 '{action}' 未找到", "code": ERR_TOOL_NOT_FOUND, "detail": f"工具 '{action}' 未找到。可用工具: {list(self._tools.keys())}", "hint": "该工具未注入。请先调用 searchtool 搜索备用工具的类型(可选:文档/数据分析/数据库/网络/系统/桌面/时间定时)，如'网络 搜索'，系统会自动注入整个工具分类。"},
-                    "duration_ms": 0,
-                    "metrics": {},
-                },
+                llm_data=build_synthetic_llm_data(
+                    "error",
+                    summary=f"工具 '{action}' 未找到",
+                    tool=action, params={"action": action}, code=ERR_TOOL_NOT_FOUND, msg_suffix="工具未找到",
+                    detail=f"工具 '{action}' 未找到。可用工具: {list(self._tools.keys())}",
+                    hint="该工具未注入。请先调用 searchtool 搜索备用工具的类型(可选:文档/数据分析/数据库/网络/系统/桌面/时间定时)，如'网络 搜索'，系统会自动注入整个工具分类。"),
                 other_data={"retry_count": 0},
                 error_type="tool_not_found",
             )

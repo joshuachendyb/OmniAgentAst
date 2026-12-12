@@ -21,6 +21,9 @@
 # 2026-12-02 小沈 - 替代指引工具名订正: skill 替代由幻觉拼写 toolserach 改为真实注册名 searchtool(tool_search.py), 防 LLM 照错名调不存在的工具; 同步"其它"→"其他"口径
 # 2026-12-10 小欧 - patch 替代指引改为真实注册名 MultiEdit(批量编辑), 替代原泛指 edit/write — 小欧-2026-12-10
 # 2026-12-10 小欧 - 推理闭环透传: add_assistant_tool_call增传 fc_context.llm_reasoning_items 落历史 — 小欧-2026-12-10
+# 2026-12-12 小欧 - 安全拦截合成占位status由单exec_code补全五字段(message纯"失败"/code=ERR_SAFETY_INTERCEPTED/detail点名被拦截工具/hint给替代出口), summary原文保留
+# 2026-12-12 小欧 - 安全拦截合成占位改走build_synthetic_llm_data统一出口(体外合成llm_data收口), 并新增action(被拦截工具名)及duration_ms/metrics空键, 其余字段内容不变
+# 2026-12-12 小欧 - 安全拦截message经msg_suffix追加短句(失败：已被安全拦截)
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any, Dict, List
@@ -30,6 +33,8 @@ from app.logger import logger
 from app.logger.prompt_logger import get_prompt_logger
 from app.services.agent.observation_formatter import build_observation_text
 from app.services.agent.steps import ObservationStep
+from app.tools.tool_constants import ERR_SAFETY_INTERCEPTED  # 2026-12-12 小欧 - 安全拦截合成结果错误码
+from app.tools.tool_response import build_synthetic_llm_data  # 2026-12-12 小欧 - 体外合成llm_data统一出口
 from app.tools.tools_alias_mapper import (  # 2026-11-10 小欧: 禁用名单配置化, 反馈点明生效全组
     get_disabled_official_tools,
     is_disabled_tool,
@@ -125,7 +130,7 @@ async def build_observation(ctx: ObservationContext) -> "tuple[List, Dict]":
         # 2026-09-03 小欧 D2-01: synthetic补summary使折叠区可见“已安全拦截：tool”
         if result is None:
             _syn_tool = call.get("tool_name", "?") if isinstance(call, dict) else "?"
-            result = {"llm_data": {"status": {"exec_code": "error"}, "summary": f"已安全拦截：{_syn_tool}"}, "other_data": {"synthetic": True}}
+            result = {"llm_data": build_synthetic_llm_data("error", summary=f"已安全拦截：{_syn_tool}", tool=_syn_tool, code=ERR_SAFETY_INTERCEPTED, msg_suffix="已被安全拦截", detail=f"工具 {_syn_tool} 已被安全拦截，未执行", hint="请改用其他方式完成任务，或调整参数后重试"), "other_data": {"synthetic": True}}
         if isinstance(result, Exception):
             obs_text = f"Observation: 工具{call.get('tool_name', '?')}执行异常: {result}"
             _is_failed = True

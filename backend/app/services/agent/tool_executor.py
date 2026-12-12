@@ -52,6 +52,8 @@ tool_executor — 工具执行逻辑
 # 2026-12-03 08:10 小欧 - 权限拒绝分支 ContextVar 泄漏修复: 权限判定前置到任何 ContextVar 注入之前, deny/ask 直接返回,
 #   不再注入 hooks/text/notice/question/generate/session/delegate 七个 token; 原早退只 reset permissions, 其余残留违反 finally 防泄漏契约。
 #   同时对 ruleset 做 list 契约校验(与 subagent_config 同口径), 非法/未注入一律不判定。
+# 2026-12-12 小欧 - 权限拒绝错误体改走build_synthetic_llm_data统一出口(体外合成llm_data收口), 字段内容不变
+# 2026-12-12 小欧 - 权限拒绝message经msg_suffix追加短句(失败：权限被拒绝)
 
 import asyncio
 import time
@@ -95,6 +97,7 @@ from app.tools.permission_rules import (
 from app.tools.tool_constants import ERR_PERMISSION_DENIED  # 2026-11-29 小欧 - 权限拒绝错误码
 from app.tools.tool_response import (
     build_error,  # 2026-11-29 小欧 - 权限拒绝错误体
+    build_synthetic_llm_data,  # 2026-12-12 小欧 - 体外合成llm_data统一出口
     is_success,
 )
 from app.tools.tool_types import ToolCategory
@@ -156,14 +159,10 @@ async def execute_tool(agent, tool_name: str, tool_params: Dict[str, Any],
         ] or [normalize_tool_name(tool_name)]   # 无资源键的工具用工具名作 resource，避免空串触发默认 ask 误拒
         _effect = check_permissions(normalize_tool_name(tool_name), _resources, _agent_rules)
         if _effect in ("deny", "ask"):
-            return build_error(data={}, llm_data={
-                "summary": f"工具 {tool_name} 被权限规则拒绝",
-                "action": {"tool": tool_name, "tool_zh": "", "params": {}},
-                "status": {"exec_code": "error", "message": "失败",
-                           "code": ERR_PERMISSION_DENIED, "detail": f"权限规则判定={_effect}",
-                           "hint": "该操作不在当前子智能体 的允许范围内，请改用其他方式或自行处理"},
-                "duration_ms": 0, "metrics": {},
-            })
+            return build_error(data={}, llm_data=build_synthetic_llm_data(
+                "error", summary=f"工具 {tool_name} 被权限规则拒绝", tool=tool_name,
+                code=ERR_PERMISSION_DENIED, msg_suffix="权限被拒绝", detail=f"权限规则判定={_effect}",
+                hint="该操作不在当前子智能体 的允许范围内，请改用其他方式或自行处理"))
 
     # 注入安全 hooks 到 ContextVar — 并行/顺序两分支统一覆盖。
     #   getattr 通道: 子类可在 agent 上挂 _security_hooks 自定义实现(OCP), 缺省用 DefaultToolSecurityHooks。

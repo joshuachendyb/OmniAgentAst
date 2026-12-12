@@ -200,6 +200,9 @@
 #   build_memory_context 单一入口追加 system 提醒; 无插话零开销, 开关关/异常静默降级。
 # 2026-12-01 opencode - 二次召回去重改为检索层排除: 把开场已注入来源经 exclude_ids 传给
 #   build_memory_context 逐来源排除, 只追加新来源并登记, 杜绝部分重叠块整块重灌与观测重复。
+# 2026-12-12 小欧 - 输出截断合成truncated_output的status由"真因全文进message"整改为五字段: message纯"失败"/code=ERR_OUTPUT_TRUNCATED/detail载截断原文/hint给重调指引, data_text原文保留
+# 2026-12-12 小欧 - truncated_output合成改走build_synthetic_llm_data统一出口(体外合成llm_data收口), 并新增duration_ms/metrics空键, 字段内容不变
+# 2026-12-12 小欧 - truncated_output的message经msg_suffix追加短句(失败：输出被截断)
 
 """react_step — 单步ReAct调度(react_cycle.py 余部改名, 拆分后专注"单步编排")
 
@@ -238,6 +241,8 @@ from app.services.agent.react_inference import (
 from app.services.agent.status_table import AgentStatus, set_cancelled, set_failed, set_status
 from app.services.agent.steps import ChunkStep, FinalStep, MetaStep, ObservationStep
 from app.services.agent.tool_cache_manager import get_openai_tools
+from app.tools.tool_constants import ERR_OUTPUT_TRUNCATED  # 2026-12-12 小欧 - 输出截断合成结果错误码
+from app.tools.tool_response import build_synthetic_llm_data  # 2026-12-12 小欧 - 体外合成llm_data统一出口
 from app.wire_prefix import ENV_WS_OPEN
 from app.services.chat import storage
 
@@ -701,7 +706,7 @@ async def _process_single_step(agent, chunk_buffer) -> List:
         #   此处截断分支无原始 result 可给, 故为 None(前端按 raw_data 渲染时不会读到 undefined)。
         await _emit_publish(agent._step_emitter.emit(ObservationStep(
             step=step,
-            tool_result=[{"tool_name": "truncated_output", "llm_data": {"summary": "LLM工具调用输出截断", "action": {"tool": "truncated_output", "tool_zh": "输出截断", "params": {}}, "status": {"exec_code": "error", "message": obs_text}}, "data_text": obs_text, "raw_data": None, "other_data": {}}],
+            tool_result=[{"tool_name": "truncated_output", "llm_data": build_synthetic_llm_data("error", summary="LLM工具调用输出截断", tool="truncated_output", tool_zh="输出截断", code=ERR_OUTPUT_TRUNCATED, msg_suffix="输出被截断", detail=obs_text, hint="请重新调用该工具并传入完整参数，避免单次输出过长"), "data_text": obs_text, "raw_data": None, "other_data": {}}],
         )).to_dict())
         return []  # 4C(5.8.2): 普通 async 返 List — 小欧-2026-09-06
 

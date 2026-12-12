@@ -366,6 +366,7 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `build_success` | 构建成功响应 | data, llm_data, other_data, **extra | dict |
 | `build_error` | 构建错误响应 | data, llm_data, other_data, **extra | dict |
 | `build_warning` | 构建警告响应 | data, llm_data, other_data, **extra | dict |
+| `build_synthetic_llm_data` | 编排层体外合成llm_data统一出口（权限拒绝/并行超限/安全拦截/输出截断/工具未找到/被禁用收口于此）：status.message 由 exec_code 查表纯三态词，调用方拼不进真因，真因恒走 detail；status 五字段恒齐全；`msg_suffix` 由各场景调用方传短句在三态短语后追加（工具未找到/被禁用/权限被拒绝/并行超限/已被安全拦截/输出被截断/缺少依赖库/重试错误按错误头提取），缺省分支无场景信息恒空 | exec_code, summary, tool, tool_zh, params, code, detail, hint, duration_ms, metrics, msg_suffix | dict（llm_data） |
 | `build_missing_dep_error` | 缺库统一错误体（`ERR_MISSING_DEPENDENCY`）。文案分三级：系统自动装失败 → LLM 用 `bash` 自装 → 转管理员；锁定依赖（httpx/httpcore）不给自装指示，直指按锁定版本由管理员装；收尾统一给"改用其他工具继续任务"的出路，**不终止 ReAct loop**。错误码落 `llm_data.status.code`，随全项目错误体约定 | tool_name: str, missing: list = None, agent_can_install: bool = None | dict |
 
 ---

@@ -18,6 +18,11 @@
 #   artifact_from_url 四函数, 契约统一到 app/utils/artifacts.py, 落点改 other_data["artifacts"]。
 #   理由: 清单挂 llm_data.action 与 action 的动作描述语义冲突(SRP), 且条目缺 form 形态维度
 #   导致 URL/目录产物被下游当本地文件判失效, type 三套含义。本文件只留返回体组装与判态。
+# 2026-12-12 小欧 - build_success/error/warning 缺省llm_data的status由单exec_code补全为五字段(message纯三态词/code/detail/hint空串), 与工具本体builder同口径; 调用方显式传llm_data时零影响
+# 2026-12-12 小欧 - 新增 build_synthetic_llm_data: 编排层体外合成llm_data统一出口, status.message由exec_code查表纯三态词(调用方拼不进真因)/五字段恒齐全; 体外合成点收口于此(全量9处见下一条)
+# 2026-12-12 小欧 - build_success/error/warning缺省llm_data与build_missing_dep_error改走build_synthetic_llm_data: 体外合成9处全收口单一出口, 缺省分支字段不变(仅新增空summary/action/duration/metrics键)
+# 2026-12-12 小欧 - build_synthetic_llm_data增msg_suffix参数: 仅工具未找到/被禁用两特殊场景在三态短语后追加固定短语(失败：工具未找到/失败：工具被禁用), 其余合成点恒空保持纯三态词
+# 2026-12-12 小欧 - msg_suffix扩至各场景短句(权限被拒绝/并行超限/已被安全拦截/输出被截断/缺少依赖库/重试错误头提取): 有场景信息的合成点message带要点短句, 仅缺省分支恒空
 """
 统一工具返回结构定义 — 小健 2026-05-21
 
@@ -44,11 +49,32 @@ from app.tools.tool_constants import ERR_MISSING_DEPENDENCY  # 2026-10-19 小欧
 _RESERVED_TOP_KEYS: set = {"data", "llm_data", "other_data"}
 
 
+def build_synthetic_llm_data(exec_code: str, *, summary: str = "", tool: str = "", tool_zh: str = "",
+                             params: Optional[Dict[str, Any]] = None, code: str = "", detail: str = "", hint: str = "",
+                             duration_ms: int = 0, metrics: Optional[Dict[str, Any]] = None,
+                             msg_suffix: str = "") -> Dict[str, Any]:
+    """编排层体外合成llm_data统一出口 — 小欧 2026-12-12
+    重试引擎错误/工具未找到/被禁用/权限拒绝/并行超限/安全拦截/输出截断/缺库/缺省分支等非工具本体合成结果收口于此:
+    status.message 由 exec_code 查表出纯三态词(成功/完成但有警告/失败), 调用方无参数可拼真因进message,
+    真因恒走detail; status五字段恒齐全。内部调用方固定传三态内值, 未知值回落"失败"不抛。
+    msg_suffix由各场景调用方传固定短语(工具未找到/被禁用/权限拒绝/并行超限/安全拦截/输出截断/缺库/重试错误按错误头提取), 缺省分支无场景信息恒为空。"""
+    _msg = {"success": "成功", "warning": "完成但有警告", "error": "失败"}.get(exec_code, "失败")
+    if msg_suffix:
+        _msg = f"{_msg}：{msg_suffix}"
+    return {
+        "summary": summary,
+        "action": {"tool": tool, "tool_zh": tool_zh, "params": params or {}},
+        "status": {"exec_code": exec_code, "message": _msg, "code": code, "detail": detail, "hint": hint},
+        "duration_ms": duration_ms,
+        "metrics": metrics or {},
+    }
+
+
 def build_success(data: Any = None, llm_data: Optional[Dict] = None,
                   other_data: Optional[Dict] = None, **extra) -> Dict[str, Any]:
     """构建成功响应 — 小欧 2026-06-21，小欧 2026-06-27 修复默认llm_data一致性"""
     if llm_data is None:
-        llm_data = {"status": {"exec_code": "success"}}
+        llm_data = build_synthetic_llm_data("success")
     # 2026-10-04 小欧 - data层与llm_data层可同名出现 action(同名不同层): data.action 是工具自带快照, llm_data.action 是LLM展示目标, 取值勿混
     result: Dict[str, Any] = {
         "data": data,
@@ -65,7 +91,7 @@ def build_error(data: Any = None, llm_data: Optional[Dict] = None,
                 other_data: Optional[Dict] = None, **extra) -> Dict[str, Any]:
     """构建错误响应 — 小欧 2026-06-21，小欧 2026-06-27 修复默认llm_data一致性"""
     if llm_data is None:
-        llm_data = {"status": {"exec_code": "error"}}
+        llm_data = build_synthetic_llm_data("error")
     # 2026-10-04 小欧 - data层与llm_data层可同名出现 action(同名不同层): data.action 是工具自带快照, llm_data.action 是LLM展示目标, 取值勿混
     result: Dict[str, Any] = {
         "data": data,
@@ -82,7 +108,7 @@ def build_warning(data: Any = None, llm_data: Optional[Dict] = None,
                   other_data: Optional[Dict] = None, **extra) -> Dict[str, Any]:
     """构建警告响应 — 小欧 2026-06-21，小欧 2026-06-27 修复默认llm_data一致性"""
     if llm_data is None:
-        llm_data = {"status": {"exec_code": "warning"}}
+        llm_data = build_synthetic_llm_data("warning")
     # 2026-10-04 小欧 - data层与llm_data层可同名出现 action(同名不同层): data.action 是工具自带快照, llm_data.action 是LLM展示目标, 取值勿混
     result: Dict[str, Any] = {
         "data": data,
@@ -149,19 +175,13 @@ def build_missing_dep_error(tool_name: str, missing: Optional[List[str]] = None,
     hint = "; ".join(hints) + "。"
     return build_error(
         data={},
-        llm_data={
-            "summary": f"{tool_name}，失败：缺少依赖库 [{pkg_list}]",
-            "action": {"tool": tool_name, "tool_zh": tool_name, "params": {}},
-            "status": {
-                "exec_code": "error",
-                "message": "失败",
-                "code": ERR_MISSING_DEPENDENCY,
-                "detail": f"缺少依赖库 [{pkg_list}]，系统自动安装未成功",
-                "hint": hint,
-            },
-            "duration_ms": 0,
-            "metrics": {},
-        },
+        llm_data=build_synthetic_llm_data(
+            "error",
+            summary=f"{tool_name}，失败：缺少依赖库 [{pkg_list}]",
+            tool=tool_name, tool_zh=tool_name,
+            code=ERR_MISSING_DEPENDENCY, msg_suffix="缺少依赖库",
+            detail=f"缺少依赖库 [{pkg_list}]，系统自动安装未成功",
+            hint=hint),
     )
 
 

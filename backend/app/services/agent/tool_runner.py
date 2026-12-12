@@ -20,6 +20,8 @@
 # 2026-11-28 小欧 - 混合并行批内 subagent 强制前台: 后台结果跨轮回灌时刻不确定且父任务终态后丢弃,
 #   叠加混合并行会让本轮拿不到结果; 执行前将 background 规整为 False, 批内等齐回灌。
 #   单个/多 subagent 同轮并行不受此限, 仍按 LLM 传参。
+# 2026-12-12 小欧 - 超限拒绝帧改走build_synthetic_llm_data统一出口(体外合成llm_data收口), status补code空串五字段齐全并新增duration_ms/metrics空键, 其余字段内容不变
+# 2026-12-12 小欧 - 超限拒绝message经msg_suffix追加短句(失败：并行超限)
 import asyncio
 import time
 from typing import Any, Dict, List
@@ -31,7 +33,7 @@ from app.services.agent.tool_executor import execute_tool
 from app.tools.conflict_detector import _has_conflict, _partition_calls
 from app.tools.file_tool_utils import _auto_correct_file_tool
 from app.tools.tool_constants import MAX_PARALLEL_SUB_AGENTS
-from app.tools.tool_response import build_error
+from app.tools.tool_response import build_error, build_synthetic_llm_data  # 2026-12-12 小欧 - 体外合成llm_data统一出口
 from app.tools.tools_alias_mapper import normalize_tool_name
 from app.utils.secret_utils import redact_sensitive_params
 
@@ -85,14 +87,13 @@ async def execute_tools(agent, all_calls: List[Dict], is_parallel: bool,
         _rejected: Dict[int, Any] = {}
         if _over:
             for _i in _over:
-                _rejected[_i] = build_error(llm_data={
-                    "summary": f"subagent，失败：单轮并行子智能体上限 {MAX_PARALLEL_SUB_AGENTS}",
-                    "action": {"tool": "subagent", "tool_zh": "委派",
-                               "params": {"agent": (all_calls[_i].get("tool_params") or {}).get("agent", "")}},
-                    "status": {"exec_code": "error", "message": "失败",
-                               "detail": f"本轮共 {len(_delegate_idx)} 个委托，超出部分未执行",
-                               "hint": "请分批委托：本轮先处理这些，下一轮再发其余"},
-                })
+                _rejected[_i] = build_error(llm_data=build_synthetic_llm_data(
+                    "error",
+                    summary=f"subagent，失败：单轮并行子智能体上限 {MAX_PARALLEL_SUB_AGENTS}",
+                    tool="subagent", tool_zh="委派",
+                    params={"agent": (all_calls[_i].get("tool_params") or {}).get("agent", "")}, msg_suffix="并行超限",
+                    detail=f"本轮共 {len(_delegate_idx)} 个委托，超出部分未执行",
+                    hint="请分批委托：本轮先处理这些，下一轮再发其余"))
             _active_indices = [i for i in range(len(all_calls)) if i not in _over]
             _active_calls = [all_calls[i] for i in _active_indices]
         else:
