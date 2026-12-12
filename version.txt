@@ -1,10 +1,12 @@
 1.18.8
-发布时间: 2026-12-12 10:21:04 - OmniAgent-2026-12-12
+发布时间: 2026-12-12 21:20:04 - OmniAgent-2026-12-12
 
-## 1.18.8汇总 从上一个 tag v1.18.7(2026-12-11)以来全部 37 个 commit(feat 2 / fix 22 / docs 13); 本批主线: ①生命周期事件可靠性收口: 游标诚实化/溢出哨兵断连/对账缓冲重放/四不变式(消费永生限定/水位去重/快照先验/溢出补放)及播种防回绕与启动顺序前移、flush 屏障契约化、webpush 水位保留与并发推送、epoch 往返整套删除; ②promptassets 固定目录外迁(摘要模板与子 Agent 边界)与配置三向对账门禁、配额归一单源、历史恢复与模板去双真源; ③Responses 流终态保真: 逐 item/逐 part 分桶与整段后缀对账、失败终态错误码三要素分类、推理跨 kind 防重发; ④子 Agent 授权判定收口(分类禁令绝对/具名禁令可被 allow 覆盖/执行层确认自动放行)与别名幻觉纠正; ⑤联合审查整改: 哨兵单源含空串、Zen 采样透传、前端终态与状态色令牌单源、工具三态词口径收口、打包增量分类器修复; ⑥文档 [21] 后台前端分析与 [22] 外迁方案全套订正
+## 1.18.8汇总 从上一个 tag v1.18.7(2026-12-11)以来全部 52 个 commit(feat 4 / fix 31 / docs 14 / refactor 3); 本批主线: ①生命周期事件可靠性收口: 游标诚实化/溢出哨兵断连/对账缓冲重放/四不变式(消费永生限定/水位去重/快照先验/溢出补放)及播种防回绕与启动顺序前移、flush 屏障契约化、webpush 水位保留与并发推送、epoch 往返整套删除; ②promptassets 固定目录外迁(摘要模板与子 Agent 边界)与配置三向对账门禁、配额归一单源、历史恢复与模板去双真源; ③Responses 流终态保真: 逐 item/逐 part 分桶与整段后缀对账、失败终态错误码三要素分类、推理跨 kind 防重发; ④子 Agent 授权判定收口(分类禁令绝对/具名禁令可被 allow 覆盖/执行层确认自动放行)与别名幻觉纠正; ⑤联合审查整改: 哨兵单源含空串、Zen 采样透传、前端终态与状态色令牌单源、工具三态词口径收口、打包增量分类器修复; ⑥文档 [21] 后台前端分析与 [22] 外迁方案全套订正; ⑦2026-12-12 21:20 tag 顺延追加 15 个 commit: loop 裁剪阈值体系定版(抽纯函数/任务规则/整段任务判定/触发线 100K 封顶与出口收口/冷却与保护轮登记)、摘要双模板 start/loop 拆分精简与加载诊断、设置项归组键名整改、registry GBK 解码容错、前端后台任务浮层行序定版与全站细滚动条统一
 ### 1.18.8.1 新增功能
 [feat] feat:promptassets 压缩摘要模板与子Agent边界外迁固定目录 - 小欧-2026-12-11
 [feat] feat:前端终态单源与令牌收敛(BG_TERMINAL单源六处收口/ok点色单源/paused统一映射/硬编码色值令牌化/图标组件归位/游标先分发后落盘) - 小欧-2026-12-12
+[feat] feat:agent_utils.py,message_builder.py,compaction_constants.py,settings_registry.py 大窗口模型触发线封顶100K(trim_trigger_line/min(基准×系数,trigger_max_tokens))与出口收口(trim_exit_budget/min(队列预算,100K×系数²))+设置项tuning.trim.trigger_max_tokens(缺省100000/范围10000-1000000)+FUNCTIONS登记 - 小欧-2026-12-12
+[feat] feat:settings/compaction 裁剪冷却轮次登记上页面(缺省5)+触发系数缺省改0.7(范围0.01~0.95)+C3/T1死常量组删除+六个备用函数标注并取消统一导出 - 小欧-2026-12-12
 ### 1.18.8.2 缺陷修复
 [fix] fix:event_bus.py,chat_routes.py,sessionEventsStore.ts,bgTasksStore.ts,ChatToolbar.tsx 生命周期流综合可靠性加固(游标诚实化/溢出断连/对账缓冲重放) - 小欧-2026-12-11
 [fix] fix:webpush_sink.py 总线溢出哨兵后重订阅自愈 - 小欧-2026-12-11
@@ -28,6 +30,15 @@
 [fix] fix:build_spa.ps1,OmniAgentBackend.spec 打包资产同步(promptassets增量分类/头注落点订正) - 小欧-2026-12-12
 [fix] fix:mouse_move.py 成功message纯三态词(补漏分组提交, 坐标在params承载) - 小欧-2026-12-12
 [fix] fix:model_service.py,opencodeZen.py,constants.py,bgTaskState.ts 联合审查整改(档位校验归一/哨兵与四值表单源/状态单源含paused/字面色收敛)及删除[23]文档 - 小欧-2026-12-12
+[fix] fix:tool_retry_engine.py 错误消息短句后缀只取中文场景短语(英文异常/键名不再进message, 真因在detail) - 小欧-2026-12-12
+[fix] fix:trim_conv_history.py,settings_registry.py loop裁剪user判定扩至整段任务(含保护区)防有答无问+最近工具轮保护标签与说明按口径整改(保留FC工具步术语) - 小欧-2026-12-12
+[fix] fix:settings_registry.py,SettingsGroup.tsx,SettingRow.tsx,useSettingsLoad.ts 设置项归组与键名规范整改(HITL改名security.hitl.timing/子Agent与logging迁组/refs补小节/废弃卡死保护假设/缺值兜底自愈)+[24]注意力偏离治理方案文档 - 小欧-2026-12-12
+[fix] fix:summary_prompt.py,compaction_summary_template_start.txt,compaction_summary_template_loop.txt 双模板精简整改(全局规则只写一遍/空值统一声明/子项编号统一)+缺省模板精简兜底 - 小欧-2026-12-12
+[fix] fix:summary_prompt.py 模板加载诊断日志补齐(解析失败带具体原因/成功加载INFO/回退留痕/路径解析DEBUG) - 小欧-2026-12-12
+[fix] fix:summary_prompt.py,summary.py,settings_registry.py,build_spa.ps1,rename_file.py 摘要模板start接管与loop双键双打包准备就绪(运行时只加载start)+模板改名拆分start/loop双文件 - 小欧-2026-12-12
+[fix] fix:subagent_baseline.py deny侧fail-open收口(基线不可读/解码失败保留硬编码最小禁令,allow仍空) - 小欧-2026-12-12
+[fix] fix:registry_delete.py,registry_read.py reg.exe输出GBK在UTF-8模式strict解码抛异常致成功操作误报失败(三处proc_run加errors=replace解码容错, 输出仅入日志) - 小欧-2026-12-12
+[fix] fix:BgHoverPopover.tsx,ChatToolbar.tsx,index.css,SessionLayout.tsx,SplitPane.tsx,FileTrailPanel.tsx等29个前端文件 后台任务浮层行序按定版重排(状态首行/所属任务截20字/终态加结束时间与outfile目录输出,删发起任务行)+全站滚动容器统一挂panel-scroll细滚动条并按系统色板调深一档(#d9d9d9→#bfbfbf)+工具栏图标区去横滚不生滚动条 - 小欧-2026-12-12
 ### 1.18.8.3 重构与文档
 [docs] docs:[21]shell后台任务前端显示分析 帧/接口逐项详解与一致性问题清单 - 小许-2026-12-11
 [docs] docs:[21]shell后台任务前端显示分析说明 审查整改(#4/#7/#9订正与头部版本块) - 小欧-2026-12-11
@@ -42,6 +53,10 @@
 [docs] docs:promptassets SubagentTools指导书v1.14重编(工具限制分类论证/统一契约句/字段说明纠正) - 小欧-2026-12-11
 [docs] docs:lexer.py 删除命令白名单恢复注记(仅注释补记, 行为与基线一致) - 小欧-2026-12-12
 [docs] docs:[21][22][23]文档 联合审查整改订正([21]过去时与行号刷新/[22]键名与迁移同步/[23]联合审查笔记入仓) - 小欧-2026-12-12
+[refactor] refactor:trim_conv_history.py,message_builder.py,compaction_constants.py,settings_registry.py loop裁剪抽纯函数(循环删最旧工具轮至出口/被删轮为任务轮最后轮时连user同删/保护区循环外定死真溢窗例外)+触发系数缺省0.7+保护轮缺省10+FUNCTIONS登记与陈旧注释同步 - 小欧-2026-12-12
+[refactor] refactor:tool_response/tool_retry_engine llm_data体外合成收口build_synthetic_llm_data统一出口(status五字段补全,message纯三态词加场景短句) - 小欧-2026-12-12
+[refactor] refactor:trim_conv_history.py,message_builder.py loop裁剪任务规则定版(工具轮删光后保留user+最终答复成对/无最终答复连user同删防悬空/真溢窗例外继续裁) - 小欧-2026-12-12
+[docs] docs:agent_utils.py,message_builder.py,compaction_constants.py,settings_registry.py 注释与编辑历史整改(补trim_trigger_line/trim_exit_budget两条编辑史+订正过期的出口口径描述) - 小欧-2026-12-12
 
 1.18.7
 发布时间: 2026-12-11 10:28:47 - OmniAgent-2026-12-11
