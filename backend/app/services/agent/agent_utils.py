@@ -24,6 +24,9 @@
 #     超此线才阶梯裁剪到 trim_conv_threshold(目标线)以内再压缩 — 小欧-2026-10-31
 #   2026-11-07 小欧 新增 fmt_tok: token 体积紧凑文案(<1000 原值, ≥1000 折K, ≥1_000_000 折M, 带 tok 单位);
 #     消费方 start_step 摘要提示; 与 estimate_tokens 同域(SRP: token 估算与格式化同归本模块) — 小欧-2026-11-07
+#   2026-12-12 小欧 新增 trim_trigger_line(触发线封顶 = min(基准×系数, trigger_max_tokens)) 与
+#     trim_exit_budget(出口 = min(队列预算, 上限×系数²)): 大窗口模型(1M/4M)下防止触发线随窗口等比放大、
+#     并保持出口低于触发线防空转; 消费方 message_builder._trim_signal / trim_history — 小欧-2026-12-12
 
 """services.agent.agent_utils — agent 域公用函数收口 — 小欧 2026-10-31
 
@@ -126,13 +129,13 @@ def trim_conv_threshold(ctx: int) -> int:
 def trim_trigger_line(ctx: int) -> int:
     """loop 有效触发线: min(裁剪触发阈值, 触发线上限) — 小欧 2026-12-12
 
-    适用场景: MessageBuilder._trim_signal 的绝对值触发判定, 及 trim_history 的出口取小项。
+    适用场景: MessageBuilder._trim_signal 的绝对值触发判定(唯一消费方)。
     使用方法: 传运行时上下文窗口 token 数, 返回封顶后的触发线 token 数。
     输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
     输出: min(trim_conv_threshold(ctx), tuning.trim.trigger_max_tokens)。
     前置条件: 无。
     公式: 大窗口模型(1M/4M 级)下触发线封顶, 防触发线随窗口等比放大; 小窗口(阈值<上限)不封顶, 行为不变。
-    关联逻辑: 出口预算须与本函数同源取小(min(本值, trim_queue_budget)), 否则触发线低于出口会致裁完仍触发、每轮空转。
+    关联逻辑: 出口见 trim_exit_budget(同一上限再乘系数², 保持出口低于本线); 两者若分叉会致裁完仍触发、每轮空转。
     """
     return min(trim_conv_threshold(ctx),
                int(get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS)))
@@ -158,14 +161,15 @@ def trim_exit_budget(ctx: int) -> int:
 def trim_queue_budget(ctx: int) -> int:
     """loop 裁剪队列预算: 「可裁队列」能占用的 token 上限 — 小欧 2026-10-31
 
-    适用场景: message_builder.trim_history 的队列预算(protected 之外还允许留多少); loop 裁剪按出口循环删最旧工具轮至不超此预算。
+    适用场景: loop 裁剪出口的组成项之一(出口见 trim_exit_budget = min(本值, 上限×系数²))。
     使用方法: 传运行时上下文窗口 token 数, 返回队列预算 token 数(尚未扣保护区占用)。
     输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
     输出: int(trim_budget_base(ctx) × 调节系数²)。
-    前置条件: 无; 结果为负表示连保护区都超预算, 调用方应走"不裁队列"分支。
+    前置条件: 无; 结果为负时出口亦为负, trim_conv_history 按守卫/溢窗语义处理。
     公式: trim_budget_base(ctx) × tuning.trim.trigger_ratio²; 缺省 TRIM_TRIGGER_RATIO。
-    关联逻辑: 与 trim_conv_threshold(基准 × 系数, 一次方 = 触发线)同基准、差一次幂 ——
-      触发线之上再乘一次系数, 保证"裁完必低于触发线"(裁剪有效), 否则裁了仍触发即死循环;
+    关联逻辑: 与 trim_conv_threshold(基准 × 系数, 一次方 = 触发线)同基准、差一次幂;
+      大窗口下触发线被封顶(见 trim_trigger_line), 本值可能高于触发线, 故出口须再与
+      "上限×系数²"取小(trim_exit_budget), 否则裁完仍触发即空转。
       基准由 trim_budget_base 单点给出, 本函数只负责这一乘积口径。
     取整说明: 与 trim_conv_threshold 同款向下取整。
     """

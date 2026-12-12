@@ -184,7 +184,7 @@ key 全局唯一，加载自检重复直接拒启。
     2026-12-12 小欧 - 三堂会审整改: C3/T1 预留死常量组整体删除; 六个备用函数取消统一导出; Trim 段注释与冷却生效时机同步订正 — 小欧-2026-12-12
     2026-12-12 小欧 - tuning.trim.cooldown_rounds 缺省 2→5(北京老陈裁定, 与常量 COOLDOWN_ROUNDS 同步) — 小欧-2026-12-12
     2026-12-12 小欧 - tuning.trim.trigger_ratio 缺省 0.5→0.7、tuning.trim.keep_recent_rounds 缺省 5→10(北京老陈裁定, 与常量 TRIM_TRIGGER_RATIO/KEEP_RECENT_ROUNDS 同步; 对齐行业 60-80% 触发区间与逐字保留尾部实证结论) — 小欧-2026-12-12
-    2026-12-12 小欧 - 新增 tuning.trim.trigger_max_tokens(缺省100000, 范围10000-1000000): 大窗口模型(1M/4M)触发线封顶, agent_utils.trim_trigger_line 单点取小, 信号与出口同源 — 小欧-2026-12-12
+    2026-12-12 小欧 - 新增 tuning.trim.trigger_max_tokens(缺省100000, 范围10000-1000000): 大窗口模型(1M/4M)触发线封顶, agent_utils.trim_trigger_line 单点取小, 出口 trim_exit_budget 同上限收口 — 小欧-2026-12-12
 
 """
 from typing import Any, Dict, List, Optional

@@ -132,6 +132,8 @@
 # 2026-11-15 小欧 - 块标签归单一真源: 目录块/引用块标签改引 app.wire_prefix(ENV_WS_OPEN/ENV_WS_CLOSE),
 #   本模块不再自持字面量与再导出 — 小欧-2026-11-15
 # 2026-12-10 小欧 推理闭环落历史: add_assistant_message/add_assistant_tool_call增reasoning_items参数, sidecar以内部键落对话历史(chat发送前剥除) — 小欧-2026-12-10
+# 2026-12-12 小欧 loop 裁剪重构: trim_history 纯列表手术抽至 compaction/trim_conv_history.trim_history(循环删最旧工具轮至出口, 保护区循环外定死; 任务(user)不参与删除, 工具轮删光后按有无最终答复保留或删除) — 小欧-2026-12-12
+# 2026-12-12 小欧 大窗口触发线与出口封顶: 入口 trim_trigger_line=min(基准×系数, trigger_max_tokens), 出口 trim_exit_budget=min(队列预算, 上限×系数²); keep_recent_rounds 缺省 10、trigger_ratio 缺省 0.7 — 小欧-2026-12-12
 """
 MessageBuilder — conversation_history 状态管理器
 
