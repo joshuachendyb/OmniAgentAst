@@ -2,6 +2,8 @@
 # 编辑历史:
 #   2026-12-12 小欧 新增: 自 message_builder.trim_history 抽出纯列表手术(循环删最旧工具轮至
 #                  出口预算内), 编排(信号/冷却/标志位/日志)仍留 MessageBuilder; 行为不变 — 小欧-2026-12-12
+#   2026-12-12 小欧 修复: user+最终答复成对判定改扫整段任务(含保护区), 原仅扫队列在答复/后续轮
+#                  落入保护区时误删 user, 留有答无问 — 小欧-2026-12-12
 """compaction.trim_conv_history — loop 裁剪的纯列表手术(无状态, 不读信号/不写标志位) — 小欧 2026-12-12
 
 职责(单一职责):
@@ -86,17 +88,20 @@ def trim_history(messages: List[Dict], exit_budget: int,
             step_end += 1
         # 工具轮删光后: 该任务有最终答复(无 tool_calls 的 assistant)则保留 user+答复成对;
         # 无最终答复(中途中止)则连 user 同删, 防有问无答; 其余 user 不碰 — 小欧-2026-12-12
+        # 判定须扫整段任务(含保护区): 最终答复/后续工具轮落在保护区时, 队列内看似"删光"实为任务
+        # 仍在继续, 此时删 user 会留下有答无问的悬空答复 — 小欧-2026-12-12
         task_start = step_start
         while task_start > 0 and queue[task_start].get("role") != "user":
             task_start -= 1
         if queue[task_start].get("role") == "user":
-            seg_end = step_start + 1
-            while seg_end < len(queue) and queue[seg_end].get("role") != "user":
-                seg_end += 1
-            more_rounds = any(queue[i].get("role") == "assistant" and queue[i].get("tool_calls")
-                              for i in range(step_start + 1, seg_end))
-            has_final = any(queue[i].get("role") == "assistant" and not queue[i].get("tool_calls")
-                            for i in range(step_end, seg_end))
+            seg_start_abs = system_count + step_start
+            seg_end_abs = seg_start_abs + 1
+            while seg_end_abs < len(working) and working[seg_end_abs].get("role") != "user":
+                seg_end_abs += 1
+            more_rounds = any(working[i].get("role") == "assistant" and working[i].get("tool_calls")
+                              for i in range(seg_start_abs + 1, seg_end_abs))
+            has_final = any(working[i].get("role") == "assistant" and not working[i].get("tool_calls")
+                            for i in range(system_count + step_end, seg_end_abs))
             if not more_rounds and not has_final:
                 step_start = task_start
         candidate = (working[:system_count + step_start]

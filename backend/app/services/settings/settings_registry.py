@@ -709,8 +709,8 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="裁剪入口阈值=budget_base×系数(一次方)；裁剪出口队列预算=budget_base×系数²(二次方)；调小更早触发且队列预算更小，调大更晚触发且队列预算更大"),
         _item("tuning.trim.compaction_buffer", "int", "上下文预留空间", 20000, range_=[1000, 100000],
               notice="裁剪预算中扣除的输出预留；不足则裁完 messages 已逼近 context_length"),
-        _item("tuning.trim.keep_recent_rounds", "int", "最近轮硬保护", 10, range_=[5, 20],  # 2026-12-12 小欧 - 缺省 5→10(北京老陈裁定, 对齐逐字保留尾部实证结论) — 小欧-2026-12-12
-              notice="裁剪时最近 N 个 FC 工具步(assistant.tool_calls+tool)不参与裁剪，第 N+1 步起按预算整轮裁"),
+        _item("tuning.trim.keep_recent_rounds", "int", "最近工具轮保护数", 10, range_=[5, 20],  # 2026-12-12 小欧 - 缺省 5→10(北京老陈裁定, 对齐逐字保留尾部实证结论); 标签/说明按口径整改 — 小欧-2026-12-12
+              notice="裁剪历史时，最近 N 个工具调用轮原样保留、永不删除；一个工具轮 = FC 工具步(assistant.tool_calls+tool)，即一次助手调工具＋工具返回结果。N 越大，越近的上下文越完整，可裁的旧内容越少。范围 5-20"),
         _item("tuning.trim.tools_token_reserve", "int", "tools 定义预留", 30000, range_=[5000, 80000],
               notice="tools schema 占用的输入 token 预留；不足则 messages 裁至预算仍会超 context_length 致LLM报400错误"),
         # 2026-12-12 小欧 - 裁剪冷却轮数登记上页面(原仅代码常量 COOLDOWN_ROUNDS 无配置键) — 小欧-2026-12-12
