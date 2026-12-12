@@ -16,6 +16,7 @@
 #   _backup_file 供恢复定位。compliance: SRP(恢复职责归属读取侧备份)+禁止backward
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 读取注册表→读注册表
 # 2026-11-03 小欧 - reg 命令不存在跳过备份 WARNING→INFO(环境限制) — 小欧-2026-11-03
+# 2026-12-12 小欧 - 修复: reg.exe 输出 GBK 而 text=True 按 locale strict 解码抛异常(UTF-8 模式 Python 下 reg export/import 均误报失败); 两处 proc_run 加 errors="replace" 解码容错(成功判定只看 returncode+文件存在, 输出仅入日志) — 小欧-2026-12-12
 """
 registry_read — 读取Windows注册表键值
 【2026-06-22 小健】从 win_registry_tools.py 拆分为独立文件
@@ -107,7 +108,8 @@ def _backup_registry(root_key: str, sub_key: str, session_id: str) -> Optional[s
         export_key = f"{root_key}\\{sub_key}"
         result = proc_run(
             ["reg", "export", export_key, backup_file, "/y"],
-            capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_DEFAULT
+            capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_DEFAULT,
+            errors="replace",  # 2026-12-12 小欧: reg.exe 输出 GBK, strict 解码抛异常致备份误报失败; 输出仅入日志容错即可
         )
         if result.returncode == 0 and os.path.exists(backup_file):
             with _registry_backup_lock:  # X4
@@ -135,7 +137,8 @@ def _restore_registry_from_backup(backup_file: str) -> Optional[str]:
     try:
         result = proc_run(
             ["reg", "import", backup_file],
-            capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_DEFAULT
+            capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_DEFAULT,
+            errors="replace",  # 2026-12-12 小欧: 同上, reg.exe 输出编码不可控, 解码容错
         )
         if result.returncode == 0:
             logger.info(f"[registry] 回滚成功: {backup_file}")

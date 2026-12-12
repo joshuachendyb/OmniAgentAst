@@ -11,6 +11,7 @@ registry_delete — 删除Windows注册表键值或子键
 # 【铁规3】计时(duration_ms计算)只能在tool的主函数中，严禁在子函数/helper中计时。
 # 2026-10-12 小欧 - tool_zh改短名词: 删除注册表→删注册表
 # 2026-12-08 小欧 - 补漏: status.message 三态词尾部按三态化提交diff补回丢失信息(前端观察行不丢关键信息); 明细仍在summary/detail/hint/metrics
+# 2026-12-12 小欧 - 修复: reg.exe 输出 GBK 而 text=True 按 locale(UTF-8 模式下为 utf-8) strict 解码抛异常, 成功删除被误报"键不存在"; 加 errors="replace" 解码容错(成功判定只看 returncode, 输出仅入日志) — 小欧-2026-12-12
 
 import time as _time_mod
 import winreg
@@ -65,6 +66,7 @@ def _delete_registry_recursive(hkey, sub_key):
         result = proc_run(
             ["reg", "delete", full_key, "/f"],
             capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_DEFAULT,
+            errors="replace",  # 2026-12-12 小欧: reg.exe 输出 GBK, strict 解码抛异常致成功删除误报失败; 输出仅入日志容错即可
         )
         if result.returncode == 0:
             return
