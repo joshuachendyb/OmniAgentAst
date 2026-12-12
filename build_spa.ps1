@@ -23,6 +23,7 @@
 #     目标路径只由 bat 的 TARGET 定义, 改一处即可
 #   2026-11-29 小欧 - 同步 CloseOmniAgent.bat 随包分发: 与 SubagentTools.md 同机制进 _internal/,
 #     运行期由 _deploy_resources() 部署到 exe 同级; 补齐产物验证项 — 小欧-2026-11-29
+#   2026-12-12 小欧 - 增量分类器配置同步判据改 promptassets/ 前缀(旧根目录文件名已删不可达): 纯资产变更不再判无需打包 — 小欧-2026-12-12
 # 用法: powershell -ExecutionPolicy Bypass -File build_spa.ps1          # 交互选择模式
 #       powershell -ExecutionPolicy Bypass -File build_spa.ps1 -Full     # 跳过菜单, 直接全编译
 #       或双击 build_spa.bat                                             # 交互选择模式
@@ -170,7 +171,7 @@ function Get-ChangeClassification {
             $hasFrontendSrcChange = $true
             continue
         }
-        if ($f -match '^(version\.txt|backend/config\.yaml\.example|OmniAgent\.md|SubagentTools\.md)') {
+        if ($f -match '^(version\.txt|backend/config\.yaml\.example|OmniAgent\.md|promptassets/)') {  # 2026-12-12 小欧 - promptassets/ 资产变更须触发配置同步, 根目录旧名已删除不可达
             $hasConfigChange = $true
             continue
         }
