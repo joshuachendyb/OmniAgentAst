@@ -15,6 +15,9 @@ tests/conftest.py — 全局测试夹具
     chat_user_message 补 msg_kind 列(对齐 db_initializer), 消除测试环境 no such column — 商量-2026-11-13
   2026-11-16 小欧 - [23]阶段D: chat_sessions 补 routingMode 列(对齐 db_initializer 补列) — 小欧-2026-11-16
 
+  2026-12-13 小欧 - 测试侧建表 DDL 对齐生产 schema: chat_tasks 补 owner_boot_id/owner_pid/heartbeat_at 三列(2026-12-08 生产新增, insert_task 必写), 消除共享 conn 17 项 no such column — 小欧-2026-12-13
+
+
 背景：第九章给 12 个 router 挂了统一 token 鉴权（`app/api/v1/deps.verify_token`），
   凡未带口令的请求一律 401。项目内用 `fastapi.testclient.TestClient` 的测试
   （test_settings_routes_tdd / test_remote_models_tdd / test_tdd_64_sampling_params）
@@ -83,7 +86,10 @@ def _build_schema(conn) -> None:
             context_link_mode TEXT, context_root_task_id TEXT, sessionModel TEXT NOT NULL,
             accumulated_usage TEXT DEFAULT '{}', llm_call_count INTEGER DEFAULT 0, total_steps INTEGER DEFAULT 0,
             retry_count INTEGER DEFAULT 0, max_steps INTEGER DEFAULT 0, error_type TEXT, error_message TEXT,
-            ai_message_id INTEGER, creation_source TEXT NOT NULL DEFAULT 'user', created_at TEXT, updated_at TEXT
+            ai_message_id INTEGER, creation_source TEXT NOT NULL DEFAULT 'user',
+            -- 2026-12-13 小欧 - 同步生产 DDL 执行归属三列(2026-12-08 新增, insert_task 必写, 缺列即 OperationalError) — 小欧-2026-12-13
+            owner_boot_id TEXT, owner_pid INTEGER, heartbeat_at TEXT,
+            created_at TEXT, updated_at TEXT
         );
         CREATE TABLE chat_user_message (
             id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, content TEXT NOT NULL,
