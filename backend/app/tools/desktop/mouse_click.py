@@ -17,6 +17,7 @@ mouse_click — 鼠标单击
 # 2026-08-05 - 小欧 - 三堂会审复核: success metrics按钮文本"left键"中英混用(B7同类问题), 改左键/右键/中键
 # 2026-10-12 小欧 - tool_zh改短名词（北京老陈令）: 点击→点击鼠标
 # 2026-12-08 小欧 - 补漏: error尾部补回失败原因, success坐标由行内参数承载不重复进message(前端观察行不丢关键信息)
+# 2026-12-12 小欧 - message 纯三态词收口: 成功不再回声坐标、失败不再与 detail 双份渲染(坐标在 params/metrics, 原因在 detail) — 小欧-2026-12-12
 
 import time as _time_mod
 from typing import Any, Dict, Optional
@@ -39,13 +40,13 @@ def _build_mouse_click_llm_data(exec_code: str, duration_ms: int, x, y, button: 
         return {
             "summary": f"{click_type_text}({x_str},{y_str})，失败：{detail}",
             "action": {"tool": "mouse_click", "tool_zh": "点击鼠标", "params": {"x": x, "y": y, "button": button, "clicks": clicks}},
-            "status": {"exec_code": "error", "message": f"失败：{detail}" if detail else "失败", "code": err_code or ERR_DESKTOP_MOUSE_CLICK, "detail": detail, "hint": hint if hint else "请检查坐标是否在屏幕范围内"},
+            "status": {"exec_code": "error", "message": "失败", "code": err_code or ERR_DESKTOP_MOUSE_CLICK, "detail": detail, "hint": hint if hint else "请检查坐标是否在屏幕范围内"},  # 2026-12-12 小欧 - message 纯三态词, 原因走 detail 防双份渲染
             "duration_ms": duration_ms, "metrics": {},
         }
     return {
         "summary": f"{click_type_text}({x_str},{y_str})，成功",
         "action": {"tool": "mouse_click", "tool_zh": "点击鼠标", "params": {"x": x, "y": y, "button": button, "clicks": clicks}},
-        "status": {"exec_code": "success", "message": f"成功：({x_str},{y_str})", "code": "", "detail": "", "hint": ""},
+        "status": {"exec_code": "success", "message": "成功", "code": "", "detail": "", "hint": ""},  # 2026-12-12 小欧 - message 纯三态词, 坐标在 params/metrics 承载
         "duration_ms": duration_ms,
         "metrics": {"x": {"value": x, "text": f"X={x_str}"}, "y": {"value": y, "text": f"Y={y_str}"}, "button": {"value": button, "text": button_cn}, "click_type": {"value": click_type, "text": click_type_text}},
     }

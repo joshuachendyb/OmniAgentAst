@@ -13,6 +13,7 @@
 # 2026-11-21 小欧 - 产物声明迁出 tool_response: 改 declare_artifact_file 挂 other_data["artifacts"],
 #   条目补 form(file/dir/url) 形态(五字段契约见 app/utils/artifacts.py) — 小欧-2026-11-21
 # 2026-12-10 小欧 - rename成功status.message统一纯成功三态词; 同名无操作分支改warning(message=源文件和目标文件同名, changed=0): 未改动不谎报成功 — 小欧-2026-12-10
+# 2026-12-12 小欧 - 同名 warning 口径统一: message 改纯三态词"完成但有警告"+detail 载原因; 同名无操作不再声明产物(目标即源文件本身) — 小欧-2026-12-12
 """
 F13: rename_file — 重命名文件
 
@@ -72,7 +73,7 @@ def _build_rename_file_llm_data(
         return {
             "summary": f"重命名文件{source}，完成但有警告",
             "action": {"tool": "rename", "tool_zh": "重命名", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "源文件和目标文件同名", "code": "", "detail": "", "hint": hint if hint else "请确认新名称与原文件名不同"},
+            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": "源文件和目标文件同名", "hint": hint if hint else "请确认新名称与原文件名不同"},  # 2026-12-12 小欧 - warning 口径统一三态词, 原因走 detail
             "duration_ms": duration_ms,
             "metrics": _metrics,
         }
@@ -130,8 +131,7 @@ async def rename(
         # handler: _format_scalar_data(data) — key | value 单行列表
         # file:    observation_formatter.py:214
         # ------------------------------------------------------------------------------
-        return build_warning(data={}, llm_data=llm_data,
-                             other_data=declare_artifact_file({}, str(dst)))
+        return build_warning(data={}, llm_data=llm_data)  # 2026-12-12 小欧 - 同名无操作不再声明产物(dst 即源文件本身)
 
     # 重命名目标登记写仲裁(impl 内层同任务登记幂等, 外层包裹保证rename层写意图显式) — 小欧 2026-09-20
     with claim_write(str(dst), _current_task_id.get()):
