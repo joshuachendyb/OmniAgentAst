@@ -12,6 +12,9 @@
 #   detect_encoding 采样后续读到下一换行(上限 _SAMPLE_EXTEND_MAX), 行边界不切断多字节序列, 判定更稳。
 # 2026-12-10 小欧 - TextEncodingVerdict 新增 damaged 字段(无法解码字节计数, 尾部带默认0不变旧构造):
 #   供 shell 输出按坏字节占比决定是否降级(个位数低占比只记注记) — 小欧-2026-12-10
+# 2026-12-13 小欧 - 候选评分对严格解码零损坏的 utf 候选豁免 rare 罚分: 阿拉伯/希腊等小语种文字被错罚,
+#   致无 BOM UTF-8 多语种文本被 GB18030(全字节可解)抢判乱码; 严格解码零损坏本身即字节层证据;
+#   BOM 签名可信门与 legacy 候选罚分口径不变 — 小欧-2026-12-13
 """text_codec — 文本编码判定与解码的唯一入口
 
 纯逻辑模块: 输入字节, 输出判定/归一化文本。不做文件 IO, 不依赖 chardet。
@@ -249,12 +252,14 @@ def _text_features(text: str) -> Dict[str, Any]:
     }
 
 
-def _plausibility(feat: Dict[str, Any], encoding: str) -> float:
+def _plausibility(feat: Dict[str, Any], encoding: str, exempt_utf_rare: bool = False) -> float:
     """文本可信度: 控制符/私用区两档硬权重 + 其余坏证据一个桶; 损坏率由排序键处理 — 小欧 2026-12-07"""
     family = _FAMILY.get(encoding, "utf")
     q = 1.0 - 14.0 * feat["ctrl"] - 5.0 * feat["pua"]
-    # utf 内容里假名/韩文是合法文字(日文), 只有 legacy CJK 候选互读才算乱码证据
-    bad = feat["rare"] if family == "utf" else feat["rare"] + feat["mix"]
+    # utf 内容里假名/韩文与小语种文字同属合法文字; 候选评分且严格解码零损坏时不以 rare 罚分
+    # (字节层证据优先于可信度层), BOM 签名可信门仍按原 rare 判据检出 BOM 内容不符 — 小欧-2026-12-13
+    bad = 0.0 if (family == "utf" and exempt_utf_rare) else (
+        feat["rare"] if family == "utf" else feat["rare"] + feat["mix"])
     if family == "cjk":
         # 西文按 GBK 读才会高字节跟 ASCII; 真中文高字节成对, 不罚
         if feat.get("high_ascii_ratio", 0.0) > 0.30:
@@ -304,7 +309,8 @@ def _score_candidates(data: bytes) -> List[Tuple[float, str, int, Dict[str, Any]
         damage_ratio = feat["repl_count"] / damage_base if damage_base else 0.0
         # 损坏率与可信度同尺度相加, 先验只作平局裁决; 不钳制, 否则两个都归零时
         # 损坏量差异消失, "合法重音字符"会被全替换符的 utf-8 候选抢走 — 小欧 2026-12-07
-        plaus = _plausibility(feat, enc) - 3.0 * damage_ratio
+        # 小欧-2026-12-13: utf 候选严格解码零损坏时豁免 rare 罚分(见 _plausibility), 损坏候选不变
+        plaus = _plausibility(feat, enc, exempt_utf_rare=(damaged == 0)) - 3.0 * damage_ratio
         scored.append((plaus + _PRIOR.get(enc, 0.0), enc, damaged, feat))
     order = {enc: idx for idx, enc in enumerate(names)}
     scored.sort(key=lambda item: (-item[0], order.get(item[1], 99)))
