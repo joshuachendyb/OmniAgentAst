@@ -1,3 +1,48 @@
+1.18.8
+发布时间: 2026-12-12 10:21:04 - OmniAgent-2026-12-12
+
+## 1.18.8汇总 从上一个 tag v1.18.7(2026-12-11)以来全部 37 个 commit(feat 2 / fix 22 / docs 13); 本批主线: ①生命周期事件可靠性收口: 游标诚实化/溢出哨兵断连/对账缓冲重放/四不变式(消费永生限定/水位去重/快照先验/溢出补放)及播种防回绕与启动顺序前移、flush 屏障契约化、webpush 水位保留与并发推送、epoch 往返整套删除; ②promptassets 固定目录外迁(摘要模板与子 Agent 边界)与配置三向对账门禁、配额归一单源、历史恢复与模板去双真源; ③Responses 流终态保真: 逐 item/逐 part 分桶与整段后缀对账、失败终态错误码三要素分类、推理跨 kind 防重发; ④子 Agent 授权判定收口(分类禁令绝对/具名禁令可被 allow 覆盖/执行层确认自动放行)与别名幻觉纠正; ⑤联合审查整改: 哨兵单源含空串、Zen 采样透传、前端终态与状态色令牌单源、工具三态词口径收口、打包增量分类器修复; ⑥文档 [21] 后台前端分析与 [22] 外迁方案全套订正
+### 1.18.8.1 新增功能
+[feat] feat:promptassets 压缩摘要模板与子Agent边界外迁固定目录 - 小欧-2026-12-11
+[feat] feat:前端终态单源与令牌收敛(BG_TERMINAL单源六处收口/ok点色单源/paused统一映射/硬编码色值令牌化/图标组件归位/游标先分发后落盘) - 小欧-2026-12-12
+### 1.18.8.2 缺陷修复
+[fix] fix:event_bus.py,chat_routes.py,sessionEventsStore.ts,bgTasksStore.ts,ChatToolbar.tsx 生命周期流综合可靠性加固(游标诚实化/溢出断连/对账缓冲重放) - 小欧-2026-12-11
+[fix] fix:webpush_sink.py 总线溢出哨兵后重订阅自愈 - 小欧-2026-12-11
+[fix] fix:event_bus.py,webpush_sink.py,sessionEventsStore.ts,bgTasksStore.ts 消费永生/水位源头去重/快照先验/溢出补放四不变式收口 - 小欧-2026-12-11
+[fix] fix:promptassets 三堂会审整改(删根目录回退链/单快照透传/段名放宽/未闭合注释判无效) - 小欧-2026-12-11
+[fix] fix:config 三堂会审整改(历史恢复/检查脚本严查/模板去双真源/配额归一) - 小欧-2026-12-11
+[fix] fix:responses_stream 逐item去重修复done-only三连发与多message后段丢失 - 小欧-2026-12-11
+[fix] fix:responses 失败终态/refusal/phase透传/sidecar保真/usage明细补齐 - 小欧-2026-12-11
+[fix] fix:responses_stream 三堂会审整改-多part分桶/整段后缀对账/失败错误码分类/phase死代码清理 - 小欧-2026-12-11
+[fix] fix:error_classifier 失败错误码 code/type 集合并行判定防漏判确定性失败 - 小欧-2026-12-11
+[fix] fix:responses_stream 推理整段跨kind对账防delta/done种类漂移重发 - 小欧-2026-12-11
+[fix] fix:subagent 别名幻觉调用被禁工具语义纠正与brief禁用明示 - 小欧-2026-12-11
+[fix] fix:event_bus.py,chat_routes.py,sessionEventsStore.ts epoch纪元往返整套删除(持久化连续id后无消费) - 小欧-2026-12-11
+[fix] fix:subagent 工具授权判定与执行层自动放行收口 - 小欧-2026-12-12
+[fix] fix:event_bus.py,webpush_sink.py,chat_routes.py,main.py 事件可靠性收口(播种防回绕/启动顺序前移/flush屏障返回与重试/水位保留与并发推送/积压告警) - 小欧-2026-12-12
+[fix] fix:llm哨兵链与校验归一(Zen采样透传/哨兵单源含空串/大小写校验归一/模板默认对齐) - 小欧-2026-12-12
+[fix] fix:配额归一单源与配置门禁(coerce助手新建/三处委托收口/门禁默认值与refs子键对账/FUNCTIONS登记) - 小欧-2026-12-12
+[fix] fix:subagent_runner.py,subagent_baseline.py,path_tool_safety_checker.py,SubagentTools.md 子代理授权与解码防御(排除集公式收口/utf-8-sig与解码捕获/确认口径注记/指导书同步2026-12-12) - 小欧-2026-12-12
+[fix] fix:compaction摘要引擎(锁内原子读/单字符段名/嵌套注释深度剥离/spec必填/删死再导出/模板头注行规则) - 小欧-2026-12-12
+[fix] fix:mouse_click.py,mouse_move.py,rename_file.py 工具三态词口径收口(坐标回声清除/警告口径统一/同名无操作不虚报产物) - 小欧-2026-12-12
+[fix] fix:build_spa.ps1,OmniAgentBackend.spec 打包资产同步(promptassets增量分类/头注落点订正) - 小欧-2026-12-12
+[fix] fix:mouse_move.py 成功message纯三态词(补漏分组提交, 坐标在params承载) - 小欧-2026-12-12
+[fix] fix:model_service.py,opencodeZen.py,constants.py,bgTaskState.ts 联合审查整改(档位校验归一/哨兵与四值表单源/状态单源含paused/字面色收敛)及删除[23]文档 - 小欧-2026-12-12
+### 1.18.8.3 重构与文档
+[docs] docs:[21]shell后台任务前端显示分析 帧/接口逐项详解与一致性问题清单 - 小许-2026-12-11
+[docs] docs:[21]shell后台任务前端显示分析说明 审查整改(#4/#7/#9订正与头部版本块) - 小欧-2026-12-11
+[docs] docs:[21]shell后台任务前端显示分析说明 §9.5综合解决方法定版 - 小欧-2026-12-11
+[docs] docs:[21]shell后台任务前端显示分析说明 新增§9.6统一不变式再收口(边缘7项核定/四不变式已实施) - 小欧-2026-12-11
+[docs] docs:[21]shell后台任务前端显示分析说明 删第9章并把第5章改为无表格一问题一句话,全文一致性互查去重 - 小欧-2026-12-11
+[docs] docs:[21]shell后台任务前端显示分析说明 新增第9/10章运行期消息与问题审查, HITL集中第1章, 全文一致性复核 - 小欧-2026-12-11
+[docs] docs:[22]压缩摘要Prompt外迁与Prompts固定目录设计方案 - 小欧-2026-12-11
+[docs] docs:[21]shell后台任务前端显示分析说明 第10章解决方案按全局原则重写(真值唯一/遥测事件分离/线程边界/未知即证据/先删后加) - 小欧-2026-12-11
+[docs] docs:[22]压缩摘要Prompt外迁固定目录方案 评审整改v1.5/v1.6(角色边界/段史/目录promptassets/配置项/原子刷新/L2结构判定/路径依据) - 小欧-2026-12-11
+[docs] docs:[21]shell后台任务前端显示分析说明 §10.3保留决议与§10.14实施注记 - 小欧-2026-12-11
+[docs] docs:promptassets SubagentTools指导书v1.14重编(工具限制分类论证/统一契约句/字段说明纠正) - 小欧-2026-12-11
+[docs] docs:lexer.py 删除命令白名单恢复注记(仅注释补记, 行为与基线一致) - 小欧-2026-12-12
+[docs] docs:[21][22][23]文档 联合审查整改订正([21]过去时与行号刷新/[22]键名与迁移同步/[23]联合审查笔记入仓) - 小欧-2026-12-12
+
 1.18.7
 发布时间: 2026-12-11 10:28:47 - OmniAgent-2026-12-11
 
