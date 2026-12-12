@@ -18,6 +18,7 @@
 //   密钥状态，与 ③ 区状态贴「密钥已保存」同一术语族，不再借用「配置」一词 — 小欧-2026-11-01
 // 2026-11-09 小欧 - providerWrite 改 const 并删零调用方的 __setProviderWrite 测试注入口 — 小欧-2026-11-09
 // 2026-12-11 小欧 - 三堂会审整改: readonly 长名单行内换行(overflowWrap), 防窄屏横溢 — 小欧-2026-12-11
+// 2026-12-12 小欧 - 值缺失显示兜底: 渲染值 = value ?? item.default(注册表默认值源自代码常量), 状态未回填时不再空框; 后端真实值到达后自动覆盖 — 小欧-2026-12-12
 import React, { useState } from 'react';
 import { Button, Grid, Input, InputNumber, Select, Slider, Switch } from 'antd';
 import { FontSize, Colors, Spacing } from '@/utils/stepStyles';
@@ -119,6 +120,8 @@ export const SettingRow: React.FC<Props> = ({
       : '';
 
   const renderControl = (): React.ReactNode => {
+    // 2026-12-12 小欧 - 值缺失兜底: 状态未回填(如分组迁移后旧状态)时显示注册表默认值而非空框, 后端值到达后自动覆盖 — 小欧-2026-12-12
+    const v = value ?? item.default;
     if (item.readonly) {
       return (
         <span>
@@ -240,7 +243,7 @@ export const SettingRow: React.FC<Props> = ({
       case 'bool':
         return (
           <Switch
-            checked={value as boolean}
+            checked={v as boolean}
             disabled={disabled}
             onChange={onChange}
           />
@@ -248,7 +251,7 @@ export const SettingRow: React.FC<Props> = ({
       case 'select':
         return (
           <Select
-            value={value as string}
+            value={v as string}
             disabled={disabled}
             style={{ width: settingsControl.selectWidth }}
             onChange={onChange}
@@ -273,7 +276,7 @@ export const SettingRow: React.FC<Props> = ({
               min={item.range?.[0]}
               max={item.range?.[1]}
               step={item.step ?? 1}
-              value={value as number}
+              value={v as number}
               disabled={disabled}
               style={{ width: settingsControl.sliderWidth }}
               onChange={onChange}
@@ -282,7 +285,7 @@ export const SettingRow: React.FC<Props> = ({
               min={item.range?.[0]}
               max={item.range?.[1]}
               step={item.step ?? 1}
-              value={value as number}
+              value={v as number}
               disabled={disabled}
               style={{ width: settingsControl.rangeNumberWidth }}
               onChange={(v) => {
@@ -294,7 +297,7 @@ export const SettingRow: React.FC<Props> = ({
       case 'int':
         return (
           <InputNumber
-            value={value as number}
+            value={v as number}
             disabled={disabled}
             min={item.range?.[0]}
             max={item.range?.[1]}
@@ -309,7 +312,7 @@ export const SettingRow: React.FC<Props> = ({
       case 'float':
         return (
           <InputNumber
-            value={value as number}
+            value={v as number}
             disabled={disabled}
             min={item.range?.[0]}
             max={item.range?.[1]}
@@ -322,7 +325,7 @@ export const SettingRow: React.FC<Props> = ({
       case 'textarea':
         return (
           <Input.TextArea
-            value={value as string}
+            value={v as string}
             disabled={disabled}
             // 2026-10-10 23:35 小欧 - 3行 → 2行（北京老陈："2行就可以了"，原 72px 偏高）。
             //   实测全项目仅 2 项用此控件（workspace.allowed_dirs 授权目录 /
@@ -345,7 +348,7 @@ export const SettingRow: React.FC<Props> = ({
       case 'url':
         return (
           <Input
-            value={value as string}
+            value={v as string}
             disabled={disabled}
             style={{ width: settingsControl.baseUrlWidth }}
             onChange={(e) => onChange(e.target.value)}
@@ -354,7 +357,7 @@ export const SettingRow: React.FC<Props> = ({
       default:
         return (
           <Input
-            value={value as string}
+            value={v as string}
             disabled={disabled}
             style={{ width: settingsControl.inputWidth }}
             onChange={(e) => onChange(e.target.value)}

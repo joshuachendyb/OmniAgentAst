@@ -1,4 +1,5 @@
 // 编辑历史: 2026-11-09 小欧 - 新建：首次加载与 mtime 外改检查（原 useSettings 内联 load/checkMtime 原样搬迁）— 小欧-2026-11-09
+// 2026-12-12 小欧 - 修组迁移后值空白: checkMtime 增 schema 缺值检——任一 schema 项在本组 values 缺失(组迁移/后端注册表变更而 config mtime 未变)即全量重拉, 不靠手动硬刷新 — 小欧-2026-12-12
 import {
   useCallback,
   useEffect,
@@ -171,8 +172,17 @@ export function useSettingsLoad({
   /** 切 Tab/刷新 mtime 检查。 */
   // 修复：后台配置被外部修改导致整体刷新时，若存在未保存的本地修改（脏 keys/模型参数），
   // 明确提示「已丢失」，不再只报「已刷新」让用户误以为本地改动还在
+  // 2026-12-12 小欧 - schema 缺值自愈: 注册表组迁移(config 文件 mtime 不变, mtime 检查不触发)后组内旧值对不上新项键, 输入框全空; 任一 schema 项在本组 values 中缺失即全量重拉 — 小欧-2026-12-12
   const checkMtime = useCallback(async () => {
     try {
+      const hasMissingValue = Object.entries(state.schema ?? {}).some(
+        ([g, grp]) =>
+          (grp.items ?? []).some((it) => state.values[g]?.[it.key] === undefined),
+      );
+      if (hasMissingValue) {
+        await load({ reset: true });
+        return;
+      }
       const mtime = await settingsApi.getMtime();
       if (mtime !== state.mtime) {
         // 2026-09-27 小欧 - ③区草稿纳入"本地未保存修改"判定（load(reset) 会连草稿一起清，须先报丢失）- 小欧-2026-09-27
@@ -194,6 +204,8 @@ export function useSettingsLoad({
     }
   }, [
     state.mtime,
+    state.schema,
+    state.values,
     state.dirtyKeys,
     state.model.isDirty,
     state.model.providerDraft,

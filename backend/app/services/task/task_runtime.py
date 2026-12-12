@@ -61,7 +61,7 @@
 # 2026-11-19 小欧 - 暂停超时自动恢复帧文案区分: content 改「任务暂停超过 N 分钟，已自动恢复」(N 为实际生效 timeout),
 #   与手动恢复的「任务已恢复」不同, 用户能识别是系统自愈非本人操作且知道等待时长 — 小欧-2026-11-19
 # 2026-11-19 小欧 - 暂停超时改可配置: 兜底常量迁 app.constants.PAUSE_AUTO_RESUME_TIMEOUT,
-#   实际值经 config tuning.hitl.pause_auto_resume_timeout 覆盖(_get_pause_timeout 读, 两路径同口径) — 小欧-2026-11-19
+#   实际值经 config security.hitl.timing.pause_auto_resume_timeout 覆盖(_get_pause_timeout 读, 两路径同口径) — 小欧-2026-11-19
 # 2026-11-19 小欧 - paused SSE 帧带 backend_timeout(_emit_step_sse 新增可选参), 供前端人工暂停浮层倒计时 — 小欧-2026-11-19
 # 2026-12-05 - 小欧 - 取消统一交 Hub 治理(置标记+回调+看护), 本层只保留业务写入与结果判定;
 #   台账无记录时保留取消预告事件, 避免排队期取消丢失可见性
@@ -113,13 +113,13 @@ from app.utils.response_utils import api_failure, api_success
 from app.utils.sse_formatter import format_agent_sse
 
 # 暂停自动恢复超时: 兜底常量已迁 app.constants.PAUSE_AUTO_RESUME_TIMEOUT(单一真源),
-# 实际值经 config tuning.hitl.pause_auto_resume_timeout 覆盖(见 _get_pause_timeout) — 小欧 2026-11-19
+# 实际值经 config security.hitl.timing.pause_auto_resume_timeout 覆盖(见 _get_pause_timeout) — 小欧 2026-11-19
 
 
 def _get_pause_timeout() -> float:
     """读暂停自动恢复超时(秒): config 可运行时调整, 缺省/非法回落 constants 兜底 — 小欧 2026-11-19"""
     try:
-        value = float(get_config().get("tuning.hitl.pause_auto_resume_timeout", PAUSE_AUTO_RESUME_TIMEOUT))
+        value = float(get_config().get("security.hitl.timing.pause_auto_resume_timeout", PAUSE_AUTO_RESUME_TIMEOUT))
         return value if value > 0 else PAUSE_AUTO_RESUME_TIMEOUT
     except (TypeError, ValueError):
         return PAUSE_AUTO_RESUME_TIMEOUT

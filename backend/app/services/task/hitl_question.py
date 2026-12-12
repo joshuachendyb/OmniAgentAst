@@ -72,7 +72,7 @@ async def create_question(task_id: str, questions: List[Dict[str, Any]]) -> str:
     """创建问询, 返回 question_id — 商量 2026-11-18"""
     _cleanup_stale_questions()
     with _pending_lock:
-        max_pending = get_config().get("tuning.hitl.max_pending_confirmations", _D_MAX_CONFIRM)
+        max_pending = get_config().get("security.hitl.timing.max_pending_confirmations", _D_MAX_CONFIRM)  # 2026-12-12 小欧 - 旧键 tuning.hitl.max_pending_confirmations 废弃 — 小欧-2026-12-12
         if len(_pending_questions) >= max_pending:
             raise RuntimeError(f"待回答问题数已达上限({max_pending})")
         question_id = f"{task_id}:{uuid4().hex[:8]}"

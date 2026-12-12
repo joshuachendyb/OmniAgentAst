@@ -124,7 +124,7 @@ async def create_confirmation(task_id: str, tool_name: str = "", path: Optional[
     """
     _cleanup_stale_confirmations()
     with _pending_lock:
-        _max_confirm = get_config().get("tuning.hitl.max_pending_confirmations", _D_MAX_CONFIRM)
+        _max_confirm = get_config().get("security.hitl.timing.max_pending_confirmations", _D_MAX_CONFIRM)  # 2026-12-12 小欧 - 旧键 tuning.hitl.max_pending_confirmations 废弃 — 小欧-2026-12-12
         if len(_pending_confirmations) >= _max_confirm:
             raise RuntimeError(f"待确认操作数已达上限({_max_confirm})")
 

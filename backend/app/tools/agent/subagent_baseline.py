@@ -3,6 +3,7 @@
 # 2026-12-11 小欧 - 三堂会审整改: 删除根目录旧位置回退链(迁移结束), 文件只认 promptassets/, 缺失仍 fail-closed 空清单 — 小欧-2026-12-11
 # 2026-12-12 小欧 - 解码防御: 四处读取改 utf-8-sig 且捕获 UnicodeError(BOM 不再静默空清单, GBK 不再击穿注册期) — 小欧-2026-12-12
 # 2026-12-12 小欧 - deny 侧收口: 基线不可读/解码失败/无 frontmatter 时 allow 仍空但保留硬编码最小禁令, 分类/具名禁令不再同步清空(fail-open) — 小欧-2026-12-12
+# 2026-12-12 小欧 - 配置键随设置页归组迁移: tuning.subagent.baseline_filename → tool_subagent_baseline_filename(系统组工具小节), 旧键废弃 — 小欧-2026-12-12
 """subagent_baseline — 读取子智能体边界文件 SubagentTools.md（YAML frontmatter），按子智能体 类型解析工具边界 — 小欧 2026-11-29
 
 定位: 代码根 `promptassets/`(固定目录) — 小欧 2026-12-11
@@ -32,9 +33,9 @@ _MINIMAL_DENY_TOOLS = frozenset({"question", "schedule", "subagent"})
 def _resolve_path() -> str:
     """promptassets/(固定目录)内定位边界文件; 缺失由 load_baseline 按空清单 fail-closed — 小欧 2026-11-29 / 2026-12-11"""
     try:
-        filename = get_config().get("tuning.subagent.baseline_filename")
+        filename = get_config().get("tool_subagent_baseline_filename")  # 2026-12-12 小欧 - 设置项迁入系统组工具小节改名, 旧键 tuning.subagent.baseline_filename 废弃 — 小欧-2026-12-12
     except Exception as e:  # 配置异常不得改变授权口径, 回退默认文件名
-        logger.warning(f"[subagent_baseline] 读取 baseline_filename 配置失败, 用默认文件名: {e}")
+        logger.warning(f"[subagent_baseline] 读取 tool_subagent_baseline_filename 配置失败, 用默认文件名: {e}")
         filename = None
     return resolve_prompt_asset(filename, BASELINE_FILE)
 

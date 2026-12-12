@@ -77,7 +77,7 @@
     2026-11-14 小欧 第7章7.1: 删 log/message 死来源(无生产方、不可达), 白名单收敛 file/selection/
                          attachment/url — 小欧-2026-11-14
     2026-11-19 小欧 新增 PAUSE_AUTO_RESUME_TIMEOUT=300.0(HITL 段): 任务暂停后自动恢复兜底秒数,
-                         实际值经 config tuning.hitl.pause_auto_resume_timeout 覆盖(设置页可改), 单一真源 — 小欧-2026-11-19
+                         实际值经 config security.hitl.timing.pause_auto_resume_timeout 覆盖(设置页可改), 单一真源 — 小欧-2026-11-19
     2026-11-20 小欧 三堂会审常量归位: 新增第10节(媒体生成与连接池) —— PUBLIC_IMAGE_UPLOAD_URL/PUBLIC_IMAGE_PROXY
                          (原散落 public_image.py, 被 settings_registry 跨模块引用当配置默认值)、SOFT_POOL_HEADROOM
                          (原 client_sdk.py 私有)、ERR_TYPE_POOL_FULL(原 error_classifier.py, 跨模块协议标记) 集中至此单一真源 — 小欧-2026-11-20
@@ -85,6 +85,7 @@
                         给"倒计时到点前端自动提交已勾选"留兜底窗口, 消除前后端到期竞态; 仅 question 消费 — 小欧-2026-12-08
     2026-12-12 小欧 新增 REASONING_EFFORTS(推理档位四值表单源): model_service.DEFAULT_PARAM_OPTIONS 与
                         settings_registry 全局下拉共同引用, 收敛原两处字面量手写 — 小欧-2026-12-12
+    2026-12-12 小欧 MAX_CHUNKS_WITHOUT_PROMOTE 改名 MAX_CHUNKS_BEFORE_STOP: 设置项废弃后 ChunkBuffer 直读本常量(值与行为不变) — 小欧-2026-12-12
 
 """
 
@@ -106,7 +107,7 @@ from enum import Enum
 # 2026-08-05 小欧 核对说明(北京老陈 2026-08-05 裁定: max_steps 现为调试需要, 不改代码): 运行时 max_steps 由 config.yaml 的 app.max_steps 控制(当前=10000),
 # 创建 Agent 链路(openai.py:256 UniversalAgent 不传 max_steps)经 base_agent.py get_max_steps() 取配置; 本常量 100 与配置 10000 不一致系历史遗留, 禁止据其推断循环步数上限
 DEFAULT_MAX_STEPS = 100  # 【系统级】使用对象: 仅 config_schemas.py API 请求体默认值
-MAX_CHUNKS_WITHOUT_PROMOTE = 50  # 【系统级】使用对象: Agent 循环无 promote 的 chunk 上限
+MAX_CHUNKS_BEFORE_STOP = 50  # 【系统级】使用对象: ChunkBuffer 未完成响应累计 chunk 熔断上限(原设置项 tuning.agent.max_chunks_without_promote 已废弃, 直读本常量) — 小欧-2026-12-12
 
 # ============================================================
 # LLM 客户端配置（从 base_service.py 集中迁移 2026-07-14 小欧）
@@ -249,7 +250,7 @@ HITL_CONFIRM_LEAD = 10  # v1.5.13(2026-09-02 小欧): 真HITL 前端倒计时比
 BYPASS_AUTO_LEAD = 2  # v1.5.13(2026-09-02 小欧): bypass 前端倒计时比后端 S1 提前的秒数(后端5→前端3)
 HITL_MIN_CONFIRM_TIMEOUT = 3  # 2026-09-03 小欧/北京老陈: 前端倒计时最小值(后端窗口-LEAD钳制下限, 改前硬编码5→现常量3)
 QUESTION_SUBMIT_GRACE = 5  # 2026-12-08 小欧: question 工具后端实际等待 = 展示倒计时窗口 + 本宽限秒数; 给前端倒计时到点自动提交已勾选留兜底窗口, 消除到期竞态(仅 question 消费)
-PAUSE_AUTO_RESUME_TIMEOUT = 300.0  # 2026-11-19 小欧: 任务暂停后自动恢复兜底秒数(可被 config tuning.hitl.pause_auto_resume_timeout 覆盖); 防忘点继续致任务永久挂起
+PAUSE_AUTO_RESUME_TIMEOUT = 300.0  # 2026-11-19 小欧: 任务暂停后自动恢复兜底秒数(可被 config security.hitl.timing.pause_auto_resume_timeout 覆盖); 防忘点继续致任务永久挂起
 
 # HITL最大待确认数（从 hitl_confirmation.py 集中迁移 2026-07-14 小欧）
 MAX_PENDING_CONFIRMATIONS = 100  # 【系统级】使用对象: HITL 最大待确认数

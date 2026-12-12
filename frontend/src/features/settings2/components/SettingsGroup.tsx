@@ -66,6 +66,11 @@
 //   LLM语义参数→LLM行为与容错 / 并发配额→并发与排队 / 命令执行→命令输出与产物 /
 //   Agent循环参数→Agent行为 / 前后端之间的流/任务/缓存→连接保活与缓存;
 //   新增 tuning.task_hub.* → 后台任务台账独立小节; 纯显示名, 不改键/默认值/读写链 — 小欧-2026-12-05
+// 2026-12-12 小欧 - 小节归属补漏两处: tuning.refs.* 补「引用台账」分支(原无分支裸渲染无标题);
+//   media.public_image_* 并入「外链图片」分支(图生视频公网化端点/代理原误落本机图片) — 小欧-2026-12-12
+// 2026-12-12 小欧 - 设置归组定版: security 分支增「登录与准入」(access_token 两项自前端组迁入, 键不变) 与 tuning.hitl.* 计时五项同归「HTL人工确认」节(键不变); agent.subagent 两键改名 tuning.agent.subagent_*(后端迁调优组, 本文件 tuning.agent. 规则直命中) — 小欧-2026-12-12
+// 2026-12-12 小欧 - 子Agent边界文件名设置项迁入系统组「工具」小节: sectionOf 增 tool_subagent_ 前缀→「工具」(与 tool_websearch_* 同节), 后端键同步改名 tool_subagent_baseline_filename — 小欧-2026-12-12
+// 2026-12-12 小欧 - HITL 计时五键改名 security.hitl.timing.* 并归本组「HTL人工确认」节(组名进键名前缀规范, 旧键 tuning.hitl.* 废弃); access_token 两项迁入本组「登录与准入」节 — 小欧-2026-12-12
 
 import React, { useEffect, useState } from 'react';
 import { Card, Collapse } from 'antd';
@@ -129,7 +134,7 @@ function sectionOf(group: string, key: string): string | null {
     if (key.startsWith('paths.')) return '工程目录';
     if (key.startsWith('app.')) return '系统参数';
     if (key.startsWith('network.')) return '网络';
-    if (key.startsWith('tool_websearch_')) return '工具';
+    if (key.startsWith('tool_websearch_') || key.startsWith('tool_subagent_')) return '工具'; // 2026-12-12 小欧 - 子Agent边界文件名迁入系统组工具小节 — 小欧-2026-12-12
     // 2026-11-26 小欧 - server.* 独立「服务」小节(API 文档开关)
     if (key.startsWith('server.')) return '服务';
     if (key === 'system.chat_retention_days') return '数据治理';
@@ -153,7 +158,9 @@ function sectionOf(group: string, key: string): string | null {
   //   原为 security.* 四项一律归「人工确认」, 块 2「安全策略说明」是纯说明(无配置项故不进 registry),
   //   由 items.map 循环后追加 DirectoryAccessNote(见文件末)。
   if (group === 'security') {
-    if (key.startsWith('security.hitl.')) return 'HTL人工确认';
+    // 2026-12-12 小欧 - 登录与准入节(access_token 两项自前端组迁入) + tuning.hitl 计时五项迁入同节呈现 — 小欧-2026-12-12
+    if (key.startsWith('security.access_token')) return '登录与准入';
+    if (key.startsWith('security.hitl.')) return 'HTL人工确认'; // 2026-12-12 小欧 - 计时五键已改名 security.hitl.timing.* 归本节(旧 tuning.hitl.* 前缀分支删除) — 小欧-2026-12-12
     if (key.startsWith('security.trust.')) return '信任';
     return '系统';
   }
@@ -166,7 +173,8 @@ function sectionOf(group: string, key: string): string | null {
   }
   // 2026-11-08 小欧: media 组按语义拆两段 —— 本机图片(上限/压缩) 与 外链(转发/探测地址) — 小欧-2026-11-08
   if (group === 'media') {
-    if (key.startsWith('media.remote_url') || key.startsWith('media.probe_'))
+    // 2026-12-12 小欧 - public_image_*(图生视频公网化上传端点/代理)归外链小节, 不再误落本机图片 — 小欧-2026-12-12
+    if (key.startsWith('media.remote_url') || key.startsWith('media.probe_') || key.startsWith('media.public_image_'))
       return '外链图片';
     return '本机图片';
   }
@@ -177,6 +185,8 @@ function sectionOf(group: string, key: string): string | null {
       return '模型行为与容错（工具模式/重试/用量）';
     if (key.startsWith('tuning.llm_net.'))
       return '模型网络与超时（连接/读写/连接池）';
+    // 2026-12-12 小欧 - refs 补小节归属(原无分支裸渲染无标题): 引用台账四键独立成节 — 小欧-2026-12-12
+    if (key.startsWith('tuning.refs.')) return '引用台账（上限与拒绝线）';
     if (key.startsWith('tuning.concurrency.'))
       return '并发上限与排队（并发会话数/进程/后台 bash tool/后台 subagent tool）';
     if (key.startsWith('tuning.task_hub.'))
@@ -190,7 +200,6 @@ function sectionOf(group: string, key: string): string | null {
       return '开局压缩 Compaction（超容压摘要）';
     if (key.startsWith('tuning.live_front.'))
       return '流连接与缓存（保活/任务保留/显示名缓存）';
-    if (key.startsWith('tuning.hitl.')) return '人工确认 HITL（倒计时与等待）';
     if (key.startsWith('tuning.content.'))
       return '内容字数截断（规则/工具结果/临时副本）';
   }

@@ -172,6 +172,11 @@ key 全局唯一，加载自检重复直接拒启。
       模板补齐 media 四项 / security 两项; security.hitl.tool_lists.* 四项 readonly=True 真只读; 删除死配置 tuning.agent.plugins_dir; 旧键不留(禁 backward) — 小欧-2026-12-11
     2026-12-11 小欧 - 三堂会审整改: media 四项与 tool_lists 字面量不回填模板(缺省跟随常量真源/名单恒取工具常量, 防双真源漂移);
       readonly 项前端渲染订正为 span+复制(SettingRow), 原"禁用 textarea"注释不实已改 — 小欧-2026-12-11
+    2026-12-12 小欧 - 子Agent边界文件名设置项自 tuning 组迁入 system 组「工具」小节, 键名 tuning.subagent.baseline_filename → tool_subagent_baseline_filename(与 tool_websearch_* 同规), 旧键废弃不留兼容 — 小欧-2026-12-12
+    2026-12-12 小欧 - logging.debug/logging.level 自 general 组迁入 system 组运维日志节(与日志文件三项及日志目录同处, 键名不变)；general 15→13 项 — 小欧-2026-12-12
+    2026-12-12 小欧 - HITL 计时五键按组名进键名前缀规范改名 security.hitl.timing.*(旧键 tuning.hitl.* 废弃不留别名, 消费方同步)；general 再出两项至 tuning.agent 改键后 13→11 项 — 小欧-2026-12-12
+    2026-12-12 小欧 - 废弃 tuning.agent.max_chunks_without_promote 设置项(名不副实且正常路径永不触发, 三堂会审裁定): ChunkBuffer 直读常量 MAX_CHUNKS_BEFORE_STOP, 行为不变 — 小欧-2026-12-12
+    2026-12-12 小欧 - 设置归组定版: tuning.hitl 五键迁入 security 组 HTL 人工确认小节(键名不变, 同域同 Tab); security.access_token 两项自 appearance 组迁入 security 组登录与准入小节(键名不变); agent.subagent 两键改名 tuning.agent.subagent_* 迁入 tuning 组智能体行为小节(旧键废弃); general 13→11 项 — 小欧-2026-12-12
     2026-12-12 小欧 - reasoning_effort 全局下拉 options 改引 app.constants.REASONING_EFFORTS 单源(与 model_service.DEFAULT_PARAM_OPTIONS 共用同一份四值表, 禁再手写字面量) — 小欧-2026-12-12
 
 """
@@ -247,6 +252,17 @@ from app.tools.tools_alias_mapper import UNAVAILABLE_OFFICIAL_TOOLS as _UNAVAILA
 # !! 脱节无法被任何自检捕获。
 # !! 严禁只加 config/config.yaml（本地副本）而漏 template 与本文件。
 # ============================================================
+# 键名规范（加/删/改键前必读）— 小欧 2026-12-12
+# 1. 键名前缀 = 语义域, 不是 Tab 组名: key 形如 <域>.<名>[.<子项>]，如 llm.sampling.temperature、security.hitl.timing.confirm_lead。
+#    Tab(group) 只是设置页容器；一个组可装多个域；前端小节按键前缀切分(SettingsGroup.sectionOf)。
+# 2. 单域组(键前缀==组名, 无例外, 新项按此归组): security.* / sandbox.* / media.* / tuning.* / memory.*
+# 3. 多域容器组(键前缀≠组名, 存量沿革; 新增项按域归位, 不得新造与组同名的新域):
+#    general（workspace.* / logging.* / agent.* / llm.*）、system（logging.* / paths.* / network.* / server.* / tool_* / system.* / 裸键）、
+#    model（ai.*，键即 yaml 真实路径）、appearance（app.* 早期遗留 + appearance.*）、model_library（无设置项, 纯自定义 UI）。
+# 4. 新增域时先定域前缀与所属组, 同步三处: 本文件 _item、前端 SettingsGroup.sectionOf 分支、config.yaml.example 与本地 config。
+#    消费方按完整 key 读取；改名=删旧键不留别名（禁 backward)，同步改全部读取方。
+# 5. 组迁移可不改键（键属域、组属容器）；组内分段靠键前缀, 新小节须在 sectionOf 有对应分支, 否则无标题裸渲染。
+# ============================================================
 
 
 def _item(key: str, type_: str, label: str, default: Any = None,
@@ -271,25 +287,16 @@ hidden=True 的项仍在注册表(可读写)，但设置页组内不再渲染—
 
 
 GROUPS: Dict[str, Dict[str, Any]] = {
-    # 4.1 通用（general，15 项）
+    # 4.1 通用（general，11 项；logging.debug/level 已迁 system 组、agent.subagent 两项已迁 tuning.agent 并改键 — 小欧-2026-12-12）
     "general": {"label": "通用", "items": [
         # 默认空：config.get_project_root 靠 `if root:` 判空后回退用户主目录（Path.home()）
         _item("workspace.project_root", "text", "项目根目录", ""),
         _item("workspace.allowed_dirs", "textarea", "授权目录", "",
               notice="项目根之外额外授权访问的工作目录，多个用换行分隔"),
-        _item("logging.debug", "bool", "调试模式", True,
-              notice="全局调试开关（不止日志）：开=日志强制 DEBUG 且带文件名行号、开放调试接口（/echo、/tool/*）、文件落盘到 backend\\files（打包运行=程序目录 files）；关=按「日志级别」记录、文件落盘到用户目录 ~/.omniagent\\files、调试接口关闭。改动后约 10 秒自动生效，无需重启"),
-        # 2026-11-03 小欧 - 撤销双键(北京老陈令: 一个值即可, 拆两个是画蛇添足): 单键 logging.level,
-        #   控制台只显示 == 该值的行, 日志文件按原逻辑记 >= 该值; 调试模式开时文件强制 DEBUG(控制台不受影响)
-        _item("logging.level", "select", "日志级别", "WARNING",
-              options=["DEBUG", "INFO", "WARNING", "ERROR"],
-              notice="一个值两种用法：后端控制台（黑窗口）只显示「等于所选级别」的日志，不连带其他级别（例如选 WARNING 只显警告行，选 DEBUG 只显调试行）；日志文件（位置见下方「日志目录」）按常规方式记录「该级别及以上」。上方「调试模式」开启时日志文件被强制为 DEBUG，控制台不受影响。改动后约 10 秒自动生效，无需重启"),
+        # logging.debug/logging.level 已迁入 system 组运维日志节(与日志文件三项同处, 键名不变) — 小欧-2026-12-12
         _item("agent.max_steps", "int", "最大轮数", 10000, range_=[1, 10000],
               notice="单任务最多执行的对话轮数（循环门限）：任务条上的『轮数』到顶就强制结束任务；调大=允许跑更久，调小=更早刹车。注意这不是任务条上的『步数』（步数只是自动统计，跟着轮数走，没有单独上限）"),
-        _item("agent.subagent_timeout_s", "int", "子智能体超时秒数", 3600, range_=[5, 7200],
-              notice="子智能体委托的墙钟超时（秒），所有类型统一生效；到时强制终止并回收。缺省 3600（1小时），可调范围 5~7200（2小时）"),
-        _item("agent.subagent_max_delegate_depth", "int", "子智能体委托深度上限", 1, range_=[1, 2],
-              notice="子智能体可嵌套委托的层数上限：1=子智能体不能再委托，2=允许再委托一层（需目标类型 allow_delegate 开启）。缺省 1；上限硬顶 2 不可超过"),
+        # 子智能体超时/深度两项已迁 tuning.agent 区并改键 tuning.agent.subagent_* — 小欧-2026-12-12
         _item("llm.sampling.temperature", "float", "采样温度", 0.7, range_=[0, 2],
               notice="全局默认:控制输出随机性：0=完全确定性（每次相同输入输出一致），1=默认随机性，2=最高随机性"),
         _item("llm.sampling.max_tokens", "int", "最大输出Token", 16384, range_=[1, 100000],  # 2026-11-01 小欧 原名「单次最大 token」含糊, 用户指令改
@@ -365,6 +372,15 @@ GROUPS: Dict[str, Dict[str, Any]] = {
     #     security.trust.*  信任   —— 会话信任
     #   现有 6 项按此重排并改键名，禁 backward 不留旧键别名。
     "security": {"label": "安全", "items": [
+        # ── 登录与准入段（访问口令，自 appearance 组迁入：凭证属安全域而非外观）— 小欧-2026-12-12 ──
+        # 访问口令（secret → 读掩码；写路径被显式拒绝，改口令走 auth_routes 专用端点）
+        _item("security.access_token", "secret", "访问口令", None, secret=True,
+              env_key="OMNI_ACCESS_TOKEN", env_inject=True,
+              notice="局域网访问本服务用的口令（暗号）。除本机与白名单外，访问任何接口都要它；泄露了改成新的，旧的立即作废"),
+        # 免口令 IP 白名单（非 secret：白名单不是机密，需在设置页可维护）
+        _item("security.access_token_allowlist", "textarea", "免口令 IP 白名单", "",
+              env_key="OMNI_ACCESS_TOKEN_ALLOWLIST", env_inject=True, list_of="ip_cidr",
+              notice="这些 IP/网段访问本服务免口令。每行一条，也可用逗号分隔，支持 CIDR（如 192.168.1.0/24）。本机(127.0.0.1/::1)免口令。⚠️白名单内等于无鉴权，可读全部密钥，只放可信网段"),
         # ── 系统段 ──
         # 2026-10-05 22:16:38 小欧 - 标签「安全开关」改「HTL人工开关」；notice 文案更新。
         #   注意语义：confirmDangerousOps 仍负责操作前的人工确认弹窗，本项管「要不要走人工确认链路」。
@@ -439,6 +455,17 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               ", ".join(sorted(_DUAL_PATH_TOOLS)),
               notice="当前代码内置的双动作工具归类(共 %d 条, 逗号分隔), 仅供查看与审计; 修改需改 backend/app/tools/tool_constants.py 的 DUAL_PATH_TOOLS" % len(_DUAL_PATH_TOOLS),
               readonly=True),
+        # ── HITL 计时段（自 tuning 组迁入本组与开关类同节；键名按组名进键名前缀规范改 security.hitl.timing.*，旧键 tuning.hitl.* 废弃）— 小欧-2026-12-12 ──
+        _item("security.hitl.timing.confirm_lead", "int", "确认倒计时提前(秒)", 10, range_=[0, 60],
+              notice="危险操作确认弹窗：页面上的倒计时比后端实际超时（默认120秒）提前这么多秒归零，让你先看到「已超时」提示，而不是弹窗凭空消失；提前量要小于总超时"),
+        _item("security.hitl.timing.bypass_auto_lead", "int", "自动放行提前(秒)", 2, range_=[0, 10],
+              notice="自动确认弹窗：页面倒计时比后端自动放行提前这么多秒归零，保证页面先收好、后端再放行，弹窗不会闪一下才关"),
+        _item("security.hitl.timing.min_confirm_timeout", "int", "倒计时最短(秒)", 3, range_=[1, 30],
+              notice="确认弹窗倒计时至少显示这么多秒，防止倒计时太短、弹窗一闪而来不及点"),
+        _item("security.hitl.timing.max_pending_confirmations", "int", "待确认条数上限", 100, range_=[10, 1000],
+              notice="同时排队等你确认的操作最多多少条，超了新的直接拒绝（防一次弹出太多窗把页面卡死）"),
+        _item("security.hitl.timing.pause_auto_resume_timeout", "int", "暂停自动恢复(秒)", 300, range_=[30, 3600],
+              notice="任务暂停后的等待时长，超过就自动继续（防止你点了暂停后忘了点继续、任务一直挂着不动）；调小=更快自动恢复，调大=给你更长考虑时间"),
         # ── 信任段 ──
         # 2026-10-18 小欧 - 本项此前只有代码侧读取(trust_db._ttl_expiry 读 security.trust.ttl_days,
         #   默认 90), 本表未注册, 设置页无从展示/修改。补注册后该项可见可改。
@@ -492,6 +519,14 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         #   2026-11-03 小欧 - 「日志级别」已移至通用组(单键, 兼管控制台精确显示与文件阈值), 紧随调试模式 — 小欧-2026-11-03
         #   2026-11-03 小欧 - 恢复 restart=True: maxBytes/backupCount 只在 SafeRotatingFileHandler 构造期读取,
         #     refresh_log_levels 不重刷 → 改完必须重启, 不能标"免重启" — 小欧-2026-11-03
+        # 2026-12-12 小欧 - 调试模式/日志级别自 general 组迁入本节(与日志文件三项同处一节, 键名不变) — 小欧-2026-12-12
+        _item("logging.debug", "bool", "调试模式", True,
+              notice="全局调试开关（不止日志）：开=日志强制 DEBUG 且带文件名行号、开放调试接口（/echo、/tool/*）、文件落盘到 backend\\files（打包运行=程序目录 files）；关=按「日志级别」记录、文件落盘到用户目录 ~/.omniagent\\files、调试接口关闭。改动后约 10 秒自动生效，无需重启"),
+        # 2026-11-03 小欧 - 撤销双键(北京老陈令: 一个值即可, 拆两个是画蛇添足): 单键 logging.level,
+        #   控制台只显示 == 该值的行, 日志文件按原逻辑记 >= 该值; 调试模式开时文件强制 DEBUG(控制台不受影响)
+        _item("logging.level", "select", "日志级别", "WARNING",
+              options=["DEBUG", "INFO", "WARNING", "ERROR"],
+              notice="一个值两种用法：后端控制台（黑窗口）只显示「等于所选级别」的日志，不连带其他级别（例如选 WARNING 只显警告行，选 DEBUG 只显调试行）；日志文件（位置见下方「日志目录」）按常规方式记录「该级别及以上」。上方「调试模式」开启时日志文件被强制为 DEBUG，控制台不受影响。改动后约 10 秒自动生效，无需重启"),
         _item("logging.max_file_size", "int", "日志文件上限(字节)", 10485760, range_=[1024, 1073741824], restart=True,
               notice="单个日志文件大小上限，超限自动轮转（需重启生效）"),
         _item("logging.backup_count", "int", "日志备份数", 5, range_=[1, 100], restart=True,
@@ -531,6 +566,10 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         # --- 工具（searchweb）：并行合并开关（bool, 默认开; 关=回退原串行降级链）---
         _item("tool_websearch_parallel_merge", "bool", "Web搜索并行合并", True,
               notice="Websearch 搜索并行合并开关：开=前3家(exa/tavily/parallel)并发请求+串行尾兜底，更快更全；关=原串行降级链(一键回退)"),
+        # --- 工具（subagent）：边界文案文件名（自 tuning 组迁入本组工具小节, 旧键 tuning.subagent.baseline_filename 废弃）— 小欧-2026-12-12 ---
+        _item("tool_subagent_baseline_filename", "text", "子Agent边界文件名",
+              "SubagentTools.md",
+              notice="子智能体工具边界与提示词文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。缺失则按空清单（仅保留只读能力）"),
         # --- 对话历史保留（1 键，归 system 命名空间，启动时清理超期会话）---
         _item("system.chat_retention_days", "int", "对话历史保留天数", 0,
               range_=[0, 3650], restart=True,
@@ -539,17 +578,9 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("config_path", "readonly", "配置文件路径", None, readonly=True),
         _item("version", "readonly", "当前版本", None, readonly=True),
     ]},
-    # 4.8 前端（appearance）：前两项是准入控制，键名沿用 security.*（前缀只表命名空间）
-    #   Tab 显示名 2026-09-27 由「外观」改「前端」（本组实含准入 + 外观两块）
+    # 4.8 前端（appearance）：访问口令两项已于 2026-12-12 迁入 security 组登录与准入小节，本组只剩外观项
+    #   Tab 显示名 2026-09-27 由「外观」改「前端」
     "appearance": {"label": "前端", "items": [
-        # 访问口令（secret → 读掩码；写路径被显式拒绝，改口令走 auth_routes 专用端点）
-        _item("security.access_token", "secret", "访问口令", None, secret=True,
-              env_key="OMNI_ACCESS_TOKEN", env_inject=True,
-              notice="局域网访问本服务用的口令（暗号）。除本机与白名单外，访问任何接口都要它；泄露了改成新的，旧的立即作废"),
-        # 免口令 IP 白名单（非 secret：白名单不是机密，需在设置页可维护）
-        _item("security.access_token_allowlist", "textarea", "免口令 IP 白名单", "",
-              env_key="OMNI_ACCESS_TOKEN_ALLOWLIST", env_inject=True, list_of="ip_cidr",
-              notice="这些 IP/网段访问本服务免口令。每行一条，也可用逗号分隔，支持 CIDR（如 192.168.1.0/24）。本机(127.0.0.1/::1)免口令。⚠️白名单内等于无鉴权，可读全部密钥，只放可信网段"),
         _item("app.language", "select", "系统语言", "zh-CN",
               options=["zh-CN", "en-US"], restart=True),
         _item("app.theme", "readonly", "主题", "light", readonly=True,
@@ -653,15 +684,18 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="已结束任务在内存台账里最多保留多少秒，与上面条数先到者生效；只影响对账窗口，不动数据库与输出文件。0=立即过期"),
         _item("tuning.task_hub.heartbeat_interval_s", "float", "任务心跳间隔(秒)", 20.0, range_=[2, 300],
               notice="运行中任务每隔这么多秒下发一次心跳，前端据此判断任务是否失联；调大更省流量但更晚发现断线，调小更灵敏但更频繁。非法/过小值回落默认或合法下限"),
-        # --- 智能体行为（卡死保护 + 工具禁用名单，2 键；短答收尾门槛已取消 2026-12-10）---
-        _item("tuning.agent.max_chunks_without_promote", "int", "卡死保护上限", 50, range_=[10, 200],
-              notice="模型一直往外吐零碎字却始终不给完整回答，累计吐够这么多次就判定卡死、强制结束任务（防止白白烧配额）"),
+        # --- 智能体行为（工具禁用名单 + 子智能体超时/深度，3 键；卡死保护上限设置项已废弃改直读代码常量）---
         # 2026-11-10 小欧 - 官方13件套禁用名单配置化(原 tools_alias_mapper 硬编码五元组):
         #   只影响未注册工具被拒时的措辞(禁用提示+点明全组), 拦不住已注册工具;
         #   键存在即配置为真值——清空=不禁用任何工具, 仅缺键/异常形状回落内置(用户拍板, 不兜底)。
         _item("tuning.agent.disabled_tools", "textarea", "禁用工具名单",
               ", ".join(_UNAVAILABLE_OFFICIAL),
               notice="模型调用这些工具时提示「已禁用」并点明整个名单，防反复试错；不影响已注册正常工具。清空=不禁用任何工具"),
+        # 2026-12-12 小欧 - 子智能体运行参数自 general 组迁入本区并改键(旧键 agent.subagent_* 废弃, 与卡死保护同区) — 小欧-2026-12-12
+        _item("tuning.agent.subagent_timeout_s", "int", "子智能体超时秒数", 3600, range_=[5, 7200],
+              notice="子智能体委托的墙钟超时（秒），所有类型统一生效；到时强制终止并回收。缺省 3600（1小时），可调范围 5~7200（2小时）"),
+        _item("tuning.agent.subagent_max_delegate_depth", "int", "子智能体委托深度上限", 1, range_=[1, 2],
+              notice="子智能体可嵌套委托的层数上限：1=子智能体不能再委托，2=允许再委托一层（需目标类型 allow_delegate 开启）。缺省 1；上限硬顶 2 不可超过"),
         # --- 上下文裁剪 Trim（每轮评估，5 键）— 小欧-2026-10-25
         _item("tuning.trim.max_rounds", "int", "裁剪历史触发轮", 100, range_=[1, 10000],
               notice="用于计算消息数上限(msg_ceiling=max_rounds×2+5)，超出即触发裁剪；调大保留更多原始信息，调小更早裁旧"),
@@ -696,12 +730,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("tuning.compaction.summary_template_filename_loop", "text", "摘要模板文件名(任务中)",
               "compaction_summary_template_loop.txt",
               notice="任务执行中增量压缩摘要的模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置 loop 模板并告警"),
-        # --- 子智能体 Subagent（边界文案文件，1 键）---
-        # 2026-12-11 小欧 - 子Agent工具边界/提示词文件名(代码根 promptassets/ 下): 只填文件名;
-        #   缺则回退旧位置并告警, 再缺按空清单 fail-closed(不硬编码回落)。
-        _item("tuning.subagent.baseline_filename", "text", "子Agent边界文件名",
-              "SubagentTools.md",
-              notice="子智能体工具边界与提示词文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。缺失则按空清单（仅保留只读能力）"),
+        # 子Agent边界文件名已迁入 system 组「工具」小节(键 tool_subagent_baseline_filename) — 小欧-2026-12-12
         # --- 流连接与缓存（保活/任务保留/结果缓存/会话显示名缓存/事件流水保留，5 键；原名 stream_task）---
         _item("tuning.live_front.heartbeat_interval", "float", "保活间隔(秒)", 25.0, range_=[5, 25],
               notice="任务执行中如果一会儿没新内容，每隔这么多秒主动给页面发一个「我还活着」的信号，防止页面误以为断了自动重连；必须明显小于页面的 60 秒断线判定，也要小于顶栏状态灯的 30 秒静默判据，否则白保活（上限 25 秒 = 60 秒窗口内至少 2 次心跳，且留 5 秒余量给状态判据）"),
@@ -713,17 +742,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="会话显示名缓存最多存多少条（message_service.display_name_cache），超了自动丢最久没用的；只影响列表里显示名重复计算的开销，一般不用动"),
         _item("tuning.live_front.journal_retention_days", "int", "事件流水保留(天)", 7, range_=[1, 30],
               notice="事件流水（chat_stream_events）保留几天：只清已完成/已失败/已取消任务的事件，正在跑的任务永不删；调小省磁盘但更早查不到历史回放，调大能回看更久"),
-        # --- 人工确认 HITL（倒计时与等待，5 键）---
-        _item("tuning.hitl.hitl_confirm_lead", "int", "确认倒计时提前(秒)", 10, range_=[0, 60],
-              notice="危险操作确认弹窗：页面上的倒计时比后端实际超时（默认120秒）提前这么多秒归零，让你先看到「已超时」提示，而不是弹窗凭空消失；提前量要小于总超时"),
-        _item("tuning.hitl.bypass_auto_lead", "int", "自动放行提前(秒)", 2, range_=[0, 10],
-              notice="自动确认弹窗：页面倒计时比后端自动放行提前这么多秒归零，保证页面先收好、后端再放行，弹窗不会闪一下才关"),
-        _item("tuning.hitl.hitl_min_confirm_timeout", "int", "倒计时最短(秒)", 3, range_=[1, 30],
-              notice="确认弹窗倒计时至少显示这么多秒，防止倒计时太短、弹窗一闪而来不及点"),
-        _item("tuning.hitl.max_pending_confirmations", "int", "待确认条数上限", 100, range_=[10, 1000],
-              notice="同时排队等你确认的操作最多多少条，超了新的直接拒绝（防一次弹出太多窗把页面卡死）"),
-        _item("tuning.hitl.pause_auto_resume_timeout", "int", "暂停自动恢复(秒)", 300, range_=[30, 3600],
-              notice="任务暂停后的等待时长，超过就自动继续（防止你点了暂停后忘了点继续、任务一直挂着不动）；调小=更快自动恢复，调大=给你更长考虑时间"),
+        # HITL 计时五键已迁入 security 组并改键 security.hitl.timing.* — 小欧-2026-12-12
         # --- 内容字数截断（规则/工具结果/临时副本，3 键）---
         _item("tuning.content.project_context_max_chars", "int", "项目规则字数上限", 10000, range_=[1000, 50000],
               notice="项目规则文件(OmniAgent.md)每次带给模型的最大字数，超长部分不带；调大=规则记得全但更占记忆容量，调小=省容量但长规则会被截断"),

@@ -84,6 +84,7 @@
    summary(ref 留空), 取代扁平 result_ref。
   2026-12-12 小欧 - 子代理工具判定全局复盘: _delegate_allowed_tool 分类禁令绝对、具名禁令可被类型 allow_tools 显式覆盖(confirm 类工具不再整类否决); _delegate_blocking_tool 删除 confirm_fn 单独触发(仅文案供给, 判定权在执行层三线门); brief 不可用清单改为扣除本类型已授权项与判定同源 — 小欧-2026-12-12
   2026-12-12 小欧 - 排除集公式收口: _excluded 改为 (deny_tools − allow_tools) ∪ (注册 − 可用集), 与判定函数及 brief 扣除口径同源(原并集式抵消显式授权覆盖) — 小欧-2026-12-12
+  2026-12-12 小欧 - 子智能体超时/深度两键改名 tuning.agent.subagent_* 并迁调优组智能体行为小节(旧键 agent.subagent_* 废弃); 两处读取同步改键 — 小欧-2026-12-12
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -139,9 +140,9 @@ class SubagentAgent(UniversalAgent):
 
 
 def _effective_timeout(config) -> float:
-    """墙钟超时生效值：设置项 agent.subagent_timeout_s 为唯一真源，缺键/非法回落 config.timeout_s（类型默认 3600 / 插件可自定义）— 小欧 2026-12-02"""
+    """墙钟超时生效值：设置项 tuning.agent.subagent_timeout_s 为唯一真源，缺键/非法回落 config.timeout_s（类型默认 3600 / 插件可自定义）— 小欧 2026-12-02，改键同步 — 小欧-2026-12-12"""
     from app.config import get_config
-    v = get_config().get("agent.subagent_timeout_s", None)
+    v = get_config().get("tuning.agent.subagent_timeout_s", None)  # 2026-12-12 小欧 - 旧键 agent.subagent_timeout_s 废弃 — 小欧-2026-12-12
     if isinstance(v, (int, float)) and not isinstance(v, bool) and 5 <= v <= 7200:
         return float(v)
     return float(config.timeout_s)
@@ -667,12 +668,12 @@ async def run_delegate(
         return {"status": "error", "error_type": "agent_denied",
                 "error_message": f"agent={agent} 已被配置为禁止委托"}
 
-    # 深度硬顶：基础深度可配置(agent.subagent_max_delegate_depth)，默认 1 层；
+    # 深度硬顶：基础深度可配置(tuning.agent.subagent_max_delegate_depth)，默认 1 层；
     # 精确 allow_delegate 的 Agent 放宽到 2 层，仍不超过 2 层 — 小欧 2026-12-02
     depth = _current_delegate_depth.get()
     source_allows_delegate = bool(getattr(parent_agent, "allow_delegate", False))
     from app.config import get_config
-    _cfg_depth = get_config().get("agent.subagent_max_delegate_depth", MAX_DELEGATE_DEPTH)
+    _cfg_depth = get_config().get("tuning.agent.subagent_max_delegate_depth", MAX_DELEGATE_DEPTH)  # 2026-12-12 小欧 - 旧键 agent.subagent_max_delegate_depth 废弃 — 小欧-2026-12-12
     _base_depth = _cfg_depth if isinstance(_cfg_depth, int) and not isinstance(_cfg_depth, bool) else MAX_DELEGATE_DEPTH
     max_depth = 2 if (config.allow_delegate or source_allows_delegate) else _base_depth
     if depth >= max_depth:

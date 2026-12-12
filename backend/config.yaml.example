@@ -660,12 +660,7 @@ workspace:
 # Agent 循环配置
 agent:
   max_steps: 10000
-  # 子Agent委托的墙钟超时（秒）：所有类型统一值，设置界面可改，缺省 3600（1 小时）— 小欧 2026-12-02
-  #   取值 5~7200；设置项 agent.subagent_timeout_s 是唯一真源（SubagentTools.md 不配时间墙）；
-  #   缺键或非法时回落代码默认 3600
-  subagent_timeout_s: 3600
-  # 子Agent嵌套委托深度上限(1~2,缺省1)：与超时配置同段相邻，设置项 agent.subagent_max_delegate_depth — 小欧 2026-12-02
-  subagent_max_delegate_depth: 1
+  # 子Agent超时/深度两项已迁 tuning.agent 区并改键 tuning.agent.subagent_*（设置页调优组智能体行为小节）— 小欧-2026-12-12
 
 # 日志配置
 logging:
@@ -706,6 +701,12 @@ security:
 
     timeout: 120                      # 人工确认弹窗最长等待(秒), 超时按弹窗设定处理方式收尾
     shell_readonly_prefixes: ""    # 留空=用内置只读免确认名单; 填则覆盖(每行或逗号分隔)
+    timing:  # HITL 计时五键(自 tuning.hitl 改键迁入本节, 旧键废弃) — 小欧-2026-12-12
+      confirm_lead: 10          # 确认弹窗倒计时比后端实际超时提前N秒归零,先看到提示不凭空消失
+      bypass_auto_lead: 2            # 自动放行弹窗倒计时提前N秒归零,页面先收好后端再放行
+      min_confirm_timeout: 3    # 倒计时至少显示N秒,防弹窗一闪来不及点
+      max_pending_confirmations: 100 # 同时排队等确认最多N条,超了新的直接拒(防弹窗洪水)
+      pause_auto_resume_timeout: 300 # 任务暂停后最多等N秒自动恢复,防忘点继续致任务永久挂起(2026-11-19 小欧)
   trust:
     ttl_days: 90          # 会话信任("信任此操作")的有效天数, 到期自动失效
   # shell_readonly_prefixes 刻意**不写进模板**: 键一旦存在(哪怕值为空), 设置页就会显示该原始值
@@ -797,7 +798,8 @@ tuning:
 
   # Agent 循环参数 — 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   agent:
-    max_chunks_without_promote: 50 # 一直吐零碎字却不给完整回答,累计N次判卡死强制结束(防白烧配额)
+    subagent_timeout_s: 3600  # 子Agent委托墙钟超时(秒),所有类型统一;缺键/非法回落类型配置 — 小欧-2026-12-12 自 agent 区迁入改键
+    subagent_max_delegate_depth: 1  # 子Agent嵌套委托深度上限(1~2) — 小欧-2026-12-12 自 agent 区迁入改键
     disabled_tools: "skill, patch, execute"  # 禁用工具名单: 模型调用时提示「禁止使用」并点明全组(防反复试错); 不影响已注册正常工具; 清空=不禁用任何工具 — 小欧-2026-11-10 / 2026-11-18 商量: question 已实现, 移除 / 2026-12-02 小欧: 移除 subagent(该功能已上线)
 
   # 裁剪（3 键，每轮循环自动执行）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
@@ -821,9 +823,6 @@ tuning:
     summary_prune_tool_output: true   # 摘要前清旧轮 tool 输出省 token;关=全量喂入更保真但更费
     summary_template_filename_start: compaction_summary_template_start.txt   # 任务开始前压缩摘要模板文件名(代码根 promptassets/ 下);缺/错自动回退内置start模板
     summary_template_filename_loop: compaction_summary_template_loop.txt   # 任务执行中增量压缩摘要模板文件名(代码根 promptassets/ 下);缺/错自动回退内置loop模板
-  subagent:
-    baseline_filename: SubagentTools.md   # 子Agent边界文件名(代码根 promptassets/ 下);缺则按空清单
-
   # 连接保活/任务清理/缓存/事件流水保留（5 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   # 组名 stream_task→live_front — 小欧-2026-09-24
   live_front:
@@ -832,14 +831,6 @@ tuning:
     tool_cache_ttl: 300            # 同工具同参数N秒内直接给上次结果不重跑;小=新鲜慢,大=快但可能过期
     max_cache_size: 1000           # 内部小缓存最多存多少条,超了丢最久没用的;一般不用动
     journal_retention_days: 7      # 事件流水保留N天;只清已终态任务,在跑的任务永不删 — 小欧-2026-09-29
-
-  # 人工确认（4 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
-  hitl:
-    hitl_confirm_lead: 10          # 确认弹窗倒计时比后端实际超时提前N秒归零,先看到提示不凭空消失
-    bypass_auto_lead: 2            # 自动放行弹窗倒计时提前N秒归零,页面先收好后端再放行
-    hitl_min_confirm_timeout: 3    # 倒计时至少显示N秒,防弹窗一闪来不及点
-    max_pending_confirmations: 100 # 同时排队等确认最多N条,超了新的直接拒(防弹窗洪水)
-    pause_auto_resume_timeout: 300 # 任务暂停后最多等N秒自动恢复,防忘点继续致任务永久挂起(2026-11-19 小欧)
 
   # 内容截断（3 键）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   content:
@@ -859,6 +850,7 @@ server:
 # 工具（tool）：第三方工具/搜索服务参数（设置页 工具 tab）— 商量-2026-11-24
 tool_websearch_Tavily_key: ""  # Tavily 搜索密钥(供 searchweb 工具搜索用); 留空则不启用该源; 也可用环境变量 TAVILY_API_KEY 覆盖 — 商量-2026-11-24
 tool_websearch_parallel_merge: true  # Web搜索并行合并开关(供 searchweb 工具用): 开=前3家(exa/tavily/parallel)并发+串行尾兜底, 更快更全; 关=原串行降级链(一键回退) — 商量-2026-11-24
+tool_subagent_baseline_filename: SubagentTools.md   # 子Agent边界文件名(代码根 promptassets/ 下);缺则按空清单 — 小欧-2026-12-12 自 tuning 组迁入系统组工具项, 旧键 tuning.subagent.baseline_filename 废弃
 
 # 系统：对话历史保留（设置页 系统 tab）— 小欧-2026-11-03
 system:

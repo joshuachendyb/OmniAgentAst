@@ -111,11 +111,11 @@ async def _resolve_timeouts(auto_confirm):
     cfg = get_config()
     if not auto_confirm:
         _bt = int(float(cfg.get("security.hitl.timeout", _D_HITL_TIMEOUT)))
-        _min = int(float(cfg.get("tuning.hitl.hitl_min_confirm_timeout", _D_MIN_TIMEOUT)))  # 小欧 2026-09-23 wiring假保存修复
-        _lead = int(float(cfg.get("tuning.hitl.hitl_confirm_lead", _D_CONFIRM_LEAD)))  # 小欧 2026-09-23 wiring假保存修复
+        _min = int(float(cfg.get("security.hitl.timing.min_confirm_timeout", _D_MIN_TIMEOUT)))  # 2026-12-12 小欧 - 旧键 tuning.hitl.hitl_min_confirm_timeout 废弃 — 小欧-2026-12-12
+        _lead = int(float(cfg.get("security.hitl.timing.confirm_lead", _D_CONFIRM_LEAD)))  # 2026-12-12 小欧 - 旧键 tuning.hitl.hitl_confirm_lead 废弃 — 小欧-2026-12-12
         return _bt, max(_min, _bt - _lead)
-    _min2 = int(float(cfg.get("tuning.hitl.hitl_min_confirm_timeout", _D_MIN_TIMEOUT)))  # 小欧 2026-09-23 wiring假保存修复
-    _bypass = int(float(cfg.get("tuning.hitl.bypass_auto_lead", _D_BYPASS_LEAD)))  # 小欧 2026-09-23 wiring假保存修复
+    _min2 = int(float(cfg.get("security.hitl.timing.min_confirm_timeout", _D_MIN_TIMEOUT)))  # 2026-12-12 小欧 - 旧键 tuning.hitl.hitl_min_confirm_timeout 废弃 — 小欧-2026-12-12
+    _bypass = int(float(cfg.get("security.hitl.timing.bypass_auto_lead", _D_BYPASS_LEAD)))  # 2026-12-12 小欧 - 旧键 tuning.hitl.bypass_auto_lead 废弃 — 小欧-2026-12-12
     _bt = max(_min2 + _bypass,
               int(float(cfg.get("security.hitl.auto_confirm_delay", 10.0))))
     return _bt, _bt - _bypass

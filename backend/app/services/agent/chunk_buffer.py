@@ -11,8 +11,8 @@ ChunkBuffer — chunk拼接、阈值检测、flush管理 — 小沈 2026-05-25
 # 【3.9修复 北京老陈 2026-05-31】阈值统一从constants.py读取
 # 2026-09-22 小欧 - constants.py 配置化迁移：import 改别名 + __init__ 默认值改读 tuning 配置
 # 2026-09-23 小欧 - 删死链 should_promote/max_consecutive（历史接口全仓零调用，tuning.agent.max_consecutive_chunks 配置同步删除）; __init__ 仅保留 max_chunks_before_stop
-from app.config import get_config
-from app.constants import MAX_CHUNKS_WITHOUT_PROMOTE as _D_NO_PROMOTE  # noqa: F401 - 作为默认值使用
+# 2026-12-12 小欧 - 设置项 tuning.agent.max_chunks_without_promote 废弃(名不副实且正常路径永不触发, 见三堂会审): 直读代码常量 MAX_CHUNKS_BEFORE_STOP, 行为与原缺省一致 — 小欧-2026-12-12
+from app.constants import MAX_CHUNKS_BEFORE_STOP
 
 
 class ChunkBuffer:
@@ -35,7 +35,7 @@ class ChunkBuffer:
     # 修复: max_without_promote→max_chunks_before_stop 消除误导名 — 小欧 2026-07-18
     def __init__(self, max_chunks_before_stop: int = None):
         if max_chunks_before_stop is None:
-            max_chunks_before_stop = get_config().get("tuning.agent.max_chunks_without_promote", _D_NO_PROMOTE)
+            max_chunks_before_stop = MAX_CHUNKS_BEFORE_STOP  # 2026-12-12 小欧 - 设置项废弃直读常量 — 小欧-2026-12-12
         self.buffer: str = ""
         self.consecutive_count: int = 0
         self.max_chunks_before_stop: int = max_chunks_before_stop  # 修复: 原max_without_promote
@@ -46,7 +46,7 @@ class ChunkBuffer:
 
     def flush(self) -> str:
         """清空buffer并返回内容 — 纯buffer管理
-        
+
         【3.9修复 北京老陈 2026-05-31】分离buffer管理和builder操作(SLAP)
         """
         result = self.buffer
