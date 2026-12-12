@@ -83,6 +83,7 @@
  2026-12-07 小欧 - 结果入口对齐设计 6.3: Hub 终态改 result{ref, summary}, delegate 的 200 字摘要落
    summary(ref 留空), 取代扁平 result_ref。
   2026-12-12 小欧 - 子代理工具判定全局复盘: _delegate_allowed_tool 分类禁令绝对、具名禁令可被类型 allow_tools 显式覆盖(confirm 类工具不再整类否决); _delegate_blocking_tool 删除 confirm_fn 单独触发(仅文案供给, 判定权在执行层三线门); brief 不可用清单改为扣除本类型已授权项与判定同源 — 小欧-2026-12-12
+  2026-12-12 小欧 - 排除集公式收口: _excluded 改为 (deny_tools − allow_tools) ∪ (注册 − 可用集), 与判定函数及 brief 扣除口径同源(原并集式抵消显式授权覆盖) — 小欧-2026-12-12
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -740,7 +741,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         for _name in _registered
         if _delegate_allowed_tool(_name, tool_registry.get_tool(_name), _deny_cats, _deny_tools, _allow_tools)
     }
-    _excluded = _deny_tools | (_registered - _allowed_registered_tools)
+    _excluded = (_deny_tools - _allow_tools) | (_registered - _allowed_registered_tools)  # 2026-12-12 小欧 - allow 显式授权可覆盖 deny_tools, 与判定函数及 brief 的 _eff_deny 同口径
 
     # 声明式 ruleset（构造期层）：deny 的工具名并入排除清单，allow 的工具名并入白名单 — 小欧 2026-11-29
     #   本层只处理 resource 为纯工具名的规则；带通配(如 *.env)的路径规则由 tool_executor 在调用期层判定（已实现，见下注）

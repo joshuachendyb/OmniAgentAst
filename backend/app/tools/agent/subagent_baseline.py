@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # 2026-12-11 小欧 - 文件迁入 promptassets/ 固定目录: _resolve_path 优先新解析点, 根目录旧位置仅作迁移回退并告警 — 小欧-2026-12-11
 # 2026-12-11 小欧 - 三堂会审整改: 删除根目录旧位置回退链(迁移结束), 文件只认 promptassets/, 缺失仍 fail-closed 空清单 — 小欧-2026-12-11
+# 2026-12-12 小欧 - 解码防御: 四处读取改 utf-8-sig 且捕获 UnicodeError(BOM 不再静默空清单, GBK 不再击穿注册期) — 小欧-2026-12-12
 """subagent_baseline — 读取子智能体边界文件 SubagentTools.md（YAML frontmatter），按子智能体 类型解析工具边界 — 小欧 2026-11-29
 
 定位: 代码根 `promptassets/`(固定目录), 缺失按空清单 fail-closed(无回退) — 小欧 2026-12-11
@@ -32,6 +33,7 @@ def _resolve_path() -> str:
 
 def _parse_frontmatter(text: str) -> dict:
     """解析首行 --- 到下一个 --- 之间的 YAML frontmatter — 小欧 2026-11-29"""
+    text = text.lstrip("\ufeff")  # 2026-12-12 小欧 - 双保险: 直读路径之外的 BOM 文本在此剥离, 不得静默空清单
     if not text.startswith("---"):
         return {}
     end = text.find("\n---", 3)
@@ -63,9 +65,9 @@ def load_baseline() -> Baseline:
     path = _resolve_path()
     empty: Baseline = (set(), set(), {})
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:  # 2026-12-12 小欧 - utf-8-sig 兼容 BOM, 防静默空清单
             text = f.read()
-    except (FileNotFoundError, PermissionError, IOError):
+    except (OSError, UnicodeError):  # 2026-12-12 小欧 - 解码错误非 OSError 子类, 须显式捕获走 fail-closed 空清单
         logger.warning(f"[subagent_baseline] {BASELINE_FILE} 不存在，按空清单处理（无硬编码回落）")
         return empty
 
@@ -112,9 +114,9 @@ def load_type_config(agent_id: str) -> dict:
     """
     path = _resolve_path()
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:  # 2026-12-12 小欧 - utf-8-sig 兼容 BOM, 防静默空清单
             text = f.read()
-    except (FileNotFoundError, PermissionError, IOError):
+    except (OSError, UnicodeError):  # 2026-12-12 小欧 - 解码错误非 OSError 子类, 须显式捕获走 fail-closed 空清单
         return {}
     meta = _parse_frontmatter(text)
     types_section = meta.get("types") or {}
@@ -134,9 +136,9 @@ def load_shared_text(key: str, fallback: str) -> str:
     文案单一真源：调用方传空串即表示"文件缺失不造假兜底"。"""
     path = _resolve_path()
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:  # 2026-12-12 小欧 - utf-8-sig 兼容 BOM, 防静默空清单
             text = f.read()
-    except (FileNotFoundError, PermissionError, IOError):
+    except (OSError, UnicodeError):  # 2026-12-12 小欧 - 解码错误非 OSError 子类, 须显式捕获走 fail-closed 空清单
         return fallback
     meta = _parse_frontmatter(text)
     defaults = meta.get("defaults") or {}
@@ -151,9 +153,9 @@ def load_deny_agents() -> Set[str]:
     独立委托权限，与子智能体 工具权限 ruleset 解耦；文件缺失/非法按空集合处理。"""
     path = _resolve_path()
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:  # 2026-12-12 小欧 - utf-8-sig 兼容 BOM, 防静默空清单
             text = f.read()
-    except (FileNotFoundError, PermissionError, IOError):
+    except (OSError, UnicodeError):  # 2026-12-12 小欧 - 解码错误非 OSError 子类, 须显式捕获走 fail-closed 空清单
         return set()
     meta = _parse_frontmatter(text)
     defaults = meta.get("defaults") or {}
