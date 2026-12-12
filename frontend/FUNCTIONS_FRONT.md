@@ -191,6 +191,13 @@
 |--------|------|------|--------|
 | `shortenPath` | 路径**展示**收敛：超长时丢弃中间段，保留盘符 + 末 `tail` 段（`E:\test_dir\report\a-task` → `E:\…\report\a-task`）；短路径原样返回。按段裁剪而非纯 CSS 省略号——同一机器前缀几乎相同，右端省略会把最有区分度的末段先吃掉。调用方仍须把完整值挂 `title` 供核对 — 商量 2026-11-18 | p: string, max?: number（默认 40）, tail?: number（默认 2） | string |
 
+### 1.14 推理档位与后台任务状态单源（utils/reasoningEfforts.ts + features/chat/streams/bgTaskState.ts）
+
+| 函数名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `REASONING_EFFORTS` | 推理档位四值表单一真源（与后端 app/constants 同值）：设置页参数预设与聊天悬浮卡兜底共用，禁再手写字面量 — 小欧 2026-12-12 | 无（常量） | string[] |
+| `bgTaskTone` / `bgTaskColor` / `BG_STATE_LABEL` | 后台任务状态→tone/颜色/文案唯一映射：胶囊图标、悬浮浮层、工具行状态点三消费面共用（paused=已暂停/neutral）；`bgTaskTone(state, stale)` stale 优先 alert | state: string, stale?: boolean | Tone / string / Record |
+
 ---
 
 ## 二、服务层（src/services/）
@@ -449,3 +456,4 @@ const myIsCapsDirty = (a: string[], b: string[]) =>
 | v1.19 | 2026-11-22 | §4.1 新登记 `useAttachmentBlob`（`hooks/useAttachmentBlob.ts`）：附件 raw blob 内嵌预览唯一取流口（带 token 取字节→objectURL→60s 超时/abort→依赖变化或卸载 revoke），`lazy` 分视口懒加载(聊天流卡片)与挂载即取(浮层 TOOL结果)两形态；消除 `GeneratedMediaView` 与 `GenerationResultCard` 两处重复的取流 effect；会话 id 由调用方从产物 `data.session_id`（后端权威）传入，不再依赖全局前台会话 `useForegroundSession`，跨会话回看不取错附件 | 小欧 |
 | v1.20 | 2026-12-02 22:24:46 | 新增 §六 memory 特征层，登记 `MemoryContentCell`（`features/memory/components/MemoryContentCell.tsx`）：记忆内容单元格完整折行、不省略、`STRONG` 色，候选队列/条目表两表共用，消除两处重复 span 渲染（DRY）；原 §六 使用示例及 6.1/6.2 顺延为 §七/7.1/7.2 | 小欧 |
 | v1.21 | 2026-12-11 | §三 新登记 `BgTaskKindIcon`（`components/BgTaskKindIcon/`）：后台任务胶囊图标（24 满格实心色块 + 45% 白内框 + 白字形，shell/delegate 两型），自 `BgTaskIcon` 抽出统一维护；同目录 `BG_TASK_ICON_BOX`(24) 为图标盒边长唯一出处 | 小许 |
+| v1.22 | 2026-12-12 10:04:00 | §1.14 新登记推理档位四值表单源 `REASONING_EFFORTS` 与后台任务状态单源 `bgTaskTone/bgTaskColor/BG_STATE_LABEL`（胶囊/浮层/工具行三消费面共用，paused=已暂停） | 小欧 |

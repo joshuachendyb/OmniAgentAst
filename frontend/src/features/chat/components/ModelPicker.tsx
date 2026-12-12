@@ -35,6 +35,7 @@
 // 编辑历史: 2026-12-11 小欧 - 窗口上限双值显示: 模型参数已设个性 context_length 且与厂商最大值不同时显示"设置: 设置值 / 最大: 最大值", 未改只显示最大值; 个性值取 model_params.context_length(运行时生效值同源) — 小欧 2026-12-11
 // 编辑历史: 2026-12-11 小欧 - 推理选项来源分层: 模型有个性的选项显示个性的, 没有则显示全局设置下拉的实际选项(schema 下发), 写死兜底仅拉取失败时用; 后端兜底表/前端预设同步四值(含 default) — 小欧 2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 推理档位标签查表前小写化(模型个性值与全局值同口径), 与后端校验/出网归一一致 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 悬浮卡兜底档位改引 utils/reasoningEfforts 单源(与设置页预设共用同一份四值表), 删本地字面量常量 — 小欧-2026-12-12
 /**
  * ModelPicker 组件 - 会话级模型覆盖(L2)选择器
  *
@@ -67,6 +68,7 @@ import {
 import { CONTROL_PADDING } from '../../../theme/controlScale';
 import { Gap, LineHeight } from '../../../theme/spacing';
 import { switchSessionModel } from '../utils/switchSessionModel';
+import { REASONING_EFFORTS } from '../../../utils/reasoningEfforts'; // 推理档位四值表单源 — 小欧 2026-12-12
 
 interface ModelPickerProps {
   sessionId: string | null;
@@ -136,7 +138,7 @@ const TIP_ROW_LABEL_STYLE: React.CSSProperties = {
 const TIP_CARD_MIN_W = 260;
 // 标签列宽(px): 4字标签(输入模态/输出模态/窗口上限/当前推理)在12px字号下需≥48px, 留余量取60 — 小欧-2026-11-20
 const TIP_LABEL_COL_W = 60;
-const DEFAULT_EFFORT_OPTIONS = ['default', 'low', 'medium', 'high']; // 与全局下拉/后端兜底表四值同源 — 小欧 2026-12-11
+const DEFAULT_EFFORT_OPTIONS = REASONING_EFFORTS; // 2026-12-12 小欧 - 改引四值表单源, 与设置页预设共用
 
 const formatContext = (value?: number): string => {
   if (!value || value <= 0) return '未声明';
@@ -207,11 +209,14 @@ export const ModelMetaTip: React.FC<{
       effortValue = '关闭';
       effortSource = '模型';
     } else if (rawEffort !== '') {
-      effortValue = EFFORT_LABELS[String(rawEffort).trim().toLowerCase()] ?? String(rawEffort); // 2026-12-12 小欧 - 查表前小写化, 与校验/出网层同口径
+      effortValue =
+        EFFORT_LABELS[String(rawEffort).trim().toLowerCase()] ??
+        String(rawEffort); // 2026-12-12 小欧 - 查表前小写化, 与校验/出网层同口径
       effortSource = '模型';
     }
   } else if (globalEffort) {
-    effortValue = EFFORT_LABELS[globalEffort.trim().toLowerCase()] ?? globalEffort;
+    effortValue =
+      EFFORT_LABELS[globalEffort.trim().toLowerCase()] ?? globalEffort;
     effortSource = '缺省';
   }
   // 推理选项优先级: 模型个性选项(后端已按模型>厂商>全局兜底解析下发) > 全局设置选项 > 写死兜底(仅设置拉取失败时) — 小欧 2026-12-11

@@ -10,6 +10,7 @@
 # 编辑历史: 2026-10-31 小欧 鉴权头改复用基类 auth_headers(空 api_key 不带 Authorization) — 小欧-2026-10-31
 
 # 编辑历史: 2026-12-12 小欧 to_responses_body 补个性采样透传(temperature/top_p 存在即发, reasoning_effort 非哨兵写 reasoning.effort, 照通用适配器形态) — 小欧-2026-12-12
+# 编辑历史: 2026-12-12 小欧 哨兵判定改复用 base.is_default_sentinel 单源: 顶层 reasoning_effort 纯空白值原内联漏判空串会发出 effort='' — 小欧-2026-12-12
 import logging
 import os
 import time
@@ -18,7 +19,10 @@ from typing import (  # List: 仅注释块GATE_STUBS备用代码使用, 取消�
     List,
 )
 
-from app.llm.adapters.base import ProviderAdapter
+from app.llm.adapters.base import (  # 哨兵判定单源(含纯空白串), 三分支共用禁再内联手写 — 小欧 2026-12-12
+    ProviderAdapter,
+    is_default_sentinel,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -166,15 +170,15 @@ class OpencodeZenAdapter(ProviderAdapter):
                       "stream": True, "tools": flat}
         for _k in ("temperature", "top_p"):
             _v = chat_body.get(_k)
-            if _v is not None and not (isinstance(_v, str) and _v.strip().lower() in ("", "default")):
+            if _v is not None and not is_default_sentinel(_v):
                 body[_k] = _v
         _eff = chat_body.get("reasoning_effort")
-        if _eff and not (isinstance(_eff, str) and _eff.strip().lower() == "default"):
+        if _eff and not is_default_sentinel(_eff):
             body["reasoning"] = {"effort": _eff.strip().lower() if isinstance(_eff, str) else _eff}
         _rsn = chat_body.get("reasoning")
         if isinstance(_rsn, dict) and _rsn.get("effort"):
             _re = _rsn["effort"]
-            if not (isinstance(_re, str) and _re.strip().lower() in ("", "default")):
+            if not is_default_sentinel(_re):
                 body["reasoning"] = {**_rsn, "effort": _re.strip().lower() if isinstance(_re, str) else _re}
         return body
 

@@ -1117,6 +1117,7 @@ def my_parse_json(json_str):
 | `_parse_remote_models_body` | [68] 响应解析层 → (models, err)；HTTP>=400 提取 error.message / 非JSON / data 非数组 → err；id 缺失丢弃；**键名先经 `_canon_item` 中央别名表归一**（`{**architecture, **item}` 合成查找视图管层级，顶层优先嵌套兜底 → input/output_modalities）；下发 15 字段含 max_output_length/input_modalities/output_modalities/supported_features/publish_time | resp | Tuple[Optional[List[Dict]], Optional[str]] |
 | `fetch_remote_models` | [68] GET /providers/{name}/remote-models：后端代理绕 CORS；本地校验 400/404，远端失败统一 200+ok:false；key 取值三级优先（probe_key → env `{NAME}_API_KEY` → config）；**key 空白时 pop 掉 Authorization 头**（基类无条件造空 Bearer，无鉴权端点会 400），不动 adapter 基类以免波及 LLM 主链 | name, probe_key=None | Dict: {ok, provider, models, count, configured, current_model, status_code, category, message?} |
 | `replace_provider_models` | [68] PUT /providers/{name}/models：替换式写 ai.{name}.models + 差集孤儿清理（removed 键写 None 叶，禁空 dict）；env 接管/空列表/移除当前全局模型 → 400 | name, models | Dict: {ok, mtime, added, removed} |
+| `REASONING_EFFORTS`（app/constants.py） | 推理档位四值表单一真源（default/low/medium/high）：`DEFAULT_PARAM_OPTIONS` 与 settings_registry 全局下拉共同引用，禁再手写字面量 — 小欧 2026-12-12 | 无（常量） | List[str] |
 
 ### 10.4 生成端点单点（generation/generation_client.py）[15] 2026-11-09
 
@@ -1143,6 +1144,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
+| v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |
 | v5.61 | 2026-12-11 21:59:07 | **§1.30 新登记 Responses 流归一助手**: `llm/responses_stream.py` 的 `_output_text_of`/`_norm_responses_delta`/`_fold_emit_delta`+`_DeltaFoldState`/`_responses_completed_eval`/`_responses_error_message`（逐 item 去重、refusal 与失败终态、sidecar 保真） | 小欧 |

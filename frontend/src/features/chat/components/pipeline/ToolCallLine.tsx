@@ -75,6 +75,7 @@
 // 编辑历史: 2026-12-07 小欧 - 缺口③联动: 后台任务键改从 tool_result.data 取(shell_id/delegate_id), 指针由后端归 data、metrics 不再含指针 — 小欧-2026-12-07
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 状态点色文分离(圆点保语义色、文字 TEXT.PRIMARY 达 AA); 运行中蓝/完成深绿/stale 琥珀橙; 终态保留 1.5s→5s; 点击先滚顶部图标入视野 - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本, 与其余五处同源) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 状态点色/文案改用 streams/bgTaskState 单源(与胶囊/浮层同口径): paused 显示「已暂停」中性灰, 不再灰点加英文原样上屏 — 小欧-2026-12-12
 
 /**
  * ToolCallLine - 工具调用内联弱化行 + HITL 高亮边框
@@ -91,6 +92,7 @@ import React, { useEffect, useState } from 'react';
 import type { ExecutionStep } from '../../../../types/execution';
 import { CollapsibleText } from './CollapsibleText';
 import { BG_TERMINAL, useBgTaskByKey } from '../../streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
+import { BG_STATE_LABEL, bgTaskColor } from '../../streams/bgTaskState'; // 2026-12-12 小欧 - 状态色/文案单源
 import { useBgFloat } from '../layout/BgFloatContext';
 import ToolResultRenderer from '../ToolResultRenderer';
 // 2026-10-13 小欧 - 新增两组件与浮层壳/尺寸令牌 — 小欧 2026-10-13
@@ -151,24 +153,17 @@ function deriveBgTaskKey(results: readonly unknown[]): string | null {
   return null;
 }
 
-/** 状态点颜色(语义色; 文字另用 TEXT.PRIMARY 保 AA) */
+/** 状态点颜色(语义色单源 bgTaskState; 文字另用 TEXT.PRIMARY 保 AA) — 小欧 2026-12-12 */
 function bgDotColor(state: string, stale?: boolean): string {
-  if (stale) return Colors.ACCENT_ORANGE;
-  if (state === 'running' || state === 'started') return Colors.INFO;
-  if (state === 'completed') return Colors.PILL_SUCCESS;
-  if (state === 'failed') return Colors.ERROR;
-  return Colors.TEXT.WEAK;
+  return bgTaskColor(state, stale);
 }
 
-/** 状态点文案(命令=后台运行中 / 代理=后台委托中; 失联/终态中文) */
+/** 状态点文案(运行中按 kind 分化保留, 其余取 BG_STATE_LABEL 单源含 paused=已暂停; 未知态原样透传) — 小欧 2026-12-12 */
 function bgDotLabel(state: string, kind: string, stale?: boolean): string {
   if (stale) return '疑似失联';
   if (state === 'running' || state === 'started')
     return kind === 'delegate' ? '后台委托中' : '后台运行中';
-  if (state === 'completed') return '已完成';
-  if (state === 'failed') return '失败';
-  if (state === 'cancelled') return '已取消';
-  return state;
+  return BG_STATE_LABEL[state] ?? state;
 }
 
 interface ToolCallLineProps {

@@ -221,6 +221,7 @@ current_model_ref 单源为结构化 ai.model_ref（2026-09-21 小欧 v4.20 收�
 #   用量侧兼容 input_tokens/input_tokens_details; 其余 provider 保持直发 Chat 现状 — 小欧-2026-12-10
 # 2026-12-11 小欧 - DEFAULT_PARAM_OPTIONS.reasoning_effort 增 default 缺省哨兵居首(与全局设置下拉四值同源同步, 前端预设表/悬浮卡兜底数组同批): default 不是线缆档位值, 选中时后端按不发送字段翻译, 不触发少数派值 400; 真线缆少数派值(none/minimal/xhigh/max)仍只许 per-model param_options — 小欧-2026-12-11
 # 2026-12-12 小欧 - 模型参数校验大小写归一: 与下拉选项表比较前 strip+lower 双侧归一, 与出网层同口径(大写手改值不再被拒) — 小欧-2026-12-12
+# 2026-12-12 小欧 - update_model 校验与 add_model 同口径收口: 比较前双侧归一且允许表缺省回落 DEFAULT_PARAM_OPTIONS(无 per-model 选项表时不再放行任意非法值); 四值表改引 app.constants 单源 — 小欧-2026-12-12
 """
 import base64
 import os
@@ -239,6 +240,9 @@ from fastapi import HTTPException
 from app.attachments.contract import ref_quality_map
 from app.config import (
     get_config,  # get_models 显示层读 tuning 三层回落 — 小欧 2026-09-22（config_helpers 同层已引，无循环）
+)
+from app.constants import (
+    REASONING_EFFORTS,  # 推理档位四值表唯一真源(常量文件, 与 settings_registry 全局下拉共用) — 小欧 2026-12-12
 )
 from app.llm.adapters import get_provider_adapter
 from app.llm.adapters.opencli import OpenCliAdapter
@@ -266,7 +270,7 @@ RESERVED_AI_KEYS = {"provider", "model", "model_ref"}
 #   真线缆少数派值(none/minimal/xhigh/max)各模型支持不同，放全局会导致切模型时HTTP 400（2026-10-24 实测：agnes-3.0-flash认minimal，agnes-2.5-flash不认）。
 #   模型私有真值走 per-model param_options 配置 — 小欧-2026-10-24，增 default — 小欧 2026-12-11
 DEFAULT_PARAM_OPTIONS: Dict[str, List[str]] = {
-    "reasoning_effort": ["default", "low", "medium", "high"],
+    "reasoning_effort": list(REASONING_EFFORTS),  # 2026-12-12 小欧 - 四值表单源自 app.constants, 禁再手写字面量
 }
 
 # 动态参数元数据表（小欧 2026-09-22）
@@ -412,6 +416,9 @@ def add_model(provider: str, model: str, label: str = "",
         if not isinstance(vs, list) or not vs or not all(isinstance(x, str) for x in vs):
             raise ValueError(f"不支持的选项表: {k}须为非空string[]")
     for k, v in (model_params or {}).items():
+        # 2026-12-12 小欧 - null/false 是运行时合法"关闭"契约值(显式置空从请求体摘键, base_service 合并层口径), 不参与档位校验; 判别用 is(0==False 会误伤数值0) — 小欧-2026-12-12
+        if v is None or v is False:
+            continue
         allow = allowed.get(k, DEFAULT_PARAM_OPTIONS.get(k))
         cmp_v = v.strip().lower() if isinstance(v, str) else v  # 2026-12-12 小欧 - 校验前大小写归一, 与出网层一致, 不再大写被拒/小写放行双标
         cmp_allow = [a.strip().lower() if isinstance(a, str) else a for a in allow] if allow is not None else None
@@ -466,8 +473,18 @@ def update_model(provider: str, model: str, fields: Dict[str, Any]) -> Dict[str,
                 allowed[k] = list(v)
     if isinstance(mp, dict):
         for k, v in mp.items():
-            if k in allowed and v not in allowed[k]:
-                raise ValueError(f"不支持的配置项值: {k}={v!r}，允许{allowed[k]}")
+            # 2026-12-12 小欧 - 与 add_model 同口径: 允许表先 per-model 选项、缺省回落 DEFAULT_PARAM_OPTIONS 兜底表,
+            #   比较前 strip().lower() 双侧归一, 不再大写值在修改入口被拒/新增入口放行的双标, 无选项表时也不放行非法值;
+            #   null/false 为运行时合法关闭契约值(从请求体摘键)豁免校验, 判别用 is 防 0==False 误伤 — 小欧-2026-12-12
+            if v is None or v is False:
+                continue
+            allow = allowed.get(k, DEFAULT_PARAM_OPTIONS.get(k))
+            if allow is None:
+                continue
+            cmp_v = v.strip().lower() if isinstance(v, str) else v
+            cmp_allow = [a.strip().lower() if isinstance(a, str) else a for a in allow]
+            if cmp_v not in cmp_allow:
+                raise ValueError(f"不支持的配置项值: {k}={v!r}，允许{allow}")
     # 2026-09-24 小欧：remove_params 键级删除——拷贝当前 model_params 删键得 new_params；
     #   三堂会审修复：①移除本段原无条件 setdefault model_meta（原 remove
     #   必建空块、YAML 落 model_meta.{model}:{} 污染）；②range/param_options 清理挪到下方

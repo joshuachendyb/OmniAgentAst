@@ -25,7 +25,9 @@
 // 2026-11-09 小欧 - OUTPUT_MODALITY_OPTIONS 补 audio=音频生成（实库 kilo/lyria 音频输出）；未知值域收窄 text/file — 小欧-2026-11-09
 // 2026-11-09 小欧 - OUTPUT 再补 text=文本：4 枚徽标齐显(声明橙/未声明灰)，未知值域仅剩 file — 小欧-2026-11-09
 // 2026-11-09 小欧 - 输出标签去「生成」后缀, 四枚与输入侧同词(文本/图片/视频/音频) — 小欧-2026-11-09
+// 2026-12-12 小欧 - reasoning_effort 预设 options 改引 utils/reasoningEfforts 单源(与悬浮卡兜底共用同一份四值表) — 小欧-2026-12-12
 import type { SettingSchemaItem } from '@/services/api/settings.api';
+import { REASONING_EFFORTS } from '@/utils/reasoningEfforts'; // 推理档位四值表单源 — 小欧 2026-12-12
 import type { RemoteModelItem } from '@/services/api/model.api';
 import type { ModelState } from '../types';
 
@@ -299,7 +301,7 @@ export const PARAM_PRESETS = [
     default: 'medium',
     // 全局兜底放 default 缺省哨兵(不发送字段, 非线缆值无400风险)与三个核心值；少数派真值(none/minimal/xhigh/max)
     //   各模型支持不同，放全局会导致切模型时HTTP 400。模型私有真值走 per-model param_options — 小欧-2026-10-24，增 default — 小欧-2026-12-11
-    options: ['default', 'low', 'medium', 'high'],
+    options: REASONING_EFFORTS, // 2026-12-12 小欧 - 四值表单源, 禁再手写字面量
     label: '推理深度',
     desc: '推理深度模式选择,，仅推理模型有效',
   },

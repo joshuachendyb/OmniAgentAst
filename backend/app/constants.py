@@ -83,6 +83,8 @@
                          (原 client_sdk.py 私有)、ERR_TYPE_POOL_FULL(原 error_classifier.py, 跨模块协议标记) 集中至此单一真源 — 小欧-2026-11-20
     2026-12-08 小欧 新增 QUESTION_SUBMIT_GRACE=5(HITL 段): question 工具后端实际等待=前端展示倒计时窗口+该宽限秒数,
                         给"倒计时到点前端自动提交已勾选"留兜底窗口, 消除前后端到期竞态; 仅 question 消费 — 小欧-2026-12-08
+    2026-12-12 小欧 新增 REASONING_EFFORTS(推理档位四值表单源): model_service.DEFAULT_PARAM_OPTIONS 与
+                        settings_registry 全局下拉共同引用, 收敛原两处字面量手写 — 小欧-2026-12-12
 
 """
 
@@ -138,6 +140,10 @@ LLM_MAX_TOKENS = 16384  # 【系统级】使用对象: LLM 单次调用最大输
 # 来源: 自 app/services/agent/compaction_constants.py 迁入(2026-10-31)——settings_registry
 #       「llm.context_length_default」设置项默认值与本兜底收敛为同一系统级真源(消魔法数字, DRY) — 小欧-2026-10-31
 DEFAULT_CONTEXT_LENGTH = 262144  # 【系统级】使用对象: settings_registry(llm.context_length_default 默认值) + lifecycle/service.parse_model_params(兜底) + message_builder(构造默认) + stream_orchestrator(生效窗口缺失兜底)
+
+# 全局兜底推理档位四值表唯一真源: default 为缺省哨兵(不发送字段、走上游缺省), low/medium/high 为所有推理模型都支持的核心值;
+# 真线缆少数派值(none/minimal/xhigh/max)各模型支持不同, 只走 per-model param_options, 不入全局兜底 — 小欧 2026-12-12
+REASONING_EFFORTS = ["default", "low", "medium", "high"]  # 【系统级】使用对象: model_service.DEFAULT_PARAM_OPTIONS(模型参数校验兜底) + settings_registry(llm.sampling.reasoning_effort 全局下拉)
 
 # 单条消息最多转发的图片外链数 —— 2026-11-18 opencode: 删该常量。
 #   唯一执行点(原 vision._remote_image_urls 的 out[:MAX_REMOTE_IMAGES])已随 vision 收窄删除,

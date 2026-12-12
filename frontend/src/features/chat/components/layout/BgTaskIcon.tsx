@@ -4,6 +4,7 @@
 // 编辑历史: 2026-12-11 小许 - 图标改 24 满格实心(E 组定案): 细线 antd 字形换自绘 24×24 色块(圆角 8 + 45% 白内框), 白字形画在色块上; 胶囊去内边距对齐输入框发送钮(24/padding 0); 角标改白底状态色 - 小许-2026-12-11
 // 编辑历史: 2026-12-11 小许 - 字形抽到共享图标组件 BgTaskKindIcon(src/components/BgTaskKindIcon): 本文件只留胶囊外壳与状态逻辑 - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); 图标组件依赖改本目录相对路径(组件已归位 layout) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 状态色改用 streams/bgTaskState 单源(与浮层/工具行同口径); 新增 paused 分支: 中性灰静态、不脉冲、aria 报已暂停, 不再按运行中 — 小欧-2026-12-12
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -30,6 +31,7 @@ import {
   DEFAULT_HEARTBEAT_INTERVAL_S,
   type BgTaskView,
 } from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
+import { bgTaskColor } from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态色单源
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 const HOLDING_MS = 15000;
 
@@ -96,6 +98,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   ownerTitle,
 }) => {
   const isTerminal = BG_TERMINAL.has(task.state);
+  const isPaused = task.state === 'paused'; // 2026-12-12 小欧 - 已暂停单列: 非终态但不按运行中(灰静态/不脉冲/aria 已暂停)
   // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 琥珀橙告警
   const stale = !isTerminal && task.stale === true;
   const tick = useSecondTick(); // 订阅共享秒拍, 触发下方 ratio 每秒重算
@@ -119,12 +122,12 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
     return () => clearTimeout(t);
   }, [isTerminal, task.taskKey]);
 
-  // 心跳脉冲: lastBeatAt 每次变化自增 pulseKey, 绑定到脉冲元素 key 才重播 CSS 动画
+  // 心跳脉冲: lastBeatAt 每次变化自增 pulseKey, 绑定到脉冲元素 key 才重播 CSS 动画(paused 不脉冲, 效果里同步停增) — 小欧 2026-12-12
   const [pulseKey, setPulseKey] = useState(0);
   useEffect(() => {
-    if (!isTerminal && !task.stale && task.lastBeatAt)
+    if (!isTerminal && !isPaused && !task.stale && task.lastBeatAt)
       setPulseKey((k) => k + 1);
-  }, [task.lastBeatAt, isTerminal, task.stale]);
+  }, [task.lastBeatAt, isTerminal, isPaused, task.stale]);
 
   // 新鲜度档位: 每秒随 tick 重算, 离散档 + CSS transition 平滑, 不产生非令牌色;
   // 不做 opacity 降透明(会跌破非文字 3:1), critical 仅换色
@@ -136,30 +139,27 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   const tier = ratio < 0.5 ? 'fresh' : ratio < 0.85 ? 'aging' : 'critical';
   const activeColor = tier === 'critical' ? Colors.ACCENT_ORANGE : Colors.INFO;
 
-  // 三阶段着色: inactive 灰 / holding 按成败分色 / stale 琥珀橙 / active 新鲜度渐变
-  const phaseColor =
-    phase === 'inactive'
+  // 三阶段着色(2026-12-12 小欧 改走 bgTaskState 单源): paused 中性灰优先 / inactive 灰 / holding 按状态色 / stale alert 色 / active 新鲜度渐变(本组件差异项保留)
+  const phaseColor = isPaused
+    ? bgTaskColor(task.state)
+    : phase === 'inactive'
       ? Colors.TEXT.WEAK
       : phase === 'holding'
-        ? task.state === 'failed'
-          ? Colors.ERROR_TEXT
-          : task.state === 'cancelled'
-            ? Colors.TEXT.PRIMARY
-            : Colors.PILL_SUCCESS
+        ? bgTaskColor(task.state)
         : task.stale
-          ? Colors.ACCENT_ORANGE
+          ? bgTaskColor(task.state, true)
           : activeColor;
   const holdingBadge =
     phase !== 'holding' ? null : task.state === 'failed' ? (
       <CloseCircleFilled
         className="bg-icon-badge"
-        style={{ color: Colors.ERROR_TEXT }}
+        style={{ color: bgTaskColor(task.state) }}
         aria-hidden
       />
     ) : task.state === 'cancelled' ? null : (
       <CheckCircleFilled
         className="bg-icon-badge"
-        style={{ color: Colors.PILL_SUCCESS }}
+        style={{ color: bgTaskColor(task.state) }}
         aria-hidden
       />
     );
@@ -171,9 +171,11 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       ariaLabel={
         isTerminal
           ? `${kindLabel}已结束`
-          : stale
-            ? `${kindLabel}疑似失联：${task.label}`
-            : `${kindLabel}运行中：${task.label}`
+          : isPaused
+            ? `${kindLabel}已暂停：${task.label}` // 2026-12-12 小欧 - paused 报已暂停, 不再误报运行中
+            : stale
+              ? `${kindLabel}疑似失联：${task.label}`
+              : `${kindLabel}运行中：${task.label}`
       }
       tooltip={<span />}
       ariaHaspopup
@@ -218,13 +220,13 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         }}
       >
         <BgTaskKindIcon kind={task.kind} color={phaseColor} />
-        {!isTerminal && !stale && (
+        {!isTerminal && !stale && !isPaused && (
           <span key={pulseKey} className="bg-icon-pulse" aria-hidden />
         )}
         {stale && (
           <ExclamationCircleFilled
             className="bg-icon-badge"
-            style={{ color: Colors.ACCENT_ORANGE }}
+            style={{ color: bgTaskColor(task.state, true) }}
             aria-hidden
           />
         )}

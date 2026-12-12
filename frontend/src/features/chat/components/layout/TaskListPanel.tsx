@@ -65,6 +65,7 @@
 //   "正文自带前缀可区分"改以新前缀为准; 消息种类判定仍走 msg_kind=system_notice, 本文件零逻辑变更 — 小欧-2026-11-21
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 后台任务数徽标去硬编码(#f0f7ff/6/3/1px 5px)改令牌, 归零改真淡出(opacity 160ms) - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); 状态色/选中底/面板底硬编码收敛 Colors 令牌(值不变) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 残留 5 处字面色收敛令牌(#fafafa→BG.SECONDARY / #d9d9d9→BORDER.DEFAULT, 同值零视觉变更) — 小欧-2026-12-12
 
 /**
  * TaskListPanel - 左侧任务清单面板
@@ -254,7 +255,9 @@ const TaskItem: React.FC<TaskItemProps> = ({
       style={{
         padding: '8px 10px', // 2026-10-27 小欧 v1.1: 10px/12px→8px/10px，更紧凑
         cursor: 'pointer',
-        backgroundColor: active ? Colors.INFO_BG : 'transparent' /* 2026-12-12 小欧 - 收敛至 Colors.INFO_BG(值不变) */, // 2026-09-09 小欧 优化: 选中态浅蓝背景
+        backgroundColor: active
+          ? Colors.INFO_BG
+          : 'transparent' /* 2026-12-12 小欧 - 收敛至 Colors.INFO_BG(值不变) */, // 2026-09-09 小欧 优化: 选中态浅蓝背景
         borderLeft: active
           ? `3px solid ${Colors.PRIMARY}` // 2026-09-09 小欧 优化: 选中左边框2→3px，更醒目
           : '3px solid transparent', // 非选中: 透明占位保持对齐
@@ -391,7 +394,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
                   color: Colors.TEXT.SECONDARY,
                   fontWeight: FontWeight.REGULAR,
                   padding: '4px 8px',
-                  backgroundColor: '#fafafa',
+                  backgroundColor: Colors.BG.SECONDARY, // 2026-12-12 小欧 - 字面色换令牌(同值 #fafafa), 遵守 stepStyles 令牌铁律
                   borderLeft: `2px solid ${Colors.SUCCESS}`,
                   borderRadius: '0 3px 3px 0',
                 }
@@ -469,8 +472,8 @@ const TaskItem: React.FC<TaskItemProps> = ({
                   // 2026-11-14 商量 - 追加块正文定阶 SECONDARY(12): 不设则继承默认14(PRIMARY)偏大,
                   //   且与「↳追加N条」按钮、上方用户问题区(SECONDARY)一致, 输入侧次要与密集区协调
                   fontSize: FontSize.SECONDARY,
-                  backgroundColor: '#fafafa',
-                  borderLeft: '2px solid #d9d9d9',
+                  backgroundColor: Colors.BG.SECONDARY, // 2026-12-12 小欧 - 字面色换令牌(同值)
+                  borderLeft: `2px solid ${Colors.BORDER.DEFAULT}`, // 2026-12-12 小欧 - 字面色换令牌(同值 #d9d9d9, 非 BORDER.VERTICAL)
                   borderRadius: '0 3px 3px 0',
                 }}
               >
@@ -489,8 +492,8 @@ const TaskItem: React.FC<TaskItemProps> = ({
           style={{
             marginTop: 8, // 与问题区域保持间距
             paddingLeft: 10, // 左侧缩进
-            borderLeft: '2px solid #d9d9d9', // 2026-09-09 小欧 优化: 左边框加粗1→2px
-            backgroundColor: '#fafafa', // 2026-09-09 小欧 优化: 浅灰背景，层次清晰
+            borderLeft: `2px solid ${Colors.BORDER.DEFAULT}`, // 2026-09-09 小欧 优化: 左边框加粗1→2px; 2026-12-12 小欧 字面色换令牌(同值 #d9d9d9)
+            backgroundColor: Colors.BG.SECONDARY, // 2026-09-09 小欧 优化: 浅灰背景，层次清晰; 2026-12-12 小欧 字面色换令牌(同值 #fafafa)
             borderRadius: '0 3px 3px 0', // 微圆角
             padding: '8px 10px', // 内边距，内容不贴边
           }}

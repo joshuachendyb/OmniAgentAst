@@ -172,6 +172,7 @@ key 全局唯一，加载自检重复直接拒启。
       模板补齐 media 四项 / security 两项; security.hitl.tool_lists.* 四项 readonly=True 真只读; 删除死配置 tuning.agent.plugins_dir; 旧键不留(禁 backward) — 小欧-2026-12-11
     2026-12-11 小欧 - 三堂会审整改: media 四项与 tool_lists 字面量不回填模板(缺省跟随常量真源/名单恒取工具常量, 防双真源漂移);
       readonly 项前端渲染订正为 span+复制(SettingRow), 原"禁用 textarea"注释不实已改 — 小欧-2026-12-11
+    2026-12-12 小欧 - reasoning_effort 全局下拉 options 改引 app.constants.REASONING_EFFORTS 单源(与 model_service.DEFAULT_PARAM_OPTIONS 共用同一份四值表, 禁再手写字面量) — 小欧-2026-12-12
 
 """
 from typing import Any, Dict, List, Optional
@@ -196,7 +197,10 @@ from app.config import ENV_INJECTED_KEYS
 
 # 2026-10-31 小欧 - llm.context_limit_default 默认值引系统级常量(单一真源, 消魔法数字 262144):
 #   与 runtime 兜底(lifecycle/service.parse_model_params)同源, 改值只改一处
-from app.constants import DEFAULT_CONTEXT_LENGTH
+from app.constants import (  # REASONING_EFFORTS 推理档位四值表唯一真源(常量文件, 与 model_service 兜底表共用) — 小欧 2026-12-12
+    DEFAULT_CONTEXT_LENGTH,
+    REASONING_EFFORTS,
+)
 
 # 2026-12-03 16:18:33 小欧 - 禁区目录名清单的配置默认值, 与判定侧 path_dir_lists 同源
 from app.safety.path_dir_lists import (
@@ -299,7 +303,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("llm.sampling.enable_thinking", "bool", "思考开关", True,
               notice="全局默认:思考开关默认值（单个模型没单独配置时用这个）：开=模型先思考再回答；关=直接回答。单模型可在模型参数里单独覆盖"),
         _item("llm.sampling.reasoning_effort", "select", "推理深度", "medium",
-              options=["default", "low", "medium", "high"],
+              options=list(REASONING_EFFORTS),  # 2026-12-12 小欧 - 四值表单源自 app.constants, 与模型参数校验兜底表同一份字面量
               notice="全局推理深度默认值（模型没单独配置时使用）：default=不发送推理强度字段、走模型自身的缺省档（不是档位值、不会400）；"
                      "low/medium/high 是所有推理模型都支持的核心值。少数派真值(none/minimal/xhigh/max)各模型支持不同，放全局会导致切模型时HTTP 400，需在模型参数里单独配置。"
                      "Responses 原生模型过来全局缺省值（有模型个性值才发送）"),
