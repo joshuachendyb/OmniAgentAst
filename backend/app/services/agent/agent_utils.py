@@ -148,7 +148,7 @@ def conv_threshold(ctx: int) -> int:
       超过本阈值才做阶梯裁剪, 未超则不裁直接压缩(零行为变化)。
     使用方法: 传运行时上下文窗口 token 数, 返回判定线 token 数。
     输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(ctx × 调节系数), 缺省 TRIM_TRIGGER_RATIO=0.8。
+    输出: int(ctx × 调节系数), 缺省 TRIM_TRIGGER_RATIO=0.5（2026-12-12 小欧 - 缺省由 0.8 改 0.5）— 小欧-2026-12-12。
     前置条件: ctx > 0。
     关联逻辑: 与 trim_conv_threshold 分工——本函数=「要不要裁」(直接对窗口取比例, 不扣
       buffer/tools 预留); trim_conv_threshold=「裁到哪」(对裁剪预算基准取比例)。

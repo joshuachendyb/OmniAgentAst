@@ -802,14 +802,14 @@ tuning:
     subagent_max_delegate_depth: 1  # 子Agent嵌套委托深度上限(1~2) — 小欧-2026-12-12 自 agent 区迁入改键
     disabled_tools: "skill, patch, execute"  # 禁用工具名单: 模型调用时提示「禁止使用」并点明全组(防反复试错); 不影响已注册正常工具; 清空=不禁用任何工具 — 小欧-2026-11-10 / 2026-11-18 商量: question 已实现, 移除 / 2026-12-02 小欧: 移除 subagent(该功能已上线)
 
-  # 裁剪（3 键，每轮循环自动执行）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
-  # 裁剪（5 键，loop 每轮评估）— 小欧-2026-10-25
+  # 裁剪（6 键，loop 每轮评估）— 小欧-2026-10-25；冷却轮次登记 — 小欧-2026-12-12
   trim:
     max_rounds: 100                # 历史轮数上限, 超出即触发裁剪
-    trigger_ratio: 0.8             # 裁剪入口阈值=budget_base×系数(一次方); 裁剪出口队列预算=budget_base×系数²(二次方); 预算=window-compaction_buffer-tools_token_reserve
+    trigger_ratio: 0.5             # 裁剪入口阈值=budget_base×系数(一次方); 裁剪出口队列预算=budget_base×系数²(二次方); 预算=window-compaction_buffer-tools_token_reserve; 缺省0.5(2026-12-12调整)
     compaction_buffer: 20000       # 增量触发阈值, 亦从裁剪预算中扣除
     keep_recent_rounds: 5          # 裁剪时最近 N 个 FC 工具步不参与裁剪, 范围 5-20
     tools_token_reserve: 30000     # tools schema 占用输入 token, 从裁剪预算扣除防超窗 400
+    cooldown_rounds: 5             # 裁剪后冷却轮次: 多少轮内不重复裁剪(防抖动); 0=不冷却; 缺省5(2026-12-12调整) — 小欧-2026-12-12
 
   # 压缩（6 键，开局超容时压成摘要）— 注释 2026-09-23 去开发术语重写 — 小欧-2026-09-23
   # 2026-12-05 小欧 - keep_tail 无消费方(装配函数未接主链路), 已从注册表/模板/真配置一并移除

@@ -26,12 +26,15 @@ from app.services.agent.compaction_constants import (
 # ---- should_compact_now: 动态窗口触发(14.9.6 K1) —————————————————————————
 
 
+# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
 def should_compact_now(current_tokens: int, context_length: int,
                        reserve: int, msg_count: int,
                        max_msgs: int = TRIGGER_MAX_MSGS) -> bool:
     """动态窗口触发, 大窗口下消息数兜底 — 小欧 2026-08-16
 
-    适用场景: 超大上下文窗口模型(如 900K)下, 固定比例阈值形同虚设时用; 供 compress_long_tool_output/keep_valuable_messages 补触发。
+    【备用件说明】用途：超大窗口（如 900K）下固定比例阈值形同虚设时，用消息数兜底补触发压缩。概要逻辑：usable＝窗口−预留；当前 token 达 usable 或条数 ≥max_msgs（缺省 80）即 True。当前状态：无接线——现行信号在 message_builder._trim_signal（budget_base×ratio 口径＋条数上限 max_rounds×2+5，已吸收本函数的兜底思想）；启用须先统一口径，禁双公式并存（2026-10-25 删 CompactionTrigger 类同理），保留备用（2026-12-12 小欧补注）。
+
+    适用场景(备用): 超大上下文窗口模型(如 900K)下消息数兜底触发的预留实现, 当前无接线(2026-12-12 小欧订正旧“供补触发”误述) — 小欧-2026-12-12。
     使用方法: 直接调用, 传窗口 token 数 + 消息数, 返回是否该压缩。
     输入: current_tokens 当前 token 数; context_length 模型上限; reserve 输出预留;
           msg_count 当前消息条数; max_msgs 消息数兜底阈值(默认 TRIGGER_MAX_MSGS=80)。
@@ -59,7 +62,7 @@ class CompactionCooldown:
     """
 
     def __init__(self, cooldown_rounds: int = COOLDOWN_ROUNDS):
-        """输入: cooldown_rounds 冷却轮数(默认 COOLDOWN_ROUNDS=2); 无输出。 — 小欧 2026-08-16"""
+        """输入: cooldown_rounds 冷却轮数(默认 COOLDOWN_ROUNDS=5, 2026-12-12 小欧 - 缺省由 2 改 5); 无输出。 — 小欧 2026-08-16"""
         self._cooldown_rounds = cooldown_rounds
         self._since_last = 0
 

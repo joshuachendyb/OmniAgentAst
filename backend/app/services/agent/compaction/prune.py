@@ -115,8 +115,11 @@ def clear_tool_outputs(messages: List[Dict]) -> tuple[List[Dict], int]:
 # ---- C3 策略实现: use_tool_summary(14.9.6 C2, DRY 升级) —————————————————————
 
 
+# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
 def use_tool_summary(messages: List[Dict]) -> List[Dict]:
     """用工具返回自带 summary 替换 tool content — 小欧 2026-08-16
+
+    【备用件说明】用途：工具已产出语义摘要（stash `_summary`）时，零 LLM 成本用一行摘要替换长 tool 输出。概要逻辑：content 长度 ≥USE_SUMMARY_MIN_CHARS 且 `_summary` 非空且更短才替换；替换前 stash 原长至 `_raw` 并标 `_compressed`，短小观察跳过。当前状态：无生产调用点——2026-10-30 接线实测撤销（全库现有 `_summary` 仅状态/计数行，替换会灭失正文）；启用条件：先坐实目标工具的 summary 含正文内容再接线，保留备用（2026-12-12 小欧补注）。
 
     适用场景: 作为 compress_long_tool_output 的 DRY 升级替代; 当工具已返回 llm_data.summary 时优先用本法。
     使用方法: 对消息列表调用, 原地替换 content 为 `[tool-summary] {_summary}`, 返回同一列表。
@@ -229,13 +232,16 @@ def _msg_cost(msg: Dict) -> int:
     return MessageBuilder._estimate_tokens([msg])
 
 
+# 【备用函数·有独特价值】未接线（用途/概要逻辑见 docstring 首段；后续按价值保关键轮时可接线）— 小欧-2026-12-12
 def keep_valuable_messages(messages: List[Dict], budget_tokens: int) -> List[Dict]:
     """按价值权重保留, 预算内先丢低价值 FC 轮 — 小欧 2026-08-16
+
+    【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 组价值取组内最高权重（历史记忆>system>工具决策>assistant 正文>纯 tool 输出）→ 高价值组优先装入预算、整组不拆 → 按原始时序还原；system/历史记忆无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：从未接线（原为 T1 紧急裁剪保真增强件）；后续做“按价值保关键轮”时为现成可接实现，保留备用（2026-12-12 小欧补注）。
 
     适用场景: 关键决策发生在早期轮时, 替代"保最近 N 轮"; 与 T1 组合增强保真。
     使用方法: 对消息列表 + 预算 token 调用, 返回按原始时序还原的保留列表。
     输入: messages 消息列表; budget_tokens 允许保留的 token 预算上限。
-输出: 保留的消息列表(原始顺序)。system/_history_mem 无条件保留(结构性必需), 其余受 budget 约束。
+    输出: 保留的消息列表(原始顺序)。system/_history_mem 无条件保留(结构性必需), 其余受 budget 约束。
     2026-10-08 小欧 两处修正(单测实测暴露): ①FC 对原子化(修"决策留下/结果被删"→ provider 400);
       ②无条件保留收窄到 system(原 ≥70 使 FC 单元永不丢, 实测 budget=2000 输出 83164 tok 超 41 倍)。 — 小欧-2026-10-08
     """

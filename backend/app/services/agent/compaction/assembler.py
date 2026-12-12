@@ -64,9 +64,12 @@ from app.services.agent.compaction_constants import (
 )
 
 
+# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
 def split_history_window(messages: List[Dict], context_length: int,
                          reserve: int) -> Tuple[List[Dict], List[Dict], int]:
     """把历史切为 {old_head(待压缩), tail_part(保尾原样保留), absolute_tail_start} — 小健 2026-08-17
+
+    【备用件说明】用途：C4 锚定压缩前按保尾预算切分“待压缩旧段＋保尾原文段”。概要逻辑：budget＝preserve_recent_budget(窗口−预留) → find_tail_start 定尾起点 → 返回 (旧段, 尾段, 起点)。当前状态：无接线——现行 start 压缩走全量/增量取数、loop 裁剪直用 find_tail_start；启用须先把旧预算口径与现行 trim_budget_base 对齐，防双口径（2026-12-12 小欧补注，保留备用）。
 
     适用场景: C4 锚定摘要压缩前, 把对话历史切成"待压缩旧段 + 保尾新区"。
     使用方法: 对消息列表 + 模型上下文/预留调用, 返回三要素供后续注入摘要。
@@ -83,8 +86,11 @@ def split_history_window(messages: List[Dict], context_length: int,
     return old_head, tail_part, tail_start
 
 
+# 【备用函数】未接线（用途/概要逻辑见 docstring 首段）— 小欧-2026-12-12
 def get_new_messages_since(messages: List[Dict], last_tail_start: int) -> List[Dict]:
     """提取 tail_start 之后的增量块(供 generate_chunked_summary) — 小健 2026-08-17
+
+    【备用件说明】用途：C5 增量摘要取数，取上次保尾起点之后的新增对话段喂 LLM。概要逻辑：单行切片 messages[last_tail_start:]，无独立逻辑。当前状态：无接线——现行 delta 取数在 DB 层按 uid 下界（history_loader 双边界取数）比内存下标切片更准；仅内存列表场景备用（2026-12-12 小欧补注，保留备用）。
 
     适用场景: C5 增量块式摘要时, 取上次压缩之后新增的对话段喂 LLM(降本)。
     使用方法: 传完整消息列表 + 上次保尾起点, 返回其后增量段。
@@ -96,9 +102,12 @@ def get_new_messages_since(messages: List[Dict], last_tail_start: int) -> List[D
     return messages[last_tail_start:]
 
 
+# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
 def inject_compressed_summary(messages: List[Dict], summary_text: str,
                               tail_start: int, keep_tail: int = 1) -> List[Dict]:
     """用摘要 assistant 消息替换 old_head, 保 system + 摘要 + tail + 最新 task — 小健 2026-08-17
+
+    【备用件说明】用途：摘要生成后的回填装配，端到端完成“压旧段→摘要顶替”。概要逻辑：system 段 + 摘要 assistant 消息 + 保尾最新 keep_tail 条（默认 1）；空摘要原样返回、不改动入参。当前状态：无接线——现行等价实现为 start_step._build_summary_injection（带尾部附件与 telemetry 同源，覆盖更全）；保留备用（2026-12-12 小欧补注）。
 
     适用场景: 摘要生成后, 把待压缩旧段替换为摘要消息, 端到端完成压缩回填。
     使用方法: 传原消息 + 摘要文本 + 保尾起点, 返回新列表(不改动入参 messages)。

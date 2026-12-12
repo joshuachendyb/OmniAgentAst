@@ -66,6 +66,9 @@
                         之后, 值写成 SPLIT_TURN_MAX_ASSISTANT_CHARS // 8(禁写死 500)——上游门限一调, 保首随之等比;
                         头注边界同步订正(去掉已迁出的 CHARS_PER_TOKEN / 已删的 MAX_CONTEXT_TOKENS/MAX_CONTEXT_RATIO)。
                         — 小欧-2026-10-31
+  2026-12-12 小欧 TRIM_TRIGGER_RATIO 缺省 0.8→0.5(北京老陈裁定, 与 registry 默认 tuning.trim.trigger_ratio 同值; 范围下限同步放至 0.01) — 小欧-2026-12-12
+  2026-12-12 小欧 三堂会审删除 C3/T1 预留死常量组(TRIGGER_T1_RATIO/TRIGGER_T3_RATIO/TRIM_TARGET_RATIO/KEEP_TAIL_ROUNDS, 全仓零消费) — 小欧-2026-12-12
+  2026-12-12 小欧 COOLDOWN_ROUNDS 缺省 2→5(北京老陈裁定, 与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
 """
 # ============================================================
 # A. 压缩/裁剪核心阈值(自 app/constants.py 第4节迁入, 2026-08-17) — 小健
@@ -82,7 +85,7 @@ START_LIMIT_RATIO = 0.5
 #       ① 裁剪入口阈值=预算×系数(一次方), 粗估超过此阈值触发绝对值安全网
 #       ② 裁剪出口队列预算=预算×系数²(二次方), 队列只能用此预算
 #       与裁剪预算同源单口径 — 小欧 2026-10-25
-TRIM_TRIGGER_RATIO = 0.8
+TRIM_TRIGGER_RATIO = 0.5  # 2026-12-12 小欧 - 缺省 0.8→0.5(北京老陈裁定, 与 registry 默认同值) — 小欧-2026-12-12
 # 意义: 输出预留缓冲区(OpenCode 式, 用于增量触发和预算裁剪)
 COMPACTION_BUFFER = 20000
 # 意义: tools 定义(schema)token 预留——trim_history 按预算裁 messages 时, tools 定义也占输入窗口,
@@ -106,16 +109,8 @@ TEMP_HISTORY_CHAR_LIMIT = 50000
 # 默认值依据: R4「零额外 LLM 调用」原则放开, 北京老陈 2026-08-17 拍板置 True。 — 小健 2026-08-17
 START_COMPACTION_ENABLED = True
 
-# ---- 触发比例(C3 轻量/T1 紧急裁剪) ———————————————————————————
-# 状态: 以备后用（2026-09-23 小欧核查：C3/T1 全量接线前暂无消费方，保留阈值定义供后续接线，禁止删除）
-# 意义: TRIGGER_T1_RATIO/compress_long_tool_output 触发阈值; TRIGGER_T3_RATIO/keep_valuable_messages 紧急裁剪最后安全网;
-#       TRIM_TARGET_RATIO/裁剪到目标占用比例; KEEP_TAIL_ROUNDS/保尾完整 FC 轮数。
-# 默认值依据: 借鉴 opencode/历史方案口径(50% 常规触发、95% 濒危安全网、保留最近 3 轮)。
-# 可选范围: 比例取 (0,1), 越大越迟触发; 建议常规 0.4~0.6、安全网 0.9~0.98; KEEP_TAIL_ROUNDS 取 1~5 轮。
-TRIGGER_T1_RATIO = 0.50   # C3 的轻量实现函数 compress_long_tool_output 触发比例
-TRIGGER_T3_RATIO = 0.95   # T1 紧急裁剪法(触发比例, 窗口快爆最后安全网)
-TRIM_TARGET_RATIO = 0.50  # 裁剪目标比例
-KEEP_TAIL_ROUNDS = 3      # 保尾轮数(T1: 保留最近 3 轮完整 FC 对, 5.2 步骤4)
+# ---- C3/T1 预留触发比组已整体删除 ———————————————————————————
+# 2026-12-12 小欧 三堂会审删除: TRIGGER_T1_RATIO/TRIGGER_T3_RATIO/TRIM_TARGET_RATIO/KEEP_TAIL_ROUNDS 全仓零消费方(仅定义与注释), 连带本块说明一并清除 — 小欧-2026-12-12
 
 # ---- 剪枝(C3/Prune) ———————————————————————————————
 # 意义: PRUNE_MINIMUM_TOKENS/剪枝至少需释放的 token, 不足则跳过防抖动; PRUNE_PROTECT_TOKENS/保护近期工具输出细节阈值。
@@ -181,9 +176,9 @@ TRIGGER_MAX_MSGS = 80  # 窗口触发备用消息数阈值(大窗口模型下消
 
 # ---- 冷却(Cooldown) ——————————————————————————————
 # 意义: COOLDOWN_ROUNDS/压缩后冷却轮次, 防连续轮次反复压缩抖动(尤其 C4 每次 1 次 LLM 调用)。
-# 默认值依据: 2 轮冷却足以避开连续触发又不延迟过度(14.9.6 K2)。
+# 默认值依据: 2 轮冷却足以避开连续触发又不延迟过度(14.9.6 K2)。2026-12-12 小欧 - 缺省 2→5(北京老陈裁定, 与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
 # 可选范围: 0=每次评估不冷却, 越大越保守(降 LLM 成本但压缩滞后); 建议 1~5。
-COOLDOWN_ROUNDS = 2  # 压缩后冷却轮次(防连续轮次反复压缩抖动, 尤其 C4 每次 1 次 LLM 调用, 14.9.6 K2)
+COOLDOWN_ROUNDS = 5  # 压缩后冷却轮次(防连续轮次反复压缩抖动, 尤其 C4 每次 1 次 LLM 调用, 14.9.6 K2) — 小欧-2026-12-12
 
 # ---- 保尾切分(Split-Turn) ————————————————————————
 # 意义: TAIL_TOKEN_RATIO/保尾窗口占可用预算比例; TAIL_TOKEN_MIN/MAX/保尾预算上下限夹取;

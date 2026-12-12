@@ -178,6 +178,11 @@ key 全局唯一，加载自检重复直接拒启。
     2026-12-12 小欧 - 废弃 tuning.agent.max_chunks_without_promote 设置项(名不副实且正常路径永不触发, 三堂会审裁定): ChunkBuffer 直读常量 MAX_CHUNKS_BEFORE_STOP, 行为不变 — 小欧-2026-12-12
     2026-12-12 小欧 - 设置归组定版: tuning.hitl 五键迁入 security 组 HTL 人工确认小节(键名不变, 同域同 Tab); security.access_token 两项自 appearance 组迁入 security 组登录与准入小节(键名不变); agent.subagent 两键改名 tuning.agent.subagent_* 迁入 tuning 组智能体行为小节(旧键废弃); general 13→11 项 — 小欧-2026-12-12
     2026-12-12 小欧 - reasoning_effort 全局下拉 options 改引 app.constants.REASONING_EFFORTS 单源(与 model_service.DEFAULT_PARAM_OPTIONS 共用同一份四值表, 禁再手写字面量) — 小欧-2026-12-12
+    2026-12-12 小欧 - 裁剪冷却轮次登记 tuning.trim.cooldown_rounds 上设置页(message_builder 构造冷却器改读配置, 缺键回落常量, 下一个任务生效); 死常量 TRIM_TARGET_RATIO 删除(全仓无消费方) — 小欧-2026-12-12
+    2026-12-12 小欧 - 裁剪阈值调节系数 tuning.trim.trigger_ratio 范围下限 0.5→0.01(北京老陈裁定, 保持不动; 上限 0.95) — 小欧-2026-12-12
+    2026-12-12 小欧 - tuning.trim.trigger_ratio 缺省 0.8→0.5(与常量 TRIM_TRIGGER_RATIO 同步) — 小欧-2026-12-12
+    2026-12-12 小欧 - 三堂会审整改: C3/T1 预留死常量组整体删除; 六个备用函数取消统一导出; Trim 段注释与冷却生效时机同步订正 — 小欧-2026-12-12
+    2026-12-12 小欧 - tuning.trim.cooldown_rounds 缺省 2→5(北京老陈裁定, 与常量 COOLDOWN_ROUNDS 同步) — 小欧-2026-12-12
 
 """
 from typing import Any, Dict, List, Optional
@@ -696,10 +701,10 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="子智能体委托的墙钟超时（秒），所有类型统一生效；到时强制终止并回收。缺省 3600（1小时），可调范围 5~7200（2小时）"),
         _item("tuning.agent.subagent_max_delegate_depth", "int", "子智能体委托深度上限", 1, range_=[1, 2],
               notice="子智能体可嵌套委托的层数上限：1=子智能体不能再委托，2=允许再委托一层（需目标类型 allow_delegate 开启）。缺省 1；上限硬顶 2 不可超过"),
-        # --- 上下文裁剪 Trim（每轮评估，5 键）— 小欧-2026-10-25
+        # --- 上下文裁剪 Trim（每轮评估，6 键）— 小欧-2026-10-25；冷却轮次登记 — 小欧-2026-12-12
         _item("tuning.trim.max_rounds", "int", "裁剪历史触发轮", 100, range_=[1, 10000],
               notice="用于计算消息数上限(msg_ceiling=max_rounds×2+5)，超出即触发裁剪；调大保留更多原始信息，调小更早裁旧"),
-        _item("tuning.trim.trigger_ratio", "float", "裁剪阈值调节系数", 0.8, range_=[0.5, 0.95],
+        _item("tuning.trim.trigger_ratio", "float", "裁剪阈值调节系数", 0.5, range_=[0.01, 0.95],  # 2026-12-12 小欧 - 下限 0.5→0.01、缺省 0.8→0.5(北京老陈裁定) — 小欧-2026-12-12
               notice="裁剪入口阈值=budget_base×系数(一次方)；裁剪出口队列预算=budget_base×系数²(二次方)；调小更早触发且队列预算更小，调大更晚触发且队列预算更大"),
         _item("tuning.trim.compaction_buffer", "int", "上下文预留空间", 20000, range_=[1000, 100000],
               notice="裁剪预算中扣除的输出预留；不足则裁完 messages 已逼近 context_length"),
@@ -707,6 +712,9 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="裁剪时最近 N 个 FC 工具步(assistant.tool_calls+tool)不参与裁剪，第 N+1 步起按预算整轮裁"),
         _item("tuning.trim.tools_token_reserve", "int", "tools 定义预留", 30000, range_=[5000, 80000],
               notice="tools schema 占用的输入 token 预留；不足则 messages 裁至预算仍会超 context_length 致LLM报400错误"),
+        # 2026-12-12 小欧 - 裁剪冷却轮数登记上页面(原仅代码常量 COOLDOWN_ROUNDS 无配置键) — 小欧-2026-12-12
+        _item("tuning.trim.cooldown_rounds", "int", "裁剪冷却轮次", 5, range_=[0, 20],  # 2026-12-12 小欧 - 缺省 2→5(北京老陈裁定, 与常量 COOLDOWN_ROUNDS 同步) — 小欧-2026-12-12
+              notice="裁剪成功后，接下来多少轮内不再重复裁剪（防连续轮次反复动刀抖动）；0=不冷却、每次触发都裁；调大=裁剪更疏但超限窗口更长；任务开始时读取，改后下一个任务生效（2026-12-12 小欧补注）"),
         # --- 开局压缩 Compaction（超容压摘要，6 键；keep_tail 无消费方已移除）---
         _item("tuning.compaction.start_enabled", "bool", "开局压缩开关", True,
               notice="任务刚开始如果发现以前的对话太长装不下，先自动压成一段摘要再开始干活；关掉则不压、直接硬删"),
