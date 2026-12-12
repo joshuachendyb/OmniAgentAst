@@ -331,7 +331,7 @@ class MessageBuilder:
         self.conversation_history = []
         self.temp_history = []
         self.last_total_tokens = None  # 2026-07-22 - 小欧 - 修复: 清除上一轮残留, 增量裁剪从零开始
-        self._trim_cooldown.mark_compacted()  # 2026-10-25 小欧 每 run 重置冷却计数, 新 run 不继承上轮冷却状态
+        self._trim_cooldown.reset_ready()  # 2026-12-13 小欧 - 新 run 冷却就绪(没裁剪过不冷却, 注入超限首轮即可裁; 原 mark_compacted 复位归零使新任务头5轮必冷 — 北京老陈令订正) — 小欧-2026-12-13
         self._trim_signal_result = None  # 新 run 信号结果清空, 下次 _trim_signal() 重算 — 小欧 2026-10-25
         self._file_ref_rules_injected = False  # history 清空后标记位失效, 下次 init_history 重新判定 — 小欧 2026-10-30
 
