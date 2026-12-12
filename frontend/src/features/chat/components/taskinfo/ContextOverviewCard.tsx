@@ -40,6 +40,8 @@
  *   calc(100vh-58px) 是为浮层底贴视口底设计, 改向上弹后浮层底锚定入口上方(入口下方还有输入框+留白,
  *   距视口底约120~140px), 内容高接近 100vh-58 时顶部 = 58-130 ≈ -72px 溢出。改 maxHeight
  *   calc(100vh-170px)(预留入口到底部140+顶部留白32), 顶部永不超出, 超出走内部滚动 — 商量-2026-11-22
+ * 编辑历史: 2026-12-12 小欧 - 删数据行重复渲染: inject_context.compressed(压缩率成品文字)此前在数据行
+ *   末尾与段右侧各显一次, 删数据行那份, 只保留段右侧(content_link_mode 同排) — 小欧-2026-12-12
  */
 import React, { useState } from 'react';
 import type { ContextOverviewFrame } from '@/types/sse';
@@ -183,9 +185,6 @@ export const ContextOverviewCard: React.FC<Props> = ({
           ) : null}
         </span>
       ) : null}
-      {injectCount && compressedText ? <span> · </span> : null}
-      {/* compressed 是后端成品情况文字, 原样直显不拆不改 —— 无注入时它就是唯一可显的信息 */}
-      {compressedText ? <span>{compressedText}</span> : null}
     </div>
   ) : null;
   const convPart =
