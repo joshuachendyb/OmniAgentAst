@@ -798,6 +798,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
         //   （聊天/设置页同源 MarkdownSlot），文件引用链接 / 表格 / 代码块全吃到；
         //   容器与文本模式同一"纸面"框（同底/同框/同圆角），高度链 flex:1 内滚不变
         <div
+          className="panel-scroll"
           style={{
             flex: 1,
             minHeight: 0,
@@ -828,6 +829,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
         /* 文本/代码模式：逐行 flex 行（行号列 + 正文），代码走 prism 高亮 */
         <pre
           ref={preRef}
+          className="panel-scroll"
           onMouseUp={takeSelection}
           style={{
             margin: 0,

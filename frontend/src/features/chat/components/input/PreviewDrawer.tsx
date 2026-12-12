@@ -184,6 +184,7 @@ const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
       return (
         <>
           <pre
+            className="panel-scroll"
             style={{
               margin: 0,
               padding: Spacing.SM,

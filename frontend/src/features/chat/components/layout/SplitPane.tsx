@@ -334,6 +334,7 @@ const SplitPane: React.FC<SplitPaneProps> = ({
     >
       {/* 左侧面板 */}
       <div
+        className="panel-scroll"
         style={{
           width: fullLeft ? undefined : (leftW ?? undefined),
           flex: fullLeft ? '1 1 0' : undefined,

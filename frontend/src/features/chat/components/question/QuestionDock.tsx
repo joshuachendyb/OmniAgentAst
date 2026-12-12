@@ -213,7 +213,12 @@ export function QuestionDock({ controller }: QuestionDockProps) {
           </div>
         ) : null
       }
-      bodyStyle={{ maxHeight: 'min(360px, 50vh)', overflowY: 'auto' }}
+      bodyStyle={{
+        maxHeight: 'min(360px, 50vh)',
+        overflowY: 'auto',
+        scrollbarWidth: 'thin',
+        scrollbarColor: '#bfbfbf transparent', // 2026-12-12 小欧 - 与 .panel-scroll 同色(BORDER.STRONG) — 小欧-2026-12-12
+      }}
       gap={Spacing.LG}
       footer={
         // 最小化只剩一条标题栏(它的意义就是让位给会话区), 底部动作一并收起;

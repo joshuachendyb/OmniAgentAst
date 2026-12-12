@@ -361,6 +361,7 @@ const TaskInfoBar: React.FC<TaskInfoBarProps> = ({
           maxHeight: '40vh', // v4.1: 浮层卡片内滚, 不撑 TaskInfoBar 高度
           overflowY: 'auto',
           scrollbarWidth: 'thin',
+          scrollbarColor: '#bfbfbf transparent', // 2026-12-12 小欧 - 与 .panel-scroll 同色(BORDER.STRONG) — 小欧-2026-12-12
         }}
       >
         {info.processEvents.map((e) => (

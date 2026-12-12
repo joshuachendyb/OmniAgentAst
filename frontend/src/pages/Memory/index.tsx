@@ -24,6 +24,7 @@ const MemoryPage: React.FC = () => {
   return (
     <ConfigProvider locale={zhCN} theme={PAGE_THEME_CACHE[density]}>
       <div
+        className="panel-scroll"
         style={{
           padding: Spacing.MD,
           height: '100%',

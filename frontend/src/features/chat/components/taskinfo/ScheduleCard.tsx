@@ -184,6 +184,8 @@ export function ScheduleCard({ list, compact }: ScheduleCardProps) {
       bodyStyle={{
         maxHeight: Size.PANEL_LIST_MAX_H,
         overflowY: 'auto',
+        scrollbarWidth: 'thin',
+        scrollbarColor: '#bfbfbf transparent', // 2026-12-12 小欧 - 与 .panel-scroll 同色 — 小欧-2026-12-12
       }}
       footer={
         // 2026-11-22 商量 - 底部脚注改进度汇总(4/6 已完成): 用户令"进度汇总应在底部而非标题行"("两个位置反了"),

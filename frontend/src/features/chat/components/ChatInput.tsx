@@ -1047,6 +1047,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
             并支持 ↑↓/Enter/Esc 键盘操作 + 当前项高亮。 */}
         {atOpen && atHits.length > 0 && (
           <div
+            className="panel-scroll"
             role="listbox"
             aria-label="文件候选"
             style={{

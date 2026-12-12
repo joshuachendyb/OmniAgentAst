@@ -522,6 +522,7 @@ const AppLayout: React.FC<LayoutProps> = ({
           - 左：Card 与左侧菜单的间距（当前值：6px）
         */}
         <Content
+          className="panel-scroll"
           style={{
             margin: 0,
             // 2026-10-20 小欧 - 底10→4(北京老陈令: 红框留白压缩), 其余三边不变; 2026-11-02 收口: 6=Spacing.SM, 4=Spacing.XS(零视差) — 小欧-2026-11-02

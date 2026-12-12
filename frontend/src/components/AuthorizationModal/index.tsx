@@ -666,6 +666,7 @@ const AuthorizationModal: React.FC<AuthorizationModalProps> = ({
               高度与行高都由令牌推导(4 行 × 12px 字 × 行高 1.5), 不再写 72/18 这类裸值;
               boxSizing:content-box 保证内容区正好 4 行(边框与内距不占行)—— 小欧-2026-09-16 原注保留 */}
           <div
+            className="panel-scroll"
             style={{
               height: FontSize.SECONDARY * LineHeight.BODY * PARAMS_ROWS,
               overflow: 'auto',

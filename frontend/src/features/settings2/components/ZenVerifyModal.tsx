@@ -317,7 +317,7 @@ const ZenVerifyModal: React.FC<{
         width="form"
         title="历史验证报告"
       >
-        <div style={{ maxHeight: 360, overflow: 'auto' }}>
+        <div className="panel-scroll" style={{ maxHeight: 360, overflow: 'auto' }}>
           {reports.length === 0 ? (
             <Empty description="暂无历史报告" />
           ) : (
@@ -352,6 +352,7 @@ const ZenVerifyModal: React.FC<{
           <>
             <Divider style={{ margin: `${Spacing.SM}px 0` }} />
             <pre
+              className="panel-scroll"
               style={{
                 margin: 0,
                 maxHeight: 260,

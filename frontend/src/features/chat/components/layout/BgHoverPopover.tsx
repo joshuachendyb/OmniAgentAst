@@ -3,6 +3,7 @@
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: tone 按状态精确映射(运行中蓝/失联 alert/完成 ok/失败 error/取消 neutral); 浮层整体限高单滚动; 调用链超 8 项折叠; shell 结果传 outputFile; 发起任务显示任务名; 浮层加 role=dialog - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); paused 文案入 STATE_TEXT 统一映射(删行尾特判) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 状态文案与 tone 改用 streams/bgTaskState 单源(BG_STATE_LABEL/bgTaskTone, 与胶囊/工具行同口径): paused 取 neutral 灰不再走运行中蓝 — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - 行序按北京老陈定版: 状态→所属任务(截断20字)→开始时间→label→耗时, 终态加结束时间→输出结果(shell取outfile目录/delegate取summary); 容器挂 panel-scroll 细滚动条 — 小欧-2026-12-12
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -90,31 +91,49 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     : '';
 
   const baseRows = useMemo<PillTipRow[]>(() => {
+    // 行序(北京老陈 2026-12-12 定): 状态 → 所属任务(截断20字) → 开始时间 → label → 耗时;
+    // 终态再加 结束时间 → 输出结果(shell 取 outfile 所在目录, delegate 取一句话结论)。
+    const timeText = (iso: string | null | undefined): string => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (!Number.isFinite(d.getTime())) return '';
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
+    const ownerRaw = (ownerTitle ?? '（未知任务）').replace(/\s+/g, ' ').trim();
+    const ownerShort = ownerRaw.length > 20 ? `${ownerRaw.slice(0, 20)}…` : ownerRaw;
     const rows: PillTipRow[] = [
-      {
-        label: task.kind === 'delegate' ? '任务' : '命令',
-        value: task.label || '（无摘要）',
-        mono: true,
-      },
       {
         label: '状态',
         value: reasonText ? `${stateText} · ${reasonText}` : stateText,
       },
       {
-        label: '发起任务',
-        value: task.ownerTaskId
-          ? `${ownerTitle ?? '（未知任务）'} · ${task.ownerTaskId}`
-          : '—',
+        label: '所属任务',
+        value: task.ownerTaskId ? ownerShort : '—',
       },
     ];
-    const elapsed = formatElapsed(task.startedAt, task.finishedAt, nowMs);
-    const resultText = task.result.summary || task.result.ref;
-    if (elapsed) rows.push({ label: '耗时', value: elapsed });
+    const started = timeText(task.startedAt);
+    if (started) rows.push({ label: '开始时间', value: started });
     rows.push({
-      label: '结果',
-      value: resultText || (isTerminal ? '（无结果摘要）' : '（运行中为空）'),
-      mono: !task.result.summary && !!task.result.ref,
+      label: task.kind === 'delegate' ? '任务' : '命令',
+      value: task.label || '（无摘要）',
+      mono: true,
     });
+    const elapsed = formatElapsed(task.startedAt, task.finishedAt, nowMs);
+    if (elapsed) rows.push({ label: '耗时', value: elapsed });
+    if (isTerminal) {
+      const ended = timeText(task.finishedAt);
+      if (ended) rows.push({ label: '结束时间', value: ended });
+      if (task.kind === 'shell') {
+        const dir = (task.result.ref || '').replace(/[\\/][^\\/]*$/, '');
+        rows.push({ label: '输出结果', value: dir || '—', mono: !!dir });
+      } else {
+        rows.push({
+          label: '输出结果',
+          value: task.result.summary || '（无结果摘要）',
+        });
+      }
+    }
     return rows;
   }, [task, stateText, reasonText, isTerminal, nowMs, ownerTitle]);
 
@@ -145,6 +164,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
 
   return (
     <div
+      className="panel-scroll"
       role="dialog"
       aria-label={`后台任务详情：${task.label}`}
       style={{

@@ -384,7 +384,7 @@ const ErrorDetail: React.FC<ErrorDetailProps> = memo(
               >
                 查看堆栈信息
               </summary>
-              <pre style={stackPreStyle}>{errorStack}</pre>
+              <pre className="panel-scroll" style={stackPreStyle}>{errorStack}</pre>
             </details>
           )}
         </div>

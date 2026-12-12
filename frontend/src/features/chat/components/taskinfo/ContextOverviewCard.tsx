@@ -250,6 +250,8 @@ export const ContextOverviewCard: React.FC<Props> = ({
         //   顶部永不超出; 代价是内容显示高度少 112px, 超出走内部滚动(overflowY 已有)。
         maxHeight: 'calc(100vh - 170px)',
         overflowY: 'auto',
+        scrollbarWidth: 'thin',
+        scrollbarColor: '#bfbfbf transparent', // 2026-12-12 小欧 - 与 .panel-scroll 同色 — 小欧-2026-12-12
         display: 'flex',
         flexDirection: 'column',
         gap: Spacing.SM,

@@ -82,6 +82,7 @@ const InputHistoryPanel: React.FC<InputHistoryPanelProps> = ({
 
   const content = (
     <div
+      className="panel-scroll"
       style={{
         width: PANEL_W,
         maxHeight: PANEL_MAX_H,

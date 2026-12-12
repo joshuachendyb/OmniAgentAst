@@ -225,7 +225,7 @@ export function SettingsModal({
           maxHeight: bodyMaxHeight,
           overflowY: 'auto',
           scrollbarWidth: 'thin',
-          scrollbarColor: '#d9d9d9 transparent',
+          scrollbarColor: '#bfbfbf transparent', // 2026-12-12 小欧 - 与 .panel-scroll 同色(BORDER.STRONG) — 小欧-2026-12-12
         };
 
   return (

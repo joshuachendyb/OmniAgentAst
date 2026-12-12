@@ -213,6 +213,7 @@ export const FileTrailPanel: React.FC<FileTrailPanelProps> = ({
       {expanded && (
         <div
           id="file-trail-body"
+          className="panel-scroll"
           style={{
             flex: 1,
             minHeight: 0,

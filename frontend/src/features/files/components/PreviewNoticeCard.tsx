@@ -119,6 +119,7 @@ export const PreviewNoticeCard: React.FC<PreviewNoticeCardProps> = ({
 
   return (
     <div
+      className="panel-scroll"
       style={{
         height: '100%',
         display: 'flex',

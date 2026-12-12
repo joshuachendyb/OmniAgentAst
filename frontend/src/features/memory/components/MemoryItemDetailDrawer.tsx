@@ -236,6 +236,7 @@ export const MemoryItemDetailDrawer: React.FC<Props> = ({
           <Section title="结构化事实">
             {structured ? (
               <pre
+                className="panel-scroll"
                 style={{
                   margin: 0,
                   padding: Spacing.MD,

@@ -480,7 +480,7 @@
    这里只留 6px 拇指、轨道透明, 让"还能往下滚"这件事被看见而不抢内容(firefox 走 scrollbar-width)。 */
 .panel-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #d9d9d9 transparent;
+  scrollbar-color: #bfbfbf transparent; /* 2026-12-12 小欧 - 拇指改系统色板 BORDER.STRONG(#bfbfbf, stepStyles), 原 #d9d9d9 在白底上过浅看不见 — 小欧-2026-12-12 */
   overscroll-behavior: contain;
 }
 .panel-scroll::-webkit-scrollbar {
@@ -488,7 +488,7 @@
   height: 6px;
 }
 .panel-scroll::-webkit-scrollbar-thumb {
-  background: #d9d9d9;
+  background: #bfbfbf; /* 同上: 系统 BORDER.STRONG 深一档 */
   border-radius: 3px;
 }
 .panel-scroll::-webkit-scrollbar-track {

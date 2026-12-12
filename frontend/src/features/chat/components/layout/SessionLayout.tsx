@@ -166,6 +166,7 @@ const SessionLayout: React.FC<SessionLayoutProps> = ({
                 }}
               />
               <div
+                className="panel-scroll"
                 style={{
                   flex: 1,
                   minHeight: 0,

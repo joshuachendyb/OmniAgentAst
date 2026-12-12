@@ -171,6 +171,8 @@ const TrustPanel: React.FC<TrustPanelProps> = ({ sessionId, compact }) => {
           bodyStyle={{
             maxHeight: Size.PANEL_LIST_MAX_H,
             overflowY: 'auto',
+            scrollbarWidth: 'thin',
+            scrollbarColor: '#bfbfbf transparent', // 2026-12-12 小欧 - 与 .panel-scroll 同色 — 小欧-2026-12-12
           }}
           footer="信任仅免确认弹窗，危险操作仍会被拦截"
         >

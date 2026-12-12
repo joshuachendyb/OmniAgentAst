@@ -317,6 +317,9 @@ export const codeBlockStyle = {
   wordBreak: 'normal',
   overflow: 'auto',
   maxHeight: '400px',
+  // 2026-12-12 小欧 - 与 .panel-scroll 同款细滚动条(BORDER.STRONG), 代码块滚动条不再裸粗 — 小欧-2026-12-12
+  scrollbarWidth: 'thin',
+  scrollbarColor: '#bfbfbf transparent',
 } as const;
 
 /**

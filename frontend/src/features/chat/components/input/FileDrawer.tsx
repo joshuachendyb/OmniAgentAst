@@ -1605,7 +1605,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
                 {`合集 ${packs.length}/${packLimits.max_packs}`}
               </div>
             )}
-            <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+            <div className="panel-scroll" style={{ maxHeight: 220, overflowY: 'auto' }}>
               {packs.length === 0 ? (
                 <div style={{ ...metaStyle, padding: '2px 10px' }}>
                   暂无合集
@@ -1891,7 +1891,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
               </div>
             )}
 
-            <div style={{ maxHeight: 440, overflowY: 'auto' }}>
+            <div className="panel-scroll" style={{ maxHeight: 440, overflowY: 'auto' }}>
               {renderRows()}
             </div>
           </div>

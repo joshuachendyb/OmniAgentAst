@@ -1176,6 +1176,7 @@ const ParamsPanel: React.FC<ParamsPanelProps> = ({
         </span>
       </div>
       <div
+        className="panel-scroll"
         style={{
           padding: Spacing.SM,
           // 仅内容区滚动, 头部(工具名/Segmented/复制/✕)常驻可见; 行数不裁剪

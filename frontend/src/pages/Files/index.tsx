@@ -270,6 +270,7 @@ const SplitPane: React.FC<{
       }}
     >
       <div
+        className="panel-scroll"
         style={{
           width: leftW,
           minWidth: MIN_LEFT_W,
@@ -307,6 +308,7 @@ const SplitPane: React.FC<{
         }}
       />
       <div
+        className="panel-scroll"
         style={{
           flex: 1,
           minHeight: 0,
@@ -912,7 +914,7 @@ const FilesPage: React.FC = () => {
     </div>
   ) : (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <div className="panel-scroll" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         {/* 2026-10-23 小欧 - 目录加载提示（scanNotices）已移至工具条「多选引用」提示之后同一行，
             不再占用树顶空间 — 小欧-2026-10-23 */}
         <FilesTree

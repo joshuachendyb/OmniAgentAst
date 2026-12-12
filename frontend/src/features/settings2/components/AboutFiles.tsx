@@ -282,6 +282,7 @@ export const AboutFiles: React.FC<AboutFilesProps> = ({ kind }) => {
         )}
         {!loading && !error && content && (
           <div
+            className="panel-scroll"
             style={{
               display: 'grid',
               gridTemplateColumns: 'auto 1fr',
