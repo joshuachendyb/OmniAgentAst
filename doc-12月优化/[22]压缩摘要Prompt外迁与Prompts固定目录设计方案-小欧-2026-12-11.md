@@ -1,8 +1,8 @@
 # [22] 压缩摘要 Prompt 外迁与 Prompt 资产固定目录设计方案
 
-**版本**: v1.7
+**版本**: v1.8
 **创建时间**: 2026-12-11 14:42:24
-**更新时间**: 2026-12-11 18:55:00
+**更新时间**: 2026-12-12 08:53:41
 **编写人**: 小欧
 
 ## 版本历史
@@ -17,6 +17,7 @@
 | v1.5 | 2026-12-11 15:45:00 | 小欧 | 评审问题整改：P1 增量规则句留 system 模板主体、user 尾句独立，消除角色二义并补角色断言；P2 段史纠正为六段→七段；P3 目录更名 promptassets/ 避与代码包 app/services/prompts/ 同名；P4 明确新建 tuning.subagent 节点并统一点路径读取；P5 段清单/正则/校验整体原子刷新；P6 L2 归属改按结构判定；P7 补 SPA 路径的 get_frozen_dir 依据 |
 | v1.6 | 2026-12-11 15:58:00 | 小欧 | 目录命名去下划线统一为 promptassets（原下划线形式弃用）；全文路径与解析点同步为 get_promptassets_dir |
 | v1.7 | 2026-12-11 18:55:00 | 小欧 | 三堂会审整改：L2 语义定音（可整体缺省、至多归属唯一 L1 段）并与 3.3/3.5 表述统一；3.4 接口名更正为 get_summary_spec |
+| v1.8 | 2026-12-12 08:53:41 | 小欧 | 联合审查整改：配置键名订正为 `*_template_filename`/`baseline_filename`（与实现一致，不走双键兼容）；迁移步骤同步最终态——根目录回退已删、只认 promptassets/；校验清单中头部指令区非空、增量规则句非空降格为维护提醒（实现无此二分支）；三处路径行号刷新（config.py 300/284/275） |
 
 ---
 
@@ -75,17 +76,17 @@
 
 ### 3.1 固定目录与解析锚点
 
-- 目录名固定为 `promptassets`（刻意避开与既有 Python 包 `backend/app/services/prompts/`（`system_prompts.py`/`system_adapter.py` 等，属代码包）同名：二者无关，前者是代码模块、后者是代码外文案资产目录），位于代码库根之下；解析锚点复用现成公开 API `get_code_root()`（`app/config.py:311`）：
+- 目录名固定为 `promptassets`（刻意避开与既有 Python 包 `backend/app/services/prompts/`（`system_prompts.py`/`system_adapter.py` 等，属代码包）同名：二者无关，前者是代码模块、后者是代码外文案资产目录），位于代码库根之下；解析锚点复用现成公开 API `get_code_root()`（`app/config.py:300`）：
   - 开发态：`F:\OmniAgentAs-01\promptassets\`
-  - SPA 部署态：`E:\OmniAgent-SPA\promptassets\`（部署脚本加一行目录拷贝）。依据：`get_code_root()` 内部走 `_get_code_root()`（`app/config.py:295`），frozen 打包态经 `get_frozen_dir()`（`app/config.py:286`）返回 `sys.executable` 所在目录（exe 旁，资源由 spec datas 部署），故 SPA 固定取 exe 所在根。
+  - SPA 部署态：`E:\OmniAgent-SPA\promptassets\`（部署脚本加一行目录拷贝）。依据：`get_code_root()` 内部走 `_get_code_root()`（`app/config.py:284`），frozen 打包态经 `get_frozen_dir()`（`app/config.py:275`）返回 `sys.executable` 所在目录（exe 旁，资源由 spec datas 部署），故 SPA 固定取 exe 所在根。
 - `app/config.py` 新增唯一解析点 `get_promptassets_dir()` 与文件名解析：只接受 basename，解析后路径必须位于 `promptassets/` 目录内，拒绝 `../` 等路径穿越；摘要模板与子智能体边界两个加载器统一经此解析，禁止各写一套找文件逻辑。
 
 ### 3.2 目录文件清单与配置键
 
 | 文件（promptassets/ 内） | 内容 | 配置键（可改名，缺省即表中文件名） |
 |----|------|----------|
-| `compaction_summary_template.txt` | `%%TAIL%%` 分隔行以上为 system 模板主体（一级头部指令 + 二级段标题与描述〔初始七段，数量由文件定义〕 + 末行增量重写规则句，整段随 system 发送）；分隔行以下为独立的 user 尾句（即 `_SUMMARY_TAIL_USER`），不并入 system | `tuning.compaction.summary_template_file`（现状 `tuning.compaction` 节点已存在，仅新增该键） |
-| `SubagentTools.md` | 子智能体边界 frontmatter（defaults + types） | `tuning.subagent.baseline_file`（现状 config.yaml 无 `tuning.subagent` 节点，需新建） |
+| `compaction_summary_template.txt` | `%%TAIL%%` 分隔行以上为 system 模板主体（一级头部指令 + 二级段标题与描述〔初始七段，数量由文件定义〕 + 末行增量重写规则句，整段随 system 发送）；分隔行以下为独立的 user 尾句（即 `_SUMMARY_TAIL_USER`），不并入 system | `tuning.compaction.summary_template_filename`（现状 `tuning.compaction` 节点已存在，仅新增该键） |
+| `SubagentTools.md` | 子智能体边界 frontmatter（defaults + types） | `tuning.subagent.baseline_filename`（现状 config.yaml 无 `tuning.subagent` 节点，需新建） |
 
 ### 3.3 模板文本格式规范（文件分层与标题分级）
 
@@ -126,7 +127,7 @@
 
 **原子刷新**：正文、L1/L2 清单、`_SECTION_RE` 正则与 `_sections_complete` 校验清单属于同一个解析产物，必须封成一个不可变缓存对象，按 (路径, mtime, size) 一次构建、整体替换；禁止分段刷新，避免"正文已换、校验清单仍旧"的中间态。
 
-分级校验（3.5 的具体口径，只验结构自洽、不锁数量）：头部指令区非空；L1 清单非空且段名不重复；L2 清单内子项名不重复且至多归属唯一 L1 段（L2 可整体缺省）；增量规则句非空；`%%TAIL%%` 分隔行有且仅有一条、独占一行；user 尾句非空。任一不符 → 整文件判定无效，回退内建常量并 warning。维护提醒：头部指令区中的段数表述（如"输出七段"）是纯文本、解析器不校对，增删段时须同步手改该数字，否则模板与指令不一致（不影响校验通过，但影响模型输出）。
+分级校验（3.5 的具体口径，只验结构自洽、不锁数量）：L1 清单非空且段名不重复；L2 清单内子项名不重复且至多归属唯一 L1 段（L2 可整体缺省）；`%%TAIL%%` 分隔行有且仅有一条、独占一行；user 尾句非空。任一不符 → 整文件判定无效，回退内建常量并 warning。维护提醒（2026-12-12 小欧 降格）：头部指令区与增量规则句的非空性为维护提醒、非硬校验（实现无此二分支，模板完整性由金样比对测试与 L1 清单校验间接保障）；头部指令区中的段数表述（如"输出七段"）是纯文本、解析器不校对，增删段时须同步手改该数字，否则模板与指令不一致（不影响校验通过，但影响模型输出）。
 
 ### 3.4 加载与热更新
 
@@ -136,7 +137,7 @@
 
 ### 3.5 校验规则
 
-- 摘要模板文件按 3.3 分级校验（结构自洽口径）：头部指令区非空、L1 清单非空且段名不重复、L2 清单内不重复、增量规则句非空、`%%TAIL%%` 有且仅有一条、user 尾句非空；数量不设上下限，由文件定义，缺一即判定无效；
+- 摘要模板文件按 3.3 分级校验（结构自洽口径）：L1 清单非空且段名不重复、L2 清单内不重复、`%%TAIL%%` 有且仅有一条、user 尾句非空；数量不设上下限，由文件定义，缺一即判定无效（头部指令区与增量规则句非空为维护提醒、非硬校验 — 小欧 2026-12-12）；
 - SubagentTools.md 沿用现行校验（frontmatter 可解析、四个内置类型保留），不新增规则。
 
 ### 3.6 为什么用 txt：解析差异与准确性保证
@@ -153,7 +154,7 @@
 准确性靠五重保证，不靠格式运气：
 
 1. **行格式严格**：L1 标题行须行首匹配 `- <段名>:`、L2 须匹配两空格 + `[n] <子项>:`、分隔行须整行等于 `%%TAIL%%`；不符合的"伪标题"不被认作结构，校验随即失败；
-2. **分级校验 + 自动解析**（3.3/3.5）：头部区非空、L1 清单非空且不重复、L2 清单不重复、增量规则句非空、user 尾句非空，结构性错误在加载时被拦下；段数本身不限，由标题行解析结果定义、并同步为运行时校验清单（代码常量仅兜底），文件增删段与代码侧天然一致、不存在双源漂移；
+2. **分级校验 + 自动解析**（3.3/3.5）：L1 清单非空且不重复、L2 清单不重复、user 尾句非空（头部区与增量规则句为维护提醒、非硬校验），结构性错误在加载时被拦下；段数本身不限，由标题行解析结果定义、并同步为运行时校验清单（代码常量仅兜底），文件增删段与代码侧天然一致、不存在双源漂移；
 3. **编码与换行归一**：按 UTF-8 严格解码（解码失败判无效，不做 GBK 兜底猜测，避免乱码静默发出）；CRLF 归一为 LF 后再切分；
 4. **失效回退**：任一校验失败整文件回退代码内建常量并 warning（第四章），改坏文件最坏是"文案没换上"，不会产出错误结构的摘要；
 5. **金样对比测试 + 角色断言**（第八章第 1 项扩充）：初版 txt 剥注释区后与外迁前代码常量逐行比对一致，保证不丢字、不增字；同时断言组装消息的角色与顺序——system 消息末尾含增量规则句、user 消息为 `_SUMMARY_TAIL_USER`，确保外迁未改变 system→历史→user 的角色构成；后续人工改文案则在编辑历史注释块留痕，diff 可审。
@@ -174,16 +175,16 @@
 1. 文件名只取 basename 且限定在 `promptassets/` 内，配置写错路径不会读到任意文件；
 2. 模板校验失败只影响文案来源切换（回退内建并告警），不抛异常进入摘要主链；
 3. 子智能体边界维持现行 fail-closed 语义，目录迁移不改变授权口径；
-4. 配置隔离：promptassets 目录只由 `get_code_root()` 解析，与 config 路径无关（改 `OMNI_CONFIG_PATH` 不改变它）；单元测试须经 `summary_template_file` 配置键指向测试副本（或置空文件名）验证，不得读仓库真实模板文件。
+4. 配置隔离：promptassets 目录只由 `get_code_root()` 解析，与 config 路径无关（改 `OMNI_CONFIG_PATH` 不改变它）；单元测试须经 `summary_template_filename` 配置键指向测试副本（或置空文件名）验证，不得读仓库真实模板文件。
 
 ## 六、部署与迁移步骤
 
 1. 仓库根新建 `promptassets/`（避与代码包 `app/services/prompts/` 同名），写入 `compaction_summary_template.txt`（`%%TAIL%%` 以上 = 2.1 全文，末行保留增量重写规则句仍作 system 模板；`%%TAIL%%` 以下 = `summary.py` 现行 `_SUMMARY_TAIL_USER` 原文，加载后作独立 user 消息）与迁入的 `SubagentTools.md`；
 2. `app/config.py` 新增 `get_promptassets_dir()` 解析点；`summary_prompt.py` 增加加载器与校验（正文与校验清单作为同一缓存对象原子替换）；`summary.py` 的 `_SUMMARY_TAIL_USER` 改由加载结果驱动，`_SUMMARY_SECTIONS` 常量降级为兜底清单、`_SECTION_RE`/`_sections_complete` 改按解析清单运行时构建（旧摘要不重校验，只管新生成摘要）；
-3. `subagent_baseline.py` 的 `_resolve_path()` 改优先读 `promptassets/` 内文件、根目录旧路径作回退并打 warning；回退期保留仓库根旧 `SubagentTools.md` 不动；
-4. 下个版本删除回退代码的同一提交内，同步删除仓库根旧 `SubagentTools.md`；
+3. `subagent_baseline.py` 的 `_resolve_path()` 只读 `promptassets/` 内文件（2026-12-12 小欧 同步最终态：根目录回退与仓库根旧 `SubagentTools.md` 已于 `ac07b9c82` 删除，不再有回退链）；
+4. 根目录旧 `SubagentTools.md` 已随上一步删除（原"下个版本删除"计划提前并已落地）；
 5. SPA 部署脚本增加 `promptassets/` 目录拷贝（到 SPA 根 `promptassets/`，即 exe 旁，依据 3.1 的 `get_frozen_dir()` 结论），8100/8500 各重启验证一次；
-6. `config.yaml` 新增两个文件名的配置键（缺省值即 3.2 表中文件名，仓库配置与 SPA 配置同步）：在既有 `tuning.compaction` 下新增 `summary_template_file`；**当前无 `tuning.subagent` 节点，需新建该节点并加 `baseline_file`**；两个加载器统一用 `get_config().get('tuning.compaction.summary_template_file')` 与 `get_config().get('tuning.subagent.baseline_file')` 点路径读取，与 `Config.get()` 现有点路径口径一致。
+6. `config.yaml` 新增两个文件名的配置键（缺省值即 3.2 表中文件名，仓库配置与 SPA 配置同步）：在既有 `tuning.compaction` 下新增 `summary_template_filename`；**当前无 `tuning.subagent` 节点，需新建该节点并加 `baseline_filename`**；两个加载器统一用 `get_config().get('tuning.compaction.summary_template_filename')` 与 `get_config().get('tuning.subagent.baseline_filename')` 点路径读取，与 `Config.get()` 现有点路径口径一致。
 
 ## 七、实施分期
 
@@ -195,9 +196,9 @@
 ## 八、验证方案
 
 1. 单元测试：模板文件缺失 → 回退内建；模板无 L1 标题行/段名重复/`%%TAIL%%` 缺失或重复 → 回退内建并告警；`%%TAIL%%` 切分正确；文件名含路径穿越 → 拒绝并回退默认名；金样比对：初版 txt 剥注释区后与外迁前代码常量逐行一致；**消息角色/顺序断言：增量重写规则句落在 system 模板、`_SUMMARY_TAIL_USER` 作为独立 user 消息，顺序为 system→历史→user**；
-2. 配置切换：改 `summary_template_file` 指向改名副本，生成摘要使用新模板，改回配置即恢复；
+2. 配置切换：改 `summary_template_filename` 指向改名副本，生成摘要使用新模板，改回配置即恢复；
 3. 热更新：修改模板文件内容后不重启，连续两次摘要生成第二次生效；
-4. 子智能体：移位后委托边界（deny 清单、allow_tools）与移位前逐项一致；模拟 promptassets/ 内文件缺失时回退根目录旧文件（回退期内）；
+4. 子智能体：移位后委托边界（deny 清单、allow_tools）与移位前逐项一致；promptassets/ 内文件缺失时按空清单 fail-closed（无根目录回退，回退链已删）；
 5. 回归：`test_client_sdk_adapter.py` 等相关测试全过；8100 新开 muse 长任务，摘要生成正常且段落结构与模板清单一致；
 6. 段数增减：txt 中新增一节标题行 → 解析清单 +1、生成摘要含新节且校验通过；删除一节 → 清单同步缩小、下一次生成不再要求该节；Progress 下增删 L2 子项同理。
 
