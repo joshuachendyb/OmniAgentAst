@@ -2,12 +2,13 @@
 # 2026-12-11 小欧 - 文件迁入 promptassets/ 固定目录: _resolve_path 优先新解析点, 根目录旧位置仅作迁移回退并告警 — 小欧-2026-12-11
 # 2026-12-11 小欧 - 三堂会审整改: 删除根目录旧位置回退链(迁移结束), 文件只认 promptassets/, 缺失仍 fail-closed 空清单 — 小欧-2026-12-11
 # 2026-12-12 小欧 - 解码防御: 四处读取改 utf-8-sig 且捕获 UnicodeError(BOM 不再静默空清单, GBK 不再击穿注册期) — 小欧-2026-12-12
+# 2026-12-12 小欧 - deny 侧收口: 基线不可读/解码失败/无 frontmatter 时 allow 仍空但保留硬编码最小禁令, 分类/具名禁令不再同步清空(fail-open) — 小欧-2026-12-12
 """subagent_baseline — 读取子智能体边界文件 SubagentTools.md（YAML frontmatter），按子智能体 类型解析工具边界 — 小欧 2026-11-29
 
-定位: 代码根 `promptassets/`(固定目录), 缺失按空清单 fail-closed(无回退) — 小欧 2026-12-11
+定位: 代码根 `promptassets/`(固定目录) — 小欧 2026-12-11
 模式照 project_context.py（get_code_root 定位 + 大小写不敏感）；解析用 yaml.safe_load 读 frontmatter，稳定可靠。
-frontmatter 结构：defaults(共享禁止清单) + types(每类型 allow_tools)。代码内不写死任何名单。
-文件缺失/格式错误返回空清单（不回落硬编码），写/删/未知工具由 action_kind 元数据判定拒绝（fail-closed）。
+frontmatter 结构：defaults(共享禁止清单) + types(每类型 allow_tools)。代码内仅保留最小禁令兜底名单。
+文件正常时三份清单全来自文件；不可读/解码失败/无 frontmatter 时 allow 返回空清单(fail-closed)，deny 保留硬编码最小禁令(防 fail-open) — 小欧 2026-12-12
 """
 from typing import Dict, Set, Tuple
 
@@ -19,6 +20,13 @@ from app.tools.agent.subagent_config import BUILTIN_AGENT_IDS
 from app.tools.tool_types import ToolCategory
 
 BASELINE_FILE = "SubagentTools.md"
+
+# 硬编码最小禁令: 与 promptassets/SubagentTools.md defaults 同步, 仅基线不可读/不可解码/无 frontmatter 时启用 — 小欧 2026-12-12
+_MINIMAL_DENY_CATEGORIES = frozenset({
+    ToolCategory.AGENT, ToolCategory.SYSTEM, ToolCategory.MEDIA,
+    ToolCategory.WIN_REGISTRY, ToolCategory.DESKTOP, ToolCategory.TIMER,
+})
+_MINIMAL_DENY_TOOLS = frozenset({"question", "schedule", "subagent"})
 
 
 def _resolve_path() -> str:
@@ -60,21 +68,32 @@ def _as_str_set(value) -> Set[str]:
 Baseline = Tuple[Set[ToolCategory], Set[str], Dict[str, Set[str]]]
 
 
+def _minimal_deny_baseline() -> Baseline:
+    """基线加载失败时兜底: allow 全空(fail-closed), deny 保留最小禁令防 fail-open; 返回新集合防调用方污染常量 — 小欧 2026-12-12"""
+    return (set(_MINIMAL_DENY_CATEGORIES), set(_MINIMAL_DENY_TOOLS), {})
+
+
 def load_baseline() -> Baseline:
-    """返回 (deny_categories, deny_tools, allow_map) — 全部来自文件，代码无硬编码 — 小欧 2026-11-29"""
-    path = _resolve_path()
-    empty: Baseline = (set(), set(), {})
+    """返回 (deny_categories, deny_tools, allow_map) — 正常时全部来自文件; 失败时 allow 空 + 最小 deny 兜底 — 小欧 2026-11-29 / 2026-12-12"""
+    try:
+        path = _resolve_path()
+    except Exception as e:  # 路径解析异常与读写异常同口径收敛到最小禁令兜底, 不得穿透委托链 — 小欧 2026-12-12
+        logger.warning(f"[subagent_baseline] {BASELINE_FILE} 路径解析失败: {e}，按最小禁令兜底处理")
+        return _minimal_deny_baseline()
     try:
         with open(path, "r", encoding="utf-8-sig") as f:  # 2026-12-12 小欧 - utf-8-sig 兼容 BOM, 防静默空清单
             text = f.read()
-    except (OSError, UnicodeError):  # 2026-12-12 小欧 - 解码错误非 OSError 子类, 须显式捕获走 fail-closed 空清单
-        logger.warning(f"[subagent_baseline] {BASELINE_FILE} 不存在，按空清单处理（无硬编码回落）")
-        return empty
+    except UnicodeError as e:  # 解码错误非 OSError 子类, 须单独捕获并记明路径与异常, 不得与文件不存在混报 — 小欧 2026-12-12
+        logger.warning(f"[subagent_baseline] {BASELINE_FILE} 解码失败({path}, encoding=utf-8-sig): {e}，按最小禁令兜底处理")
+        return _minimal_deny_baseline()
+    except OSError as e:
+        logger.warning(f"[subagent_baseline] {BASELINE_FILE} 不可读({path}): {e}，按最小禁令兜底处理")
+        return _minimal_deny_baseline()
 
     meta = _parse_frontmatter(text)
     if not meta:
-        logger.warning(f"[subagent_baseline] {BASELINE_FILE} 无有效 frontmatter，按空清单处理")
-        return empty
+        logger.warning(f"[subagent_baseline] {BASELINE_FILE} 无有效 frontmatter，按最小禁令兜底处理")
+        return _minimal_deny_baseline()
 
     defaults = meta.get("defaults") or {}
     if not isinstance(defaults, dict):

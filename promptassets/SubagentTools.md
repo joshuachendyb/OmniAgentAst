@@ -100,6 +100,8 @@ types:
 
 子 Agent 放行判定顺序：分类不在 defaults.deny_categories（绝对，先行）→ 工具名在本类型 allow_tools（显式授权）→ 或（不在 deny_tools 且 action_kind 为 read 且无需人工确认）。具名禁令 deny_tools 可被 allow_tools 显式覆盖；确认语义交执行层逐命令判定，不以工具级 confirm_fn 整类否决。未放行且非 read 的写/删/未知工具一律拒绝（fail-closed）；general 显式放行 write/edit/bash 属类型授权，其写操作仍走系统路径安全层。
 
+基线加载失败兜底（文件不可读、解码失败或无有效 frontmatter 时）：allow_tools 返回空清单，deny_categories/deny_tools 改用代码硬编码最小禁令（agent、system、media、win_registry、desktop、timer 六分类与 question、schedule、subagent 三工具，与上方 defaults 一致），两份禁令不再随基线同步清空；文件正常时仍以本文件为准。
+
 执行层确认语义（子代理上下文）：安全门三态不变——被拒的仍拒绝；需人工确认的操作自动放行（无人值守不等待），仍过沙箱预检；父任务维持原确认流。路径授权同口径：白名单外路径授权请求在子代理上下文同样自动放行并授临时权（下游对 auth_path 补授权）——北京老陈定例严禁退化（2026-12-12），此自动放行面已明示接受，不做产地收窄以免中断子代理自动流程。
 
 判定流程线框图（与上段文字一一对应，自上而下）：

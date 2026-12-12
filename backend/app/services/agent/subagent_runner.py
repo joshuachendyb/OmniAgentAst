@@ -271,7 +271,7 @@ async def _run_child_guarded(sub_agent, sub_task: str, scope_ctx,
 
 
 def _delegate_allowed_tool(name: str, meta, deny_categories, deny_tools, allow_tools) -> bool:
-    """子智能体工具放行判定：三份清单均来自 SubagentTools.md（代码无硬编码）— 小欧 2026-11-29
+    """子智能体工具放行判定：三份清单来自 load_baseline（正常源自 SubagentTools.md，加载失败时 deny 为硬编码最小禁令）— 小欧 2026-11-29 / 2026-12-12
     2026-12-12 全局复盘: 分类禁令绝对(deny_categories 不可被任何类型覆盖); 具名禁令(deny_tools)
     可被该类型 allow_tools 显式授权覆盖(如 bash), 确认语义交执行层逐命令三线门(HIGH拦/MEDIUM走确认/路径线),
     不再以工具级 confirm_fn 一票否决整类工具 — 小欧-2026-12-12"""
