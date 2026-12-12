@@ -12,8 +12,11 @@
   层级: 任务轮 ⊃ 工具轮。
   - 任务轮 = 自一条 user 消息起至下一条 user 消息前的整段; 一个任务轮里含很多工具轮;
   - 工具轮 = 一次 loop = assistant(tool_calls) + 其全部 tool 结果;
-  - loop 阶段历史 = 通常 1 个任务轮 + 几条插话 + 很多工具轮; start 阶段才是多轮任务历史。
-  本函数的保护与删除都按工具轮计, 任务(user)消息不参与轮数。
+  - loop 阶段历史的任务轮数量有三种情形(北京老陈 2026-12-12 订正):
+      (1) 非 link 任务: 无注入历史, 只有当前任务轮;
+      (2) start 压缩成功: conv = system + 摘要 + 最近尾轮, 无多任务完整历史;
+      (3) 无摘要进入 loop(未触发压缩/开关关/失败回退): 注入的多任务 conv 原样进 loop, 多任务轮存在。
+  本函数的保护与删除都按工具轮计, 任务(user)消息不参与轮数; 情形 (3) 下删轮跨任务删除。
 
 不做的事(SRP):
   - 不判断"要不要裁"(信号计算归 MessageBuilder._trim_signal);
@@ -52,8 +55,8 @@ def trim_history(messages: List[Dict], exit_budget: int,
       - 保护区(最近 N 个 FC 工具轮)在循环外算一次, 循环内不重算;
       - 头部+保护区已超出口时不裁(删光队列也到不了出口, 防把队列删空);
       - 每趟必须消息条数严格减少才继续, 切不动即停, 不会死循环;
-      - 被删工具轮是其任务轮里最后一个工具轮时, 连任务(user)消息一起删, 防有问无答;
-        其余 user 消息不删(插话可合法夹在 assistant/tool 之间);
+      - 工具轮删光后保留该任务的 user+最终答复(response)这一对(北京老陈 2026-12-12 定);
+        无最终答复(中途中止)则连 user 同删, 防有问无答; 插话同理;
       - 超长单条先截断(truncate_oversized_message), 截断副本带 _raw/_truncated 标记。
     """
     if not messages:
@@ -81,8 +84,8 @@ def trim_history(messages: List[Dict], exit_budget: int,
         step_end = step_start + 1
         while step_end < len(queue) and queue[step_end].get("role") == "tool":
             step_end += 1
-        # 该工具轮若是其任务轮里最后一个工具轮, 连任务(user)消息一起删, 防有问无答;
-        # 其余 user 一律不碰(插话可能合法地夹在 assistant/tool 之间) — 小欧-2026-12-12
+        # 工具轮删光后: 该任务有最终答复(无 tool_calls 的 assistant)则保留 user+答复成对;
+        # 无最终答复(中途中止)则连 user 同删, 防有问无答; 其余 user 不碰 — 小欧-2026-12-12
         task_start = step_start
         while task_start > 0 and queue[task_start].get("role") != "user":
             task_start -= 1
@@ -92,7 +95,9 @@ def trim_history(messages: List[Dict], exit_budget: int,
                 seg_end += 1
             more_rounds = any(queue[i].get("role") == "assistant" and queue[i].get("tool_calls")
                               for i in range(step_start + 1, seg_end))
-            if not more_rounds:
+            has_final = any(queue[i].get("role") == "assistant" and not queue[i].get("tool_calls")
+                            for i in range(step_end, seg_end))
+            if not more_rounds and not has_final:
                 step_start = task_start
         candidate = (working[:system_count + step_start]
                      + working[system_count + step_end:])

@@ -702,7 +702,7 @@ class MessageBuilder:
     #   | 1 | 预算合规 | 循环删最旧工具轮, 每趟复算剩余直至 ≤ 出口（显式） |
     #   | 2 | FC 配对完整 | remove_dangling_tool_calls 剔除孤儿（显式） |
     #   | 3 | 最近 N 轮硬保护 | find_recent_rounds_start 确定保护区起点（显式） |
-    #   | 4 | 任务同进退 | 被删轮为其任务轮最后一个轮时连 user 一并删除（显式） |
+    #   | 4 | 任务保留 | 工具轮删光后保留该任务 user+最终答复成对, 任务消息不删（显式） |
     #   | 5 | system 恒首 | prefix 处理（隐式） |
     #   | 6 | 超长截断 | truncate_oversized_message 裁前截 >4000 字符（显式） |
     def _trim_signal(self) -> bool:
@@ -760,7 +760,7 @@ class MessageBuilder:
 
     def trim_history(self) -> None:
         """轮次级滑动裁剪 — 调用方信号触发后执行 — 小欧 2026-07-22
-        2026-10-25 小欧 重构为轮次级滑动(北京老陈令): user 与回答同轮同进退, 杜绝悬空 user 堆积。
+        2026-10-25 小欧 重构为轮次级滑动(北京老陈令): 工具轮删除不拆 FC 对; 2026-12-12 订正: 任务(user)不参与删除, 工具轮删光保留 user+最终答复成对。
 
         调用方应先调 _trim_signal() 判断是否触发, 触发后调本方法执行裁剪。
 
