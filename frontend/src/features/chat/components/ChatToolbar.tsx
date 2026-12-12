@@ -8,6 +8,8 @@
 // 编辑历史: 2026-12-12 小欧 - 图标区改为向左填满: 工具栏占满可用宽, 图标自左向右排满再横向滚动, 新建会话按钮固定不缩 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 方向纠正(北京老陈令): 图标锚定新建会话按钮左侧向左填充(首图标 marginLeft:auto 贴靠按钮, 超宽左滚), 非从左边起排 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 同 kind 序号改一趟遍历预计算(原逐图标 slice+filter 为 O(n²)) — 小欧-2026-12-12
+// 编辑历史: 2026-12-13 小欧 - 图标上下不居中根治(北京老陈令): 包图标 span 加 display:flex+alignItems:center, 让 PillShell 脱离行盒基线排布(inline-flex 按基线坐进父行盒, svg descent 使图标偏上)改走 flex 居中; 历次改内层 svg 不治本 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 新建会话按钮钉死最右(北京老陈令: 图标只准在按钮左侧向左生长, 按钮必须最右侧纹丝不动): 按钮加 marginLeft:auto 自身靠右, 不再借图标区 flex:1 顶着(无任务时图标区不渲染按钮即漂左) — 小欧-2026-12-13
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -115,6 +117,9 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
               style={{
                 position: 'relative',
                 flexShrink: 0,
+                // 2026-12-13 小欧 - display:flex 让 PillShell 脱离行盒基线排布改走 alignItems:center 居中 (根因: PillShell inline-flex 按基线进父行盒, svg descent 使图标视觉偏上; 历次改内层无效 — 北京老陈令) — 小欧-2026-12-13
+                display: 'flex',
+                alignItems: 'center',
                 // 首图标自动左距: 图标群贴靠右侧新建会话按钮向左填充; 超宽时自动边距归零、横向滚动不丢左侧图标 — 小欧 2026-12-12
                 marginLeft: i === 0 ? 'auto' : undefined,
               }}
@@ -157,7 +162,11 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
         onClick={onNewSession}
         size="small"
         type="primary"
-        style={{ flexShrink: 0 }}
+        style={{
+          flexShrink: 0,
+          // 2026-12-13 小欧 - marginLeft:auto 钉死本按钮最右(北京老陈令: 新建会话必须最右侧不能动, 图标只准在其左侧向左生长): 无任务时图标区不渲染本声明独力推右; 有任务时 auto 被图标区 flex:1 吸收无叠加 — 小欧-2026-12-13
+          marginLeft: 'auto',
+        }}
       >
         新建会话
       </Button>
