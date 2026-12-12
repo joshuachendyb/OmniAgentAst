@@ -688,9 +688,14 @@ GROUPS: Dict[str, Dict[str, Any]] = {
               notice="生成的摘要短于这么多字就判定无效、丢弃并用原历史（防 LLM 只吐一两句空话就把整段对话压缩掉）；调大更严格但可能误弃有效摘要"),
         # 2026-12-11 小欧 - 摘要模板文件名(代码根 promptassets/ 下): 只填文件名, 不填路径;
         #   文件缺/结构非法时加载器自动回退内建模板并告警, 改错名字不会瘫痪压缩, 但也不会生效。
-        _item("tuning.compaction.summary_template_filename", "text", "摘要模板文件名",
-              "compaction_summary_template.txt",
-              notice="压缩摘要模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置模板并告警"),
+        # 2026-12-12 小欧 - 默认值同步改名后的 start 模板文件名(本模板只管任务开始前跨任务交接, loop 未接入) — 小欧-2026-12-12
+        # 2026-12-12 小欧 - 场景拆分双键: start(任务开始前)与 loop(任务执行中)各一份模板文件名, 旧单键废弃 — 小欧-2026-12-12
+        _item("tuning.compaction.summary_template_filename_start", "text", "摘要模板文件名(任务前)",
+              "compaction_summary_template_start.txt",
+              notice="任务开始前压缩摘要的模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置 start 模板并告警"),
+        _item("tuning.compaction.summary_template_filename_loop", "text", "摘要模板文件名(任务中)",
+              "compaction_summary_template_loop.txt",
+              notice="任务执行中增量压缩摘要的模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置 loop 模板并告警"),
         # --- 子智能体 Subagent（边界文案文件，1 键）---
         # 2026-12-11 小欧 - 子Agent工具边界/提示词文件名(代码根 promptassets/ 下): 只填文件名;
         #   缺则回退旧位置并告警, 再缺按空清单 fail-closed(不硬编码回落)。

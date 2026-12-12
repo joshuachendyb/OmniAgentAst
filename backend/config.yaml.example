@@ -819,7 +819,8 @@ tuning:
     summary_feed_max_chars: 2000   # 压摘要前单条工具结果超N字先砍;防超长撑爆
     summary_min_chars: 200         # 摘要短于此字数判无效、弃用并保留原历史(零退化)
     summary_prune_tool_output: true   # 摘要前清旧轮 tool 输出省 token;关=全量喂入更保真但更费
-    summary_template_filename: compaction_summary_template.txt   # 压缩摘要模板文件名(代码根 promptassets/ 下);缺/错自动回退内建
+    summary_template_filename_start: compaction_summary_template_start.txt   # 任务开始前压缩摘要模板文件名(代码根 promptassets/ 下);缺/错自动回退内置start模板
+    summary_template_filename_loop: compaction_summary_template_loop.txt   # 任务执行中增量压缩摘要模板文件名(代码根 promptassets/ 下);缺/错自动回退内置loop模板
   subagent:
     baseline_filename: SubagentTools.md   # 子Agent边界文件名(代码根 promptassets/ 下);缺则按空清单
 

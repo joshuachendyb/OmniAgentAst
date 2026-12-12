@@ -73,7 +73,7 @@ def _build_rename_file_llm_data(
         return {
             "summary": f"重命名文件{source}，完成但有警告",
             "action": {"tool": "rename", "tool_zh": "重命名", "params": _act_params},
-            "status": {"exec_code": "warning", "message": "完成但有警告", "code": "", "detail": "源文件和目标文件同名", "hint": hint if hint else "请确认新名称与原文件名不同"},  # 2026-12-12 小欧 - warning 口径统一三态词, 原因走 detail
+            "status": {"exec_code": "warning", "message": "源文件和目标文件同名", "code": "", "detail": "", "hint": hint if hint else "请确认新名称与原文件名不同"},
             "duration_ms": duration_ms,
             "metrics": _metrics,
         }
