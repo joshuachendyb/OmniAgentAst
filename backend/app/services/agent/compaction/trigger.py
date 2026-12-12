@@ -9,6 +9,7 @@
 #   2026-09-23 小欧 trim配置化: should_compact 每次调用读 tuning.trim.compaction_buffer/trigger_ratio 兜底常量（无状态类与 message_builder 一致）
 #   2026-10-25 23:29 小欧 删 CompactionTrigger 类(should_compact 死代码): 全仓零调用方(仅 __init__ 导出), 公式 context_limit×ratio 与 trim_history 新口径 budget_base×ratio 分叉留则埋雷; should_compact_now/CompactionCooldown 保留(预留能力, 不涉 TRIM_TRIGGER_RATIO 公式)
 #   2026-12-13 小欧 冷却初始状态订正(北京老陈令): _since_last 初始由 0 改 cooldown_rounds(出生即冷却完毕, 首次 allow()=True) + 新增 reset_ready(); 根因: 初始0 + 每 run 复位归零使新任务头5轮必被冷却短路, 注入超限(340K)也要等到第6轮调用前才首裁(DB 铁证 task-0505a92c) — 没裁剪过哪来的冷却 — 小欧-2026-12-13
+#   2026-12-13 小欧 P3 整改(北京老陈令): __init__ 改调 reset_ready() 消除哨值双写(DRY) + allow() 明示"先自增再严格大于"不变式锁住哨值耦合 — 小欧-2026-12-13
 """compaction.trigger — 触发判定(窗口/冷却) — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「是否该压缩」的判定(动态窗口触发 + 冷却节流), 不含任何压缩/裁剪执行逻辑。
@@ -64,14 +65,16 @@ class CompactionCooldown:
 
     def __init__(self, cooldown_rounds: int = COOLDOWN_ROUNDS):
         """输入: cooldown_rounds 冷却轮数(默认 COOLDOWN_ROUNDS=5, 2026-12-12 小欧 - 缺省由 2 改 5); 无输出。 — 小欧 2026-08-16
-        2026-12-13 小欧 初始 _since_last 置 cooldown_rounds(冷却已过): 出生即可裁, 头5轮不再被冷却误拦 — 小欧-2026-12-13
+        2026-12-13 小欧 出生即冷却完毕(没裁剪过不应冷却), 首次 allow()=True — 小欧-2026-12-13
         """
         self._cooldown_rounds = cooldown_rounds
-        self._since_last = cooldown_rounds  # 2026-12-13 小欧 - 初始冷却完毕(没裁剪过不应冷却), 真裁后才由 mark_compacted 归零启动冷却 — 小欧-2026-12-13
+        self.reset_ready()  # 2026-12-13 小欧 - 就绪哨值单点(reset_ready), 禁在此复写相同赋值(哨值改动易漏一处) — 小欧-2026-12-13
 
     def allow(self) -> bool:
         """本轮是否允许压缩 — 小欧 2026-08-16
         输入: 无; 输出: bool —— 距上次压缩已超 cooldown_rounds 返回 True。
+        不变式(2026-12-13 小欧 明示): 本方法先自增再严格大于判定, reset_ready 的哨值 (=cooldown_rounds)
+        依赖此自增才成立; 若把 > 改 >= 须同步改哨值, 否则 mark 后冷却周期静默缩短 1 轮 — 小欧-2026-12-13
         """
         self._since_last += 1
         return self._since_last > self._cooldown_rounds
@@ -87,5 +90,6 @@ class CompactionCooldown:
         输入: 无; 输出: 无(内部将 _since_last 置 cooldown_rounds)。
         语义区别于 mark_compacted(真裁后归零启动冷却): 本方法是"还没裁过、随时可裁"的出生状态,
         新 run 不继承上 run 的冷却尾巴 — 小欧-2026-12-13
+        就绪哨值不变式见 allow() docstring: 本赋值依赖 allow 的"先自增再严格大于" — 小欧-2026-12-13
         """
         self._since_last = self._cooldown_rounds

@@ -327,7 +327,7 @@ class MessageBuilder:
         return self._current_user_msg_id
 
     def reset_per_run(self) -> None:
-        """每次 run_react_cycle 仅重置 conversation_history,缓存和计数保留跨会话"""
+        """每次 run_react_cycle 重置 conversation_history/temp_history/信号缓存/冷却就绪态 — 小欧-2026-12-13 订正原"缓存和计数保留跨会话"误述(冷却每 run 经 reset_ready 复位就绪, 与实际行为一致) — 小欧-2026-12-13"""
         self.conversation_history = []
         self.temp_history = []
         self.last_total_tokens = None  # 2026-07-22 - 小欧 - 修复: 清除上一轮残留, 增量裁剪从零开始
