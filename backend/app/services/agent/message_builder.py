@@ -699,10 +699,10 @@ class MessageBuilder:
     # 裁剪后达标标准(6条):
     #   | # | 标准 | 实现方式 |
     #   |---|------|----------|
-    #   | 1 | 预算合规 | find_tail_start 从尾部累加到预算就停（隐式） |
+    #   | 1 | 预算合规 | 循环删最旧工具轮, 每趟复算剩余直至 ≤ 出口（显式） |
     #   | 2 | FC 配对完整 | remove_dangling_tool_calls 剔除孤儿（显式） |
     #   | 3 | 最近 N 轮硬保护 | find_recent_rounds_start 确定保护区起点（显式） |
-    #   | 4 | 切点对齐 user | find_tail_start(align_turn=True)（显式） |
+    #   | 4 | 任务同进退 | 被删轮为其任务轮最后一个轮时连 user 一并删除（显式） |
     #   | 5 | system 恒首 | prefix 处理（隐式） |
     #   | 6 | 超长截断 | truncate_oversized_message 裁前截 >4000 字符（显式） |
     def _trim_signal(self) -> bool:
@@ -764,18 +764,15 @@ class MessageBuilder:
 
         调用方应先调 _trim_signal() 判断是否触发, 触发后调本方法执行裁剪。
 
-        裁剪流程:
-        1. 重复触发抑制: rough≤预算基准时 cooldown 抑制 N 轮内重复进入; rough>预算基准 接近窗口上限时强制裁剪防 400
-        2. 裁前截断 >4000 字符超长单条(truncate_oversized_message), 防止单条 tool 结果超出预算致整轮丢弃
-        3. 分区: 保护区=倒数1~N轮(不进裁剪队列), 队列=倒数第N+1及更早(传入find_tail_start), 队列预算=预算基准×系数²−保护区token
-        4. 裁剪走 compaction 组合: find_tail_start(align_turn=True) 切点对齐 user 边界整轮不拆 + remove_dangling_tool_calls 清理孤儿 FC 对
-        5. 保护区超出预算时仅保留保护区(硬保护, 容忍窗口溢出)
-        6. 无旧轮可裁/预算不足时保留原历史直接返回(不重建/不动裁剪旗/不复位冷却); 仅裁剪分支跑 dangling 清理
-           (未裁剪时 FC 配对本完整, "保留原历史"语义下禁止静默动刀) — 小欧-2026-10-30
-           2026-10-30 细化(三堂会审修复): "预算不足"只对未溢窗成立; 粗估已超 budget_base 的真溢窗场景,
-           队列整体让位保保护区(只额外留保护区那轮的提问 user) — 小欧-2026-10-30
+        编排职责(本方法): 读信号、守冷却、按出口预算调 compaction.trim_conv_history、
+        更新裁剪标志位/释放量、复位冷却、打日志。纯列表手术见 trim_conv_history 的 docstring。
+        出口 = min(触发阈值, 队列预算); 实际发生裁剪才替换历史并复位冷却。
 
-        使用方式: 超阈值时裁剪一次, 裁后替换 conversation_history, 后续轮次在裁后历史基础上累积, 再次超阈值则再次裁剪(非每轮触发)
+        轮的定义(北京老陈 2026-12-12 确认): 任务轮 ⊃ 工具轮 —— 任务轮=一条 user 到下一 user
+        之前(一个任务轮含很多工具轮); 工具轮=一次 loop=assistant(tool_calls)+tool 结果。
+        loop 阶段通常 1 个任务轮+几条插话+很多工具轮; 最近的 N 个工具轮为保护区。
+
+        使用方式: 调用方先调 _trim_signal(), 信号为真时再调用本方法。
         """
         try:
             if self._trim_signal_result is None:
@@ -789,79 +786,35 @@ class MessageBuilder:
             if rough_current <= trim_base and not self._trim_cooldown.allow():
                 return
 
-            # 复用 compaction 现成函数; 局部 import 防循环依赖(compaction 依赖 message_builder) — 小欧 2026-10-25
-            from app.services.agent.compaction.assembler import remove_dangling_tool_calls
-            from app.services.agent.compaction.split_turn import (
-                count_system_prefix,
-                find_recent_rounds_start,
-                find_tail_start,
-                truncate_oversized_message,
-            )
+            # 局部 import 防循环依赖(message_builder 顶层不依赖 compaction) — 小欧 2026-10-25
+            from app.services.agent.compaction.trim_conv_history import trim_history
 
-            hist = truncate_oversized_message(self.conversation_history)  # 裁前截断 >4000 字符超长单条, 防止单条 tool 结果超出预算致整轮丢弃 — 小欧 2026-10-25
-            prefix = count_system_prefix(hist)
-            # 最近 N 轮硬保护: 倒数 1~N 轮不进裁剪队列; 倒数第 N+1 轮及更早传入 find_tail_start — 小欧 2026-10-25
-            # 保护区 = 从倒数第 N 个 assistant(tool_calls) 起至末尾的全部消息(含其 tool 结果 + 末条 final answer)
-            # 保护区 token = estimate_tokens(保护区), 是 budget_base×系数² 的占用量, 队列只能用剩余预算
-            keep_from = find_recent_rounds_start(hist, self._keep_recent_rounds)  # 倒数第 N 轮起点(保护区起点)
-            protected = hist[keep_from:]  # 倒数 1~N 轮, 不裁
-            queue = hist[prefix:keep_from]  # 倒数第 N+1 及更早, 传入裁剪函数
-            # 队列预算 = 队列预算口径(基准×系数², 唯一真源=trim_queue_budget) - 保护区已占用;
-            # 保护区超预算时 budget_for_queue<0, 走 else 分支
-            protected_tokens = self._estimate_tokens(protected)
-            budget_for_queue = trim_queue_budget(self.MAX_CONTEXT_TOKENS) - protected_tokens
-            if budget_for_queue > 0 and queue:
-                tail_start = prefix + find_tail_start(queue, budget_for_queue, align_turn=True)
-            elif rough_current > trim_base and queue:
-                # 2026-10-30 小欧 溢窗分支(原 else 的一半, 行为不变, 注释订正): 粗估已超裁剪预算, 属真溢窗,
-                #   队列整体让位保保护区 —— 只额外保留"保护区那轮的提问 user", 防有答无问 — 小欧-2026-10-30
-                tail_start = keep_from
-                j = tail_start
-                while j > prefix and hist[j].get("role") != "user":
-                    j -= 1
-                if j > prefix and hist[j].get("role") == "user":
-                    tail_start = j
+            exit_budget = min(trim_conv_threshold(self.MAX_CONTEXT_TOKENS),
+                              trim_queue_budget(self.MAX_CONTEXT_TOKENS))
+            working, did_trim = trim_history(
+                self.conversation_history, exit_budget, self._keep_recent_rounds, trim_base)
+            if did_trim:
+                self.conversation_history = working
+                self._trim_cooldown.mark_compacted()
+                self._trimmed_this_round = True
+                self._trimmed_tokens_this_round = int(max(
+                    0, rough_current - self._estimate_tokens(working)))
+                trigger_reason = (
+                    "delta" if delta_trigger else
+                    "abs" if abs_trigger else "msg_count")
+                logger.info(
+                    f"[trim_history] 轮次滑动裁剪: {msg_count}条({rough_current} tokens) "
+                    f"→ {len(working)}条(触发: {trigger_reason}, 出口: {exit_budget} tokens)")
             else:
-                # 2026-10-30 小欧 修复(复核发现, 实测 12 个旧轮被一次清空): 未溢窗、只是"阈值×系数²"
-                #   这个偏保守的队列预算不够 → 原 else 直接按"丢光队列"处理, 与本文档第 6 条"预算不足时
-                #   保留原历史直接返回"相反, 属过度裁剪。改为退回硬剩余预算(budget_base - 保护区)再判:
-                #   留得下就留, 仍留不下才 tail_start=prefix(早退保留原历史) — 小欧-2026-10-30
-                remaining = trim_base - protected_tokens
-                tail_start = (prefix + find_tail_start(queue, remaining, align_turn=True)
-                              if queue and remaining > 0 else prefix)
-            # 三段结构:
-            #   头部     = hist[:prefix]                 system 消息(保留)
-            #   队列剩余 = hist[tail_start:keep_from]   裁剪区后的队列消息(保留)
-            #   保护区   = hist[keep_from:]              倒数N轮(保留)
-            #   裁剪区   = hist[prefix:tail_start]      旧消息(丢弃)
-            #   rebuilt = 头部 + 队列剩余 + 保护区
-            # 2026-10-30 小欧 复核撤销接线(北京老陈令): 队列幸存者语义替换(use_tool_summary)已摘除——
-            #   实测工具 _summary 只是一行状态/计数, 替换会把长观察正文换成"读文件成功", 信息灭失;
-            #   trim 回归"只裁剪、不改写保留消息"的原语义 — 小欧-2026-10-30
-            if tail_start <= prefix:
                 logger.info(f"[trim_history] 无旧轮可裁或预算不足, 保留原历史({msg_count}条/{rough_current} tokens)")
-                return
-            rebuilt = hist[:prefix] + hist[tail_start:keep_from] + protected
-            rebuilt = remove_dangling_tool_calls(rebuilt)   # 仅裁剪后清孤儿(只有裁剪才可能拆散配对)
-            if len(rebuilt) >= 2:
-                self.conversation_history = rebuilt
-                self._trim_cooldown.mark_compacted()  # 裁剪成功复位冷却计数, 下 N 轮抑制重复触发 — 小欧 2026-10-25
-                self._trimmed_this_round = True     # 11.3 实际裁剪置真 — 小欧-2026-08-20
-                _trimmed_now = max(0, rough_current - self._estimate_tokens(rebuilt))  # 11.3 裁剪释放的 token 数 — 小欧-2026-08-20
-                self._trimmed_tokens_this_round = int(_trimmed_now)
-                trigger_reason = "delta" if delta_trigger else "abs" if abs_trigger else "msg_count"
-                logger.info(f"[trim_history] 轮次滑动裁剪: {msg_count}条({rough_current} tokens) "
-                            f"→ {len(rebuilt)}条(触发: {trigger_reason})")
-            else:
-                logger.info(f"[trim_history] 重建后不足2条, 保留原历史({msg_count}条/{rough_current} tokens)")
         except Exception:
             logger.warning("[trim_history] 异常, 跳过裁剪保留原历史", exc_info=True)
 
     # 2026-10-25 小欧 删除三个旧裁剪方法(北京老陈令, 禁止backward 死代码):
     #   _classify_messages / _trim_to_budget / _rebuild_and_validate 是"分桶 + user 永保 +
     #   只裁 FC 对"的错误设计(实测致悬空 user 堆积: 39 任务会话裁后 14 user 连续有问无答)。
-    #   trim_history 已改调 compaction.find_tail_start(align_turn=True) +
-    #   remove_dangling_tool_calls(整轮滑动), 这三个方法生产路径零调用, 删除。— 小欧-2026-10-25
+    #   trim_history 已改调 compaction.trim_conv_history.trim_history(循环删最旧工具轮),
+    #   这三个方法生产路径零调用, 删除。— 小欧-2026-10-25; 2026-12-12 小欧 更正调用方描述 — 小欧-2026-12-12
 
     # =========================================================================
     # 第四组:observation 辅助

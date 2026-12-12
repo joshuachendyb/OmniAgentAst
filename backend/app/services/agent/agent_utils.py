@@ -125,8 +125,7 @@ def trim_conv_threshold(ctx: int) -> int:
 def trim_queue_budget(ctx: int) -> int:
     """loop 裁剪队列预算: 「可裁队列」能占用的 token 上限 — 小欧 2026-10-31
 
-    适用场景: message_builder.trim_history 的队列预算(protected 之外还允许留多少),
-      配合 find_tail_start(align_turn=True) 决定队尾切点。
+    适用场景: message_builder.trim_history 的队列预算(protected 之外还允许留多少); loop 裁剪按出口循环删最旧工具轮至不超此预算。
     使用方法: 传运行时上下文窗口 token 数, 返回队列预算 token 数(尚未扣保护区占用)。
     输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
     输出: int(trim_budget_base(ctx) × 调节系数²)。
@@ -148,7 +147,7 @@ def conv_threshold(ctx: int) -> int:
       超过本阈值才做阶梯裁剪, 未超则不裁直接压缩(零行为变化)。
     使用方法: 传运行时上下文窗口 token 数, 返回判定线 token 数。
     输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(ctx × 调节系数), 缺省 TRIM_TRIGGER_RATIO=0.5（2026-12-12 小欧 - 缺省由 0.8 改 0.5）— 小欧-2026-12-12。
+    输出: int(ctx × 调节系数), 缺省 TRIM_TRIGGER_RATIO=0.7（2026-12-12 小欧 - 缺省由 0.8→0.5→0.7）— 小欧-2026-12-12。
     前置条件: ctx > 0。
     关联逻辑: 与 trim_conv_threshold 分工——本函数=「要不要裁」(直接对窗口取比例, 不扣
       buffer/tools 预留); trim_conv_threshold=「裁到哪」(对裁剪预算基准取比例)。

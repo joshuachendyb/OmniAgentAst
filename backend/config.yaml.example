@@ -805,9 +805,9 @@ tuning:
   # 裁剪（6 键，loop 每轮评估）— 小欧-2026-10-25；冷却轮次登记 — 小欧-2026-12-12
   trim:
     max_rounds: 100                # 历史轮数上限, 超出即触发裁剪
-    trigger_ratio: 0.5             # 裁剪入口阈值=budget_base×系数(一次方); 裁剪出口队列预算=budget_base×系数²(二次方); 预算=window-compaction_buffer-tools_token_reserve; 缺省0.5(2026-12-12调整)
+    trigger_ratio: 0.7             # 裁剪入口阈值=budget_base×系数(一次方); 裁剪出口队列预算=budget_base×系数²(二次方); 预算=window-compaction_buffer-tools_token_reserve; 缺省0.7(2026-12-12调整)
     compaction_buffer: 20000       # 增量触发阈值, 亦从裁剪预算中扣除
-    keep_recent_rounds: 5          # 裁剪时最近 N 个 FC 工具步不参与裁剪, 范围 5-20
+    keep_recent_rounds: 10         # 裁剪时最近 N 个 FC 工具步不参与裁剪, 范围 5-20, 缺省10(2026-12-12调整)
     tools_token_reserve: 30000     # tools schema 占用输入 token, 从裁剪预算扣除防超窗 400
     cooldown_rounds: 5             # 裁剪后冷却轮次: 多少轮内不重复裁剪(防抖动); 0=不冷却; 缺省5(2026-12-12调整) — 小欧-2026-12-12
 
