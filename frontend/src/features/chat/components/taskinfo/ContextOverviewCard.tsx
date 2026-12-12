@@ -42,6 +42,7 @@
  *   calc(100vh-170px)(预留入口到底部140+顶部留白32), 顶部永不超出, 超出走内部滚动 — 商量-2026-11-22
  * 编辑历史: 2026-12-12 小欧 - 删数据行重复渲染: inject_context.compressed(压缩率成品文字)此前在数据行
  *   末尾与段右侧各显一次, 删数据行那份, 只保留段右侧(content_link_mode 同排) — 小欧-2026-12-12
+ * 编辑历史: 2026-12-13 小欧 - 已注入摘要标题与正文同行: 来源标签贴标题行后, 正文首段(Earlier Tasks)靠后端\n换行顶格; 配合 start_step._prefix_summary 加换行 — 小欧-2026-12-13
  */
 import React, { useState } from 'react';
 import type { ContextOverviewFrame } from '@/types/sse';
@@ -409,16 +410,9 @@ export const ContextOverviewCard: React.FC<Props> = ({
                 textAlign: 'left',
               }}
             >
-              <div
-                style={{
-                  fontWeight: FontWeight.BOLD,
-                  marginBottom: Spacing.XS,
-                  textAlign: 'left',
-                }}
-              >
-                已注入摘要
-              </div>
+              {/* 2026-12-13 小欧 - 标题与正文同行: 来源标签([往次摘要]: )贴标题后, 正文首段由后端\n换行顶格 */}
               <div style={{ lineHeight: 1.7, textAlign: 'left' }}>
+                <span style={{ fontWeight: FontWeight.BOLD }}>已注入摘要</span>{' '}
                 {summary}
               </div>
             </div>

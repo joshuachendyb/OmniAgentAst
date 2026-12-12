@@ -139,6 +139,7 @@
 #   再把确认结果作为 system 消息并入 _memory_msgs; 受记忆总开关保护, 关闭时零行为变化。
 # 2026-12-01 opencode - _build_injected_msgs 记忆块由追加末尾改前置到注入区最前(紧贴 system),
 #   进入 system 固定前缀不被后续历史稀释/裁剪; 装配顺序 = 记忆块 + 历史/摘要 + 本轮任务。
+# 2026-12-13 小欧 - _prefix_summary 标签后加\n: 来源标签贴标题行、正文首段(Earlier Tasks)换行顶格; lstrip防多轮累积; 前端同步标题与正文同行渲染
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -197,10 +198,11 @@ def _strip_summary_labels(text: str) -> str:
 
 
 def _prefix_summary(summary: str, prefix: str) -> str:
-    """给摘要文本加来源前缀, 全文只留一个来源标签 — 小欧 2026-10-24 / 2026-10-30 归一"""
+    """给摘要文本加来源前缀, 全文只留一个来源标签 — 小欧 2026-10-24 / 2026-10-30 归一
+    2026-12-13 小欧 - 标签后加换行: 前端把标签贴「已注入摘要」标题行后, 正文首段(Earlier Tasks)换行顶格; lstrip 防多轮复用累积换行"""
     if not summary:
         return summary
-    return prefix + _strip_summary_labels(summary)
+    return prefix + "\n" + _strip_summary_labels(summary).lstrip("\n")
 
 
 def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
