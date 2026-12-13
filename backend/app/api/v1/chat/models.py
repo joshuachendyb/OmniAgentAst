@@ -39,6 +39,7 @@ from app.services.refs.limits import MAX_REFS
 from app.services.task.task_constant import (
     KIND_DELEGATE,
     KIND_SHELL,
+    NESTED_RUNTIME_KEYS,
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
 )
@@ -131,6 +132,9 @@ assert set(BgTaskShellPayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
 assert set(BgTaskDelegatePayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
 assert set(RUNTIME_PAYLOAD_TYPES[KIND_SHELL]) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
 assert set(RUNTIME_PAYLOAD_TYPES[KIND_DELEGATE]) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
+# 2026-12-13 小欧 - 嵌套子形状同样导入期守恒: 顶层有断言而嵌套没有时, Hub 白名单与 GET 子模型漂移只能靠运行期 500 发现 — 小欧-2026-12-13
+assert (set(BgTaskDelegateCurrent.model_fields)
+        == NESTED_RUNTIME_KEYS[KIND_DELEGATE]["current"])
 
 
 class BgTaskResult(BaseModel):
