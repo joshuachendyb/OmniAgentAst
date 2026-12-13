@@ -7,6 +7,7 @@
 #   信封补齐 session_id 与 task_id(原 publish_event 传 None 使 session_id 恒缺失) — 小欧-2026-11-29
 # 2026-12-08 小欧 - 到期捞已选: wait_for_question_result 实际等待 = 展示窗口 timeout + QUESTION_SUBMIT_GRACE,
 #   _cleanup_stale_questions 清理阈值同步 + GRACE(防宽限期内 pending 被提前摘除致提交失效); 配合前端倒计时归零自动提交 — 小欧-2026-12-08
+# 2026-12-13 小欧 - pending/settled 广播改统一信封: 内容进 payload, kind 改名 hitl_kind(避与外壳 kind=chat 冲突) — 小欧-2026-12-13
 """
 hitl_question — question 工具阻塞问询三原语(业务逻辑层)
 
@@ -84,9 +85,11 @@ async def create_question(task_id: str, questions: List[Dict[str, Any]]) -> str:
     logger.info(f"[question] 创建问询: question_id={question_id}, count={len(questions)}")
     # 2026-11-24 商量 - 问询待处理广播(信封只带 id 与题量, 题目正文由前端按 id 拉取, 不进推送)
     publish_for_task(EVENT_HITL_PENDING, task_id, {
-        "hitl_id": question_id,
-        "kind": "question",
-        "count": len(questions),
+        "payload": {
+            "hitl_id": question_id,
+            "hitl_kind": "question",
+            "count": len(questions),
+        },
     })
     return question_id
 
@@ -152,7 +155,7 @@ async def resolve_question(
     publish_for_task(
         EVENT_HITL_SETTLED,
         question_id.split(":")[0] if ":" in question_id else "",
-        {"hitl_id": question_id, "kind": "question"},
+        {"payload": {"hitl_id": question_id, "hitl_kind": "question"}},
     )
     return True
 

@@ -41,6 +41,7 @@
 #   shell 并发不再读 tuning.concurrency.shell_max_background 旧键回退, 唯一真源 task_hub_kind_max.shell;
 #   登记 tuning.task_hub.heartbeat_interval_s 设置项(禁 backward) — 小欧-2026-12-11
 # 2026-12-12 小欧 - 配额归一委托全局助手 app.utils.coerce 单源(含非有限/布尔防御, 原本地拷贝删除); chat 配额钳下限 1(0 会令信号量永久排队, 与设置范围下限对齐) — 小欧-2026-12-12
+# 2026-12-13 小欧 - 统一信封: _event_data/_started_data/_ended_data 改事实键+单一 payload(result/runtime 同槽, adapter 内容进 payload, 状态无内容=null), finish 终态采样回填 payload.runtime, _converge/chat_status_payload 同步补 payload; 心跳间隔收口单定义 heartbeat_interval_s(删透传门面, 私有改名公开供 chat 开始事件同源取数) — 小欧-2026-12-13
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -267,7 +268,7 @@ class TaskHub:
             recheck_cancel = False
             cancel_hit = False
             # 2026-12-08 小欧 锁内无外部 I/O: 心跳间隔(读配置会 stat)在进锁前取一次, 锁内只用值
-            hb_interval = self._heartbeat_interval()
+            hb_interval = self.heartbeat_interval_s()
             with self._lock:
                 existing = self._records.get(record.task_key)
                 if existing is not None:
@@ -391,7 +392,7 @@ class TaskHub:
         """终态(仅 completed/failed, 首次生效)。只做治理, 不做业务续跑。
 
         result: 结果入口 {ref, summary}(ref 定位符 / summary 一句话摘要, 可空)。
-        event_extra: adapter 附加的事件字段(如 shell 的 rc), 只进 task_ended, 不写台账公开字段。
+        event_extra: adapter 附加的事件字段(如 shell 的 rc), 只进 task_ended 的 payload(与 result/runtime 同槽), 不写台账公开字段。
         """
         kind = None
         orphan_ended: Optional[Dict[str, Any]] = None
@@ -418,9 +419,9 @@ class TaskHub:
                         "state": state,
                         "reason": reason,
                         "finished_at": datetime.now().isoformat(),
-                        "result": dict(_result),
+                        "payload": {"result": dict(_result), "runtime": None},
                     }
-                    orphan_ended.update(event_extra)
+                    orphan_ended["payload"].update(event_extra)
                 elif rec.state in TERMINAL:
                     # 僵尸项执行体回报: 看护已强制 cancelled, 但槽位仍被僵尸持有。
                     # 执行体真正回报即证明它已退出, 归还槽位并从僵尸集移除(防永久泄漏) — 小欧-2026-12-05
@@ -440,7 +441,7 @@ class TaskHub:
                     rec.cancel = None
                     kind = rec.kind
                     data = self._ended_data(rec, state, reason)
-                    data.update(event_extra)      # 事件附加字段(rc 等), 不进 TaskRecord
+                    data["payload"].update(event_extra)   # 附加字段(rc/二级等)进 payload, 不进 TaskRecord
                     session_id = rec.session_id
             # 2026-12-08 小欧 终态补偿采样(锁外, 防持锁 I/O): 让输出端点 exit_code/尾部反映真实收尾;
             #   采完再断采样闭包(与 _converge 一致)。孤儿/僵尸路径 rec 为 None 或已终态返回, 不采。
@@ -449,6 +450,7 @@ class TaskHub:
                     _final = rec.sample()
                     if _final is not None:
                         rec.runtime_payload = _final
+                        data["payload"]["runtime"] = _final   # 终态采样回填同一 payload 的 runtime 子槽
                 except Exception as exc:
                     logger.warning(f"[TaskHub] 终态采样失败 {task_key}: {exc!r}")
                 finally:
@@ -567,8 +569,9 @@ class TaskHub:
 
     # ── 运行期遥测: 心跳循环 + 单条只读口 ──────────────────────
 
-    def _heartbeat_interval(self) -> float:
-        """心跳间隔(秒): 配置唯一真源, 非法值回落缺省常量。"""
+    def heartbeat_interval_s(self) -> float:
+        """当前心跳间隔(秒): 配置唯一真源, 非法值回落缺省常量。
+        公开供 chat 开始事件同源取数(chat 与 bg 同一配置口径), 内部心跳一并复用本单定义。"""
         try:
             v = get_config().get(
                 "tuning.task_hub.heartbeat_interval_s", _DEFAULT_HEARTBEAT_INTERVAL_S)
@@ -600,7 +603,7 @@ class TaskHub:
             "state": rec.state,
             "elapsed_s": round(max(0.0, time.monotonic() - rec.started_at), 1),
             "payload": rec.runtime_payload,
-            "heartbeat_interval_s": self._heartbeat_interval(),
+            "heartbeat_interval_s": self.heartbeat_interval_s(),
         }
         if with_hb_seq:
             data["hb_seq"] = rec.hb_seq
@@ -614,7 +617,7 @@ class TaskHub:
         try:
             now = time.monotonic()
             # 2026-12-08 小欧 锁内无外部 I/O: 心跳间隔锁外取一次(读配置会 stat), 整轮复用
-            hb = self._heartbeat_interval()
+            hb = self.heartbeat_interval_s()
             due: List[TaskRecord] = []
             with self._lock:
                 for rec in self._records.values():
@@ -702,9 +705,10 @@ class TaskHub:
     @staticmethod
     def _event_data(rec: TaskRecord, event_type: str,
                     common: Dict[str, Any]) -> Dict[str, Any]:
-        """通用字段 + 该事件类型的 adapter 专属字段(浅拷贝, 不污染台账)。"""
+        """事实键 + 单一 payload 槽: adapter 专属内容进 payload, 不顶层平铺。"""
         data = dict(common)
-        data.update(rec.event_fields.get(event_type, {}))
+        adapter_fields = rec.event_fields.get(event_type)
+        data["payload"] = dict(adapter_fields) if adapter_fields else None
         return data
 
     def _started_data(self, rec: TaskRecord, heartbeat_interval_s: float) -> Dict[str, Any]:
@@ -722,11 +726,17 @@ class TaskHub:
         })
 
     def _ended_data(self, rec: TaskRecord, state: str, reason: str) -> Dict[str, Any]:
-        return self._event_data(rec, EVENT_TASK_ENDED, {
+        data = self._event_data(rec, EVENT_TASK_ENDED, {
             "kind": rec.kind, "task_id": rec.local_id, "owner_task_id": rec.owner_task_id,
             "state": state, "reason": reason, "finished_at": rec.finished_at_iso or "",
-            "result": dict(rec.result),
         })
+        payload = data.get("payload") or {}
+        payload["result"] = dict(rec.result)
+        # runtime 槽: finish 锁外终态采样成功时回填最新值; 未采样时以最近心跳采样兜底(心跳丢帧亦不丢遥测),
+        #   从未采样才为 null —— 前端以 null 保留已累积遥测(二线兜底互补, 任一侧保真即不丢) — 小欧-2026-12-13
+        payload.setdefault("runtime", rec.runtime_payload)
+        data["payload"] = payload
+        return data
 
     # ── 内部: 播报 ─────────────────────────────────────────────
 
@@ -1099,6 +1109,7 @@ def chat_status_payload(task_id: str, state: str) -> Dict[str, Any]:
         "task_id": task_id,
         "owner_task_id": task_id,
         "state": state,
+        "payload": None,  # 状态事件无内容槽, 与统一信封对齐
     }
 
 

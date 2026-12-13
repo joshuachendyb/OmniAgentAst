@@ -15,6 +15,7 @@
 # 2026-12-11 小欧 - epoch 纪元往返整套删除: 持久化连续 id 后 epoch 不参与任何判断(前端回传后端从未读), 删字段+属性+ready回传, 库重置归零继续由游标越界判断负责 — 小欧 2026-12-11
 # 2026-12-11 小欧 - 慢消费者溢出改断开哨兵: 队列满不再弃最旧静默丢帧(不可再生事件会丢且前端不断线不知情), 而是清队列+入 __disconnect__ 哨兵强制断连, 前端凭持久游标重连回放补齐(已落库真源不丢) — 小欧 2026-12-11
 # 2026-12-12 小欧 - 播种改 max 防回绕(启动窗口已分配号不被覆盖); flush 改返回完成与否并记错(深度/最大号), 超时不再静默吞; 写队列积压节流告警 — 小欧-2026-12-12
+# 2026-12-13 小欧 - 统一信封总线收口: publish_event 新增信封校验门(业务六事件缺 payload 键拒发记错, 防再平铺); 事件类型/信封校验/落库集合常量前移至类定义前单源声明(原定义在引用点之后靠调用时查找成立, 读码易误判) — 小欧-2026-12-13
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -69,6 +70,31 @@ def assert_single_worker() -> None:
 _Q_EV = "ev"
 _Q_BARRIER = "barrier"
 _Q_STOP = "stop"
+
+
+#: 事件类型常量 —— 与前端 sessionEventsStore 的 switch 一一对应, 改名须同步两端
+EVENT_TASK_STARTED = "task_started"
+EVENT_TASK_ENDED = "task_ended"
+EVENT_TASK_STATUS_CHANGED = "task_status_changed"
+EVENT_TASK_HEARTBEAT = "task_heartbeat"
+EVENT_HITL_PENDING = "hitl_pending"
+EVENT_HITL_SETTLED = "hitl_settled"
+
+#: 需统一信封(data 必含 payload 键, 无内容=null)的业务事件 — 总线边界校验用
+PAYLOAD_REQUIRED_EVENTS = frozenset({
+    EVENT_TASK_STARTED, EVENT_TASK_ENDED, EVENT_TASK_STATUS_CHANGED,
+    EVENT_TASK_HEARTBEAT, EVENT_HITL_PENDING, EVENT_HITL_SETTLED,
+})
+
+#: 必落库的不可再生事件 —— 状态迁移事实, 一旦丢失无法从其它真源无损重建, 必须走可靠通道。
+#: task_heartbeat 可再生(下拍自愈)故不在列, 只广播不入库。— 小欧-2026-12-07
+PERSISTED_EVENT_TYPES = frozenset({
+    EVENT_TASK_STARTED,
+    EVENT_TASK_ENDED,
+    EVENT_TASK_STATUS_CHANGED,
+    EVENT_HITL_PENDING,
+    EVENT_HITL_SETTLED,
+})
 
 
 class EventBus:
@@ -228,7 +254,11 @@ def publish_event(
     payload: Dict[str, Any],
     session_id: Optional[str] = None,
 ) -> None:
-    """业务播报入口 — 同步, 任何层任何时刻可调(含锁内); 播报失败绝不影响主流程 — 商量 2026-11-24"""
+    """业务播报入口 — 同步, 任何层任何时刻可调(含锁内); 播报失败绝不影响主流程 — 商量 2026-11-24
+    统一信封校验门: PAYLOAD_REQUIRED_EVENTS 六类业务事件 data 必含 payload 键(无内容=null), 缺键拒发并记错 — 小欧-2026-12-13"""
+    if event_type in PAYLOAD_REQUIRED_EVENTS and "payload" not in payload:
+        logger.error(f"[EventBus] 事件契约违约(type={event_type}): data 缺 payload 键, 拒发")
+        return
     try:
         bus.publish(event_type, payload, session_id)
     except Exception as e:
@@ -254,25 +284,6 @@ def publish_for_task(
     publish_event(event_type, data, session_id)
 
 
-#: 事件类型常量 —— 与前端 sessionEventsStore 的 switch 一一对应, 改名须同步两端
-EVENT_TASK_STARTED = "task_started"
-EVENT_TASK_ENDED = "task_ended"
-EVENT_TASK_STATUS_CHANGED = "task_status_changed"
-EVENT_TASK_HEARTBEAT = "task_heartbeat"
-EVENT_HITL_PENDING = "hitl_pending"
-EVENT_HITL_SETTLED = "hitl_settled"
-
-#: 必落库的不可再生事件 —— 状态迁移事实, 一旦丢失无法从其它真源无损重建, 必须走可靠通道。
-#: task_heartbeat 可再生(下拍自愈)故不在列, 只广播不入库。— 小欧-2026-12-07
-PERSISTED_EVENT_TYPES = frozenset({
-    EVENT_TASK_STARTED,
-    EVENT_TASK_ENDED,
-    EVENT_TASK_STATUS_CHANGED,
-    EVENT_HITL_PENDING,
-    EVENT_HITL_SETTLED,
-})
-
-
 async def start_lifecycle_persistence() -> None:
     """startup 调用: 起生命周期持久写通道并播种全局游标。— 小欧-2026-12-07"""
     await bus.start_persistence()
@@ -290,6 +301,7 @@ __all__ = [
     "publish_for_task",
     "start_lifecycle_persistence",
     "stop_lifecycle_persistence",
+    "PAYLOAD_REQUIRED_EVENTS",
     "PERSISTED_EVENT_TYPES",
     "HEARTBEAT_SECONDS",
     "assert_single_worker",

@@ -6,6 +6,7 @@
 // 编辑历史: 2026-12-12 小欧 - 行序按北京老陈定版: 状态→所属任务(截断20字)→开始时间→label→耗时, 终态加结束时间→输出结果(shell取outfile目录/delegate取summary); 容器挂 panel-scroll 细滚动条 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 标题行放任务名(类目标题降副说明)/失联行显已无心跳秒数/所属任务与命令补全文提示/浮层内 Esc 关闭回调/输出区独立限高滚动 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 秒拍仅在打开且非终态时运行(关闭即停, 重开对齐当前时刻); 失联口径收口 isEffectiveStale(暂停/终态不算); 删 STATE_TEXT 别名直引 BG_STATE_LABEL; 打开时键盘/触屏激活则把焦点移入对话框(tabIndex -1), 鼠标悬停不抢焦点 — 小欧-2026-12-12
+// 编辑历史: 2026-12-13 小欧 - 运行期行改读统一信封心跳续传字段(task.runtimePayload, 即 payload 子槽): 轮数/调用链/产出物运行中实时显; 类型改收窄判别读 task.api 单源形状(删内联重复声明与双重断言): 以 'llm_call_count' in 判别 delegate 载荷 — 小欧-2026-12-13
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -167,28 +168,38 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
 
   const sections = useMemo<PillTipSection[] | undefined>(() => {
     if (task.kind !== 'delegate') return undefined;
+    // 运行期优先读心跳续传的 runtimePayload, 终态回退 task_ended 带来的静态值:
+    // 运行中也能实时看到轮数/调用链/产出物, 不只终态才显 — 小欧-2026-12-13
+    // 以判别键收窄至 task.api 单源 delegate 形状(本分支 kind 已定 delegate), 删内联重复声明 — 小欧-2026-12-13
+    const rp = task.runtimePayload;
+    const rt = rp && 'llm_call_count' in rp ? rp : null;
+    const llmCount =
+      typeof rt?.llm_call_count === 'number'
+        ? rt.llm_call_count
+        : task.llmCallCount;
+    const toolChain = rt?.tool_chain?.length ? rt.tool_chain : task.toolChain;
+    const artifacts = rt?.artifacts?.length ? rt.artifacts : task.artifacts;
     const rows: PillTipRow[] = [];
-    if (typeof task.llmCallCount === 'number')
-      rows.push({ label: '轮数', value: `${task.llmCallCount} 轮` });
-    if (task.toolChain?.length) {
+    if (typeof llmCount === 'number')
+      rows.push({ label: '轮数', value: `${llmCount} 轮` });
+    if (toolChain?.length) {
       const CHAIN_MAX = 8;
-      const chain = task.toolChain;
-      const shown = chain.slice(0, CHAIN_MAX).join(' → ');
-      const rest = chain.length - CHAIN_MAX;
+      const shown = toolChain.slice(0, CHAIN_MAX).join(' → ');
+      const rest = toolChain.length - CHAIN_MAX;
       rows.push({
         label: '调用链',
         value: rest > 0 ? `${shown} → …还有 ${rest} 项` : shown,
         mono: true,
       });
     }
-    if (task.artifacts?.length)
+    if (artifacts?.length)
       rows.push({
         label: '产出物',
-        value: task.artifacts.join('、'),
+        value: artifacts.join('、'),
         mono: true,
       });
     return rows.length ? [{ title: '代理明细', rows }] : undefined;
-  }, [task.kind, task.llmCallCount, task.toolChain, task.artifacts]);
+  }, [task.kind, task.llmCallCount, task.toolChain, task.artifacts, task.runtimePayload]);
 
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
   const popTitle = task.label

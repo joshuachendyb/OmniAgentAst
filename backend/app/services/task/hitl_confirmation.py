@@ -40,6 +40,7 @@
 #   避免"path/paths 双字段、到底哪个落库"两处判断 — 小欧-2026-11-27
 # 2026-11-29 18:28:29 小欧 - hitl_settled 广播补齐定位信息: 改走 publish_for_task 与 pending 同路径,
 #   信封补齐 session_id 与 task_id(原 publish_event 传 None 使 session_id 恒缺失) — 小欧-2026-11-29
+# 2026-12-13 小欧 - pending/settled 广播改统一信封: 内容进 payload, kind 改名 hitl_kind(避与外壳 kind=chat 冲突) — 小欧-2026-12-13
 """
 hitl_confirmation — HITL人工确认机制(业务逻辑层)
 
@@ -139,10 +140,12 @@ async def create_confirmation(task_id: str, tool_name: str = "", path: Optional[
         logger.info(f"[HITL] 创建confirm: confirm_id={confirm_id}, tool={tool_name}, path={path}")
     # 2026-11-24 商量 - HITL 待处理广播: 多端/后台标签页即时可见待确认项(信封不含正文, 前端按 confirm_id 拉详情)
     publish_for_task(EVENT_HITL_PENDING, task_id, {
-        "hitl_id": confirm_id,
-        "kind": "confirm",
-        "tool_name": tool_name,
-        "path": path or "",
+        "payload": {
+            "hitl_id": confirm_id,
+            "hitl_kind": "confirm",
+            "tool_name": tool_name,
+            "path": path or "",
+        },
     })
     return confirm_id
 
@@ -241,7 +244,7 @@ async def resolve_confirmation(confirm_id: str, confirmed: bool, trust_session: 
     # 2026-11-24 商量 - 待处理项已解决广播: 其他端收起弹窗, 避免"一端已批、另一端仍挂着"
     # 2026-11-29 18:28:29 小欧 - settled 改走 publish_for_task(与 create 的 pending 同路径):
     #   信封补齐 session_id 与 task_id, 不再恒为 None
-    publish_for_task(EVENT_HITL_SETTLED, _task_id, {"hitl_id": confirm_id, "kind": "confirm"})
+    publish_for_task(EVENT_HITL_SETTLED, _task_id, {"payload": {"hitl_id": confirm_id, "hitl_kind": "confirm"}})
     return True
 
 

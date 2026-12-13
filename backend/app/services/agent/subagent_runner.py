@@ -85,6 +85,7 @@
   2026-12-12 小欧 - 子代理工具判定全局复盘: _delegate_allowed_tool 分类禁令绝对、具名禁令可被类型 allow_tools 显式覆盖(confirm 类工具不再整类否决); _delegate_blocking_tool 删除 confirm_fn 单独触发(仅文案供给, 判定权在执行层三线门); brief 不可用清单改为扣除本类型已授权项与判定同源 — 小欧-2026-12-12
   2026-12-12 小欧 - 排除集公式收口: _excluded 改为 (deny_tools − allow_tools) ∪ (注册 − 可用集), 与判定函数及 brief 扣除口径同源(原并集式抵消显式授权覆盖) — 小欧-2026-12-12
   2026-12-12 小欧 - 子智能体超时/深度两键改名 tuning.agent.subagent_* 并迁调优组智能体行为小节(旧键 agent.subagent_* 废弃); 两处读取同步改键 — 小欧-2026-12-12
+  2026-12-13 小欧 - 生命周期事件统一信封: event_fields 只保留开始事件(label+delegate_id 进 payload), 状态/终态专属字段删改 Hub 统一构造(无内容=null, 二级经 event_extra 进 payload); 未用事件常量导入一并删除 — 小欧-2026-12-13
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -98,11 +99,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.logger import logger
 from app.services.agent.universal_agent import UniversalAgent
-from app.services.task.event_bus import (
-    EVENT_TASK_ENDED,
-    EVENT_TASK_STARTED,
-    EVENT_TASK_STATUS_CHANGED,
-)
+from app.services.task.event_bus import EVENT_TASK_STARTED
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理
     KIND_DELEGATE,
     TaskRecord,
@@ -606,9 +603,8 @@ async def _execute_background_delegate(
         handle=None)
     _rec.cancel = lambda: _task_box[0].cancel() if _task_box else None   # 看护回调: task 建好后可用
     _rec.event_fields = {
-        EVENT_TASK_STARTED: {"delegate_id": delegate_id, "prompt": description[:200]},
-        EVENT_TASK_STATUS_CHANGED: {"delegate_id": delegate_id},
-        EVENT_TASK_ENDED: {"delegate_id": delegate_id},
+        # 开始事件内容进 payload(label + 定位冗余); 状态事件无内容=null; 终态二级经 event_extra 进 payload
+        EVENT_TASK_STARTED: {"label": description[:200], "delegate_id": delegate_id},
     }
     from app.services.task.subagent_step_reader import sample_delegate_runtime
     _sample_cursor: Dict[str, Any] = {}

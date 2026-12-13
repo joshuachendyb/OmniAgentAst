@@ -12,6 +12,7 @@
 # 2026-12-11 小欧 - 总线慢消费者溢出改哨兵断连后, 订阅者已被摘除且队列弃用; 本常驻消费者收到 __disconnect__ 须重订阅新队列, 否则推送静默死亡(SSE 端点靠重连, sink 无重连需自愈) — 小欧 2026-12-11
 # 2026-12-11 小欧 - 统一消费者不变式: 逐条事件处理隔离失败(单条异常只记日志跳过, 常驻循环永生) + 水位 last_seen_int 诚实推进(处理前推进, 毒丸不循环) + 溢出重订阅后经落库真源补放缺口 — 小欧 2026-12-11
 # 2026-12-12 小欧 - 可靠性收口: 读订阅瞬时故障上抛不伪装空订阅; 水位改处理成功后推进(全部带号事件推进), 失败保留下一帧重试一次; 补放屏障两次未完成保留水位; 逐订阅并发推送; "永生"表述限定为单条失败不退出循环 — 小欧-2026-12-12
+# 2026-12-13 小欧 - HITL 推送改读统一信封 payload(hitl_id/hitl_kind/count), 原平铺 kind 读口删除(与外壳 kind 同名冲突) — 小欧-2026-12-13
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -56,7 +57,8 @@ def _type_enabled(ev_type: str, data: Dict[str, Any], types: set) -> bool:
             return False
         return EVENT_TASK_ENDED in types
     if ev_type == EVENT_HITL_PENDING:
-        return ("hitl_question" if _normalize_kind(data.get("kind")) == "question" else "hitl_confirm") in types
+        _payload = data.get("payload") or {}
+        return ("hitl_question" if _normalize_kind(_payload.get("hitl_kind")) == "question" else "hitl_confirm") in types
     return False
 
 
@@ -110,11 +112,12 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
     data = ev.get("data") or {}
     sid = session_id
     if t == EVENT_HITL_PENDING:
-        hitl_id = data.get("hitl_id") or ""
-        kind = _normalize_kind(data.get("kind"))
+        payload = data.get("payload") or {}
+        hitl_id = payload.get("hitl_id") or ""
+        kind = _normalize_kind(payload.get("hitl_kind"))
         if kind == "question":
             title = "待回答"
-            body = f"会话 {_short(sid)} 有 {data.get('count', 0)} 道题等你回答"
+            body = f"会话 {_short(sid)} 有 {payload.get('count', 0)} 道题等你回答"
         else:
             title = "待确认"
             body = f"会话 {_short(sid)} 有工具操作待确认"

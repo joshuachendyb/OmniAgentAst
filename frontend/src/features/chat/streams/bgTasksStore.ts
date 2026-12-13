@@ -28,6 +28,7 @@
  * 编辑历史: 2026-12-11 小欧 - 对账防吞增量综合整改: 对账在途事件缓冲+落盘后重放(计数深度, 多会话并发不提前冲刷); 重建保留旧项遥测(hbSeq/elapsed/payload/心跳间隔)并以落地时刻补 lastBeatAt; 终态缺 finishedAt 时补戳避免永不清理; 快照失败 5s 后单次重试 + sweep 内 60s 周期对账自愈 — 小欧 2026-12-11
  * 编辑历史: 2026-12-11 小欧 - 对账入口再加固: 取数经 Promise.resolve().then 发起(同步抛错也进 catch/finally 回收缓冲深度) + 清表前校验 success 与 items 数组形状(坏形状保留增量不清空) — 小欧 2026-12-11
  * 编辑历史: 2026-12-12 小欧 - 新增并导出终态集合 BG_TERMINAL 单源(全前端共用, 禁组件自备副本) — 小欧-2026-12-12
+ * 编辑历史: 2026-12-13 小欧 - 生命周期改按统一信封解包(payload.result/runtime 与二级三样进 payload, 外壳只留事实键); 遥测累积统一规则: payload/runtime 为 null 或缺失表示本拍无新采样, 保留已累积运行期遥测不覆盖(终态与心跳同口径, 防终态空 runtime 清掉心跳遥测) — 小欧-2026-12-13
  */
 import { useSyncExternalStore } from 'react';
 
@@ -190,17 +191,12 @@ export function applyEvent(ev: LifecycleEvent): void {
     task_id?: unknown;
     kind?: unknown;
     state?: unknown;
-    command?: unknown;
-    prompt?: unknown;
     started_at_iso?: unknown;
     owner_task_id?: unknown;
     reason?: unknown;
-    result?: unknown;
     finished_at?: unknown;
-    llm_call_count?: unknown;
-    tool_chain?: unknown;
-    artifacts?: unknown;
     heartbeat_interval_s?: unknown;
+    payload?: unknown;
   };
   const taskId = typeof d.task_id === 'string' ? d.task_id : '';
   const kind = d.kind === 'shell' || d.kind === 'delegate' ? d.kind : null;
@@ -214,12 +210,8 @@ export function applyEvent(ev: LifecycleEvent): void {
   const existing = byKey.get(taskKey);
   if (ev.type === 'task_started') {
     if (incomingState === null) return;
-    const label =
-      typeof d.command === 'string'
-        ? d.command
-        : typeof d.prompt === 'string'
-          ? d.prompt
-          : '';
+    const payload = (d.payload ?? {}) as { label?: unknown };
+    const label = typeof payload.label === 'string' ? payload.label : '';
     byKey.set(taskKey, {
       taskKey,
       kind,
@@ -240,8 +232,15 @@ export function applyEvent(ev: LifecycleEvent): void {
     };
     if (ev.type === 'task_ended') {
       if (typeof d.reason === 'string') next.reason = d.reason;
-      if (d.result && typeof d.result === 'object') {
-        const r = d.result as { ref?: unknown; summary?: unknown };
+      const payload = (d.payload ?? {}) as {
+        result?: unknown;
+        llm_call_count?: unknown;
+        tool_chain?: unknown;
+        artifacts?: unknown;
+        runtime?: unknown;
+      };
+      if (payload.result && typeof payload.result === 'object') {
+        const r = payload.result as { ref?: unknown; summary?: unknown };
         next.result = {
           ref: typeof r.ref === 'string' ? r.ref : '',
           summary: typeof r.summary === 'string' ? r.summary : '',
@@ -251,17 +250,21 @@ export function applyEvent(ev: LifecycleEvent): void {
         next.finishedAt = d.finished_at;
       else if (!next.finishedAt) next.finishedAt = new Date().toISOString(); // 终态缺时间戳时以当前时刻补戳: 清理判据恒有限, 不永久驻留 — 小欧 2026-12-11
       if (kind === 'delegate') {
-        if (typeof d.llm_call_count === 'number')
-          next.llmCallCount = d.llm_call_count;
-        if (Array.isArray(d.tool_chain))
-          next.toolChain = d.tool_chain.filter(
+        if (typeof payload.llm_call_count === 'number')
+          next.llmCallCount = payload.llm_call_count;
+        if (Array.isArray(payload.tool_chain))
+          next.toolChain = payload.tool_chain.filter(
             (t): t is string => typeof t === 'string'
           );
-        if (Array.isArray(d.artifacts))
-          next.artifacts = d.artifacts.filter(
+        if (Array.isArray(payload.artifacts))
+          next.artifacts = payload.artifacts.filter(
             (t): t is string => typeof t === 'string'
           );
       }
+      // 终态采样回填同一 payload.runtime: 运行中输入最终尾部快照, 浮层可立即展示最终输出;
+      //   runtime 为 null/缺失仅表示本拍无终态采样, 保留心跳累积遥测绝不冲掉(与心跳同口径) — 小欧-2026-12-13
+      if (payload.runtime != null && typeof payload.runtime === 'object')
+        next.runtimePayload = payload.runtime as BgTaskView['runtimePayload'];
     }
     byKey.set(taskKey, next);
   } else {
@@ -306,8 +309,9 @@ export function applyHeartbeat(ev: LifecycleEvent): void {
     state: typeof d.state === 'string' ? d.state : existing.state,
     hbSeq: typeof d.hb_seq === 'number' ? d.hb_seq : existing.hbSeq,
     elapsedS: typeof d.elapsed_s === 'number' ? d.elapsed_s : existing.elapsedS,
+    // payload 为 null/缺失仅表示本拍无新采样, 保留已累积遥测不冲掉(与终态同口径) — 小欧-2026-12-13
     runtimePayload:
-      d.payload === null || typeof d.payload === 'object'
+      d.payload != null && typeof d.payload === 'object'
         ? (d.payload as BgTaskRuntimeState['payload'])
         : existing.runtimePayload,
     heartbeatIntervalS:

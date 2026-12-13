@@ -61,6 +61,7 @@
 # 2026-12-05 - 小欧 - 暂停/恢复先查台账状态, 区分"无台账"与"状态未变": 仅无台账才回退旧播报,
 #   重复暂停不再双发 task_status_changed — 小欧-2026-12-05
 # 2026-12-06 13:47 小欧 - inject_system_notice 返回结构化结果(delivered/persisted/reason), 根治"已落库但投递失败"与"未落库"混淆导致调用方 fallback 重复落库; 全系统一致性整改
+# 2026-12-13 小欧 - chat 开始事件对齐统一信封: 删 data 内冗余 session_id(会话定位走 publish_event 的 session_id 参数), 补 heartbeat_interval_s(与 Hub 同一配置源) 与 payload=null — 小欧-2026-12-13
 """
 task_registry — running_tasks 数据层唯一入口
 
@@ -159,11 +160,12 @@ async def register_task(task_id: str, session_id: Optional[str] = None) -> Optio
         #   同步 put_nowait 无 await, 锁内调用安全。任务诞生必过本函数, 故播报点不可能漏。
         publish_event(EVENT_TASK_STARTED, {
             "task_id": task_id,
-            "session_id": session_id,
             "kind": "chat",  # 2026-12-05 小欧: 任务事件统一带 kind(前端按 kind 分派)
             "state": "running",  # 2026-12-08 小欧: 与 shell/delegate 开始事件同 schema, 明确开始态
             "owner_task_id": task_id,  # 统一事件形状: chat 任务自身即根任务
             "started_at_iso": _created_at.isoformat(),  # 2026-12-08 小欧: 字段名对齐 bg 开始事件(原 created_at)
+            "heartbeat_interval_s": hub.heartbeat_interval_s(),  # 与 Hub 路径同一配置源
+            "payload": None,  # chat 开始无内容槽, 与 bg 统一信封对齐
         }, session_id)
         return None
 

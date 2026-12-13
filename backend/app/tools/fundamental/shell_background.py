@@ -66,6 +66,7 @@
 # 2026-12-11 小欧 - 删除 tuning.concurrency.shell_max_background 旧键回退, 并发上限唯一真源 task_hub_kind_max.shell(禁 backward) — 小欧-2026-12-11
 # 2026-12-11 小欧 - 三堂会审整改: _BG_MAX 导入期取值改 _load_bg_max() 健壮归一(null/非数字/小数/布尔回落5) — 小欧-2026-12-11
 # 2026-12-12 小欧 - _load_bg_max 委托全局助手单源归一(含非有限/布尔防御), 本地拷贝删除, 导入期绝不抛错 — 小欧-2026-12-12
+# 2026-12-13 小欧 - 事件字段改统一信封: event_fields 只保留开始事件(label+shell_id 进 payload), 状态/终态专属字段删改 Hub 统一构造(rc 经 event_extra 进 payload); 未用事件常量导入一并删除 — 小欧-2026-12-13
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -87,11 +88,7 @@ from app.config import get_config
 from app.logger import logger
 from app.proc import client
 from app.proc.workers import WorkerPool
-from app.services.task.event_bus import (
-    EVENT_TASK_ENDED,
-    EVENT_TASK_STARTED,
-    EVENT_TASK_STATUS_CHANGED,
-)
+from app.services.task.event_bus import EVENT_TASK_STARTED
 from app.tools.tool_constants import ERR_SHELL_EXCEPTION, EXIT_CODE_MEANING
 from app.tools.tool_response import build_error, build_success
 
@@ -343,9 +340,8 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
             _rec.cancel = functools.partial(_cancel_shell, shell_id)
             # kind 专属事件字段由 adapter 填(Hub 零 if kind, 新 kind 零改动)
             _rec.event_fields = {
-                EVENT_TASK_STARTED: {"shell_id": shell_id, "command": cmd_short[:200]},
-                EVENT_TASK_STATUS_CHANGED: {"shell_id": shell_id},
-                EVENT_TASK_ENDED: {"shell_id": shell_id},   # rc 在 finish 时经 event_extra 补
+                # 开始事件内容进 payload(label + 定位冗余); 状态事件无内容=null; 终态 rc 经 event_extra 进 payload
+                EVENT_TASK_STARTED: {"label": cmd_short[:200], "shell_id": shell_id},
             }
             _rec.sample = functools.partial(_sample_shell_runtime, shell_id)
             if not _TASK_HUB.register(_rec, handle=None):

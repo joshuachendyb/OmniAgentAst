@@ -58,6 +58,7 @@
 // 编辑历史: 2026-12-05 小欧 - 壳层挂载/重连补后台任务全量快照对账, 非会话页也能收敛 - 小欧-2026-12-05
 // 编辑历史: 2026-12-07 小欧 - 非会话页后台 task_ended 也触发快照对账: 未知终态(开始事件被丢)不建占位, 靠对账补齐 - 小欧-2026-12-07
 // 编辑历史: 2026-12-07 小欧 - 订阅 task_heartbeat 交 bgTasksStore.applyHeartbeat, 并 5s 巡检 sweepStale: 通道健康下缺心跳 K 拍灰化(通道断不误标) - 小欧-2026-12-07
+// 编辑历史: 2026-12-13 小欧 - HITL 事件改读统一信封 payload(hitl_id/hitl_kind/tool_name/count), 外壳仅留 task_id 定位 — 小欧-2026-12-13
 /**
  * Layout组件 - 应用主布局（响应式版）
  *
@@ -218,22 +219,25 @@ const AppLayout: React.FC<LayoutProps> = ({
       }
       // 2026-11-24 商量 - HITL 待处理项: 信封只带 id+定位, 存进索引即可; 弹窗详情由会话页内容流给出
       const d = ev.data as {
-        hitl_id?: unknown;
-        kind?: unknown;
         task_id?: unknown;
+        payload?: unknown;
+      };
+      const p = (d.payload ?? {}) as {
+        hitl_id?: unknown;
+        hitl_kind?: unknown;
         tool_name?: unknown;
         count?: unknown;
       };
-      const hitlId = typeof d.hitl_id === 'string' ? d.hitl_id : '';
+      const hitlId = typeof p.hitl_id === 'string' ? p.hitl_id : '';
       if (ev.type === 'hitl_pending' && hitlId) {
         addPending(
           hitlId,
-          d.kind === 'question' ? 'question' : 'confirm',
+          p.hitl_kind === 'question' ? 'question' : 'confirm',
           typeof d.task_id === 'string' ? d.task_id : '',
           ev.session_id,
           {
-            toolName: typeof d.tool_name === 'string' ? d.tool_name : '',
-            count: typeof d.count === 'number' ? d.count : undefined,
+            toolName: typeof p.tool_name === 'string' ? p.tool_name : '',
+            count: typeof p.count === 'number' ? p.count : undefined,
           }
         );
       } else if (ev.type === 'hitl_settled' && hitlId) {
