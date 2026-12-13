@@ -43,6 +43,7 @@
 # 2026-12-12 小欧 - 配额归一委托全局助手 app.utils.coerce 单源(含非有限/布尔防御, 原本地拷贝删除); chat 配额钳下限 1(0 会令信号量永久排队, 与设置范围下限对齐) — 小欧-2026-12-12
 # 2026-12-13 小欧 - 统一信封: _event_data/_started_data/_ended_data 改事实键+单一 payload(result/runtime 同槽, adapter 内容进 payload, 状态无内容=null), finish 终态采样回填 payload.runtime, _converge/chat_status_payload 同步补 payload; 心跳间隔收口单定义 heartbeat_interval_s(删透传门面, 私有改名公开供 chat 开始事件同源取数) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 公开投影黑名单改白名单(to_public_dict 只出前端消费恒定字段, snapshot 改先排序后投影) — 小欧-2026-12-13
+# 2026-12-13 小欧 - R1+R2+三线改名: _heartbeat_once 跳过无采样回调的记录(chat 不再发恒 null 心跳); _status_data 补公开供回退路径复用(删 chat_status_payload 手工复制); 心跳缺省/下限常量改名 _DEFAULT/_MIN_TASK_HEARTBEAT_INTERVAL_S(值不变) — 小欧-2026-12-13
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -87,9 +88,10 @@ _ACTIVE_FALLBACK_SECONDS = 24 * 3600.0
 _CANCEL_INTENT_TTL = 300.0
 # Hub 内部指标环形缓冲: 不改 app/monitoring, 但指标必须可查询, 否则可观测性等于没有
 _METRIC_RING_MAX = 256
-# 心跳间隔(秒): 配置 tuning.task_hub.heartbeat_interval_s 的代码缺省与合法下限(单处定义, 禁散落魔法数)
-_DEFAULT_HEARTBEAT_INTERVAL_S = 20.0
-_MIN_HEARTBEAT_INTERVAL_S = 2.0
+# task_heartbeat 业务遥测间隔(秒): 配置 tuning.task_hub.heartbeat_interval_s 的代码缺省与合法下限
+# (单处定义, 禁散落魔法数; 与正文流/事件流两条 ping 三线区分, 2026-12-13 改名) — 小欧-2026-12-13
+_DEFAULT_TASK_HEARTBEAT_INTERVAL_S = 20.0
+_MIN_TASK_HEARTBEAT_INTERVAL_S = 2.0
 
 
 @dataclass
@@ -581,13 +583,13 @@ class TaskHub:
         公开供 chat 开始事件同源取数(chat 与 bg 同一配置口径), 内部心跳一并复用本单定义。"""
         try:
             v = get_config().get(
-                "tuning.task_hub.heartbeat_interval_s", _DEFAULT_HEARTBEAT_INTERVAL_S)
+                "tuning.task_hub.heartbeat_interval_s", _DEFAULT_TASK_HEARTBEAT_INTERVAL_S)
             f = (float(v)
                  if isinstance(v, (int, float)) and not isinstance(v, bool)
-                 else _DEFAULT_HEARTBEAT_INTERVAL_S)
-            return f if f >= _MIN_HEARTBEAT_INTERVAL_S else _DEFAULT_HEARTBEAT_INTERVAL_S
+                 else _DEFAULT_TASK_HEARTBEAT_INTERVAL_S)
+            return f if f >= _MIN_TASK_HEARTBEAT_INTERVAL_S else _DEFAULT_TASK_HEARTBEAT_INTERVAL_S
         except Exception:
-            return _DEFAULT_HEARTBEAT_INTERVAL_S
+            return _DEFAULT_TASK_HEARTBEAT_INTERVAL_S
 
     def _runtime_state(self, rec: TaskRecord, *, with_hb_seq: bool = False) -> Dict[str, Any]:
         """统一运行态快照: 恒定外壳 + 单一 payload(判别键=kind)。
@@ -629,6 +631,10 @@ class TaskHub:
             with self._lock:
                 for rec in self._records.values():
                     if rec.state in TERMINAL:
+                        continue
+                    # 无采样回调不发心跳: chat 注册无 sample, 其心跳 payload 恒 None 且前端无消费方,
+                    # 发射即死流量; 保活由事件流 ping 独立承担, 两线不合并 — 小欧-2026-12-13
+                    if rec.sample is None:
                         continue
                     if now < rec.hb_next:
                         continue
@@ -718,19 +724,42 @@ class TaskHub:
         data["payload"] = dict(adapter_fields) if adapter_fields else None
         return data
 
-    def _started_data(self, rec: TaskRecord, heartbeat_interval_s: float) -> Dict[str, Any]:
-        return self._event_data(rec, EVENT_TASK_STARTED, {
-            "kind": rec.kind, "task_id": rec.local_id,
-            "owner_task_id": rec.owner_task_id, "state": rec.state,
-            "started_at_iso": rec.started_at_iso,
+    @staticmethod
+    def build_started_data(kind: str, local_id: str, owner_task_id: str, state: str,
+                           started_at_iso: str, heartbeat_interval_s: float,
+                           adapter_fields: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """开始事件载荷单一构造口: Hub 台账路径与 chat 注册处手工路径共用(原两处复制),
+        字段增减只改一处 — 小欧-2026-12-13"""
+        return {
+            "kind": kind, "task_id": local_id,
+            "owner_task_id": owner_task_id, "state": state,
+            "started_at_iso": started_at_iso,
             "heartbeat_interval_s": heartbeat_interval_s,
-        })
+            "payload": dict(adapter_fields) if adapter_fields else None,
+        }
+
+    def _started_data(self, rec: TaskRecord, heartbeat_interval_s: float) -> Dict[str, Any]:
+        return self.build_started_data(
+            rec.kind, rec.local_id, rec.owner_task_id, rec.state,
+            rec.started_at_iso, heartbeat_interval_s,
+            rec.event_fields.get(EVENT_TASK_STARTED))
+
+    @staticmethod
+    def build_status_data(kind: str, local_id: str, owner_task_id: str,
+                          state: str,
+                          adapter_fields: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """状态事件载荷单一构造口: 台账路径(_status_data)与无台账回退路径(chat_status_payload)
+        共用本函数, 字段增减只改一处, 杜绝手工复制漂移 — 小欧-2026-12-13"""
+        return {
+            "kind": kind, "task_id": local_id,
+            "owner_task_id": owner_task_id, "state": state,
+            "payload": dict(adapter_fields) if adapter_fields else None,
+        }
 
     def _status_data(self, rec: TaskRecord, state: str) -> Dict[str, Any]:
-        return self._event_data(rec, EVENT_TASK_STATUS_CHANGED, {
-            "kind": rec.kind, "task_id": rec.local_id,
-            "owner_task_id": rec.owner_task_id, "state": state,
-        })
+        return self.build_status_data(
+            rec.kind, rec.local_id, rec.owner_task_id, state,
+            rec.event_fields.get(EVENT_TASK_STATUS_CHANGED))
 
     def _ended_data(self, rec: TaskRecord, state: str, reason: str) -> Dict[str, Any]:
         data = self._event_data(rec, EVENT_TASK_ENDED, {
@@ -1111,13 +1140,8 @@ def chat_status_payload(task_id: str, state: str) -> Dict[str, Any]:
     保证 task_status_changed 无论走哪条路径都是同一份契约(kind/task_id/owner_task_id/state),
     不在回退路径冒出第二套字段名(status/task_key), 前端单点消费无需兼容双 schema。
     """
-    return {
-        "kind": KIND_CHAT,
-        "task_id": task_id,
-        "owner_task_id": task_id,
-        "state": state,
-        "payload": None,  # 状态事件无内容槽, 与统一信封对齐
-    }
+    # 收口至 TaskHub.build_status_data 单一构造口(与台账路径同一份 schema, 不再手工复制) — 小欧-2026-12-13
+    return TaskHub.build_status_data(KIND_CHAT, task_id, task_id, state)
 
 
 hub = TaskHub()   # 模块级单例

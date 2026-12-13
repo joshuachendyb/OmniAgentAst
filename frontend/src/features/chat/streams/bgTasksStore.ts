@@ -31,6 +31,7 @@
  * 编辑历史: 2026-12-13 小欧 - 生命周期改按统一信封解包(payload.result/runtime 与二级三样进 payload, 外壳只留事实键); 遥测累积统一规则: payload/runtime 为 null 或缺失表示本拍无新采样, 保留已累积运行期遥测不覆盖(终态与心跳同口径, 防终态空 runtime 清掉心跳遥测) — 小欧-2026-12-13
  * 编辑历史: 2026-12-13 小欧 - 快照响应改统一 {success,message,data}: reconcile 只读 r.data.items/data.count, 坏形状仍保留增量 — 小欧-2026-12-13
  * 编辑历史: 2026-12-13 小欧 - reconcile 形状校验补 count 与 items 长度一致性(截断/错配快照保留增量不清空台账) — 小欧-2026-12-13
+ * 编辑历史: 2026-12-13 小欧 - 新增 refreshCurrent(浮层打开拉 /current 补新鲜帧, hbSeq 水位防迟到覆盖, 单飞, 只合并 payload/state/elapsed 不整份替换); delegate 二级六项补 tool_calls/current/status 承接字段, 心跳/终态采样/拉取三路共用同一 payload 解包口; chat 心跳后端停发后删 chat 显式丢弃分支(无视图自然落空) — 小欧-2026-12-13
  */
 import { useSyncExternalStore } from 'react';
 
@@ -57,10 +58,14 @@ export interface BgTaskView {
   /** 结果入口: ref 定位符(shell 输出文件) / summary 一句话摘要(delegate 结论) */
   result: { ref: string; summary: string };
   finishedAt: string | null;
-  /** 二级三样(仅 delegate, 只随 task_ended 事件给; 快照不带) */
+  /** 二级六项承接字段(仅 delegate): 前三项终态事件给(toolChain/artifacts 快照不带),
+   *  toolCalls/current/delegateStatus 随心跳 payload 与终态采样共用解包口(见 applyRuntimePayload) */
   llmCallCount?: number;
   toolChain?: string[];
   artifacts?: string[];
+  toolCalls?: number;
+  delegateCurrent?: { type: string; tool: string; summary: string } | null;
+  delegateStatus?: string;
   /** 运行期遥测（心跳增量；快照不带，重连对账重建后清标） */
   hbSeq?: number;
   elapsedS?: number;
@@ -81,6 +86,8 @@ let current: BgTaskView[] = EMPTY;
 const listeners = new Set<() => void>();
 /** 按会话分槽单飞: 不同会话的对账互不吞并（'' = 全量口） */
 const inflight = new Map<string, Promise<void>>();
+/** /current 拉取单飞(按 taskKey): 浮层重复打开/切换不叠发同任务请求 — 小欧-2026-12-13 */
+const currentInflight = new Map<string, Promise<void>>();
 /** 对账在途事件缓冲: 快照落地前到达的增量先入缓冲, 对账完成后重放, 防清表重建吞掉窗口期新事件(计数深度: 多槽并发对账全部收口才冲刷) — 小欧 2026-12-11 */
 let eventBuffer: LifecycleEvent[] | null = null;
 let bufferDepth = 0;
@@ -127,6 +134,39 @@ const parseIntervalS = (v: unknown): number | undefined =>
 
 const isTerminal = (state: string): boolean => BG_TERMINAL.has(state);
 
+/** 运行期 payload 单一解包口(心跳/终态采样/拉取三路共用): 非对象或 null 表示本拍无新采样,
+ *  不动遥测绝不冲掉已累积值; delegate 时同步二级六项承接字段(缺失项保留旧值不臆造) */
+function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
+  if (payload == null || typeof payload !== 'object') return;
+  next.runtimePayload = payload as BgTaskView['runtimePayload'];
+  if (next.kind !== 'delegate') return;
+  const p = payload as {
+    llm_call_count?: unknown;
+    tool_calls?: unknown;
+    tool_chain?: unknown;
+    current?: unknown;
+    artifacts?: unknown;
+    status?: unknown;
+  };
+  if (typeof p.llm_call_count === 'number') next.llmCallCount = p.llm_call_count;
+  if (typeof p.tool_calls === 'number') next.toolCalls = p.tool_calls;
+  if (Array.isArray(p.tool_chain))
+    next.toolChain = p.tool_chain.filter((t): t is string => typeof t === 'string');
+  if (Array.isArray(p.artifacts))
+    next.artifacts = p.artifacts.filter((t): t is string => typeof t === 'string');
+  if (typeof p.status === 'string') next.delegateStatus = p.status;
+  if (p.current != null && typeof p.current === 'object') {
+    const c = p.current as { type?: unknown; tool?: unknown; summary?: unknown };
+    next.delegateCurrent = {
+      type: typeof c.type === 'string' ? c.type : '',
+      tool: typeof c.tool === 'string' ? c.tool : '',
+      summary: typeof c.summary === 'string' ? c.summary : '',
+    };
+  } else if (p.current === null) {
+    next.delegateCurrent = null;
+  }
+}
+
 const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
   a.length === b.length &&
   a.every(
@@ -145,6 +185,11 @@ const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
       v.llmCallCount === b[i].llmCallCount &&
       v.toolChain === b[i].toolChain &&
       v.artifacts === b[i].artifacts &&
+      v.toolCalls === b[i].toolCalls &&
+      v.delegateStatus === b[i].delegateStatus &&
+      v.delegateCurrent?.type === b[i].delegateCurrent?.type &&
+      v.delegateCurrent?.tool === b[i].delegateCurrent?.tool &&
+      v.delegateCurrent?.summary === b[i].delegateCurrent?.summary &&
       v.hbSeq === b[i].hbSeq &&
       v.elapsedS === b[i].elapsedS &&
       v.heartbeatIntervalS === b[i].heartbeatIntervalS &&
@@ -264,9 +309,8 @@ export function applyEvent(ev: LifecycleEvent): void {
           );
       }
       // 终态采样回填同一 payload.runtime: 运行中输入最终尾部快照, 浮层可立即展示最终输出;
-      //   runtime 为 null/缺失仅表示本拍无终态采样, 保留心跳累积遥测绝不冲掉(与心跳同口径) — 小欧-2026-12-13
-      if (payload.runtime != null && typeof payload.runtime === 'object')
-        next.runtimePayload = payload.runtime as BgTaskView['runtimePayload'];
+      //   runtime 为 null/缺失仅表示本拍无终态采样, 保留心跳累积遥测绝不冲掉(与心跳同口径, 三路共用解包口) — 小欧-2026-12-13
+      applyRuntimePayload(next, payload.runtime);
     }
     byKey.set(taskKey, next);
   } else {
@@ -298,10 +342,11 @@ export function applyHeartbeat(ev: LifecycleEvent): void {
     heartbeat_interval_s?: unknown;
   };
   const taskId = typeof d.task_id === 'string' ? d.task_id : '';
-  const kind = d.kind === 'shell' || d.kind === 'delegate' ? d.kind : null;
-  if (!taskId || kind === null) return;
-  const taskKey = taskKeyOf(kind, taskId);
+  const kindRaw = typeof d.kind === 'string' ? d.kind : '';
+  if (!taskId || !kindRaw) return;
+  const taskKey = taskKeyOf(kindRaw, taskId);
   // 心跳 event_id 恒为 0(可再生不入库), 去重必须用 hb_seq; 缺 hb_seq 视为契约违约不消费
+  // chat 心跳后端已停发(R1), 此处不再设 chat 显式丢弃分支: chat 无对应视图, 下方 existing 落空自然返回
   const hbSeq = typeof d.hb_seq === 'number' ? d.hb_seq : null;
   if (hbSeq === null || !remember(`${taskKey}:hb:${hbSeq}`)) return;
   const existing = byKey.get(taskKey);
@@ -311,18 +356,62 @@ export function applyHeartbeat(ev: LifecycleEvent): void {
     state: typeof d.state === 'string' ? d.state : existing.state,
     hbSeq: typeof d.hb_seq === 'number' ? d.hb_seq : existing.hbSeq,
     elapsedS: typeof d.elapsed_s === 'number' ? d.elapsed_s : existing.elapsedS,
-    // payload 为 null/缺失仅表示本拍无新采样, 保留已累积遥测不冲掉(与终态同口径) — 小欧-2026-12-13
-    runtimePayload:
-      d.payload != null && typeof d.payload === 'object'
-        ? (d.payload as BgTaskRuntimeState['payload'])
-        : existing.runtimePayload,
     heartbeatIntervalS:
       parseIntervalS(d.heartbeat_interval_s) ?? existing.heartbeatIntervalS,
     stale: false,
     lastBeatAt: Date.now(),
   };
+  // payload 为 null/缺失仅表示本拍无新采样, 保留已累积遥测不冲掉(与终态/拉取同口径, 共用解包口) — 小欧-2026-12-13
+  applyRuntimePayload(next, d.payload);
   byKey.set(taskKey, next);
   recompute();
+}
+
+/** 浮层打开瞬间拉一次 /current 补新鲜帧(场景一): 只对 shell/delegate 非终态视图,
+ *  只合并 state/elapsedS/heartbeatIntervalS/payload(经共用解包口), 不整份替换视图
+ *  (data 无 label/startedAt/result, 整替必丢); hbSeq 水位: 拉取发起后若有新心跳到达,
+ *  迟到响应丢弃防旧盖新; 关闭浮层不取消在途请求, 响应回来仍回写 store 供下次打开/图标用;
+ *  失败静默降级保留旧遥测(打开期间靠心跳续刷), 不弹 toast(_silent 已置)。 — 小欧-2026-12-13 */
+export function refreshCurrent(taskKey: string): Promise<void> {
+  const sep = taskKey.indexOf(':');
+  const kind = sep > 0 ? taskKey.slice(0, sep) : '';
+  if (kind !== 'shell' && kind !== 'delegate') return Promise.resolve();
+  const running = currentInflight.get(taskKey);
+  if (running) return running;
+  const atStart = byKey.get(taskKey);
+  if (!atStart || isTerminal(atStart.state)) return Promise.resolve();
+  const startHbSeq = atStart.hbSeq ?? null;
+  const localId = taskKey.slice(sep + 1);
+  const task = Promise.resolve()
+    .then(() => bgTaskApi.getBgTaskCurrent(taskKey))
+    .then((r) => {
+      if (!r?.success || r.data == null) return;
+      const data = r.data;
+      if (data.task_id !== localId || data.kind !== kind) return;
+      const cur = byKey.get(taskKey);
+      if (!cur || isTerminal(cur.state)) return;
+      if (cur.sessionId && data.session_id && data.session_id !== cur.sessionId) return;
+      if (startHbSeq !== null && (cur.hbSeq ?? null) !== startHbSeq) return;
+      if (startHbSeq === null && cur.hbSeq != null) return;
+      const next: BgTaskView = {
+        ...cur,
+        state: typeof data.state === 'string' && data.state ? data.state : cur.state,
+        elapsedS: typeof data.elapsed_s === 'number' ? data.elapsed_s : cur.elapsedS,
+        heartbeatIntervalS:
+          parseIntervalS(data.heartbeat_interval_s) ?? cur.heartbeatIntervalS,
+      };
+      applyRuntimePayload(next, data.payload);
+      byKey.set(taskKey, next);
+      recompute();
+    })
+    .catch(() => {
+      // 静默降级: 保留旧遥测, 打开期间心跳续刷; 不重试不告警(浮层下次打开再拉) — 小欧-2026-12-13
+    })
+    .finally(() => {
+      currentInflight.delete(taskKey);
+    });
+  currentInflight.set(taskKey, task);
+  return task;
 }
 
 /** 有效失联唯一口径: store 标记 stale 且非终态、非暂停(暂停任务无心跳, 不算失联) — 小欧 2026-12-12 */
@@ -391,7 +480,10 @@ export function reconcile(sessionId?: string): Promise<void> {
       const oldViews = new Map(byKey);
       const oldLevel2 = new Map<
         string,
-        Pick<BgTaskView, 'llmCallCount' | 'toolChain' | 'artifacts'>
+        Pick<
+          BgTaskView,
+          'llmCallCount' | 'toolChain' | 'artifacts' | 'toolCalls' | 'delegateCurrent' | 'delegateStatus'
+        >
       >();
       for (const [k, v] of byKey) {
         if (sessionId === undefined || v.sessionId === sessionId) {
@@ -399,6 +491,9 @@ export function reconcile(sessionId?: string): Promise<void> {
             llmCallCount: v.llmCallCount,
             toolChain: v.toolChain,
             artifacts: v.artifacts,
+            toolCalls: v.toolCalls,
+            delegateCurrent: v.delegateCurrent,
+            delegateStatus: v.delegateStatus,
           });
         }
       }
@@ -435,6 +530,9 @@ export function reconcile(sessionId?: string): Promise<void> {
           llmCallCount: old?.llmCallCount,
           toolChain: old?.toolChain,
           artifacts: old?.artifacts,
+          toolCalls: old?.toolCalls,
+          delegateCurrent: old?.delegateCurrent,
+          delegateStatus: old?.delegateStatus,
           hbSeq: oldView?.hbSeq,
           elapsedS: oldView?.elapsedS,
           runtimePayload: oldView?.runtimePayload,
@@ -501,6 +599,7 @@ export function useTerminalTasks(): BgTaskView[] {
 export const bgTasksStore = {
   applyEvent,
   applyHeartbeat,
+  refreshCurrent,
   sweepStale,
   reconcile,
   useBgTasks,

@@ -1,4 +1,5 @@
 // 编辑历史: 2026-12-13 小欧 - SRP拆分新建: 壳层生命周期订阅两段effect自AppLayout原样迁入(逻辑零改动, 仅改导入路径); AppLayout改调用本hook — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 删 chat 心跳显式丢弃分支: 后端 _heartbeat_once 已跳过 chat(无采样不发帧), 心跳直调 store(无视图自然落空) — 小欧-2026-12-13
 import { useEffect } from 'react';
 import { refreshRunningTasks } from '@/features/chat/streams/runningTasksStore';
 import { bgTasksStore } from '@/features/chat/streams/bgTasksStore';
@@ -45,10 +46,10 @@ export function useLayoutLifecycle(): void {
   //   会话页另有自己的订阅(接流), 两者共享同一条 SSE 连接(store 引用计数, 全站仍只 1 条)。
   useEffect(() => {
     const unsubscribe = subscribeLifecycle((ev) => {
-      // 运行期心跳不进 applyEvent(那是生命周期); 后台任务心跳落运行期字段, chat 无消费方
+      // 运行期心跳不进 applyEvent(那是生命周期); 后台任务心跳落运行期字段。后端只对有采样
+      // 回调的 kind 发心跳(chat 不发), store 内按视图存在性落空, 不再在此设 chat 丢弃分支 — 小欧-2026-12-13
       if (ev.type === 'task_heartbeat') {
-        const hbKind = (ev.data as { kind?: string }).kind ?? 'chat';
-        if (hbKind !== 'chat') bgTasksStore.applyHeartbeat(ev);
+        bgTasksStore.applyHeartbeat(ev);
         return;
       }
       if (

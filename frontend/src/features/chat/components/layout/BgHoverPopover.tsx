@@ -7,6 +7,7 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 标题行放任务名(类目标题降副说明)/失联行显已无心跳秒数/所属任务与命令补全文提示/浮层内 Esc 关闭回调/输出区独立限高滚动 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 秒拍仅在打开且非终态时运行(关闭即停, 重开对齐当前时刻); 失联口径收口 isEffectiveStale(暂停/终态不算); 删 STATE_TEXT 别名直引 BG_STATE_LABEL; 打开时键盘/触屏激活则把焦点移入对话框(tabIndex -1), 鼠标悬停不抢焦点 — 小欧-2026-12-12
 // 编辑历史: 2026-12-13 小欧 - 运行期行改读统一信封心跳续传字段(task.runtimePayload, 即 payload 子槽): 轮数/调用链/产出物运行中实时显; 类型改收窄判别读 task.api 单源形状(删内联重复声明与双重断言): 以 'llm_call_count' in 判别 delegate 载荷 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 打开瞬间拉 /current 补新鲜帧(store.refreshCurrent, 终态不拉); delegate 二级补当前动作/调用计数两行与子任务状态提示(已发未接三项接线, status 只附状态行不单独成行) — 小欧-2026-12-13
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -27,9 +28,10 @@ import {
 import { BgOutputPanel } from './BgOutputPanel';
 import {
   BG_TERMINAL,
+  bgTasksStore,
   isEffectiveStale,
   type BgTaskView,
-} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源 + 有效失联口径
+} from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源 + 有效失联口径; 打开拉取走 store 单飞口
 import {
   BG_STATE_LABEL,
   bgTaskTone,
@@ -90,6 +92,15 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [open, isTerminal]);
+  // 打开瞬间拉一次 /current 补新鲜帧(场景一): 依赖只含 open+taskKey, 打开边沿与切任务时触发,
+  // 打开期间心跳续刷不重复拉; 终态不拉(终态结论已在 ended/快照)。每次打开都拉会重采一帧,
+  // 但单飞且仅打开边沿一次, 成本可控 — 小欧-2026-12-13
+  useEffect(() => {
+    if (!open || isTerminal) return;
+    void bgTasksStore.refreshCurrent(task.taskKey);
+    // isTerminal 不入依赖: 打开后转终态不应再拉, 下次打开由 open 边沿重新判定
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, task.taskKey]);
   // 打开时若触发图标持有焦点(键盘 Enter/触屏点按), 把焦点移入对话框便于 Tab 到定位/复制; 鼠标悬停(body 聚焦)不抢焦点 — 小欧 2026-12-12
   useEffect(() => {
     if (!open) return;
@@ -107,11 +118,19 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     task.lastBeatAt != null
       ? Math.max(0, Math.floor((nowMs - task.lastBeatAt) / 1000))
       : null;
+  // delegate 子任务状态只作提示附在状态行尾, 不单独成行; 与外层 state 一致时不显(避免重复) — 小欧-2026-12-13
+  const delegateStatusText =
+    task.kind === 'delegate' &&
+    typeof task.delegateStatus === 'string' &&
+    task.delegateStatus &&
+    task.delegateStatus !== task.state
+      ? ` · 子任务${task.delegateStatus}`
+      : '';
   const stateText = stale
     ? staleSeconds != null
       ? `疑似失联（已 ${staleSeconds}s 无心跳）`
       : '疑似失联（心跳超时）'
-    : (BG_STATE_LABEL[task.state] ?? '未知'); // 文案单源(含 paused=已暂停), 兜底只剩未知态
+    : (BG_STATE_LABEL[task.state] ?? '未知') + delegateStatusText; // 文案单源(含 paused=已暂停), 兜底只剩未知态
   const reasonText = task.reason
     ? (REASON_TEXT[task.reason] ?? task.reason)
     : '';
@@ -179,9 +198,24 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
         : task.llmCallCount;
     const toolChain = rt?.tool_chain?.length ? rt.tool_chain : task.toolChain;
     const artifacts = rt?.artifacts?.length ? rt.artifacts : task.artifacts;
+    const toolCalls =
+      typeof rt?.tool_calls === 'number' ? rt.tool_calls : task.toolCalls;
+    const current = rt?.current ?? task.delegateCurrent;
     const rows: PillTipRow[] = [];
+    // 当前动作置首行: 工具名 + 截断摘要, 全文走 title — 小欧-2026-12-13
+    const currentText = current
+      ? [current.tool, current.summary].filter(Boolean).join('：')
+      : '';
+    if (currentText)
+      rows.push({
+        label: '当前动作',
+        value: currentText.length > 60 ? `${currentText.slice(0, 60)}…` : currentText,
+        title: currentText,
+      });
     if (typeof llmCount === 'number')
       rows.push({ label: '轮数', value: `${llmCount} 轮` });
+    if (typeof toolCalls === 'number')
+      rows.push({ label: '调用计数', value: `${toolCalls} 次` });
     if (toolChain?.length) {
       const CHAIN_MAX = 8;
       const shown = toolChain.slice(0, CHAIN_MAX).join(' → ');
@@ -199,7 +233,15 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
         mono: true,
       });
     return rows.length ? [{ title: '代理明细', rows }] : undefined;
-  }, [task.kind, task.llmCallCount, task.toolChain, task.artifacts, task.runtimePayload]);
+  }, [
+    task.kind,
+    task.llmCallCount,
+    task.toolChain,
+    task.artifacts,
+    task.toolCalls,
+    task.delegateCurrent,
+    task.runtimePayload,
+  ]);
 
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
   const popTitle = task.label

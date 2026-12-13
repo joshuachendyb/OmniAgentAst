@@ -46,6 +46,7 @@
 #   快照 data{items,count,metrics?}(白名单投影), current/output 同口径 data=运行态对象|null — 小欧-2026-12-13
 # 2026-12-13 - 小欧 - payload 收严为按 kind 判别的子模型(见 models.py), 出参由 response_model
 #   在 HTTP 层单源校验; 尾部多余空行清除 — 小欧-2026-12-13
+# 2026-12-13 - 小欧 - 事件流保活常量改名 EVENT_STREAM_HEARTBEAT_S(值 20 不变, 三线区分) — 小欧-2026-12-13
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -79,7 +80,7 @@ from app.services.chat.stream_orchestrator import (
     validate_chat_config,
 )
 from app.services.task.event_bus import (  # 商量 2026-11-24: 全局生命周期事件流
-    HEARTBEAT_SECONDS,
+    EVENT_STREAM_HEARTBEAT_S,
     bus,
 )
 from app.services.task.hitl_confirmation import list_pending_confirmations, resolve_confirmation
@@ -226,12 +227,12 @@ def _sse_frame(ev: dict) -> str:
 async def _heartbeat_pump(q: "asyncio.Queue[dict]") -> None:
     """心跳泵: 定时往订阅队列塞 ping — 商量 2026-11-24
 
-    一举两得: ①保活防中间代理按 idle 超时切流; ②让主循环的 q.get() 最多阻塞 HEARTBEAT_SECONDS,
+    一举两得: ①保活防中间代理按 idle 超时切流; ②让主循环的 q.get() 最多阻塞 EVENT_STREAM_HEARTBEAT_S,
     从而让 request.is_disconnected() 有机会被检查到(否则客户端半开连接会让协程永久挂住)。
     不注入 bus 的 ring 缓冲(它是传输层心跳, 不是业务事件)。
     """
     while True:
-        await asyncio.sleep(HEARTBEAT_SECONDS)
+        await asyncio.sleep(EVENT_STREAM_HEARTBEAT_S)
         try:
             q.put_nowait({"event_id": -1, "type": "ping", "session_id": None, "data": {}})
         except asyncio.QueueFull:
@@ -283,7 +284,7 @@ async def chat_events_stream(
             while True:
                 if await request.is_disconnected():
                     break
-                _ev = await q.get()   # 心跳保证 ≤ HEARTBEAT_SECONDS 必返回, 断开不会被无限挂住
+                _ev = await q.get()   # 心跳保证 ≤ EVENT_STREAM_HEARTBEAT_S 必返回, 断开不会被无限挂住
                 if _ev.get("type") == "__disconnect__":
                     break  # 总线溢出哨兵: 强制断连让前端凭游标重连回放(哨兵由 event_bus 溢出时入队) — 小欧 2026-12-11
                 eid = _ev.get("event_id", -1)

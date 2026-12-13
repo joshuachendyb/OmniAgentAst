@@ -62,6 +62,7 @@
 #   重复暂停不再双发 task_status_changed — 小欧-2026-12-05
 # 2026-12-06 13:47 小欧 - inject_system_notice 返回结构化结果(delivered/persisted/reason), 根治"已落库但投递失败"与"未落库"混淆导致调用方 fallback 重复落库; 全系统一致性整改
 # 2026-12-13 小欧 - chat 开始事件对齐统一信封: 删 data 内冗余 session_id(会话定位走 publish_event 的 session_id 参数), 补 heartbeat_interval_s(与 Hub 同一配置源) 与 payload=null — 小欧-2026-12-13
+# 2026-12-13 小欧 - 开始事件载荷收口至 TaskHub.build_started_data 单一构造口(删本文件手工字典复制, 输出不变) — 小欧-2026-12-13
 """
 task_registry — running_tasks 数据层唯一入口
 
@@ -158,15 +159,11 @@ async def register_task(task_id: str, session_id: Optional[str] = None) -> Optio
         # 2026-11-24 商量 - 任务诞生广播: 前端据此立即接流(替代 3 秒查库轮询)。
         #   信封带 created_at 让前端无需查库即可 reanchorToTask, 这是消除延迟的关键;
         #   同步 put_nowait 无 await, 锁内调用安全。任务诞生必过本函数, 故播报点不可能漏。
-        publish_event(EVENT_TASK_STARTED, {
-            "task_id": task_id,
-            "kind": "chat",  # 2026-12-05 小欧: 任务事件统一带 kind(前端按 kind 分派)
-            "state": "running",  # 2026-12-08 小欧: 与 shell/delegate 开始事件同 schema, 明确开始态
-            "owner_task_id": task_id,  # 统一事件形状: chat 任务自身即根任务
-            "started_at_iso": _created_at.isoformat(),  # 2026-12-08 小欧: 字段名对齐 bg 开始事件(原 created_at)
-            "heartbeat_interval_s": hub.heartbeat_interval_s(),  # 与 Hub 路径同一配置源
-            "payload": None,  # chat 开始无内容槽, 与 bg 统一信封对齐
-        }, session_id)
+        # 收口至 TaskHub.build_started_data 单一构造口(与 Hub 台账路径同一份 schema, 不再手工复制);
+        # chat 任务自身即根任务(owner=task_id), 开始态 running, payload 无内容槽为 None — 小欧-2026-12-13
+        publish_event(EVENT_TASK_STARTED, hub.build_started_data(
+            "chat", task_id, task_id, "running",
+            _created_at.isoformat(), hub.heartbeat_interval_s()), session_id)
         return None
 
 

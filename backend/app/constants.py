@@ -86,6 +86,8 @@
     2026-12-12 小欧 新增 REASONING_EFFORTS(推理档位四值表单源): model_service.DEFAULT_PARAM_OPTIONS 与
                         settings_registry 全局下拉共同引用, 收敛原两处字面量手写 — 小欧-2026-12-12
     2026-12-12 小欧 MAX_CHUNKS_WITHOUT_PROMOTE 改名 MAX_CHUNKS_BEFORE_STOP: 设置项废弃后 ChunkBuffer 直读本常量(值与行为不变) — 小欧-2026-12-12
+    2026-12-13 小欧 三线心跳常量改名区分(值零变更): HEARTBEAT_INTERVAL→STREAM_HEARTBEAT_INTERVAL_S(正文流25s ping);
+                        事件流与任务心跳常量分别在 event_bus/task_hub 同步改名, 配置键与线缆字段名不变 — 小欧-2026-12-13
 
 """
 
@@ -231,11 +233,11 @@ TASK_TIMEOUT = timedelta(hours=1)  # 【系统级】使用对象: task_registry.
 INBOX_MAX = 20  # 【系统级】使用对象: task_registry 注入队列 maxsize
 
 # 2026-09-08 小欧: SSE keep-alive 心跳周期常量(stream_orchestrator 原硬编码 timeout=25.0 → 本常量引用)
-HEARTBEAT_INTERVAL = 25.0  # 【系统级】使用对象: stream_orchestrator.stream_reader 心跳周期(秒)
+STREAM_HEARTBEAT_INTERVAL_S = 25.0  # 【系统级】使用对象: stream_orchestrator.stream_reader 心跳周期(秒)
 #   【与前端数字的关系 — 设计依据】:
 #   ① 前端空闲判死: IDLE_TIMEOUT=60000ms(frontend/src/features/chat/streams/chatStreamTransport.ts,
 #      原 frontend/src/hooks/useSSE.ts 已迁走), 即 60s 内未收到任何数据字节即判定连接死亡。
-#   ② 后端心跳: 每 HEARTBEAT_INTERVAL=25s 无业务事件(如 tool 参数流式期间)向前端发 SSE 注释行 ": ping\n" 保活。
+#   ② 后端心跳: 每 STREAM_HEARTBEAT_INTERVAL_S=25s 无业务事件(如 tool 参数流式期间)向前端发 SSE 注释行 ": ping\n" 保活。
 #   ③ 错开原则(北京老陈 2026-09-08 裁定): 心跳 25s 必须 < 前端 60s 且非整倍数错开 —— 任何 60s 判死窗口内必含至少
 #      2 次心跳(25/50s), 网络/调度抖动下心跳先于前端判死刷新空闲计时, 前端不会误判死引发多余重连;
 #      若真断连心跳随连接自然停发, 前端仍按 60s 判死走重连/兜底(方案二)。变更本常量时必须同步改前端 IDLE_TIMEOUT,

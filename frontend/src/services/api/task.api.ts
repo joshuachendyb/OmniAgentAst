@@ -29,6 +29,7 @@
 // 编辑历史: 2026-12-13 小欧 - 三 GET 响应统一 {success,message,data}: BgTasksResponse 改 data{items,count,metrics},
 //   current/output 共用运行态外壳, 删旧平摊输出类型(禁 backward) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - BgTasksResponse 改继承统一外壳泛型(外壳单源); 删零调用的 getBgTaskCurrent(YAGNI, /current 端点保留仅供直查) — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 恢复 getBgTaskCurrent(GET /chat/bg-tasks/{taskKey}/current): 浮层打开瞬间拉一次补新鲜帧(见[23]§2.1场景一), 与 getBgTaskOutput 同 _silent 口径 — 小欧-2026-12-13
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -394,6 +395,12 @@ export const bgTaskApi = {
   getBgTaskOutput: (taskKey: string): Promise<BgTaskOutputResponse> =>
     api
       .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/output`, {
+        _silent: true,
+      } as ApiRequestConfig)
+      .then((r) => r.data),
+  getBgTaskCurrent: (taskKey: string): Promise<BgTaskRuntimeResponse> =>
+    api
+      .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/current`, {
         _silent: true,
       } as ApiRequestConfig)
       .then((r) => r.data),

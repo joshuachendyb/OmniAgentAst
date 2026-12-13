@@ -16,6 +16,7 @@
 # 2026-12-11 小欧 - 慢消费者溢出改断开哨兵: 队列满不再弃最旧静默丢帧(不可再生事件会丢且前端不断线不知情), 而是清队列+入 __disconnect__ 哨兵强制断连, 前端凭持久游标重连回放补齐(已落库真源不丢) — 小欧 2026-12-11
 # 2026-12-12 小欧 - 播种改 max 防回绕(启动窗口已分配号不被覆盖); flush 改返回完成与否并记错(深度/最大号), 超时不再静默吞; 写队列积压节流告警 — 小欧-2026-12-12
 # 2026-12-13 小欧 - 统一信封总线收口: publish_event 新增信封校验门(业务六事件缺 payload 键拒发记错, 防再平铺); 事件类型/信封校验/落库集合常量前移至类定义前单源声明(原定义在引用点之后靠调用时查找成立, 读码易误判) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 常量 HEARTBEAT_SECONDS 改名 EVENT_STREAM_HEARTBEAT_S 区分三线 ping(值 20 不变, 配置/线缆不变) — 小欧-2026-12-13
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -44,8 +45,9 @@ from app.logger import logger
 
 # 单订阅者队列上限: 满了清队列+断连哨兵(不静默弃帧), 强制订阅者凭真源重连/重订阅自愈, 防慢消费者拖垮生产者
 _SUB_QUEUE_MAX = 256
-# 心跳间隔(秒): SSE 端点据此保活, 同时作为"客户端断开检测"的节拍器
-HEARTBEAT_SECONDS = 20
+# 事件流保活 ping 间隔(秒): /chat/events 端点据此保活, 同时作为"客户端断开检测"的节拍器
+# (与正文流 STREAM_HEARTBEAT_INTERVAL_S=25、task_heartbeat 业务遥测三线区分, 数值互不牵连; 2026-12-13 改名) — 小欧-2026-12-13
+EVENT_STREAM_HEARTBEAT_S = 20
 
 # 各部署栈声明的 worker 数环境变量, 命中任一 >1 即判多进程 — 小欧-2026-12-08
 _WORKER_ENV_VARS = ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS", "WORKERS")
@@ -303,7 +305,7 @@ __all__ = [
     "stop_lifecycle_persistence",
     "PAYLOAD_REQUIRED_EVENTS",
     "PERSISTED_EVENT_TYPES",
-    "HEARTBEAT_SECONDS",
+    "EVENT_STREAM_HEARTBEAT_S",
     "assert_single_worker",
     "EVENT_TASK_STARTED",
     "EVENT_TASK_ENDED",

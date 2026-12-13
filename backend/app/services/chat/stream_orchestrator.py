@@ -301,7 +301,7 @@ from app.constants import (
     DEFAULT_CONTEXT_LENGTH,  # 生效窗口缺失时的兜底; 2026-10-31 小欧: 常量迁系统层 app/constants.py(单一真源)
 )
 from app.constants import (
-    HEARTBEAT_INTERVAL as _D_HEARTBEAT,  # 心跳周期常量(与前端 IDLE_TIMEOUT 的错开关系见 constants.py) — 小欧 2026-09-08
+    STREAM_HEARTBEAT_INTERVAL_S as _D_HEARTBEAT,  # 正文流心跳周期常量(与前端 IDLE_TIMEOUT 的错开关系见 constants.py; 2026-12-13 改名区分三线, 值不变) — 小欧 2026-09-08
 )
 from app.db import (
     db,  # 小健 2026-08-17  模块级统一导入 db, 消除 line245 裸引用 db 的 NameError(chat_tasks 永不建行)
