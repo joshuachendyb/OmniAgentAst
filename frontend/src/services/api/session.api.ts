@@ -38,6 +38,8 @@
 // 编辑历史: 2026-11-21 小欧 - SessionArtifactItem 补 form(file/dir/url): 后端产物契约新增形态字段,
 //   rel_path 与 exists 的口径随之说明(仅本地文件有 rel_path; url 恒可达) — 小欧-2026-11-21
 // 编辑历史: 2026-12-13 小欧 - RunningTask 补 user_input_preview(后端服务端截断的目标对象预览); updated_at 保留供后续优化 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - RunningTask created_at/updated_at 改 string|null: 后端 RunningTaskItem 两列可空(库列可空缺失为 null), 前端类型须同口径 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - RunningTask 改 extends ChatTaskRowBase(task.api 单源基座): 上一行两处重抄可空时间列作废, 基座四字段全站只定义一次, 本型仅补 session_id/user_input_preview 两投影私有字段 — 小欧-2026-12-13
 
 import api, { dedupeGet } from './client';
 import type { ExecutionStep } from '@/types/execution';
@@ -46,6 +48,7 @@ import type {
   WorkspacesResponse,
   RoutingMode,
 } from '@/types/chat';
+import type { ChatTaskRowBase } from './task.api'; // 2026-12-13 小欧 - 任务行基座单源(task.api), 本文件单向类型导入无环 — 小欧-2026-12-13
 
 export interface Session {
   session_id: string;
@@ -73,12 +76,8 @@ export interface SessionListResponse {
 /** 跨会话在跑任务的一行(后端 chat_tasks 权威口径) — 小欧-2026-11-03
  *  status 是 DB 词表(executing/paused/completed...), 消费前必须经 chatStreamStore.toStreamStatus 归一。
  *  2026-12-13 小欧 - 补 user_input_preview: 目标对象标识(后端截断首个非空行前80字, 空输入为空串), 供浮层认人。 */
-export interface RunningTask {
-  task_id: string;
+export interface RunningTask extends ChatTaskRowBase {
   session_id: string;
-  status: string;
-  created_at: string;
-  updated_at: string;
   user_input_preview: string;
 }
 

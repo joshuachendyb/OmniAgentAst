@@ -31,12 +31,17 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 from app.logger import logger
-from app.services.task.task_constant import KIND_DELEGATE, KIND_SHELL, RUNTIME_PAYLOAD_KEYS  # 2026-12-13 小欧 - 子形状键集单源对齐校验
 
 # 2026-10-29 小欧 - MAX_REF_CONTENT_CHARS 已删除(YAGNI): 读取权收归后端, wire 不承载正文,
 #   引用正文上限由 services/refs/limits 按预算反推, DTO 不再设字符上限; 条数上限 MAX_REFS
 #   由 services/refs/limits.py 单一真源, 前端入队即拦、后端 DTO 再拦(双保险)。
 from app.services.refs.limits import MAX_REFS
+from app.services.task.task_constant import (
+    KIND_DELEGATE,
+    KIND_SHELL,
+    RUNTIME_PAYLOAD_KEYS,
+    RUNTIME_PAYLOAD_TYPES,
+)
 
 
 class ChatMessage(BaseModel):
@@ -121,9 +126,11 @@ class BgTaskDelegatePayload(BaseModel):
     summary: Optional[str] = Field(default=None, description="终态摘要, 仅 /result并入")
 
 
-# 2026-12-13 小欧 - 子模型字段集与 RUNTIME_PAYLOAD_KEYS 一致性断言: 漂移在导入期大声失败, 不靠运行期静默剔除
+# 2026-12-13 小欧 - 子模型字段集与 RUNTIME_PAYLOAD_KEYS 导入期断言守恒: 漂移在导入期大声失败, 不靠运行期静默剔除; 类型表键集一并守恒 — 小欧-2026-12-13
 assert set(BgTaskShellPayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
 assert set(BgTaskDelegatePayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
+assert set(RUNTIME_PAYLOAD_TYPES[KIND_SHELL]) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
+assert set(RUNTIME_PAYLOAD_TYPES[KIND_DELEGATE]) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
 
 
 class BgTaskResult(BaseModel):

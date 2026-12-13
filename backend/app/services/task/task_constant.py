@@ -7,6 +7,8 @@
 #   EVENT_STREAM_HEARTBEAT_S/JOURNAL_PAGE_SIZE 一并迁入, 同值双源(TERMINAL 双定义/PAGE_SIZE 双定义)消灭。
 # 2026-12-13 小欧 - task 域私有实现常量一并归拢(Hub 配额/心跳缺省、总线队列标记、HITL 节拍、孤儿上限、采样上限、取消文案), 本模块为 task 域常量唯一真源。
 # 2026-12-13 小欧 - 删零消费死常量 PAYLOAD_REQUIRED_EVENTS/STATES(校验门实际用键集存在性判定, 状态词表无人消费), 不留无用代码。
+# 2026-12-13 小欧 - 增 REPLAY_FIELD_RENAMES(存量旧帧→新契约字段改名单源)/NESTED_RUNTIME_KEYS(采样嵌套子形状白名单), 供回放归一与递归采样执法派生 — 小欧-2026-12-13
+# 2026-12-13 小欧 - 增 RUNTIME_PAYLOAD_TYPES(采样字段类型表单一真源, 类别串与 models 子模型逐字段同源), 供 Hub 类型执法与 models 断言守恒 — 小欧-2026-12-13
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -14,7 +16,7 @@ services.task.task_constant — 任务域事件与形状常量单一真源 — �
 采样执法/子模型断言)一律导入, 禁本模块外再定义同名同形常量。
 前端类型受跨语言限制无法共享, 靠命名同步约定(见 models.py 与 task.api.ts 对齐注释)。
 """
-from typing import Dict, FrozenSet
+from typing import Dict, FrozenSet, Optional
 
 #: 任务 kind —— 与前端 kind 字面量、task_key 前缀同源
 KIND_CHAT = "chat"
@@ -61,6 +63,30 @@ RUNTIME_PAYLOAD_KEYS: Dict[str, FrozenSet[str]] = {
     KIND_DELEGATE: frozenset({
         "llm_call_count", "tool_calls", "tool_chain",
         "current", "artifacts", "status", "summary"}),
+}
+
+#: 存量旧帧→新契约的字段改名单一真源(旧键→新键; 值为 None 表示丢弃该旧键)。
+#: 回放归一(lifecycle_journal)据此把旧帧字段改名后并入 payload, 新帧无旧键则幂等跳过 — 小欧-2026-12-13
+REPLAY_FIELD_RENAMES: Dict[str, Dict[str, Optional[str]]] = {
+    EVENT_HITL_PENDING: {"kind": "hitl_kind"},
+    EVENT_HITL_SETTLED: {"kind": "hitl_kind"},
+    EVENT_TASK_STARTED: {"command": "label", "shell_id": None},
+}
+
+#: 采样子形状的嵌套字段白名单(顶层键→子形状允许键集); Hub 递归净化与 models 子模型双保险 — 小欧-2026-12-13
+NESTED_RUNTIME_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {
+    KIND_DELEGATE: {"current": frozenset({"type", "tool", "summary"})},
+}
+
+#: 采样子形状字段类型表单一真源(类别串: int/str/bool/int?/str?/list[str]/list[str]?/dict?;
+#: ? 表示可为 None, 与 models.py 子模型 Optional 口径逐字段一致, 由 models 导入期断言键集守恒) — 小欧-2026-12-13
+RUNTIME_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
+    KIND_SHELL: {
+        "output_bytes": "int", "output_lines": "int", "tail": "str",
+        "truncated": "bool", "exit_code": "int?"},
+    KIND_DELEGATE: {
+        "llm_call_count": "int", "tool_calls": "int", "tool_chain": "list[str]",
+        "current": "dict?", "artifacts": "list[str]?", "status": "str", "summary": "str?"},
 }
 
 #: 事件流保活 ping 间隔(秒): /chat/events 端点保活兼断开检测节拍(与正文流、业务心跳三线区分, 数值互不牵连)
@@ -113,6 +139,7 @@ __all__ = [
     "EVENT_TASK_HEARTBEAT", "EVENT_HITL_PENDING", "EVENT_HITL_SETTLED",
     "EVENT_FACT_KEYS", "PERSISTED_EVENT_TYPES",
     "TERMINAL", "REASONS", "RUNTIME_PAYLOAD_KEYS",
+    "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",
     "EVENT_STREAM_HEARTBEAT_S", "JOURNAL_PAGE_SIZE",
     "CANCEL_SOURCE_TERMINAL_TEXT",
     "_KIND_DEFAULTS", "_GLOBAL_DEFAULT", "_ZOMBIE_MAX", "_ACTIVE_FALLBACK_SECONDS",

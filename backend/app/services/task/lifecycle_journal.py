@@ -7,18 +7,20 @@
 # 2026-12-09 小欧 - append检查rowcount, INSERT OR IGNORE未插入时warning防静默丢事件; 仍单worker部署
 # 2026-12-13 小欧 - 回放归一: read_after 对存量平铺旧帧按 EVENT_FACT_KEYS 单源分流(事实键留顶层/内容键并入 payload, 终态补 result/runtime 子槽并 rc→exit_code), 新帧幂等直通; 归一只在回放读口, 不回写存量行 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事实键白名单与分页大小收口至 task_constant 单源(原: 导入 event_bus 取键集、本模块自定 PAGE_SIZE), 归一逻辑不变
+# 2026-12-13 小欧 - 回放归一补存量旧帧字段改名(HITL kind→hitl_kind、started command→label): 改名单收口 task_constant.REPLAY_FIELD_RENAMES 表驱动, 新帧无旧键则幂等跳过 — 小欧-2026-12-13
 import json
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
 from app.db import db
 from app.logger import logger
+from app.services.task.task_constant import (
+    JOURNAL_PAGE_SIZE as PAGE_SIZE,  # 2026-12-13 小欧 - 分页大小单源收口至 task_constant
+)
 from app.utils.json_utils import (
     safe_json_dumps,  # 复用 SafeJSONEncoder: 裸 json.dumps 遇不可序列化值会整帧丢失
 )
 from app.utils.time_utils import get_local_iso_timestamp
-
-from app.services.task.task_constant import JOURNAL_PAGE_SIZE as PAGE_SIZE  # 2026-12-13 小欧 - 分页大小单源收口至 task_constant
 
 
 async def append(event_id: int, session_id: Optional[str], event_type: str, payload: dict) -> None:
@@ -49,7 +51,10 @@ def normalize_replayed_event(event_type: str, payload: dict) -> dict:
     task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload。 — 小欧-2026-12-13"""
     if not isinstance(payload, dict):
         return {}
-    from app.services.task.task_constant import EVENT_FACT_KEYS  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+        EVENT_FACT_KEYS,
+        REPLAY_FIELD_RENAMES,
+    )
 
     fact_keys = EVENT_FACT_KEYS.get(event_type)
     if fact_keys is None:
@@ -58,6 +63,11 @@ def normalize_replayed_event(event_type: str, payload: dict) -> dict:
         return {k: payload[k] for k in fact_keys if k in payload}
     data = {k: payload[k] for k in fact_keys if k in payload}
     content = {k: v for k, v in payload.items() if k not in fact_keys}
+    for old_key, new_key in REPLAY_FIELD_RENAMES.get(event_type, {}).items():
+        if old_key in content:
+            val = content.pop(old_key)
+            if new_key is not None:
+                content.setdefault(new_key, val)
     if event_type == "task_ended":
         result = content.pop("result", None)
         if not isinstance(result, dict):

@@ -35,6 +35,7 @@
 
 # 2026-12-13 小欧 - 全链路整改: 任务三 GET(tasks/running、tasks/{task_id}、{session_id}/tasks) 由裸形状统一 {success,message,data} 并挂 response_model, 与 bg-tasks 三 GET 同口径 — 小欧-2026-12-13
 # 2026-12-13 小欧 - RunningTaskItem 补目标对象字段 user_input_preview(服务端截断80字); updated_at 保留供前端后续优化, 不删
+# 2026-12-13 小欧 - RunningTaskItem created_at/updated_at 改 Optional: chat_tasks 两列可空(历史/异常行缺值), 必填 str 会在 /tasks/running 的 response_model 处 500, 改可空容错 — 小欧-2026-12-13
 
 
 """
@@ -74,8 +75,8 @@ class RunningTaskItem(BaseModel):
     task_id: str = Field(..., description="任务 id")
     session_id: str = Field(..., description="归属会话 id")
     status: str = Field(..., description="DB 状态词表")
-    created_at: str = Field(..., description="创建时间")
-    updated_at: str = Field(..., description="更新时间")
+    created_at: Optional[str] = Field(default=None, description="创建时间(库列可空, 缺失为 null)")
+    updated_at: Optional[str] = Field(default=None, description="更新时间(库列可空, 缺失为 null)")
     user_input_preview: str = Field(default="", description="目标对象预览(user_input 首个非空行截前80字, 服务端截断; 空输入为空串)")
 
 

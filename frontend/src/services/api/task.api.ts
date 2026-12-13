@@ -30,6 +30,7 @@
 //   current/result 共用运行态外壳, 删旧平摊输出类型(禁 backward) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - BgTasksResponse 改继承统一外壳泛型(外壳单源); 删零调用的 getBgTaskCurrent(YAGNI, /current 端点保留仅供直查) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 恢复 getBgTaskCurrent(GET /chat/bg-tasks/{taskKey}/current): 浮层打开瞬间拉一次补新鲜帧, 与 getBgTaskResult 同 _silent 口径 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 抽 ChatTaskRowBase 共享基座(task_id/status/created_at/updated_at 四字段单源, 可空时间列只此一定义): SessionTaskItem 与 RunningTask 是同表两端点两投影(全量行/轻量行), 仅基座同形, 禁整型合并(必有一方字段说谎), 也禁两处重抄基座 — 小欧-2026-12-13
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -147,20 +148,24 @@ export interface RefLedgerWireEntry {
   ts: number;
 }
 
-export interface SessionTaskItem {
+/** chat_tasks 行共享基座: 会话任务列表全量行(SessionTaskItem)与跨会话在跑轻量行(RunningTask)仅此四字段同形, 时间列库可空故 string|null 单一定义 — 小欧-2026-12-13 */
+export interface ChatTaskRowBase {
   task_id: string;
+  status: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface SessionTaskItem extends ChatTaskRowBase {
   user_input: string;
   /** 2026-11-14 商量: 契约升级 {content,msg_kind}[] — 同槽异标; 禁 backward 双读 */
   merged_inputs?: { content: string; msg_kind: string }[];
   response?: string;
-  status: string;
   duration: number | null;
   model: string | null;
   provider: string | null;
   total_steps: number;
   llm_call_count: number;
-  created_at: string;
-  updated_at: string;
   context_link_mode?: 'linked' | 'independent';
   // 本任务所属对话组根任务ID(后端已返回)。TaskListPanel 组号徽标的唯一分组键(落库恒非空)。
   context_root_task_id?: string;

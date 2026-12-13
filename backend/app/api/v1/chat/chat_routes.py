@@ -43,13 +43,14 @@
 # 2026-12-07 - 小欧 - output 端点 delegate 摘要改读 result.summary(对齐设计 6.3 的 result{ref, summary})
 # 2026-12-12 - 小欧 - SSE 回放前 flush 屏障未完成时重试一次(屏障改返回是否完成, 超时不再静默放行漏帧)
 # 2026-12-13 - 小欧 - bg-tasks 三 GET 响应统一为 {success,message,data} 并挂 response_model:
-#   快照 data{items,count,metrics?}(白名单投影), current/output 同口径 data=运行态对象|null — 小欧-2026-12-13
+#   快照 data{items,count,metrics?}(白名单投影), current/result 同口径 data=运行态对象|null — 小欧-2026-12-13
 # 2026-12-13 - 小欧 - payload 收严为按 kind 判别的子模型(见 models.py), 出参由 response_model
 #   在 HTTP 层单源校验; 尾部多余空行清除 — 小欧-2026-12-13
 # 2026-12-13 - 小欧 - 事件流保活常量改名 EVENT_STREAM_HEARTBEAT_S(值 20 不变, 三线区分) — 小欧-2026-12-13
 
 # 2026-12-13 - 小欧 - 全链路整改: /output 端点与 /current 同义双名收敛为 /result(旧名删除禁 backward): /current=运行期新鲜帧, /result=展开态采样(delegate 并入终态摘要); 前端 getBgTaskResult 同步改名 — 小欧-2026-12-13
 # 2026-12-13 - 小欧 - 事件流保活间隔 EVENT_STREAM_HEARTBEAT_S 收口至 task_constant 单源, 本模块改导入(值与保活逻辑不变) — 小欧-2026-12-13
+# 2026-12-13 - 小欧 - 头注旧名订正: /output 已并入 /result, "current/output 同口径"订正为 "current/result" — 小欧-2026-12-13
 
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
@@ -84,11 +85,13 @@ from app.services.chat.stream_orchestrator import (
     validate_chat_config,
 )
 from app.services.task.event_bus import bus  # 商量 2026-11-24: 全局生命周期事件流
-from app.services.task.task_constant import EVENT_STREAM_HEARTBEAT_S  # 2026-12-13 小欧 - 收口至 task_constant 单源
 from app.services.task.hitl_confirmation import list_pending_confirmations, resolve_confirmation
 from app.services.task.hitl_question import (  # 2026-11-18 商量 - question 答案收口; 2026-11-24 增 list_pending_questions(待处理项对账)
     list_pending_questions,
     resolve_question,
+)
+from app.services.task.task_constant import (
+    EVENT_STREAM_HEARTBEAT_S,  # 2026-12-13 小欧 - 收口至 task_constant 单源
 )
 from app.services.task.task_registry import pause_task, resume_task
 from app.services.task.task_runtime import cancel_task

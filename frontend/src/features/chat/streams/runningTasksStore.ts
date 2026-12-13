@@ -3,6 +3,7 @@
  * 真源 = 后端 GET /sessions/tasks/running(chat_tasks 非终态且非 idle): 前端内存只表达"本页见过什么"。
  * 编辑历史: 2026-11-03 小欧 - 新建: 合并收口 getMergedRunningTasks, 消费收口 useMergedRunningTasks, 拉取单飞。
  * 编辑历史: 2026-12-13 小欧 - RunningTaskView 补 user_input_preview(目标对象预览, 后端截断); 内存新任务无正文时为空串走短ID回退 — 小欧-2026-12-13
+ * 编辑历史: 2026-12-13 小欧 - created_at 可空承接: Date.parse 入参补 ?? ''(后端库列可空缺失为 null, 解析 NaN 走 startedAt=0 未知口径) — 小欧-2026-12-13
  */
 
 import { useSyncExternalStore } from 'react';
@@ -44,7 +45,7 @@ const toView = (t: RunningTask): RunningTaskView => ({
   taskId: t.task_id,
   sessionId: t.session_id,
   status: toStreamStatus(t.status),
-  startedAt: Date.parse(t.created_at) || 0,
+  startedAt: Date.parse(t.created_at ?? '') || 0,
   userInputPreview: t.user_input_preview ?? '',
 });
 

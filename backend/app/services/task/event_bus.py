@@ -19,6 +19,7 @@
 # 2026-12-13 小欧 - 常量 HEARTBEAT_SECONDS 改名 EVENT_STREAM_HEARTBEAT_S 区分三线 ping(值 20 不变, 配置/线缆不变) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 校验门下沉 publish 本体(直调旁路一并执法, 事实键白名单精确匹配+payload 子槽形状, 违约拒发记错不分配 id); publish/publish_event/publish_for_task 形参 payload 更名 data(data=整包信封, payload 仅为其中子槽, 消四义混用) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名/事实键白名单/必落库集合/保活间隔/队列标记常量收口至 task_constant 单源, 本模块改导入复用(校验逻辑不变)
+# 2026-12-13 小欧 - publish_for_task 形参 payload 改名 extra(实际语义=并入 data 顶层的额外键, HITL 传 {"payload":{...}} 得内容子槽), 消形参名与内容子槽撞义 — 小欧-2026-12-13
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -45,15 +46,15 @@ from typing import Any, Dict, Optional, Set
 
 from app.logger import logger
 from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名与事实键白名单单一真源收口至 task_constant
-    EVENT_FACT_KEYS,
-    EVENT_TASK_ENDED,
-    EVENT_TASK_HEARTBEAT,
-    PERSISTED_EVENT_TYPES,
     _Q_BARRIER,
     _Q_EV,
     _Q_STOP,
     _SUB_QUEUE_MAX,
     _WORKER_ENV_VARS,
+    EVENT_FACT_KEYS,
+    EVENT_TASK_ENDED,
+    EVENT_TASK_HEARTBEAT,
+    PERSISTED_EVENT_TYPES,
 )
 
 # 队列上限/保活间隔/worker 环境变量面/队列标记均已收口至 task_constant(2026-12-13), 本模块导入复用
@@ -277,9 +278,9 @@ def publish_event(
 def publish_for_task(
     event_type: str,
     task_id: str,
-    payload: Optional[Dict[str, Any]] = None,
+    extra: Optional[Dict[str, Any]] = None,
 ) -> None:
-    # payload 形参=HITL 内容子槽(将来并入 data["payload"]), 与 publish_event 的 data 整包形参区分 — 小欧-2026-12-13
+    # extra=并入 data 顶层的额外键(HITL 调用方传 {"payload": {...}} 即得内容子槽), 与 publish_event 的 data 整包形参区分 — 小欧-2026-12-13
     """按 task_id 反查 session_id 后播报 — 供 HITL 等只知 task_id 的调用点使用 — 商量 2026-11-24
 
     task 已从注册表移除(收尾窗口)时 session_id 为 None: 前端主要按全局唯一的 task_id 匹配,
@@ -289,7 +290,7 @@ def publish_for_task(
 
     task = running_tasks.get(task_id)
     session_id = task.get("session_id") if task else None
-    data = dict(payload or {})
+    data = dict(extra or {})
     data["task_id"] = task_id
     publish_event(event_type, data, session_id)
 

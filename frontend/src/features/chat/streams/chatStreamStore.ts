@@ -834,7 +834,7 @@ async function findLiveTask(
   const now = Date.now();
   const hits = resp.tasks.filter((t) => {
     if (t.status !== 'executing' || t.task_id === excludeTaskId) return false;
-    const created = Date.parse(t.created_at);
+    const created = Date.parse(t.created_at ?? ''); // 2026-12-13 小欧 - 库列可空缺失为 null, ?? '' 解析 NaN 走不限龄放行口径 — 小欧-2026-12-13
     return Number.isNaN(now - created) || now - created <= maxAgeMs;
   });
   return hits[hits.length - 1]; // 取最新
@@ -888,13 +888,13 @@ function resetTaskStreamState(s: ChatStreamSession): void {
 function reanchorToTask(
   s: ChatStreamSession,
   taskId: string,
-  createdAt: string
+  createdAt: string | null // 2026-12-13 小欧 - 后端库列可空, 缺失为 null 时下方 ?? '' 走 Date.now() 兜底 — 小欧-2026-12-13
 ): void {
   s.anchorSeq += 1; // 换锚代次自增：旧代次的 kickStream 异步续接据此作废
   commit(s, (d) => {
     d.serverTaskId = taskId;
     // 2026-11-03 小欧 - 附着任务的排序键取 DB created_at(任务自身常量), 不用"此刻"
-    d.serverTaskStartedAt = Date.parse(createdAt) || Date.now();
+    d.serverTaskStartedAt = Date.parse(createdAt ?? '') || Date.now();
   });
   resetTaskStreamState(s);
 }
@@ -927,7 +927,7 @@ function kickStream(s: ChatStreamSession): void {
 function attachTaskStream(
   s: ChatStreamSession,
   taskId: string,
-  createdAt: string
+  createdAt: string | null
 ): void {
   releaseLocks(s);
   reanchorToTask(s, taskId, createdAt);
@@ -1502,7 +1502,7 @@ export const chatStreamStore = {
     } else if (live && s.serverTaskStartedAt === 0) {
       // 2026-11-03 小欧 - 锚点相同也要补开跑时刻: 备份不存该字段, 补不上就会在"最新任务"
       //   排序里被当成未知(垫底), 与它是不是最新无关。
-      const started = Date.parse(live.created_at);
+      const started = Date.parse(live.created_at ?? '');
       if (started)
         commit(s, (d) => {
           d.serverTaskStartedAt = started;

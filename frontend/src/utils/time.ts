@@ -11,6 +11,7 @@
 // 合并来源: timestamp.ts(80行) + timeFormatters.ts(43行) + formatSafeTimestamp.ts(10行) + TaskListPanel.tsx:30 + History/index.tsx:285
 // 编辑历史: 2026-11-18 小欧 - 新增 formatTimestampSec(秒精度, 无小数秒): 后端 ISO 串带微秒,
 //   直接渲染不可读且与全站口径不符; 复用 formatTimestamp 截到秒, 不另写一套拼装 — 小欧-2026-11-18
+// 编辑历史: 2026-12-13 小欧 - formatTime 参数放宽含 null(运行时本已判空返 '-', 签名与实现对齐, 可空时间列调用方零转换直达) — 小欧-2026-12-13
 
 /** 两位补零辅助(模块私有, 避免三处重复 padStart 管道) — 小欧-2026-09-18 */
 const pad2 = (n: number): string => String(n).padStart(2, '0');
@@ -38,7 +39,7 @@ export const formatTimestamp = (ts: number | string | undefined): string => {
 export const formatTimestampSec = (ts: number | string | undefined): string =>
   formatTimestamp(ts).slice(0, 19);
 
-export const formatTime = (date: Date | string | number): string => {
+export const formatTime = (date: Date | string | number | null): string => {
   if (date === undefined || date === null || date === '') return '-';
   const d = parseTimeSafe(date);
   if (!d) return String(date);

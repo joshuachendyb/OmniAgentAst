@@ -46,6 +46,8 @@
 # 2026-12-13 小欧 - 三线改名收口: _heartbeat_once 跳过无采样回调的记录(chat 不再发恒 null 心跳); _status_data 补公开供回退路径复用(删 chat_status_payload 手工复制); 心跳缺省/下限常量改名 _DEFAULT/_MIN_TASK_HEARTBEAT_INTERVAL_S(值不变) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 采样子形状按 kind 白名单校验(SSE 与 GET 同源执法, 违约记错保留上次快照); hb_seq 改采样后递增(失败拍不再污染水位); _converge 收敛前终态采样(取消终态不再用陈旧残值); register 治理故障补插路径补发 started; snapshot 终态保留窗过滤删除(淘汰单一归 reconcile, 消双时钟) — 小欧-2026-12-13
 # 2026-12-13 小欧 - KIND/状态词表/采样键集/配额与心跳常量收口至 task_constant 单源, 本模块改导入复用(台账逻辑不变); KIND/STATES/TERMINAL 不再经本模块导出
+# 2026-12-13 小欧 - 复核整改: ①采样净化递归到嵌套子形状(NESTED_RUNTIME_KEYS, 消 current 内脏键致 GET 500); ②snapshot 锁外取一次 retain_s(消锁内读配置 stat); ③删 _runtime_state 死参 with_hb_seq(心跳处单点注入, 全仓无 True 调用); ④hb_seq 注释订正为如实描述(失败拍续发防前端误判失联, 非"不烧号") — 小欧-2026-12-13
+# 2026-12-13 小欧 - 采样净化升级键+类型双执法(RUNTIME_PAYLOAD_TYPES 单源类型表, 非法字段单剔不陪绑, 嵌套非 dict/子字段非 str 剔除, 恒建新 dict 不改调用方入参) — 小欧-2026-12-13
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -66,17 +68,6 @@ from typing import Any, Callable, Dict, List, Optional
 from app.config import get_config
 from app.logger import logger
 from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/KIND/状态词表/采样键集单一真源收口至 task_constant
-    EVENT_TASK_ENDED,
-    EVENT_TASK_HEARTBEAT,
-    EVENT_TASK_STARTED,
-    EVENT_TASK_STATUS_CHANGED,
-    KIND_CHAT,
-    KIND_DELEGATE,
-    KIND_SHELL,
-    KINDS,
-    REASONS,
-    RUNTIME_PAYLOAD_KEYS,
-    TERMINAL,
     _ACTIVE_FALLBACK_SECONDS,
     _CANCEL_INTENT_TTL,
     _DEFAULT_TASK_HEARTBEAT_INTERVAL_S,
@@ -85,6 +76,19 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     _METRIC_RING_MAX,
     _MIN_TASK_HEARTBEAT_INTERVAL_S,
     _ZOMBIE_MAX,
+    EVENT_TASK_ENDED,
+    EVENT_TASK_HEARTBEAT,
+    EVENT_TASK_STARTED,
+    EVENT_TASK_STATUS_CHANGED,
+    KIND_CHAT,
+    KIND_DELEGATE,
+    KIND_SHELL,
+    KINDS,
+    NESTED_RUNTIME_KEYS,
+    REASONS,
+    RUNTIME_PAYLOAD_KEYS,
+    RUNTIME_PAYLOAD_TYPES,
+    TERMINAL,
 )
 from app.utils.background_tasks import spawn_bg
 
@@ -560,6 +564,7 @@ class TaskHub:
                  include_terminal: bool = False) -> List[Dict[str, Any]]:
         """快照: 活跃项恒含; include_terminal 时附台账内终态项(淘汰归 reconcile 单一闸)。"""
         try:
+            retain_s = self._retain_seconds()  # 锁外取一次(读配置会 stat), 循环内复用, 消锁内外部 I/O — 小欧-2026-12-13
             with self._lock:
                 out = []
                 for rec in self._records.values():
@@ -577,7 +582,7 @@ class TaskHub:
                         # 保留窗过滤与 reconcile 共用同一时钟源 _retain_seconds()(同源两读口, 非双时钟):
                         #   窗外终态不进快照, 防过渡期已淘汰项在 reconcile  tick 间隙回潮 — 小欧-2026-12-13
                         if (rec.finished_at is not None
-                                and time.monotonic() - rec.finished_at > self._retain_seconds()):
+                                and time.monotonic() - rec.finished_at > retain_s):
                             continue
                     out.append(rec)
                 out.sort(key=lambda r: r.started_at)  # 按内部单调时钟排序, 再投影白名单(公开面无 started_at)
@@ -601,12 +606,31 @@ class TaskHub:
         except Exception:
             return _DEFAULT_TASK_HEARTBEAT_INTERVAL_S
 
+    @staticmethod
+    def _payload_value_ok(spec: str, value: Any) -> bool:
+        """类型表类别串校验: int 排除 bool(bool 是 int 子类); ? 后缀容 None; list[str] 验元素 — 小欧-2026-12-13"""
+        if value is None:
+            return spec.endswith("?")
+        base = spec.rstrip("?")
+        if base == "int":
+            return isinstance(value, int) and not isinstance(value, bool)
+        if base == "bool":
+            return isinstance(value, bool)
+        if base == "str":
+            return isinstance(value, str)
+        if base == "list[str]":
+            return isinstance(value, list) and all(isinstance(v, str) for v in value)
+        if base == "dict":
+            return isinstance(value, dict)
+        return False
+
     @classmethod
     def _sanitize_runtime_payload(cls, kind: str, payload: Any) -> Optional[Dict[str, Any]]:
-        """采样子形状执法: 非 dict/未知 kind 返回 None; 白名单外键剔除并记 error(不静默), 合法键保留。
+        """采样子形状执法: 非 dict/未知 kind 返回 None; 白名单外键与类型不符字段剔除并记 error(不静默),
+        合法字段保留, 嵌套子形状递归同执法; 恒建新 dict(列表浅拷)不改调用方入参 — 小欧-2026-12-13。
 
         原严格子集判定会因单个多余键整包丢弃(采样器恒多一键即遥测永假死), 改为过滤+显性记错:
-        脏键进不了数据面, 合法遥测不陪绑 — 小欧-2026-12-13"""
+        脏键/错型进不了数据面, 合法遥测不陪绑 — 小欧-2026-12-13"""
         if not isinstance(payload, dict):
             return None
         allowed = RUNTIME_PAYLOAD_KEYS.get(kind)
@@ -616,10 +640,43 @@ class TaskHub:
         dropped = set(payload) - allowed
         if dropped:
             logger.error(f"[TaskHub] 采样子形状含白名单外键已剔除 kind={kind} dropped={sorted(dropped)}")
-            payload = {k: v for k, v in payload.items() if k in allowed}
-        return payload or None
+        types = RUNTIME_PAYLOAD_TYPES.get(kind, {})
+        clean: Dict[str, Any] = {}
+        for key, value in payload.items():
+            if key not in allowed:
+                continue
+            spec = types.get(key, "")
+            if not cls._payload_value_ok(spec, value):
+                logger.error(
+                    f"[TaskHub] 采样子形状字段类型不符已剔除 kind={kind} field={key} "
+                    f"expected={spec} actual={type(value).__name__}")
+                continue
+            clean[key] = list(value) if isinstance(value, list) else value
+        for field_key, sub_allowed in NESTED_RUNTIME_KEYS.get(kind, {}).items():
+            if field_key not in clean:
+                continue
+            sub = clean[field_key]
+            if sub is None:
+                continue
+            if not isinstance(sub, dict):
+                logger.error(f"[TaskHub] 采样嵌套子形状非 dict 已剔除 kind={kind} field={field_key}")
+                del clean[field_key]
+                continue
+            sub_clean: Dict[str, Any] = {}
+            bad = []
+            for sub_key, sub_value in sub.items():
+                if sub_key in sub_allowed and isinstance(sub_value, str):
+                    sub_clean[sub_key] = sub_value
+                else:
+                    bad.append(sub_key)
+            if bad:
+                logger.error(
+                    f"[TaskHub] 采样嵌套子形状含白名单外/错型键已剔除 kind={kind} "
+                    f"field={field_key} dropped={sorted(bad)}")
+            clean[field_key] = sub_clean
+        return clean or None
 
-    def _runtime_state(self, rec: TaskRecord, *, with_hb_seq: bool = False) -> Dict[str, Any]:
+    def _runtime_state(self, rec: TaskRecord) -> Dict[str, Any]:
         """统一运行态快照: 恒定外壳 + 单一 payload(判别键=kind)。
 
         payload 由 adapter 注册的采样回调给; 无回调或采样失败给 None, 不造假。
@@ -643,8 +700,6 @@ class TaskHub:
             "payload": rec.runtime_payload,
             "heartbeat_interval_s": self.heartbeat_interval_s(),
         }
-        if with_hb_seq:
-            data["hb_seq"] = rec.hb_seq
         return data
 
     def _heartbeat_once(self) -> None:
@@ -670,7 +725,9 @@ class TaskHub:
                     rec.hb_next = now + hb
                     due.append(rec)
             for rec in due:
-                # hb_seq 采样完成后才递增: 采样失败/违约的拍不再烧水位号, 前端水位即"已收到拍数"真值 — 小欧-2026-12-13
+                # hb_seq=已发射心跳拍数: 采样失败时仍以上次快照续发并推进号(前端按 hb_seq 去重,
+                #   失败不推进号则重复号被丢弃、lastBeatAt 不刷新, 连丢 3 拍即误判失联); 成功采样才刷新 payload,
+                #   失败保留上次快照不造假 — 小欧-2026-12-13
                 data = self._runtime_state(rec)
                 with self._lock:
                     rec.hb_seq += 1
