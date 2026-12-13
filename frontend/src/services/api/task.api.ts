@@ -26,6 +26,8 @@
 //   与后端 app/utils/artifacts.py 对齐; 缺省视为 file(老数据) — 小欧-2026-11-21
 // 编辑历史: 2026-12-05 小欧 - 新增 bgTaskApi.getBgTasks(GET /chat/bg-tasks) 与快照项类型,
 //   供 bgTasksStore 增量+快照对账; 后台轮询同样 _silent 不弹全局 toast — 小欧-2026-12-05
+// 编辑历史: 2026-12-13 小欧 - 三 GET 响应统一 {success,message,data}: BgTasksResponse 改 data{items,count,metrics},
+//   current/output 共用运行态外壳, 删旧平摊输出类型(禁 backward) — 小欧-2026-12-13
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -307,7 +309,14 @@ export const sessionTaskApi = {
 // 后台任务台账
 // ============================================================
 
-/** GET /chat/bg-tasks 的快照项 = Hub TaskRecord 公开投影（不含 cancel/handle） */
+/** bg-tasks 三 GET 统一外壳: {success,message,data}, data 按端点判别(后端 response_model 单源) */
+export interface BgTaskApiEnvelope<T> {
+  success: boolean;
+  message: string;
+  data: T;
+}
+
+/** GET /chat/bg-tasks 的快照项 = Hub TaskRecord 公开投影白名单（不含 cancel/handle/内部时钟） */
 export interface BgTaskItem {
   task_id: string;
   kind: string;
@@ -323,7 +332,13 @@ export interface BgTaskItem {
 
 export interface BgTasksResponse {
   success: boolean;
-  items: BgTaskItem[];
+  message: string;
+  data: {
+    items: BgTaskItem[];
+    count: number;
+    /** 治理指标(include_metrics=1 时给出, 否则 null) */
+    metrics: unknown[] | null;
+  };
 }
 
 /** shell 运行期采样: 输出大小/行数/尾部 + 退出码(运行中为空) */
@@ -335,7 +350,7 @@ export interface BgTaskRuntimePayloadShell {
   exit_code: number | null;
 }
 
-/** delegate 运行期二级采样 */
+/** delegate 运行期二级采样; summary 仅 /output 端点并入 payload 时出现(心跳采样不带) */
 export interface BgTaskRuntimePayloadDelegate {
   llm_call_count: number;
   tool_calls: number;
@@ -343,6 +358,7 @@ export interface BgTaskRuntimePayloadDelegate {
   current: { type: string; tool: string; summary: string } | null;
   artifacts?: string[];
   status: string;
+  summary?: string;
 }
 
 /** 统一运行态外壳: 恒定字段 + 单一 payload(判别键=kind); 采不到时 payload=null */
@@ -358,33 +374,12 @@ export interface BgTaskRuntimeState {
   payload: BgTaskRuntimePayloadShell | BgTaskRuntimePayloadDelegate | null;
 }
 
-/** 展开态输出投影: shell 给 tail/exit_code, delegate 给 summary; 前端按 kind 取, 不假设统一 output 字段 */
-export interface BgTaskOutput {
-  task_id: string;
-  kind: string;
-  state: string;
-  exit_code?: number | null;
-  tail?: string;
-  output_bytes?: number;
-  output_lines?: number;
-  truncated?: boolean;
-  summary?: string;
-}
+/** current/output 共用外壳: data=运行态对象, 无台账为 null; 禁再回旧平摊字段 */
+export type BgTaskRuntimeResponse =
+  BgTaskApiEnvelope<BgTaskRuntimeState | null>;
 
-/** 输出端点响应: 有台账时 state 为字符串, 无台账时 state=null; 其余字段按 kind 可选。
- *  2026-12-08 小欧 独立类型取代 `{state?: null} & Partial<BgTaskOutput>` 交叉导致的 state 类型坍缩。 */
-export interface BgTaskOutputResponse {
-  success: boolean;
-  state: string | null;
-  task_id?: string;
-  kind?: string;
-  exit_code?: number | null;
-  tail?: string;
-  output_bytes?: number;
-  output_lines?: number;
-  truncated?: boolean;
-  summary?: string;
-}
+/** 展开态输出响应: 与 current 同口径(运行态对象), shell 读 payload.tail, delegate 读 payload.summary */
+export type BgTaskOutputResponse = BgTaskRuntimeResponse;
 
 export const bgTaskApi = {
   getBgTasks: (
@@ -399,9 +394,7 @@ export const bgTaskApi = {
       .get(`/chat/bg-tasks?${params.toString()}`, cfg)
       .then((r) => r.data);
   },
-  getBgTaskCurrent: (
-    taskKey: string
-  ): Promise<{ success: boolean; state: BgTaskRuntimeState | null }> =>
+  getBgTaskCurrent: (taskKey: string): Promise<BgTaskRuntimeResponse> =>
     api
       .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/current`, {
         _silent: true,

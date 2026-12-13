@@ -2,6 +2,7 @@
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 错误文字改 ERROR_TEXT(达 AA); 去 <pre> 内层 maxHeight 滚动交浮层统一滚动; 有输出文件时补 read 读取指引 - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 终态输出按 taskKey 缓存不重拉/错误可重试/输出文件文案改用户语+复制路径/输出文本单源提取(修 delegate 空摘要双提示) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 终态缓存加 LRU 上限防长会话无界增长; 终态重校验期间保留旧内容不闪空; 复制路径补失败态与定时器卸载清理 — 小欧-2026-12-12
+// 编辑历史: 2026-12-13 小欧 - 输出响应改统一 {success,message,data}: 只缓存/渲染 data 运行态对象, 文本按 kind 读 data.payload(shell tail/delegate summary) — 小欧-2026-12-13
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
@@ -13,7 +14,11 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 
-import { bgTaskApi, type BgTaskOutputResponse } from '@/services/api/task.api';
+import {
+  bgTaskApi,
+  type BgTaskOutputResponse,
+  type BgTaskRuntimeState,
+} from '@/services/api/task.api';
 import {
   Colors,
   FontSize,
@@ -35,8 +40,8 @@ interface BgOutputPanelProps {
   finished?: boolean;
 }
 
-/** 端点无台账时返回 {success,state:null}; 有台账 state 为字符串, 其余字段按 kind 部分给出 */
-type OutputResult = BgTaskOutputResponse;
+/** 端点 data: 无台账为 null, 有台账为运行态对象(kind 判别 payload 子形状) */
+type OutputResult = BgTaskRuntimeState | null;
 
 /** 头 300 + 尾 600 限长, 中间省略 */
 function clipOutput(text: string): string {
@@ -44,11 +49,14 @@ function clipOutput(text: string): string {
   return `${text.slice(0, HEAD_CHARS)}\n…（中间省略 ${text.length - HEAD_CHARS - TAIL_CHARS} 字）…\n${text.slice(-TAIL_CHARS)}`;
 }
 
-/** 输出文本单源: delegate 取摘要, 其余取尾部限长采样 — 小欧 2026-12-12 */
+/** 输出文本单源: delegate 取 payload.summary, shell 取 payload.tail 限长 — 小欧 2026-12-12 */
 function outputText(data: OutputResult): string {
-  return data.kind === 'delegate'
-    ? (data.summary ?? '')
-    : clipOutput(data.tail ?? '');
+  if (!data) return '';
+  const payload = data.payload;
+  if (data.kind === 'delegate') {
+    return payload && 'summary' in payload ? (payload.summary ?? '') : '';
+  }
+  return payload && 'tail' in payload ? clipOutput(payload.tail ?? '') : '';
 }
 
 /** 终态输出缓存(taskKey→响应): 反复开关浮层不重拉; 运行中不入缓存; 上限防长会话无界增长(LRU: 命中重插) — 小欧 2026-12-12 */
@@ -105,10 +113,10 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
     setError(null);
     bgTaskApi
       .getBgTaskOutput(taskKey)
-      .then((res) => {
+      .then((res: BgTaskOutputResponse) => {
         if (!cancelled) {
-          setData(res);
-          if (finished) rememberTerminalOutput(taskKey, res);
+          setData(res.data);
+          if (finished && res.data) rememberTerminalOutput(taskKey, res.data);
         }
       })
       .catch((e: unknown) => {

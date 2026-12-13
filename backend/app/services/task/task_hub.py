@@ -42,6 +42,7 @@
 #   登记 tuning.task_hub.heartbeat_interval_s 设置项(禁 backward) — 小欧-2026-12-11
 # 2026-12-12 小欧 - 配额归一委托全局助手 app.utils.coerce 单源(含非有限/布尔防御, 原本地拷贝删除); chat 配额钳下限 1(0 会令信号量永久排队, 与设置范围下限对齐) — 小欧-2026-12-12
 # 2026-12-13 小欧 - 统一信封: _event_data/_started_data/_ended_data 改事实键+单一 payload(result/runtime 同槽, adapter 内容进 payload, 状态无内容=null), finish 终态采样回填 payload.runtime, _converge/chat_status_payload 同步补 payload; 心跳间隔收口单定义 heartbeat_interval_s(删透传门面, 私有改名公开供 chat 开始事件同源取数) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 公开投影黑名单改白名单(to_public_dict 只出前端消费恒定字段, snapshot 改先排序后投影) — 小欧-2026-12-13
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -55,7 +56,7 @@ import random
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
@@ -126,17 +127,23 @@ class TaskRecord:
         return self.task_key.split(":", 1)[1]
 
     def to_public_dict(self) -> Dict[str, Any]:
-        """公开投影: 排除 cancel 回调与 handle(不可序列化), 也排除 adapter 内部事件字段。
+        """公开投影(白名单): 只出前端快照消费的恒定字段, 内部/治理字段一律不出。
 
         标识统一为 task_id(本地 id, 无 kind 前缀); task_key 仅作台账/路由内部键, 不对外暴露。
+        白名单单一来源: 新增展示字段在此显式加行, 禁黑名单外泄(started_at/finished_at/deadline 等)。
         """
-        data = {f.name: getattr(self, f.name)
-                for f in fields(self) if f.name not in (
-                    "cancel", "handle", "event_fields", "task_key",
-                    "sample", "runtime_payload", "hb_seq", "hb_next")}
-        data["task_id"] = self.local_id
-        data["result"] = dict(self.result)
-        return data
+        return {
+            "task_id": self.local_id,
+            "kind": self.kind,
+            "owner_task_id": self.owner_task_id,
+            "session_id": self.session_id,
+            "label": self.label,
+            "state": self.state,
+            "reason": self.reason,
+            "started_at_iso": self.started_at_iso,
+            "finished_at_iso": self.finished_at_iso,
+            "result": dict(self.result),
+        }
 
 
 class TaskHub:
@@ -560,9 +567,9 @@ class TaskHub:
                         if (rec.finished_at is not None
                                 and now - rec.finished_at > retain_s):
                             continue      # 保留窗外的终态不对外可见(保留必须可读, 但过期不可见)
-                    out.append(rec.to_public_dict())
-                out.sort(key=lambda r: r["started_at"])
-                return out
+                    out.append(rec)
+                out.sort(key=lambda r: r.started_at)  # 按内部单调时钟排序, 再投影白名单(公开面无 started_at)
+                return [rec.to_public_dict() for rec in out]
         except Exception as exc:
             logger.error(f"[TaskHub] snapshot 治理故障: {exc!r}")
             return []

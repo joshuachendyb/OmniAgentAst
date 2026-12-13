@@ -12,6 +12,8 @@
 # 2026-11-06 小欧 - ChatRef 附件字段(重建): kind 描述补 attachment, 增 attachment_id(附件记录 ID,
 #   kind=attachment 时必填, 注入按 id 查表) 与 mime(MIME 展示/能力探测) — 小欧-2026-11-06
 # 2026-11-14 小欧 - kind 描述串删 log/message(死来源), 收敛 file/selection/attachment/url — 小欧-2026-11-14
+# 2026-12-13 小欧 - 新增 bg-tasks 三 GET 只读端点统一响应模型(success/message/data 外壳),
+#   payload 按 kind 透传 dict 不设错型校验(shell/delegate 子形状由采样器单源负责) — 小欧-2026-12-13
 
 """
 models — 从 chat_router.py 拷出
@@ -19,7 +21,7 @@ models — 从 chat_router.py 拷出
 拷贝来源: chat_router.py 第152-166行
 """
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -74,3 +76,56 @@ class ChatRequest(BaseModel):
     #   否则 refs 被静默丢弃（引用卡片显示了但 Agent 收不到，且无任何报错）— 同 link_enabled 注释的教训。
     refs: Optional[List[ChatRef]] = Field(default=None, max_length=MAX_REFS,
                                           description="输入框引用条目列表(当轮有效, 不入库; 上限 20 条)")
+
+
+
+class BgTaskResult(BaseModel):
+    ref: str = Field(default="", description="结果引用")
+    summary: str = Field(default="", description="结果摘要")
+
+
+class BgTaskItem(BaseModel):
+    """GET /chat/bg-tasks 快照项: Hub 台账公开投影白名单(不含内部遥测与治理字段)。"""
+    task_id: str = Field(..., description="任务本地 id(无 kind 前缀)")
+    kind: str = Field(..., description="chat|shell|delegate")
+    owner_task_id: Optional[str] = Field(default=None, description="归属会话任务 id")
+    session_id: Optional[str] = Field(default=None, description="归属会话 id, root 任务可为空")
+    label: str = Field(default="", description="展示名")
+    state: str = Field(default="", description="当前状态")
+    reason: str = Field(default="", description="终态原因, 运行中为空")
+    started_at_iso: str = Field(default="", description="开始时间(ISO)")
+    finished_at_iso: Optional[str] = Field(default=None, description="终态时间(ISO), 未终态为 null")
+    result: BgTaskResult = Field(default_factory=BgTaskResult, description="终态结果入口")
+
+
+class BgTaskRuntimeState(BaseModel):
+    """单条运行态外壳(与 task_heartbeat.data 同构, 不带 hb_seq): 恒定字段 + 单一 payload。"""
+    task_id: str = Field(..., description="任务本地 id")
+    kind: str = Field(..., description="chat|shell|delegate")
+    owner_task_id: Optional[str] = Field(default=None, description="归属会话任务 id")
+    session_id: Optional[str] = Field(default=None, description="归属会话 id")
+    state: str = Field(default="", description="当前状态")
+    elapsed_s: float = Field(default=0.0, description="已运行秒数")
+    heartbeat_interval_s: float = Field(default=20.0, description="当前心跳间隔(秒)")
+    payload: Optional[Dict[str, Any]] = Field(
+        default=None, description="按 kind 判别的运行采样(shell/delegate 子形状由采样器负责); 采不到为 null")
+
+
+class BgTasksData(BaseModel):
+    items: List[BgTaskItem] = Field(default_factory=list, description="台账快照项(按开始时间升序)")
+    count: int = Field(default=0, description="items 条数")
+    metrics: Optional[List[Dict[str, Any]]] = Field(
+        default=None, description="治理指标环形缓冲(include_metrics=1 时给出, 否则 null)")
+
+
+class BgTasksResponse(BaseModel):
+    success: bool = Field(default=True, description="是否成功")
+    message: str = Field(default="ok", description="提示信息")
+    data: BgTasksData = Field(default_factory=BgTasksData, description="台账数据")
+
+
+class BgTaskRuntimeResponse(BaseModel):
+    success: bool = Field(default=True, description="是否成功")
+    message: str = Field(default="ok", description="提示信息")
+    data: Optional[BgTaskRuntimeState] = Field(
+        default=None, description="运行态对象; 无台账为 null")

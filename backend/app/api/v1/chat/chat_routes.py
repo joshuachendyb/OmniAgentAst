@@ -42,6 +42,8 @@
 #   二者共用 Hub 采样构造, 不建常驻轮询、不改任何台账状态。
 # 2026-12-07 - 小欧 - output 端点 delegate 摘要改读 result.summary(对齐设计 6.3 的 result{ref, summary})
 # 2026-12-12 - 小欧 - SSE 回放前 flush 屏障未完成时重试一次(屏障改返回是否完成, 超时不再静默放行漏帧)
+# 2026-12-13 - 小欧 - bg-tasks 三 GET 响应统一为 {success,message,data} 并挂 response_model:
+#   快照 data{items,count,metrics?}(白名单投影), current/output 同口径 data=运行态对象|null — 小欧-2026-12-13
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -55,7 +57,11 @@ from typing import Optional
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.api.v1.chat.models import ChatRequest
+from app.api.v1.chat.models import (
+    BgTaskRuntimeResponse,
+    BgTasksResponse,
+    ChatRequest,
+)
 from app.api.v1.chat.task_execution import (
     router as task_execution_router,  # v2.0 C1/C2 — 小欧 2026-08-19
 )
@@ -327,46 +333,52 @@ async def hitl_pending_endpoint(session_id: Optional[str] = None):
         return {"success": False, "items": [], "count": 0, "error": str(e)}
 
 
-@router.get("/chat/bg-tasks")
+@router.get("/chat/bg-tasks", response_model=BgTasksResponse)
 def list_bg_tasks(session_id: Optional[str] = None, include_terminal: int = 0,
                   include_metrics: int = 0):
     """后台任务台账快照(Hub 唯一查询口) — 小欧-2026-12-05
 
     前端对账链路: 事件增量 → 缺口靠本快照(include_terminal=1)兜底; 单机单用户不做权限过滤。
     同步 def: snapshot 是纯内存锁内拷贝, 无 await。
+    外壳统一 {success,message,data{items,count,metrics?}}: count 为本次返回条数, metrics 仅
+    include_metrics=1 时给出(否则 null), 禁再平摊回顶层。
     """
     from app.services.task.task_hub import hub
     from app.utils.response_utils import api_success
-    res = api_success(items=hub.snapshot(session_id=session_id,
-                                         include_terminal=bool(include_terminal)))
-    if include_metrics:  # 治理指标可查询(内部环形缓冲, 不改 app/monitoring)
-        res["metrics"] = hub.snapshot_metrics()
-    return res
+    items = hub.snapshot(session_id=session_id,
+                         include_terminal=bool(include_terminal))
+    data = {"items": items, "count": len(items),
+            "metrics": hub.snapshot_metrics() if include_metrics else None}
+    return api_success(data=data)
 
 
-@router.get("/chat/bg-tasks/{task_key}/current")
+@router.get("/chat/bg-tasks/{task_key}/current", response_model=BgTaskRuntimeResponse)
 def get_bg_task_current(task_key: str):
-    """单条运行态快照: 无台账返回 state=None, 前端静默降级。只读, 不建常驻轮询。"""
+    """单条运行态快照: 无台账返回 data=None, 前端静默降级。只读, 不建常驻轮询。
+    data 与 task_heartbeat.data 同构(无 hb_seq), 外壳 {success,message,data}。"""
     from app.services.task.task_hub import hub
     from app.utils.response_utils import api_success
-    return api_success(state=hub.current(task_key))
+    return api_success(data=hub.current(task_key))
 
 
-@router.get("/chat/bg-tasks/{task_key}/output")
+@router.get("/chat/bg-tasks/{task_key}/output", response_model=BgTaskRuntimeResponse)
 def get_bg_task_output(task_key: str):
-    """展开态输出采样: shell 给尾部与退出码, delegate 给结果摘要。只读原始输出、不是进度。"""
+    """展开态输出采样: 与 current 同口径返回运行态对象(data), 禁平摊 payload 字段。
+
+    shell 读 data.payload.tail; delegate 读 data.payload.summary(终态摘要由本端点在采样
+    基础上并入 payload, 运行态心跳不带 summary)。只读原始输出、不是进度; 无台账 data=None。"""
     from app.services.task.task_hub import hub
     from app.utils.response_utils import api_success
-    rec = hub.describe(task_key)
-    if rec is None:
-        return api_success(state=None)
-    state = hub.current(task_key) or {}
-    payload = state.get("payload") or {}
-    if rec.get("kind") == "shell":
-        return api_success(
-            task_id=rec.get("task_id"), kind="shell", state=rec.get("state", ""),
-            exit_code=payload.get("exit_code"), tail=payload.get("tail"),
-            output_bytes=payload.get("output_bytes"), output_lines=payload.get("output_lines"),
-            truncated=payload.get("truncated"))
-    return api_success(task_id=rec.get("task_id"), kind="delegate", state=rec.get("state", ""),
-                       summary=(rec.get("result") or {}).get("summary", ""))
+    state = hub.current(task_key)
+    if state is None:
+        return api_success(data=None)
+    if state.get("kind") == "delegate":
+        rec = hub.describe(task_key) or {}
+        payload = dict(state.get("payload") or {})
+        payload["summary"] = (rec.get("result") or {}).get("summary", "")
+        state = {**state, "payload": payload}
+    return api_success(data=state)
+
+
+
+

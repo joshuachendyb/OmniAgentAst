@@ -29,6 +29,7 @@
  * 编辑历史: 2026-12-11 小欧 - 对账入口再加固: 取数经 Promise.resolve().then 发起(同步抛错也进 catch/finally 回收缓冲深度) + 清表前校验 success 与 items 数组形状(坏形状保留增量不清空) — 小欧 2026-12-11
  * 编辑历史: 2026-12-12 小欧 - 新增并导出终态集合 BG_TERMINAL 单源(全前端共用, 禁组件自备副本) — 小欧-2026-12-12
  * 编辑历史: 2026-12-13 小欧 - 生命周期改按统一信封解包(payload.result/runtime 与二级三样进 payload, 外壳只留事实键); 遥测累积统一规则: payload/runtime 为 null 或缺失表示本拍无新采样, 保留已累积运行期遥测不覆盖(终态与心跳同口径, 防终态空 runtime 清掉心跳遥测) — 小欧-2026-12-13
+ * 编辑历史: 2026-12-13 小欧 - 快照响应改统一 {success,message,data}: reconcile 只读 r.data.items/data.count, 坏形状仍保留增量 — 小欧-2026-12-13
  */
 import { useSyncExternalStore } from 'react';
 
@@ -373,8 +374,8 @@ export function reconcile(sessionId?: string): Promise<void> {
   const task = Promise.resolve()
     .then(() => bgTaskApi.getBgTasks(sessionId, true))
     .then((r) => {
-      // 清表前先验形状: success=false 或 items 非数组一律按失败抛错走保留增量(不当真空快照清台账) — 小欧 2026-12-11
-      if (!r?.success || !Array.isArray(r.items)) {
+      // 清表前先验形状: success=false 或 data.items 非数组一律按失败抛错走保留增量(不当真空快照清台账) — 小欧 2026-12-11
+      if (!r?.success || !Array.isArray(r.data?.items)) {
         throw new Error(
           '[bgTasks] 快照响应形状不合法, 已拒绝应用(保留现有增量)'
         );
@@ -403,7 +404,7 @@ export function reconcile(sessionId?: string): Promise<void> {
           if (v.sessionId === sessionId) byKey.delete(k);
         }
       }
-      for (const it of (r.items ?? []) as BgTaskItem[]) {
+      for (const it of (r.data?.items ?? []) as BgTaskItem[]) {
         if (it.kind !== 'shell' && it.kind !== 'delegate') continue;
         const key = taskKeyOf(it.kind, it.task_id);
         const old = oldLevel2.get(key);
