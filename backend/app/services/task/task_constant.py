@@ -9,6 +9,7 @@
 # 2026-12-13 小欧 - 删零消费死常量 PAYLOAD_REQUIRED_EVENTS/STATES(校验门实际用键集存在性判定, 状态词表无人消费), 不留无用代码。
 # 2026-12-13 小欧 - 增 REPLAY_FIELD_RENAMES(存量旧帧→新契约字段改名单源)/NESTED_RUNTIME_KEYS(采样嵌套子形状白名单), 供回放归一与递归采样执法派生 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 增 RUNTIME_PAYLOAD_TYPES(采样字段类型表单一真源, 类别串与 models 子模型逐字段同源), 供 Hub 类型执法与 models 断言守恒 — 小欧-2026-12-13
+# 2026-12-13 小欧 - 注明 REPLAY_FIELD_RENAMES 日落: 旧帧仅存量兼容, 2026-12-20 后按保留期清完旧行须连同回放归一旧帧分支一并删除 — 小欧-2026-12-13
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -67,6 +68,7 @@ RUNTIME_PAYLOAD_KEYS: Dict[str, FrozenSet[str]] = {
 
 #: 存量旧帧→新契约的字段改名单一真源(旧键→新键; 值为 None 表示丢弃该旧键)。
 #: 回放归一(lifecycle_journal)据此把旧帧字段改名后并入 payload, 新帧无旧键则幂等跳过 — 小欧-2026-12-13
+#: 日落: 仅存量旧帧兼容, 事件流水按保留期(默认7天)清理, 2026-12-20 后旧行清完须删除本表及归一旧帧分支 — 小欧-2026-12-13
 REPLAY_FIELD_RENAMES: Dict[str, Dict[str, Optional[str]]] = {
     EVENT_HITL_PENDING: {"kind": "hitl_kind"},
     EVENT_HITL_SETTLED: {"kind": "hitl_kind"},

@@ -8,6 +8,7 @@
 # 2026-12-13 小欧 - 回放归一: read_after 对存量平铺旧帧按 EVENT_FACT_KEYS 单源分流(事实键留顶层/内容键并入 payload, 终态补 result/runtime 子槽并 rc→exit_code), 新帧幂等直通; 归一只在回放读口, 不回写存量行 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事实键白名单与分页大小收口至 task_constant 单源(原: 导入 event_bus 取键集、本模块自定 PAGE_SIZE), 归一逻辑不变
 # 2026-12-13 小欧 - 回放归一补存量旧帧字段改名(HITL kind→hitl_kind、started command→label): 改名单收口 task_constant.REPLAY_FIELD_RENAMES 表驱动, 新帧无旧键则幂等跳过 — 小欧-2026-12-13
+# 2026-12-13 小欧 - 注明回放归一日落: 旧平铺帧仅存量兼容, 事件流水按 journal_retention_days(默认7天)清理, 2026-12-20 后旧行已清完须删除旧帧归一分支与 REPLAY_FIELD_RENAMES, 只留新帧白名单直通(保留期被调大则按配置重算删除日) — 小欧-2026-12-13
 import json
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
@@ -48,7 +49,8 @@ async def append(event_id: int, session_id: Optional[str], event_type: str, payl
 def normalize_replayed_event(event_type: str, payload: dict) -> dict:
     """存量旧帧回放归一(幂等): 新格式(已含 payload 子槽)按事实键白名单过滤后直通;
     平铺旧帧按 EVENT_FACT_KEYS 分流——事实键留顶层, 其余内容键并入 payload;
-    task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload。 — 小欧-2026-12-13"""
+    task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload。 — 小欧-2026-12-13
+    日落: 旧帧归一分支仅兼容存量平铺帧, 2026-12-20 后(旧行按保留期清完)删除, 只留新帧直通。 — 小欧-2026-12-13"""
     if not isinstance(payload, dict):
         return {}
     from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
