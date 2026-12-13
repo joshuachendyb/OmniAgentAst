@@ -7,6 +7,7 @@
 # 2026-12-08 小欧 口径订正: 调用链语义改为"尝试集"——按(步号,工具名)有序
 #   去重合并 action(预览/canonical)与 rejected 三类事件; 被拦截/拒绝/超时工具经
 #   rejected.tool_name 进链(全拦截轮不再漏计、部分拦截不再丢项); 运行期采样与终态建链同口径。
+# 2026-12-13 小欧 - 采样上限三常量收口至 task_constant 单源, 本模块改导入复用(采样逻辑不变)
 """子智能体二级聚合与运行期采样(只读, 不改任何状态)。
 
 边界: 只从既有数据抽轻量聚合, 不落库、不取锁、不 await; 工具链数据源是持久化步骤,
@@ -15,10 +16,7 @@
 from typing import Any, Dict, List, Optional
 
 from app.logger import logger
-
-_TOOL_CHAIN_MAX = 20
-_ARTIFACTS_MAX = 10
-_CURRENT_SUMMARY_MAX = 200
+from app.services.task.task_constant import _ARTIFACTS_MAX, _CURRENT_SUMMARY_MAX, _TOOL_CHAIN_MAX  # 2026-12-13 小欧 - 采样上限收口至 task_constant 单源
 
 
 def _as_step_dict(step: Any) -> Dict[str, Any]:

@@ -18,6 +18,7 @@
 #   及前端类型逐字段对齐, extra=ignore 白名单剥离未知字段防采样器加字段即 500); 未知 kind 的
 #   payload 一律置 null 不造假; delegate 序列化省略 artifacts/summary 的 None 但保留 current — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 子模型 extra=ignore 改 forbid(GET 与 SSE 同口径严格+可见, 采样器漂移大声失败不再静默剥字段); 未知 kind payload 不再静默置 null, 改记 error 留痕后置 null — 小欧-2026-12-13
+# 2026-12-13 小欧 - 子模型字段集与 task_constant.RUNTIME_PAYLOAD_KEYS 导入期断言守恒(漂移在启动期大声失败); 键集真源收口至 task_constant
 
 """
 models — 从 chat_router.py 拷出
@@ -30,6 +31,7 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 from app.logger import logger
+from app.services.task.task_constant import KIND_DELEGATE, KIND_SHELL, RUNTIME_PAYLOAD_KEYS  # 2026-12-13 小欧 - 子形状键集单源对齐校验
 
 # 2026-10-29 小欧 - MAX_REF_CONTENT_CHARS 已删除(YAGNI): 读取权收归后端, wire 不承载正文,
 #   引用正文上限由 services/refs/limits 按预算反推, DTO 不再设字符上限; 条数上限 MAX_REFS
@@ -117,6 +119,11 @@ class BgTaskDelegatePayload(BaseModel):
     artifacts: Optional[List[str]] = Field(default=None, description="产物路径, 无则省略")
     status: str = Field(default="", description="子智能体状态串")
     summary: Optional[str] = Field(default=None, description="终态摘要, 仅 /result并入")
+
+
+# 2026-12-13 小欧 - 子模型字段集与 RUNTIME_PAYLOAD_KEYS 一致性断言: 漂移在导入期大声失败, 不靠运行期静默剔除
+assert set(BgTaskShellPayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
+assert set(BgTaskDelegatePayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
 
 
 class BgTaskResult(BaseModel):

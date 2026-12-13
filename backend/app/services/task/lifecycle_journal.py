@@ -6,6 +6,7 @@
 #   心跳等可再生遥测不入库(见 event_bus.PERSISTED_EVENT_TYPES) — 小欧-2026-12-07
 # 2026-12-09 小欧 - append检查rowcount, INSERT OR IGNORE未插入时warning防静默丢事件; 仍单worker部署
 # 2026-12-13 小欧 - 回放归一: read_after 对存量平铺旧帧按 EVENT_FACT_KEYS 单源分流(事实键留顶层/内容键并入 payload, 终态补 result/runtime 子槽并 rc→exit_code), 新帧幂等直通; 归一只在回放读口, 不回写存量行 — 小欧-2026-12-13
+# 2026-12-13 小欧 - 事实键白名单与分页大小收口至 task_constant 单源(原: 导入 event_bus 取键集、本模块自定 PAGE_SIZE), 归一逻辑不变
 import json
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
@@ -17,7 +18,7 @@ from app.utils.json_utils import (
 )
 from app.utils.time_utils import get_local_iso_timestamp
 
-PAGE_SIZE = 500
+from app.services.task.task_constant import JOURNAL_PAGE_SIZE as PAGE_SIZE  # 2026-12-13 小欧 - 分页大小单源收口至 task_constant
 
 
 async def append(event_id: int, session_id: Optional[str], event_type: str, payload: dict) -> None:
@@ -48,7 +49,7 @@ def normalize_replayed_event(event_type: str, payload: dict) -> dict:
     task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload。 — 小欧-2026-12-13"""
     if not isinstance(payload, dict):
         return {}
-    from app.services.task.event_bus import EVENT_FACT_KEYS
+    from app.services.task.task_constant import EVENT_FACT_KEYS  # 2026-12-13 小欧 - 收口至 task_constant 单源
 
     fact_keys = EVENT_FACT_KEYS.get(event_type)
     if fact_keys is None:

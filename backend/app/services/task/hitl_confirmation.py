@@ -41,6 +41,7 @@
 # 2026-11-29 18:28:29 小欧 - hitl_settled 广播补齐定位信息: 改走 publish_for_task 与 pending 同路径,
 #   信封补齐 session_id 与 task_id(原 publish_event 传 None 使 session_id 恒缺失) — 小欧-2026-11-29
 # 2026-12-13 小欧 - pending/settled 广播改统一信封: 内容进 payload, kind 改名 hitl_kind(避与外壳 kind=chat 冲突) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 事件名与清理节拍常量收口至 task_constant 单源(与 question 同名同值双源已消), 本模块改导入复用
 """
 hitl_confirmation — HITL人工确认机制(业务逻辑层)
 
@@ -64,11 +65,8 @@ from app.config import get_config
 from app.constants import HITL_TIMEOUT as _D_HITL_TIMEOUT
 from app.constants import MAX_PENDING_CONFIRMATIONS as _D_MAX_CONFIRM
 from app.logger import logger
-from app.services.task.event_bus import (  # 商量 2026-11-24: HITL 待处理广播
-    EVENT_HITL_PENDING,
-    EVENT_HITL_SETTLED,
-    publish_for_task,
-)
+from app.services.task.event_bus import publish_for_task  # 商量 2026-11-24: HITL 待处理广播
+from app.services.task.task_constant import EVENT_HITL_PENDING, EVENT_HITL_SETTLED, _CLEANUP_INTERVAL  # 2026-12-13 小欧 - 收口至 task_constant 单源
 from app.services.task.task_runtime import check_cancelled
 
 
@@ -84,7 +82,6 @@ class _PendingConfirmation:
 _pending_confirmations: Dict[str, _PendingConfirmation] = {}
 _pending_lock = threading.Lock()
 _last_cleanup_time: float = 0.0
-_CLEANUP_INTERVAL = 10
 
 
 def _cleanup_stale_confirmations():

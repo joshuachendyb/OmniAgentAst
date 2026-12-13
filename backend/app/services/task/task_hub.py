@@ -45,6 +45,7 @@
 # 2026-12-13 小欧 - 公开投影黑名单改白名单(to_public_dict 只出前端消费恒定字段, snapshot 改先排序后投影) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 三线改名收口: _heartbeat_once 跳过无采样回调的记录(chat 不再发恒 null 心跳); _status_data 补公开供回退路径复用(删 chat_status_payload 手工复制); 心跳缺省/下限常量改名 _DEFAULT/_MIN_TASK_HEARTBEAT_INTERVAL_S(值不变) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 采样子形状按 kind 白名单校验(SSE 与 GET 同源执法, 违约记错保留上次快照); hb_seq 改采样后递增(失败拍不再污染水位); _converge 收敛前终态采样(取消终态不再用陈旧残值); register 治理故障补插路径补发 started; snapshot 终态保留窗过滤删除(淘汰单一归 reconcile, 消双时钟) — 小欧-2026-12-13
+# 2026-12-13 小欧 - KIND/状态词表/采样键集/配额与心跳常量收口至 task_constant 单源, 本模块改导入复用(台账逻辑不变); KIND/STATES/TERMINAL 不再经本模块导出
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -64,35 +65,30 @@ from typing import Any, Callable, Dict, List, Optional
 
 from app.config import get_config
 from app.logger import logger
-from app.services.task.event_bus import (
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/KIND/状态词表/采样键集单一真源收口至 task_constant
     EVENT_TASK_ENDED,
     EVENT_TASK_HEARTBEAT,
     EVENT_TASK_STARTED,
     EVENT_TASK_STATUS_CHANGED,
+    KIND_CHAT,
+    KIND_DELEGATE,
+    KIND_SHELL,
+    KINDS,
+    REASONS,
+    RUNTIME_PAYLOAD_KEYS,
+    TERMINAL,
+    _ACTIVE_FALLBACK_SECONDS,
+    _CANCEL_INTENT_TTL,
+    _DEFAULT_TASK_HEARTBEAT_INTERVAL_S,
+    _GLOBAL_DEFAULT,
+    _KIND_DEFAULTS,
+    _METRIC_RING_MAX,
+    _MIN_TASK_HEARTBEAT_INTERVAL_S,
+    _ZOMBIE_MAX,
 )
 from app.utils.background_tasks import spawn_bg
 
-KIND_CHAT = "chat"
-KIND_SHELL = "shell"
-KIND_DELEGATE = "delegate"
-KINDS = (KIND_CHAT, KIND_SHELL, KIND_DELEGATE)
-
-STATES = ("running", "paused", "completed", "failed", "cancelled")
-TERMINAL = ("completed", "failed", "cancelled")
-REASONS = ("", "timeout", "oversize", "killed", "error")
-
-_KIND_DEFAULTS = {KIND_CHAT: 3, KIND_SHELL: 5, KIND_DELEGATE: 8}
-_GLOBAL_DEFAULT = 32
-_ZOMBIE_MAX = 32
-_ACTIVE_FALLBACK_SECONDS = 24 * 3600.0
-# 取消意图 TTL: 覆盖"提交/排队 → 登记"窗口; 过期回收防无界泄漏(不依赖终态保留窗)
-_CANCEL_INTENT_TTL = 300.0
-# Hub 内部指标环形缓冲: 不改 app/monitoring, 但指标必须可查询, 否则可观测性等于没有
-_METRIC_RING_MAX = 256
-# task_heartbeat 业务遥测间隔(秒): 配置 tuning.task_hub.heartbeat_interval_s 的代码缺省与合法下限
-# (单处定义, 禁散落魔法数; 与正文流/事件流两条 ping 三线区分, 2026-12-13 改名) — 小欧-2026-12-13
-_DEFAULT_TASK_HEARTBEAT_INTERVAL_S = 20.0
-_MIN_TASK_HEARTBEAT_INTERVAL_S = 2.0
+# 配额默认/僵尸上限/取消意图 TTL/指标环上限/心跳缺省下限均已收口至 task_constant(2026-12-13), 本模块导入复用
 
 
 @dataclass
@@ -605,15 +601,6 @@ class TaskHub:
         except Exception:
             return _DEFAULT_TASK_HEARTBEAT_INTERVAL_S
 
-    #: 采样子形状按 kind 的键白名单(与前端 BgTaskRuntimePayload* 及 GET 模型同源口径)。
-    #: 未知 kind 或非 dict 一律违约 — 小欧-2026-12-13
-    _RUNTIME_PAYLOAD_KEYS = {
-        KIND_SHELL: frozenset({"output_bytes", "output_lines", "tail", "truncated", "exit_code"}),
-        KIND_DELEGATE: frozenset({
-            "llm_call_count", "tool_calls", "tool_chain",
-            "current", "artifacts", "status", "summary"}),
-    }
-
     @classmethod
     def _sanitize_runtime_payload(cls, kind: str, payload: Any) -> Optional[Dict[str, Any]]:
         """采样子形状执法: 非 dict/未知 kind 返回 None; 白名单外键剔除并记 error(不静默), 合法键保留。
@@ -622,7 +609,7 @@ class TaskHub:
         脏键进不了数据面, 合法遥测不陪绑 — 小欧-2026-12-13"""
         if not isinstance(payload, dict):
             return None
-        allowed = cls._RUNTIME_PAYLOAD_KEYS.get(kind)
+        allowed = RUNTIME_PAYLOAD_KEYS.get(kind)
         if allowed is None:
             logger.error(f"[TaskHub] 未知 kind 采样被拒 kind={kind} keys={sorted(payload)}")
             return None
@@ -1207,6 +1194,4 @@ hub = TaskHub()   # 模块级单例
 
 __all__ = [
     "TaskHub", "TaskRecord", "hub", "chat_status_payload",
-    "KIND_CHAT", "KIND_SHELL", "KIND_DELEGATE", "KINDS",
-    "STATES", "TERMINAL",
 ]

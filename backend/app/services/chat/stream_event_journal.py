@@ -8,6 +8,7 @@
 #   (database.py:293 ×4), atxn 已有退避仅显式开启 — 小欧-2026-11-04
 # 编辑历史: 2026-12-04 小欧 - 新增 is_task_stale: 僵尸判定唯一口径(DB终态∪Journal有final), 供通知路由层
 #   与续跑编排层共用, 堵住 agent 产出 final 到 DB 落库窗口内的 inbox 注入无人吸收缺陷 — 小欧-2026-12-04
+# 编辑历史: 2026-12-13 小欧 - TERMINAL 与分页大小收口至 task_constant 单源(原与 task_hub 同值双定义), 本模块改导入复用
 import json
 from datetime import datetime, timedelta
 from typing import Optional
@@ -19,8 +20,7 @@ from app.utils.json_utils import (
 )
 from app.utils.time_utils import get_local_iso_timestamp
 
-TERMINAL = ("completed", "failed", "cancelled")
-PAGE_SIZE = 500
+from app.services.task.task_constant import JOURNAL_PAGE_SIZE as PAGE_SIZE, TERMINAL  # 2026-12-13 小欧 - 终态词表与分页大小单源收口至 task_constant
 _CLOCK_SKEW_TOLERANCE_SECONDS = 5   # 未来时间戳容差：机器时钟微跳不算脏数据（2026-09-29 小欧）
 
 

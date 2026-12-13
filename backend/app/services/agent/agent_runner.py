@@ -222,6 +222,7 @@
 #   供启动收尾识别本任务仍活着; 协程随任务创建, finally 首步取消, 异常只告警不阻断。
 # 2026-12-11 小欧 - 三堂会审整改: 并发闸门阀值唯一真源改述为 hub.capacity(chat)(即 tuning.concurrency.task_hub_kind_max.chat),
 #   get_max_concurrent_tasks/agent.max_concurrent_tasks 旧键已删(禁 backward), 历史行原文保留不删 — 小欧-2026-12-11
+# 2026-12-13 小欧 - chat kind 常量收口至 task_constant 单源, 本模块改导入复用(登记逻辑不变)
 
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
@@ -264,8 +265,8 @@ from app.services.chat.storage import (
 from app.services.chat.stream_event_journal import (
     append as journal_append,  # [63] 3.6.5 直连兜底注入 Journal sink
 )
+from app.services.task.task_constant import KIND_CHAT  # 2026-12-13 小欧 - 收口至 task_constant 单源
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 治理台账/终态/取消看护
-    KIND_CHAT,
     TaskRecord,
     hub,
 )

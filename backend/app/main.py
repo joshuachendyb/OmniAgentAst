@@ -110,6 +110,7 @@
 # 2026-12-06 小欧 - 后台通知路由模块改名 bg_shell_notifier→background_notifier(通用路由 shell/subagent 共用), startup import 路径同步; ruff 清 I001 import 排序(5处)
 # 2026-12-06 13:58 小欧 - 命名整改: notify_bg_shell_done→handle_shell_completion(shell完成编排,名副实), startup 注入同步
 # 2026-12-12 小欧 - 生命周期持久通道播种前移至 sink/定时器拉起之前(startup 最前段): 杜绝播种窗口内 publish 占号不落库、播种回绕复用 id
+# 2026-12-13 小欧 - shell kind 常量收口至 task_constant 单源, startup 注入改导入该常量(注入路径不变)
 
 import asyncio
 import sys
@@ -674,7 +675,8 @@ async def startup_event():
     install_spawn_gate()
     # 2026-11-13 商量 - 缓存主事件循环 + 注册后台完成通知路由(services 层回调, 防 tools→services 越层)
     from app.services.chat.background_notifier import handle_shell_completion
-    from app.services.task.task_hub import KIND_SHELL, TaskRecord, hub
+    from app.services.task.task_constant import KIND_SHELL  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    from app.services.task.task_hub import TaskRecord, hub
     from app.tools.fundamental.shell_background import (
         set_main_loop,
         set_notify_router,

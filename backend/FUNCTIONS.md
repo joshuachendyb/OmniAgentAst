@@ -648,6 +648,21 @@ C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线�
 | `_task_gate` | 取并发闸门单例（惰性，不在导入期绑定事件循环）；阀值读 `tuning.concurrency.task_hub_kind_max.chat`（默认 3，非法值回落默认，热更生效） | 无 | asyncio.Semaphore |
 | `check_config_registry`（`backend/scripts/check_config_registry.py`） | 配置键对账脚本：registry/模板/.get 读取三方对齐 + 已删旧键门禁 + tool_lists 常量漂移校验；真实配置缺键仅告警。2026-12-11 小欧 三堂会审整改定案 | real_config_path? | (failures, warnings) |
 
+### 3.16b 任务域常量单一真源（`app/services/task/task_constant.py`）— 小欧 2026-12-13
+
+纯数据零导入模块：事件名、kind、事实键白名单、采样子形状键集、状态词表、保活间隔、分页大小与 task 域私有实现常量（Hub 配额/心跳、总线队列标记、HITL 节拍、孤儿上限、采样上限、取消终态文案）只在此定义，各消费方一律导入，禁模块外再定义同名同形常量。`api` 层子模型字段集与键集由 `models.py` 导入期断言守恒。
+
+| 函数/常量 | 功能 | 参数 | 返回值 |
+|---|---|---|---|
+| `KIND_CHAT/SHELL/DELEGATE` + `KINDS` | 任务 kind 字面量（与前端 kind、task_key 前缀同源） | — | str / tuple |
+| `EVENT_TASK_STARTED/ENDED/STATUS_CHANGED/HEARTBEAT`、`EVENT_HITL_PENDING/SETTLED` | 生命周期事件名（与前端事件 switch 一一对应） | — | str |
+| `EVENT_FACT_KEYS` | 各业务事件 data 事实键精确白名单（总线校验与回放归一共用单源） | — | Dict[str, FrozenSet[str]] |
+| `PERSISTED_EVENT_TYPES` | 必落库事件集（由键集派生：全集减心跳） | — | frozenset |
+| `RUNTIME_PAYLOAD_KEYS` | 采样子形状按 kind 键白名单（与 GET 子模型断言守恒） | — | Dict[str, FrozenSet[str]] |
+| `TERMINAL` / `REASONS` | 任务终态/原因词表 | — | tuple |
+| `EVENT_STREAM_HEARTBEAT_S` | 事件流保活 ping 间隔（秒） | — | int |
+| `JOURNAL_PAGE_SIZE` | 双 Journal 回放分页大小 | — | int |
+| 私有实现组（`_KIND_DEFAULTS` 等） | Hub 配额/心跳、总线队列、HITL 节拍、孤儿上限、采样上限、取消文案（原各模块私有定义一并迁入） | — | — |
 
 ### 3.17 记忆系统（`app/services/memory/`）(2026-11-29 新增 §一期, 小欧 [63]; 2026-11-30 二期扩充; 2026-12-01 小欧 签名核对订正)
 

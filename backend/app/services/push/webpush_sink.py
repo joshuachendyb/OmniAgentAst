@@ -13,6 +13,7 @@
 # 2026-12-11 小欧 - 统一消费者不变式: 逐条事件处理隔离失败(单条异常只记日志跳过, 常驻循环永生) + 水位 last_seen_int 诚实推进(处理前推进, 毒丸不循环) + 溢出重订阅后经落库真源补放缺口 — 小欧 2026-12-11
 # 2026-12-12 小欧 - 可靠性收口: 读订阅瞬时故障上抛不伪装空订阅; 水位改处理成功后推进(全部带号事件推进), 失败保留下一帧重试一次; 补放屏障两次未完成保留水位; 逐订阅并发推送; "永生"表述限定为单条失败不退出循环 — 小欧-2026-12-12
 # 2026-12-13 小欧 - HITL 推送改读统一信封 payload(hitl_id/hitl_kind/count), 原平铺 kind 读口删除(与外壳 kind 同名冲突) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 事件名常量收口至 task_constant 单源, 本模块改导入复用(推送过滤逻辑不变)
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -22,11 +23,8 @@ from app.db import db
 from app.logger import logger
 from app.services.push import DEFAULT_TYPES
 from app.services.push.vapid import load_vapid, subject
-from app.services.task.event_bus import (
-    EVENT_HITL_PENDING,
-    EVENT_TASK_ENDED,
-    bus,
-)
+from app.services.task.event_bus import bus
+from app.services.task.task_constant import EVENT_HITL_PENDING, EVENT_TASK_ENDED  # 2026-12-13 小欧 - 收口至 task_constant 单源
 
 _ALLOWED = {EVENT_TASK_ENDED, EVENT_HITL_PENDING}
 _TERMINAL_TITLE = {

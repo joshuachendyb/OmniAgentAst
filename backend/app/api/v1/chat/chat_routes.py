@@ -49,6 +49,7 @@
 # 2026-12-13 - 小欧 - 事件流保活常量改名 EVENT_STREAM_HEARTBEAT_S(值 20 不变, 三线区分) — 小欧-2026-12-13
 
 # 2026-12-13 - 小欧 - 全链路整改: /output 端点与 /current 同义双名收敛为 /result(旧名删除禁 backward): /current=运行期新鲜帧, /result=展开态采样(delegate 并入终态摘要); 前端 getBgTaskResult 同步改名 — 小欧-2026-12-13
+# 2026-12-13 - 小欧 - 事件流保活间隔 EVENT_STREAM_HEARTBEAT_S 收口至 task_constant 单源, 本模块改导入(值与保活逻辑不变) — 小欧-2026-12-13
 
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
@@ -82,10 +83,8 @@ from app.services.chat.stream_orchestrator import (
     chat_stream_reconnect_orchestrator,
     validate_chat_config,
 )
-from app.services.task.event_bus import (  # 商量 2026-11-24: 全局生命周期事件流
-    EVENT_STREAM_HEARTBEAT_S,
-    bus,
-)
+from app.services.task.event_bus import bus  # 商量 2026-11-24: 全局生命周期事件流
+from app.services.task.task_constant import EVENT_STREAM_HEARTBEAT_S  # 2026-12-13 小欧 - 收口至 task_constant 单源
 from app.services.task.hitl_confirmation import list_pending_confirmations, resolve_confirmation
 from app.services.task.hitl_question import (  # 2026-11-18 商量 - question 答案收口; 2026-11-24 增 list_pending_questions(待处理项对账)
     list_pending_questions,

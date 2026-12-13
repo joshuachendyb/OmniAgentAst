@@ -66,6 +66,7 @@
 # 2026-12-05 - 小欧 - 取消统一交 Hub 治理(置标记+回调+看护), 本层只保留业务写入与结果判定;
 #   台账无记录时保留取消预告事件, 避免排队期取消丢失可见性
 # 2026-12-06 15:26 小欧 - 取消 chat = 取消名下全部后台子任务: cancel_task 在 hub.cancel(chat:xxx) 后加 hub.cancel(owner_task_id=xxx), 根治"用户取消父任务但后台shell/delegate仍跑"的退化(12-05删父取消轮询的替换方案只精确匹配task_key)
+# 2026-12-13 小欧 - 事件名与取消来源终态文案字典收口至 task_constant 单源, 本模块改导入复用(取消逻辑不变)
 """
 task_runtime — 运行态任务管理（内存）
 
@@ -87,10 +88,8 @@ from app.logger import (  # 2026-09-08 小欧: log_and_print 双写(console可�
     logger,
 )
 from app.services.agent.status_table import AgentStatus, set_status
-from app.services.task.event_bus import (  # 2026-12-05 小欧: 台账无记录时保留取消预告可见性
-    EVENT_TASK_STATUS_CHANGED,
-    publish_event,
-)
+from app.services.task.event_bus import publish_event  # 2026-12-05 小欧: 台账无记录时保留取消预告可见性
+from app.services.task.task_constant import CANCEL_SOURCE_TERMINAL_TEXT, EVENT_TASK_STATUS_CHANGED  # 2026-12-13 小欧 - 收口至 task_constant 单源
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 取消统一走治理 Hub; chat_status_payload 为状态事件单一 schema
     chat_status_payload,
     hub,
@@ -138,16 +137,7 @@ def _current_step(task_id: str) -> int:
     return 1
 
 
-# ============================================================
-# 取消来源→用户可见终态文案(A-G 全覆盖)
-# ============================================================
-CANCEL_SOURCE_TERMINAL_TEXT: dict = {
-    "user_requested": "任务已被用户取消",                           # A 人工
-    "client_disconnect_timeout": "连接中断多次重连失败，任务已自动取消",  # B 断连重连耗尽(本案例路径)
-    "config_limit": "已达最大执行步数限制，任务结束",                  # E 配置限制
-    "status_inconsistency": "执行状态异常，任务已结束",               # F 状态异常兜底
-    "orchestrator_error": "服务内部异常，任务已终止",                 # G orchestrator 异常自保取消
-}
+# 取消来源→用户可见终态文案 CANCEL_SOURCE_TERMINAL_TEXT 已收口至 task_constant(2026-12-13), 本模块导入复用
 
 
 def cancel_terminal_text(source: Optional[str]) -> str:

@@ -18,6 +18,7 @@
 # 2026-12-13 小欧 - 统一信封总线收口: publish_event 新增信封校验门(业务六事件缺 payload 键拒发记错, 防再平铺); 事件类型/信封校验/落库集合常量前移至类定义前单源声明(原定义在引用点之后靠调用时查找成立, 读码易误判) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 常量 HEARTBEAT_SECONDS 改名 EVENT_STREAM_HEARTBEAT_S 区分三线 ping(值 20 不变, 配置/线缆不变) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 校验门下沉 publish 本体(直调旁路一并执法, 事实键白名单精确匹配+payload 子槽形状, 违约拒发记错不分配 id); publish/publish_event/publish_for_task 形参 payload 更名 data(data=整包信封, payload 仅为其中子槽, 消四义混用) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 事件名/事实键白名单/必落库集合/保活间隔/队列标记常量收口至 task_constant 单源, 本模块改导入复用(校验逻辑不变)
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -43,15 +44,19 @@ import os
 from typing import Any, Dict, Optional, Set
 
 from app.logger import logger
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名与事实键白名单单一真源收口至 task_constant
+    EVENT_FACT_KEYS,
+    EVENT_TASK_ENDED,
+    EVENT_TASK_HEARTBEAT,
+    PERSISTED_EVENT_TYPES,
+    _Q_BARRIER,
+    _Q_EV,
+    _Q_STOP,
+    _SUB_QUEUE_MAX,
+    _WORKER_ENV_VARS,
+)
 
-# 单订阅者队列上限: 满了清队列+断连哨兵(不静默弃帧), 强制订阅者凭真源重连/重订阅自愈, 防慢消费者拖垮生产者
-_SUB_QUEUE_MAX = 256
-# 事件流保活 ping 间隔(秒): /chat/events 端点据此保活, 同时作为"客户端断开检测"的节拍器
-# (与正文流 STREAM_HEARTBEAT_INTERVAL_S=25、task_heartbeat 业务遥测三线区分, 数值互不牵连; 2026-12-13 改名) — 小欧-2026-12-13
-EVENT_STREAM_HEARTBEAT_S = 20
-
-# 各部署栈声明的 worker 数环境变量, 命中任一 >1 即判多进程 — 小欧-2026-12-08
-_WORKER_ENV_VARS = ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS", "WORKERS")
+# 队列上限/保活间隔/worker 环境变量面/队列标记均已收口至 task_constant(2026-12-13), 本模块导入复用
 
 
 def assert_single_worker() -> None:
@@ -69,53 +74,7 @@ def assert_single_worker() -> None:
                 f"多 worker 会撞号丢事件, 请以单 worker 部署"
             )
 
-# 持久写队列的元素标记: 事件 / 回放屏障 / 停机排空信号
-_Q_EV = "ev"
-_Q_BARRIER = "barrier"
-_Q_STOP = "stop"
-
-
-#: 事件类型常量 —— 与前端 sessionEventsStore 的 switch 一一对应, 改名须同步两端
-EVENT_TASK_STARTED = "task_started"
-EVENT_TASK_ENDED = "task_ended"
-EVENT_TASK_STATUS_CHANGED = "task_status_changed"
-EVENT_TASK_HEARTBEAT = "task_heartbeat"
-EVENT_HITL_PENDING = "hitl_pending"
-EVENT_HITL_SETTLED = "hitl_settled"
-
-#: 需统一信封(data 必含 payload 键, 无内容=null)的业务事件 — 总线边界校验用
-PAYLOAD_REQUIRED_EVENTS = frozenset({
-    EVENT_TASK_STARTED, EVENT_TASK_ENDED, EVENT_TASK_STATUS_CHANGED,
-    EVENT_TASK_HEARTBEAT, EVENT_HITL_PENDING, EVENT_HITL_SETTLED,
-})
-
-#: 必落库的不可再生事件 —— 状态迁移事实, 一旦丢失无法从其它真源无损重建, 必须走可靠通道。
-#: task_heartbeat 可再生(下拍自愈)故不在列, 只广播不入库。— 小欧-2026-12-07
-PERSISTED_EVENT_TYPES = frozenset({
-    EVENT_TASK_STARTED,
-    EVENT_TASK_ENDED,
-    EVENT_TASK_STATUS_CHANGED,
-    EVENT_HITL_PENDING,
-    EVENT_HITL_SETTLED,
-})
-
-#: 各业务事件 data 事实键精确白名单(多一键少一键都拒发) —— 平铺旧字段(如 rc/label)出现于此即违约;
-#: payload 为唯一内容子槽。回放归一(lifecycle_journal)共用本单源分流事实键与内容键 — 小欧-2026-12-13
-EVENT_FACT_KEYS = {
-    EVENT_TASK_STARTED: frozenset({
-        "kind", "task_id", "owner_task_id", "state",
-        "started_at_iso", "heartbeat_interval_s", "payload"}),
-    EVENT_TASK_ENDED: frozenset({
-        "kind", "task_id", "owner_task_id", "state",
-        "reason", "finished_at", "payload"}),
-    EVENT_TASK_STATUS_CHANGED: frozenset({
-        "kind", "task_id", "owner_task_id", "state", "payload"}),
-    EVENT_TASK_HEARTBEAT: frozenset({
-        "task_id", "kind", "owner_task_id", "session_id", "state",
-        "elapsed_s", "payload", "heartbeat_interval_s", "hb_seq"}),
-    EVENT_HITL_PENDING: frozenset({"task_id", "payload"}),
-    EVENT_HITL_SETTLED: frozenset({"task_id", "payload"}),
-}
+#: 必落库集合 PERSISTED_EVENT_TYPES 与事实键白名单 EVENT_FACT_KEYS 已收口至 task_constant(2026-12-13), 本模块导入复用
 
 
 def validate_event_envelope(event_type: str, data: Any) -> bool:
@@ -352,16 +311,6 @@ __all__ = [
     "publish_for_task",
     "start_lifecycle_persistence",
     "stop_lifecycle_persistence",
-    "PAYLOAD_REQUIRED_EVENTS",
-    "PERSISTED_EVENT_TYPES",
-    "EVENT_FACT_KEYS",
     "validate_event_envelope",
-    "EVENT_STREAM_HEARTBEAT_S",
     "assert_single_worker",
-    "EVENT_TASK_STARTED",
-    "EVENT_TASK_ENDED",
-    "EVENT_TASK_STATUS_CHANGED",
-    "EVENT_TASK_HEARTBEAT",
-    "EVENT_HITL_PENDING",
-    "EVENT_HITL_SETTLED",
 ]

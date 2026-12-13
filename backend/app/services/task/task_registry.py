@@ -56,16 +56,15 @@
 #   挂编排层/业务调用点必漏(resume_session_with_notice 与 _create_and_launch_task 是两条独立路径, timer 是第三条);
 #   返回占位 tid(同会话已占位)时未真正注册, 不播报
 # 2026-12-05 - 小欧 - 取消预告统一由 Hub 发, set_cancelled 只写业务真相; 暂停/恢复经 Hub 台账
-
-# 2026-12-13 小欧 - 全链路整改: 暂停/恢复改 Hub 台账为状态权威闸门——台账已终态时拒绝且不写字典(执行真源), 杜绝字典 paused 与台账终态双真源分叉; 无台账时仍走字典+旧播报回退 — 小欧-2026-12-13
-
 #   播报(无记录时保留旧路径), task_started 信封增 kind; 任务清理改按 owner 交 Hub 级联取消,
 #   删除对工具层的反向依赖
+# 2026-12-13 小欧 - 全链路整改: 暂停/恢复改 Hub 台账为状态权威闸门——台账已终态时拒绝且不写字典(执行真源), 杜绝字典 paused 与台账终态双真源分叉; 无台账时仍走字典+旧播报回退 — 小欧-2026-12-13
 # 2026-12-05 - 小欧 - 暂停/恢复先查台账状态, 区分"无台账"与"状态未变": 仅无台账才回退旧播报,
 #   重复暂停不再双发 task_status_changed — 小欧-2026-12-05
 # 2026-12-06 13:47 小欧 - inject_system_notice 返回结构化结果(delivered/persisted/reason), 根治"已落库但投递失败"与"未落库"混淆导致调用方 fallback 重复落库; 全系统一致性整改
 # 2026-12-13 小欧 - chat 开始事件对齐统一信封: 删 data 内冗余 session_id(会话定位走 publish_event 的 session_id 参数), 补 heartbeat_interval_s(与 Hub 同一配置源) 与 payload=null — 小欧-2026-12-13
 # 2026-12-13 小欧 - 开始事件载荷收口至 TaskHub.build_started_data 单一构造口(删本文件手工字典复制, 输出不变) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 事件名与孤儿缓存上限常量收口至 task_constant 单源, 本模块改导入复用(注册逻辑不变); 头部续行错位已归位
 """
 task_registry — running_tasks 数据层唯一入口
 
@@ -92,10 +91,11 @@ from app.db import db
 from app.logger import logger
 from app.services.agent.steps import MetaStep  # 小欧 2026-07-13: build_step_dict 统一走 MetaStep
 from app.services.chat.storage import bind_message_to_task, delete_user_message, insert_user_message
-from app.services.task.event_bus import (  # 2026-11-24 商量: 任务生命周期广播(前端即时接流, 替代 3 秒轮询)
+from app.services.task.event_bus import publish_event  # 2026-11-24 商量: 任务生命周期广播(前端即时接流, 替代 3 秒轮询)
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名收口至 task_constant 单源
     EVENT_TASK_STARTED,
     EVENT_TASK_STATUS_CHANGED,
-    publish_event,
+    _ORPHAN_MAX_ITEMS,
 )
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理统一台账(取消级联); chat_status_payload 为状态事件单一 schema
     chat_status_payload,
@@ -112,9 +112,7 @@ from app.utils.response_utils import api_failure, api_success
 # 2026-09-28 小欧: 值类型同步元组(内容, uid) — orphan 路径不改则收尾窗口注入的 uid 丢失, 重演同一根因
 _orphaned_inbox: Dict[str, List[Tuple[str, int]]] = {}
 
-# 缺口补(2026-09-20 小欧): orphan 上限, 超出丢弃最旧 —— 终态任务不会再有 drain_inbox 消费, 无上限即永久滞留。
-# 受控: 上限100条(dict保持插入序, next(iter)即最旧), KISS不做TTL定时器(该场景值小, 定时器过度设计)
-_ORPHAN_MAX_ITEMS = 100
+# orphan 上限 _ORPHAN_MAX_ITEMS 已收口至 task_constant(2026-12-13): 超出丢弃最旧(dict 插入序), KISS 不做 TTL 定时器
 
 
 def _trim_orphaned_inbox() -> None:
