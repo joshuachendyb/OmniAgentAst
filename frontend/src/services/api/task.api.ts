@@ -27,9 +27,9 @@
 // 编辑历史: 2026-12-05 小欧 - 新增 bgTaskApi.getBgTasks(GET /chat/bg-tasks) 与快照项类型,
 //   供 bgTasksStore 增量+快照对账; 后台轮询同样 _silent 不弹全局 toast — 小欧-2026-12-05
 // 编辑历史: 2026-12-13 小欧 - 三 GET 响应统一 {success,message,data}: BgTasksResponse 改 data{items,count,metrics},
-//   current/output 共用运行态外壳, 删旧平摊输出类型(禁 backward) — 小欧-2026-12-13
+//   current/result 共用运行态外壳, 删旧平摊输出类型(禁 backward) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - BgTasksResponse 改继承统一外壳泛型(外壳单源); 删零调用的 getBgTaskCurrent(YAGNI, /current 端点保留仅供直查) — 小欧-2026-12-13
-// 编辑历史: 2026-12-13 小欧 - 恢复 getBgTaskCurrent(GET /chat/bg-tasks/{taskKey}/current): 浮层打开瞬间拉一次补新鲜帧(见[23]§2.1场景一), 与 getBgTaskOutput 同 _silent 口径 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 恢复 getBgTaskCurrent(GET /chat/bg-tasks/{taskKey}/current): 浮层打开瞬间拉一次补新鲜帧, 与 getBgTaskResult 同 _silent 口径 — 小欧-2026-12-13
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -300,9 +300,14 @@ export const sessionTaskApi = {
   //   静默 ≠ 无痕迹: client.ts 的 [SlowReq] 与 logIfSlow 照旧打 URL+耗时, 取证不丢。
   listTasks: (sessionId: string): Promise<SessionTasksResponse> => {
     // 2026-11-18 小欧 - 并发取同一会话任务列表只发一次 — 小欧-2026-11-18
+    // 2026-12-13 小欧 - 全链路整改: 统一外壳 {success,message,data}, 本口只回 data — 小欧-2026-12-13
     return dedupeGet(`tasks:${sessionId}`, () => {
       const cfg: ApiRequestConfig = { _silent: true };
-      return api.get(`/sessions/${sessionId}/tasks`, cfg).then((r) => r.data);
+      return api
+        .get<
+          BgTaskApiEnvelope<SessionTasksResponse>
+        >(`/sessions/${sessionId}/tasks`, cfg)
+        .then((r) => r.data.data);
     });
   },
 };
@@ -348,7 +353,7 @@ export interface BgTaskRuntimePayloadShell {
   exit_code: number | null;
 }
 
-/** delegate 运行期二级采样; summary 仅 /output 端点并入 payload 时出现(心跳采样不带) */
+/** delegate 运行期二级采样; summary 仅 /result 端点并入 payload 时出现(心跳采样不带) — 小欧 2026-12-13 */
 export interface BgTaskRuntimePayloadDelegate {
   llm_call_count: number;
   tool_calls: number;
@@ -372,12 +377,12 @@ export interface BgTaskRuntimeState {
   payload: BgTaskRuntimePayloadShell | BgTaskRuntimePayloadDelegate | null;
 }
 
-/** current/output 共用外壳: data=运行态对象, 无台账为 null; 禁再回旧平摊字段 */
+/** current/result 共用外壳: data=运行态对象, 无台账为 null; 禁再回旧平摊字段 — 小欧 2026-12-13 */
 export type BgTaskRuntimeResponse =
   BgTaskApiEnvelope<BgTaskRuntimeState | null>;
 
-/** 展开态输出响应: 与 current 同口径(运行态对象), shell 读 payload.tail, delegate 读 payload.summary */
-export type BgTaskOutputResponse = BgTaskRuntimeResponse;
+/** 展开态结果响应: 与 current 同口径(运行态对象), shell 读 payload.tail, delegate 读 payload.summary — 小欧 2026-12-13 */
+export type BgTaskResultResponse = BgTaskRuntimeResponse;
 
 export const bgTaskApi = {
   getBgTasks: (
@@ -392,9 +397,10 @@ export const bgTaskApi = {
       .get(`/chat/bg-tasks?${params.toString()}`, cfg)
       .then((r) => r.data);
   },
-  getBgTaskOutput: (taskKey: string): Promise<BgTaskOutputResponse> =>
+  // 2026-12-13 小欧 - 全链路整改: 端点 /output 与 /current 同义双名收敛为 /result, 本口改名 getBgTaskResult(旧名删除) — 小欧-2026-12-13
+  getBgTaskResult: (taskKey: string): Promise<BgTaskResultResponse> =>
     api
-      .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/output`, {
+      .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/result`, {
         _silent: true,
       } as ApiRequestConfig)
       .then((r) => r.data),

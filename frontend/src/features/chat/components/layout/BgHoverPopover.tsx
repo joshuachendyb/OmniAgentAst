@@ -8,6 +8,7 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 秒拍仅在打开且非终态时运行(关闭即停, 重开对齐当前时刻); 失联口径收口 isEffectiveStale(暂停/终态不算); 删 STATE_TEXT 别名直引 BG_STATE_LABEL; 打开时键盘/触屏激活则把焦点移入对话框(tabIndex -1), 鼠标悬停不抢焦点 — 小欧-2026-12-12
 // 编辑历史: 2026-12-13 小欧 - 运行期行改读统一信封心跳续传字段(task.runtimePayload, 即 payload 子槽): 轮数/调用链/产出物运行中实时显; 类型改收窄判别读 task.api 单源形状(删内联重复声明与双重断言): 以 'llm_call_count' in 判别 delegate 载荷 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 打开瞬间拉 /current 补新鲜帧(store.refreshCurrent, 终态不拉); delegate 二级补当前动作/调用计数两行与子任务状态提示(已发未接三项接线, status 只附状态行不单独成行) — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 全链路整改: shell 运行期遥测上浮层(输出字节/行数含截断下界标记/尾部预览/退出码, 与 delegate 同分区口径); 失败态文案拼真退出码(exitCode 承接后)不再只剩英文 reason — 小欧-2026-12-13
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -134,6 +135,13 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   const reasonText = task.reason
     ? (REASON_TEXT[task.reason] ?? task.reason)
     : '';
+  // shell 失败拼真退出码: 状态行="失败 · 退出码 3"(exitCode 为 null 不拼, 禁臆造) — 小欧-2026-12-13
+  const exitCodeText =
+    task.kind === 'shell' &&
+    task.state === 'failed' &&
+    typeof task.exitCode === 'number'
+      ? `退出码 ${task.exitCode}`
+      : '';
 
   const baseRows = useMemo<PillTipRow[]>(() => {
     // 行序(北京老陈 2026-12-12 定): 状态 → 所属任务(截断20字) → 开始时间 → label → 耗时;
@@ -151,7 +159,9 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     const rows: PillTipRow[] = [
       {
         label: '状态',
-        value: reasonText ? `${stateText} · ${reasonText}` : stateText,
+        value: [stateText, reasonText, exitCodeText]
+          .filter(Boolean)
+          .join(' · '),
       },
       {
         label: '所属任务',
@@ -183,9 +193,47 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       }
     }
     return rows;
-  }, [task, stateText, reasonText, isTerminal, nowMs, ownerTitle]);
+  }, [
+    task,
+    stateText,
+    reasonText,
+    exitCodeText,
+    isTerminal,
+    nowMs,
+    ownerTitle,
+  ]);
 
   const sections = useMemo<PillTipSection[] | undefined>(() => {
+    if (task.kind === 'shell') {
+      // shell 运行期分区: 心跳/拉取/终态采样三路 payload 同口径读 runtimePayload(判别键 tail) — 小欧-2026-12-13
+      const rp = task.runtimePayload;
+      const st = rp && 'tail' in rp ? rp : null;
+      const rows: PillTipRow[] = [];
+      if (st) {
+        if (typeof st.output_bytes === 'number')
+          rows.push({ label: '输出字节', value: `${st.output_bytes}` });
+        if (typeof st.output_lines === 'number')
+          rows.push({
+            label: '输出行数',
+            // truncated=true 时行数仅采样段下界, 必须带标记不冒充精确值 — 小欧-2026-12-13
+            value: st.truncated
+              ? `≥${st.output_lines}（仅采样段）`
+              : `${st.output_lines}`,
+          });
+        const tailText = (st.tail ?? '').replace(/\s+/g, ' ').trim();
+        if (tailText)
+          rows.push({
+            label: '尾部预览',
+            value:
+              tailText.length > 80 ? `${tailText.slice(0, 80)}…` : tailText,
+            mono: true,
+            title: tailText,
+          });
+      }
+      if (typeof task.exitCode === 'number' && BG_TERMINAL.has(task.state))
+        rows.push({ label: '退出码', value: `${task.exitCode}` });
+      return rows.length ? [{ title: '命令明细', rows }] : undefined;
+    }
     if (task.kind !== 'delegate') return undefined;
     // 运行期优先读心跳续传的 runtimePayload, 终态回退 task_ended 带来的静态值:
     // 运行中也能实时看到轮数/调用链/产出物, 不只终态才显 — 小欧-2026-12-13
@@ -209,7 +257,10 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     if (currentText)
       rows.push({
         label: '当前动作',
-        value: currentText.length > 60 ? `${currentText.slice(0, 60)}…` : currentText,
+        value:
+          currentText.length > 60
+            ? `${currentText.slice(0, 60)}…`
+            : currentText,
         title: currentText,
       });
     if (typeof llmCount === 'number')
@@ -235,6 +286,8 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     return rows.length ? [{ title: '代理明细', rows }] : undefined;
   }, [
     task.kind,
+    task.state,
+    task.exitCode,
     task.llmCallCount,
     task.toolChain,
     task.artifacts,

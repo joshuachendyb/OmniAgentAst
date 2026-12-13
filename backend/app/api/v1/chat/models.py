@@ -17,6 +17,7 @@
 # 2026-12-13 小欧 - payload 由透传 dict 收严为按 kind 判别的子模型(shell/delegate 字段与采样器
 #   及前端类型逐字段对齐, extra=ignore 白名单剥离未知字段防采样器加字段即 500); 未知 kind 的
 #   payload 一律置 null 不造假; delegate 序列化省略 artifacts/summary 的 None 但保留 current — 小欧-2026-12-13
+# 2026-12-13 小欧 - 全链路整改: 子模型 extra=ignore 改 forbid(GET 与 SSE 同口径严格+可见, 采样器漂移大声失败不再静默剥字段); 未知 kind payload 不再静默置 null, 改记 error 留痕后置 null — 小欧-2026-12-13
 
 """
 models — 从 chat_router.py 拷出
@@ -27,6 +28,8 @@ models — 从 chat_router.py 拷出
 from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+
+from app.logger import logger
 
 # 2026-10-29 小欧 - MAX_REF_CONTENT_CHARS 已删除(YAGNI): 读取权收归后端, wire 不承载正文,
 #   引用正文上限由 services/refs/limits 按预算反推, DTO 不再设字符上限; 条数上限 MAX_REFS
@@ -83,7 +86,7 @@ class ChatRequest(BaseModel):
 
 class BgTaskShellPayload(BaseModel):
     """shell 运行期采样子形状(与 _sample_shell_runtime 及前端 BgTaskRuntimePayloadShell 对齐)。"""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     output_bytes: int = Field(default=0, description="输出总字节数")
     output_lines: int = Field(default=0, description="采样段行数(截断时为下界)")
@@ -94,7 +97,7 @@ class BgTaskShellPayload(BaseModel):
 
 class BgTaskDelegateCurrent(BaseModel):
     """delegate 当前步子形状(与采样器 current 当前步对齐)。"""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     type: str = Field(default="", description="步骤类型")
     tool: str = Field(default="", description="当前工具名")
@@ -104,8 +107,8 @@ class BgTaskDelegateCurrent(BaseModel):
 class BgTaskDelegatePayload(BaseModel):
     """delegate 运行期二级采样子形状(与 sample_delegate_runtime 及前端类型对齐)。
 
-    summary 仅 /output 端点并入时出现; 心跳/current 采样不带, 序列化时省略其 None。"""
-    model_config = ConfigDict(extra="ignore")
+    summary 仅 /result 端点并入时出现; 心跳/current 采样不带, 序列化时省略其 None。"""
+    model_config = ConfigDict(extra="forbid")
 
     llm_call_count: int = Field(default=0, description="LLM 调用次数")
     tool_calls: int = Field(default=0, description="工具调用次数")
@@ -113,7 +116,7 @@ class BgTaskDelegatePayload(BaseModel):
     current: Optional[BgTaskDelegateCurrent] = Field(default=None, description="当前步, 无为 null")
     artifacts: Optional[List[str]] = Field(default=None, description="产物路径, 无则省略")
     status: str = Field(default="", description="子智能体状态串")
-    summary: Optional[str] = Field(default=None, description="终态摘要, 仅 /output 并入")
+    summary: Optional[str] = Field(default=None, description="终态摘要, 仅 /result并入")
 
 
 class BgTaskResult(BaseModel):
@@ -160,6 +163,8 @@ class BgTaskRuntimeState(BaseModel):
             elif kind == "delegate":
                 data["payload"] = BgTaskDelegatePayload.model_validate(raw)
             else:
+                # 未知 kind 不静默吞: 记错留痕后置 null(新 kind 漏登记模型时大声失败) — 小欧-2026-12-13
+                logger.error(f"[BgTaskRuntimeState] 未知 kind={kind!r} 的 payload 置 null, task_id={data.get('task_id')}")
                 data["payload"] = None
             return data
         return value

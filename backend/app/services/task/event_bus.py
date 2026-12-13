@@ -17,6 +17,7 @@
 # 2026-12-12 小欧 - 播种改 max 防回绕(启动窗口已分配号不被覆盖); flush 改返回完成与否并记错(深度/最大号), 超时不再静默吞; 写队列积压节流告警 — 小欧-2026-12-12
 # 2026-12-13 小欧 - 统一信封总线收口: publish_event 新增信封校验门(业务六事件缺 payload 键拒发记错, 防再平铺); 事件类型/信封校验/落库集合常量前移至类定义前单源声明(原定义在引用点之后靠调用时查找成立, 读码易误判) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 常量 HEARTBEAT_SECONDS 改名 EVENT_STREAM_HEARTBEAT_S 区分三线 ping(值 20 不变, 配置/线缆不变) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 全链路整改: 校验门下沉 publish 本体(直调旁路一并执法, 事实键白名单精确匹配+payload 子槽形状, 违约拒发记错不分配 id); publish/publish_event/publish_for_task 形参 payload 更名 data(data=整包信封, payload 仅为其中子槽, 消四义混用) — 小欧-2026-12-13
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -98,6 +99,52 @@ PERSISTED_EVENT_TYPES = frozenset({
     EVENT_HITL_SETTLED,
 })
 
+#: 各业务事件 data 事实键精确白名单(多一键少一键都拒发) —— 平铺旧字段(如 rc/label)出现于此即违约;
+#: payload 为唯一内容子槽。回放归一(lifecycle_journal)共用本单源分流事实键与内容键 — 小欧-2026-12-13
+EVENT_FACT_KEYS = {
+    EVENT_TASK_STARTED: frozenset({
+        "kind", "task_id", "owner_task_id", "state",
+        "started_at_iso", "heartbeat_interval_s", "payload"}),
+    EVENT_TASK_ENDED: frozenset({
+        "kind", "task_id", "owner_task_id", "state",
+        "reason", "finished_at", "payload"}),
+    EVENT_TASK_STATUS_CHANGED: frozenset({
+        "kind", "task_id", "owner_task_id", "state", "payload"}),
+    EVENT_TASK_HEARTBEAT: frozenset({
+        "task_id", "kind", "owner_task_id", "session_id", "state",
+        "elapsed_s", "payload", "heartbeat_interval_s", "hb_seq"}),
+    EVENT_HITL_PENDING: frozenset({"task_id", "payload"}),
+    EVENT_HITL_SETTLED: frozenset({"task_id", "payload"}),
+}
+
+
+def validate_event_envelope(event_type: str, data: Any) -> bool:
+    """统一信封执法: 业务六事件事实键精确匹配 + payload 为 None/dict;
+    task_ended 的 payload 必含 result(dict) 与 runtime(None/dict) 两子槽。
+    未知事件类型只要求 data 为 dict 且 payload 键(若有)形状合法。 — 小欧-2026-12-13"""
+    if not isinstance(data, dict):
+        return False
+    fact_keys = EVENT_FACT_KEYS.get(event_type)
+    if fact_keys is None:
+        payload = data.get("payload")
+        return payload is None or isinstance(payload, dict)
+    if set(data.keys()) != fact_keys:
+        return False
+    payload = data["payload"]
+    if payload is not None and not isinstance(payload, dict):
+        return False
+    if event_type == EVENT_TASK_ENDED:
+        if not isinstance(payload, dict):
+            return False
+        if not isinstance(payload.get("result"), dict):
+            return False
+        if "runtime" not in payload:
+            return False
+        runtime = payload["runtime"]
+        if runtime is not None and not isinstance(runtime, dict):
+            return False
+    return True
+
 
 class EventBus:
     """全局事件总线: 单生产者(业务单点) → 多订阅者(每条 SSE 连接) — 商量 2026-11-24"""
@@ -129,7 +176,7 @@ class EventBus:
     def publish(
         self,
         event_type: str,
-        payload: Dict[str, Any],
+        data: Dict[str, Any],
         session_id: Optional[str] = None,
     ) -> None:
         """广播一条信封 — 同步、无 await、O(订阅者数), 可在 asyncio.Lock 内调用 — 商量 2026-11-24
@@ -138,6 +185,10 @@ class EventBus:
         心跳等可再生遥测只广播不入库, 且不推进全局游标(event_id=0),
         避免客户端续传游标越过库内最大 id 而跳过后续真事件。— 小欧-2026-12-07
         """
+        # 信封校验门(本体执法, 直调 publish 的旁路一并拦截): 违约拒发记错, 且不分配全局 id — 小欧-2026-12-13
+        if not validate_event_envelope(event_type, data):
+            logger.error(f"[EventBus] 信封违约拒发 type={event_type} keys={sorted(data) if isinstance(data, dict) else type(data).__name__}")
+            return
         if event_type == EVENT_TASK_HEARTBEAT:
             event_id = 0                     # 可再生, 不入库、不占全局游标
         else:
@@ -147,7 +198,7 @@ class EventBus:
             "event_id": event_id,
             "type": event_type,
             "session_id": session_id,
-            "data": payload,
+            "data": data,
         }
         for q in tuple(self._subscribers):
             try:
@@ -253,16 +304,13 @@ bus = EventBus()
 
 def publish_event(
     event_type: str,
-    payload: Dict[str, Any],
+    data: Dict[str, Any],
     session_id: Optional[str] = None,
 ) -> None:
     """业务播报入口 — 同步, 任何层任何时刻可调(含锁内); 播报失败绝不影响主流程 — 商量 2026-11-24
-    统一信封校验门: PAYLOAD_REQUIRED_EVENTS 六类业务事件 data 必含 payload 键(无内容=null), 缺键拒发并记错 — 小欧-2026-12-13"""
-    if event_type in PAYLOAD_REQUIRED_EVENTS and "payload" not in payload:
-        logger.error(f"[EventBus] 事件契约违约(type={event_type}): data 缺 payload 键, 拒发")
-        return
+    信封校验在 publish 本体执法(事实键精确白名单), 本门面只负责异常兜底 — 小欧-2026-12-13"""
     try:
-        bus.publish(event_type, payload, session_id)
+        bus.publish(event_type, data, session_id)
     except Exception as e:
         logger.warning(f"[EventBus] 播报失败 type={event_type}: {e}")
 
@@ -272,6 +320,7 @@ def publish_for_task(
     task_id: str,
     payload: Optional[Dict[str, Any]] = None,
 ) -> None:
+    # payload 形参=HITL 内容子槽(将来并入 data["payload"]), 与 publish_event 的 data 整包形参区分 — 小欧-2026-12-13
     """按 task_id 反查 session_id 后播报 — 供 HITL 等只知 task_id 的调用点使用 — 商量 2026-11-24
 
     task 已从注册表移除(收尾窗口)时 session_id 为 None: 前端主要按全局唯一的 task_id 匹配,
@@ -305,6 +354,8 @@ __all__ = [
     "stop_lifecycle_persistence",
     "PAYLOAD_REQUIRED_EVENTS",
     "PERSISTED_EVENT_TYPES",
+    "EVENT_FACT_KEYS",
+    "validate_event_envelope",
     "EVENT_STREAM_HEARTBEAT_S",
     "assert_single_worker",
     "EVENT_TASK_STARTED",

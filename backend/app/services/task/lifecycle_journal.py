@@ -5,6 +5,7 @@
 #   只收不可再生事件(task_started/ended/status_changed/hitl_pending/settled),
 #   心跳等可再生遥测不入库(见 event_bus.PERSISTED_EVENT_TYPES) — 小欧-2026-12-07
 # 2026-12-09 小欧 - append检查rowcount, INSERT OR IGNORE未插入时warning防静默丢事件; 仍单worker部署
+# 2026-12-13 小欧 - 回放归一: read_after 对存量平铺旧帧按 EVENT_FACT_KEYS 单源分流(事实键留顶层/内容键并入 payload, 终态补 result/runtime 子槽并 rc→exit_code), 新帧幂等直通; 归一只在回放读口, 不回写存量行 — 小欧-2026-12-13
 import json
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
@@ -41,6 +42,36 @@ async def append(event_id: int, session_id: Optional[str], event_type: str, payl
             f"type={event_type} session={session_id} (重复id/撞号, 请查单worker约束)")
 
 
+def normalize_replayed_event(event_type: str, payload: dict) -> dict:
+    """存量旧帧回放归一(幂等): 新格式(已含 payload 子槽)按事实键白名单过滤后直通;
+    平铺旧帧按 EVENT_FACT_KEYS 分流——事实键留顶层, 其余内容键并入 payload;
+    task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload。 — 小欧-2026-12-13"""
+    if not isinstance(payload, dict):
+        return {}
+    from app.services.task.event_bus import EVENT_FACT_KEYS
+
+    fact_keys = EVENT_FACT_KEYS.get(event_type)
+    if fact_keys is None:
+        return dict(payload)
+    if "payload" in payload and (payload["payload"] is None or isinstance(payload["payload"], dict)):
+        return {k: payload[k] for k in fact_keys if k in payload}
+    data = {k: payload[k] for k in fact_keys if k in payload}
+    content = {k: v for k, v in payload.items() if k not in fact_keys}
+    if event_type == "task_ended":
+        result = content.pop("result", None)
+        if not isinstance(result, dict):
+            result = {"ref": "", "summary": ""}
+        runtime = content.pop("runtime", None)
+        if runtime is not None and not isinstance(runtime, dict):
+            runtime = None
+        if "rc" in content:
+            content.setdefault("exit_code", content.pop("rc"))
+        data["payload"] = {"result": result, "runtime": runtime, **content}
+    else:
+        data["payload"] = content if content else None
+    return data
+
+
 async def read_after(after_id: int, limit: int = PAGE_SIZE) -> List[Tuple[int, str, Optional[str], dict]]:
     """回放读取：id > after_id 升序、分页。返回 [(id, event_type, session_id, payload), ...]。
     列 id 是 DB 权威游标（全局单调、必存在），回放推进只用它;
@@ -59,7 +90,8 @@ async def read_after(after_id: int, limit: int = PAGE_SIZE) -> List[Tuple[int, s
                 payload = {}
         except Exception:
             payload = {}
-        out.append((int(r["id"]), str(r["event_type"]), r["session_id"], payload))
+        out.append((int(r["id"]), str(r["event_type"]), r["session_id"],
+                    normalize_replayed_event(str(r["event_type"]), payload)))
     return out
 
 

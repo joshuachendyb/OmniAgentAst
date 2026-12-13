@@ -37,6 +37,7 @@
 //   取同一会话与同一页消息(实测 /sessions/{id} 4 次、/messages 2 次); key 含全部入参以免串数据 — 小欧-2026-11-18
 // 编辑历史: 2026-11-21 小欧 - SessionArtifactItem 补 form(file/dir/url): 后端产物契约新增形态字段,
 //   rel_path 与 exists 的口径随之说明(仅本地文件有 rel_path; url 恒可达) — 小欧-2026-11-21
+// 编辑历史: 2026-12-13 小欧 - RunningTask 补 user_input_preview(后端服务端截断的目标对象预览); updated_at 保留供后续优化 — 小欧-2026-12-13
 
 import api, { dedupeGet } from './client';
 import type { ExecutionStep } from '@/types/execution';
@@ -70,13 +71,15 @@ export interface SessionListResponse {
 }
 
 /** 跨会话在跑任务的一行(后端 chat_tasks 权威口径) — 小欧-2026-11-03
- *  status 是 DB 词表(executing/paused/completed...), 消费前必须经 chatStreamStore.toStreamStatus 归一。 */
+ *  status 是 DB 词表(executing/paused/completed...), 消费前必须经 chatStreamStore.toStreamStatus 归一。
+ *  2026-12-13 小欧 - 补 user_input_preview: 目标对象标识(后端截断首个非空行前80字, 空输入为空串), 供浮层认人。 */
 export interface RunningTask {
   task_id: string;
   session_id: string;
   status: string;
   created_at: string;
   updated_at: string;
+  user_input_preview: string;
 }
 
 export interface RunningTasksResponse {
@@ -458,20 +461,26 @@ export const sessionApi = {
 
   // 2026-11-03 小欧 - 跨会话在跑任务(历史页角标/顶栏浮层的后端权威来源): 只读、一条 SQL。
   //   调用方只在挂载/窗口聚焦/列表重载时各调一次, 不做轮询 — 小欧-2026-11-03
+  // 2026-12-13 小欧 - 全链路整改: 响应统一 {success,message,data}, 本口只回 data{total,tasks} — 小欧-2026-12-13
   listRunningTasks: async (): Promise<RunningTasksResponse> => {
-    const response = await api.get<RunningTasksResponse>(
-      '/sessions/tasks/running'
-    );
-    return response.data;
+    const response = await api.get<{
+      success: boolean;
+      message: string;
+      data: RunningTasksResponse;
+    }>('/sessions/tasks/running');
+    return response.data.data;
   },
 
   // 2026-11-03 小欧 - 单任务状态轻量读口(前端退订后每 60s 后台复核专用): 只读单行,
   //   替代拉整会话任务正文的 /sessions/{id}/tasks; task 为 null 表示该任务行不存在(=已结束, 常态非异常)
+  // 2026-12-13 小欧 - 全链路整改: 统一外壳 {success,message,data}, 本口读 data.task — 小欧-2026-12-13
   getTaskStatus: async (taskId: string): Promise<RunningTask | null> => {
-    const response = await api.get<{ task: RunningTask | null }>(
-      `/sessions/tasks/${encodeURIComponent(taskId)}`
-    );
-    return response.data.task;
+    const response = await api.get<{
+      success: boolean;
+      message: string;
+      data: { task: RunningTask | null };
+    }>(`/sessions/tasks/${encodeURIComponent(taskId)}`);
+    return response.data.data.task;
   },
 
   // 2026-11-13 小欧 - 会话任务产出物清单(「本会话产物」唯一真源): 读 chat_tasks.artifacts,

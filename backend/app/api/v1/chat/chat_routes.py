@@ -47,6 +47,9 @@
 # 2026-12-13 - 小欧 - payload 收严为按 kind 判别的子模型(见 models.py), 出参由 response_model
 #   在 HTTP 层单源校验; 尾部多余空行清除 — 小欧-2026-12-13
 # 2026-12-13 - 小欧 - 事件流保活常量改名 EVENT_STREAM_HEARTBEAT_S(值 20 不变, 三线区分) — 小欧-2026-12-13
+
+# 2026-12-13 - 小欧 - 全链路整改: /output 端点与 /current 同义双名收敛为 /result(旧名删除禁 backward): /current=运行期新鲜帧, /result=展开态采样(delegate 并入终态摘要); 前端 getBgTaskResult 同步改名 — 小欧-2026-12-13
+
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -364,9 +367,9 @@ def get_bg_task_current(task_key: str):
     return api_success(data=hub.current(task_key))
 
 
-@router.get("/chat/bg-tasks/{task_key}/output", response_model=BgTaskRuntimeResponse)
-def get_bg_task_output(task_key: str):
-    """展开态输出采样: 与 current 同口径返回运行态对象(data), 禁平摊 payload 字段。
+@router.get("/chat/bg-tasks/{task_key}/result", response_model=BgTaskRuntimeResponse)
+def get_bg_task_result(task_key: str):
+    """展开态结果采样(/current 的展开兄弟): 与 current 同口径返回运行态对象(data), 禁平摊 payload 字段。
 
     shell 读 data.payload.tail; delegate 读 data.payload.summary(终态摘要由本端点在采样
     基础上并入 payload, 运行态心跳不带 summary)。只读原始输出、不是进度; 无台账 data=None。"""

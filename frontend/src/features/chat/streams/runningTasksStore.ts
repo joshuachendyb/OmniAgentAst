@@ -2,6 +2,7 @@
  * runningTasksStore — 「此刻有哪些任务在跑」的唯一读取口与唯一合并口 (创建: 2026-11-03 小欧)
  * 真源 = 后端 GET /sessions/tasks/running(chat_tasks 非终态且非 idle): 前端内存只表达"本页见过什么"。
  * 编辑历史: 2026-11-03 小欧 - 新建: 合并收口 getMergedRunningTasks, 消费收口 useMergedRunningTasks, 拉取单飞。
+ * 编辑历史: 2026-12-13 小欧 - RunningTaskView 补 user_input_preview(目标对象预览, 后端截断); 内存新任务无正文时为空串走短ID回退 — 小欧-2026-12-13
  */
 
 import { useSyncExternalStore } from 'react';
@@ -17,6 +18,8 @@ export interface RunningTaskView {
   status: StreamStatus;
   /** 任务自身开跑时刻(epoch ms, 0=未知), 排序与"是否新于快照"共用 */
   startedAt: number;
+  /** 目标对象预览(后端截断 user_input 首个非空行前80字); 内存新任务无正文为空串, 展示层回退短ID — 小欧-2026-12-13 */
+  userInputPreview: string;
 }
 
 const EMPTY: RunningTaskView[] = [];
@@ -42,6 +45,7 @@ const toView = (t: RunningTask): RunningTaskView => ({
   sessionId: t.session_id,
   status: toStreamStatus(t.status),
   startedAt: Date.parse(t.created_at) || 0,
+  userInputPreview: t.user_input_preview ?? '',
 });
 
 /** 内容不变就不换引用: 无谓重渲为零 */
@@ -52,7 +56,8 @@ const sameTasks = (a: RunningTaskView[], b: RunningTaskView[]): boolean =>
       t.taskId === b[i].taskId &&
       t.sessionId === b[i].sessionId &&
       t.status === b[i].status &&
-      t.startedAt === b[i].startedAt
+      t.startedAt === b[i].startedAt &&
+      t.userInputPreview === b[i].userInputPreview
   );
 
 /** 单飞拉取: 聚焦/挂载/列表重载叠在一起也只发一次请求。失败静默保留旧值(留痕, 便于排查)。 */
@@ -94,6 +99,7 @@ export function getMergedRunningTasks(): RunningTaskView[] {
       sessionId: m.sessionId,
       status: m.status,
       startedAt: m.startedAt,
+      userInputPreview: '',
     });
   }
   // 开跑晚的新任务在前, 其余按后端 created_at DESC 的既有顺序; 统一再按开跑时刻降序稳定一次

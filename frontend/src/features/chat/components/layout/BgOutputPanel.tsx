@@ -4,6 +4,7 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 终态缓存加 LRU 上限防长会话无界增长; 终态重校验期间保留旧内容不闪空; 复制路径补失败态与定时器卸载清理 — 小欧-2026-12-12
 // 编辑历史: 2026-12-13 小欧 - 输出响应改统一 {success,message,data}: 只缓存/渲染 data 运行态对象, 文本按 kind 读 data.payload(shell tail/delegate summary) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 加载态三态判别(undefined 未加载/null 无台账/对象有台账)修无台账空白与终态 null 不入缓存; 已加载值按 taskKey 隔离防切换串显 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 全链路整改: 响应先验 success!==true 走错误可重试路径, 终态错误响应不再被当真值入缓存永不重拉 — 小欧-2026-12-13
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
@@ -17,7 +18,7 @@ import React, { useEffect, useRef, useState } from 'react';
 
 import {
   bgTaskApi,
-  type BgTaskOutputResponse,
+  type BgTaskResultResponse,
   type BgTaskRuntimeState,
 } from '@/services/api/task.api';
 import {
@@ -119,12 +120,13 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
     setLoading(true);
     setError(null);
     bgTaskApi
-      .getBgTaskOutput(taskKey)
-      .then((res: BgTaskOutputResponse) => {
-        if (!cancelled) {
-          setLoaded({ taskKey, value: res.data });
-          if (finished) rememberTerminalOutput(taskKey, res.data);
-        }
+      .getBgTaskResult(taskKey)
+      .then((res: BgTaskResultResponse) => {
+        if (cancelled) return;
+        // 先验外壳: success!==true 视为失败走重试, 绝不把错误响应 data 当真值渲染/入终态缓存 — 小欧-2026-12-13
+        if (!res?.success) throw new Error(res?.message || '输出读取失败');
+        setLoaded({ taskKey, value: res.data });
+        if (finished) rememberTerminalOutput(taskKey, res.data);
       })
       .catch((e: unknown) => {
         if (!cancelled)

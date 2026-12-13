@@ -67,6 +67,7 @@
 # 2026-12-11 小欧 - 三堂会审整改: _BG_MAX 导入期取值改 _load_bg_max() 健壮归一(null/非数字/小数/布尔回落5) — 小欧-2026-12-11
 # 2026-12-12 小欧 - _load_bg_max 委托全局助手单源归一(含非有限/布尔防御), 本地拷贝删除, 导入期绝不抛错 — 小欧-2026-12-12
 # 2026-12-13 小欧 - 事件字段改统一信封: event_fields 只保留开始事件(label+shell_id 进 payload), 状态/终态专属字段删改 Hub 统一构造(rc 经 event_extra 进 payload); 未用事件常量导入一并删除 — 小欧-2026-12-13
+# 2026-12-13 小欧 - 全链路整改: 终态 finish 的 rc 改名 exit_code 与采样器同名单源(禁双名); _sample_shell_runtime 读文件 OSError 改返回 None(采样失败语义, Hub 保留上次快照不再被零值覆写) — 小欧-2026-12-13
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -340,8 +341,8 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
             _rec.cancel = functools.partial(_cancel_shell, shell_id)
             # kind 专属事件字段由 adapter 填(Hub 零 if kind, 新 kind 零改动)
             _rec.event_fields = {
-                # 开始事件内容进 payload(label + 定位冗余); 状态事件无内容=null; 终态 rc 经 event_extra 进 payload
-                EVENT_TASK_STARTED: {"label": cmd_short[:200], "shell_id": shell_id},
+                # 开始事件内容只放 label 进 payload(定位id已在外壳 task_id, 不再冗余双写 shell_id); 状态事件无内容=null — 小欧-2026-12-13
+                EVENT_TASK_STARTED: {"label": cmd_short[:200]},
             }
             _rec.sample = functools.partial(_sample_shell_runtime, shell_id)
             if not _TASK_HUB.register(_rec, handle=None):
@@ -652,7 +653,7 @@ async def _finish_and_notify(shell_id: str, info: dict, rc: int, outcome: str,
         _st, _rs = _HUB_STATE.get(outcome, ("failed", ""))
         if _st != "cancelled":
             _TASK_HUB.finish(f"{_KIND_SHELL}:{shell_id}", _st, reason=_rs,
-                             result={"ref": info.get("output_file", ""), "summary": ""}, rc=rc)
+                             result={"ref": info.get("output_file", ""), "summary": ""}, exit_code=rc)
 
     text = _build_notice_text(shell_id, info, rc, outcome)
     logger.info(f"[bg_shell] task_key=shell:{shell_id} 后台已结束 outcome={outcome} rc={rc} "
@@ -725,7 +726,8 @@ def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
                                       + (1 if text and not text.endswith("\n") else 0))
             payload["tail"] = text[-_SAMPLE_TAIL_CHARS:]
         except OSError:
-            pass
+            # 读失败返回 None 走"无新采样"语义(Hub 保留上次快照), 不再以零值 payload 覆写真值 — 小欧-2026-12-13
+            return None
         return payload
     except Exception:
         return None

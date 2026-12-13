@@ -43,7 +43,8 @@
 # 2026-12-12 小欧 - 配额归一委托全局助手 app.utils.coerce 单源(含非有限/布尔防御, 原本地拷贝删除); chat 配额钳下限 1(0 会令信号量永久排队, 与设置范围下限对齐) — 小欧-2026-12-12
 # 2026-12-13 小欧 - 统一信封: _event_data/_started_data/_ended_data 改事实键+单一 payload(result/runtime 同槽, adapter 内容进 payload, 状态无内容=null), finish 终态采样回填 payload.runtime, _converge/chat_status_payload 同步补 payload; 心跳间隔收口单定义 heartbeat_interval_s(删透传门面, 私有改名公开供 chat 开始事件同源取数) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 公开投影黑名单改白名单(to_public_dict 只出前端消费恒定字段, snapshot 改先排序后投影) — 小欧-2026-12-13
-# 2026-12-13 小欧 - R1+R2+三线改名: _heartbeat_once 跳过无采样回调的记录(chat 不再发恒 null 心跳); _status_data 补公开供回退路径复用(删 chat_status_payload 手工复制); 心跳缺省/下限常量改名 _DEFAULT/_MIN_TASK_HEARTBEAT_INTERVAL_S(值不变) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 三线改名收口: _heartbeat_once 跳过无采样回调的记录(chat 不再发恒 null 心跳); _status_data 补公开供回退路径复用(删 chat_status_payload 手工复制); 心跳缺省/下限常量改名 _DEFAULT/_MIN_TASK_HEARTBEAT_INTERVAL_S(值不变) — 小欧-2026-12-13
+# 2026-12-13 小欧 - 全链路整改: 采样子形状按 kind 白名单校验(SSE 与 GET 同源执法, 违约记错保留上次快照); hb_seq 改采样后递增(失败拍不再污染水位); _converge 收敛前终态采样(取消终态不再用陈旧残值); register 治理故障补插路径补发 started; snapshot 终态保留窗过滤删除(淘汰单一归 reconcile, 消双时钟) — 小欧-2026-12-13
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -337,11 +338,21 @@ class TaskHub:
         except Exception as exc:              # 治理故障直通, 绝不阻断执行
             logger.error(f"[TaskHub] register 治理故障, 直通: {record.task_key} {exc!r}")
             # 记账兜底: 未插入记录时补插, 否则 adapter 的 finish 找不到台账 → 逻辑槽永久泄漏 — 小欧-2026-12-05
+            _fallback_inserted = False
             try:
                 with self._lock:
-                    self._records.setdefault(record.task_key, record)
+                    if record.task_key not in self._records:
+                        self._records[record.task_key] = record
+                        _fallback_inserted = True
             except Exception:
                 pass
+            # 补插路径同样补发 started(原实现只补台账不播报, 前端对该任务永远无出生事件) — 小欧-2026-12-13
+            if _fallback_inserted and record.kind != KIND_CHAT:
+                try:
+                    self._emit(EVENT_TASK_STARTED,
+                               self._started_data(record, hb_interval), record.session_id)
+                except Exception:
+                    pass
             return True
 
     def set_handle(self, task_key: str, handle: Any) -> bool:
@@ -457,9 +468,12 @@ class TaskHub:
             if rec is not None and rec.sample is not None:
                 try:
                     _final = rec.sample()
-                    if _final is not None:
-                        rec.runtime_payload = _final
-                        data["payload"]["runtime"] = _final   # 终态采样回填同一 payload 的 runtime 子槽
+                    _clean = self._sanitize_runtime_payload(rec.kind, _final) if _final is not None else None
+                    if _clean is not None:
+                        rec.runtime_payload = _clean
+                        data["payload"]["runtime"] = _clean   # 终态采样回填同一 payload 的 runtime 子槽
+                    elif _final is not None:
+                        logger.error(f"[TaskHub] 终态采样无合法键, 保留最近心跳值 {task_key}")
                 except Exception as exc:
                     logger.warning(f"[TaskHub] 终态采样失败 {task_key}: {exc!r}")
                 finally:
@@ -548,12 +562,10 @@ class TaskHub:
 
     def snapshot(self, session_id: Optional[str] = None,
                  include_terminal: bool = False) -> List[Dict[str, Any]]:
-        """快照: 活跃项恒含; include_terminal 时附保留窗内的终态项。"""
+        """快照: 活跃项恒含; include_terminal 时附台账内终态项(淘汰归 reconcile 单一闸)。"""
         try:
             with self._lock:
                 out = []
-                now = time.monotonic()
-                retain_s = self._retain_seconds()
                 for rec in self._records.values():
                     if session_id is not None and rec.session_id != session_id:
                         # session_id 缺失(root/直调): 按 owner 归属兜底, 否则会话级对账永远看不到 — 小欧-2026-12-05
@@ -566,9 +578,11 @@ class TaskHub:
                     if rec.state in TERMINAL:
                         if not include_terminal:
                             continue
+                        # 保留窗过滤与 reconcile 共用同一时钟源 _retain_seconds()(同源两读口, 非双时钟):
+                        #   窗外终态不进快照, 防过渡期已淘汰项在 reconcile  tick 间隙回潮 — 小欧-2026-12-13
                         if (rec.finished_at is not None
-                                and now - rec.finished_at > retain_s):
-                            continue      # 保留窗外的终态不对外可见(保留必须可读, 但过期不可见)
+                                and time.monotonic() - rec.finished_at > self._retain_seconds()):
+                            continue
                     out.append(rec)
                 out.sort(key=lambda r: r.started_at)  # 按内部单调时钟排序, 再投影白名单(公开面无 started_at)
                 return [rec.to_public_dict() for rec in out]
@@ -591,6 +605,33 @@ class TaskHub:
         except Exception:
             return _DEFAULT_TASK_HEARTBEAT_INTERVAL_S
 
+    #: 采样子形状按 kind 的键白名单(与前端 BgTaskRuntimePayload* 及 GET 模型同源口径)。
+    #: 未知 kind 或非 dict 一律违约 — 小欧-2026-12-13
+    _RUNTIME_PAYLOAD_KEYS = {
+        KIND_SHELL: frozenset({"output_bytes", "output_lines", "tail", "truncated", "exit_code"}),
+        KIND_DELEGATE: frozenset({
+            "llm_call_count", "tool_calls", "tool_chain",
+            "current", "artifacts", "status", "summary"}),
+    }
+
+    @classmethod
+    def _sanitize_runtime_payload(cls, kind: str, payload: Any) -> Optional[Dict[str, Any]]:
+        """采样子形状执法: 非 dict/未知 kind 返回 None; 白名单外键剔除并记 error(不静默), 合法键保留。
+
+        原严格子集判定会因单个多余键整包丢弃(采样器恒多一键即遥测永假死), 改为过滤+显性记错:
+        脏键进不了数据面, 合法遥测不陪绑 — 小欧-2026-12-13"""
+        if not isinstance(payload, dict):
+            return None
+        allowed = cls._RUNTIME_PAYLOAD_KEYS.get(kind)
+        if allowed is None:
+            logger.error(f"[TaskHub] 未知 kind 采样被拒 kind={kind} keys={sorted(payload)}")
+            return None
+        dropped = set(payload) - allowed
+        if dropped:
+            logger.error(f"[TaskHub] 采样子形状含白名单外键已剔除 kind={kind} dropped={sorted(dropped)}")
+            payload = {k: v for k, v in payload.items() if k in allowed}
+        return payload or None
+
     def _runtime_state(self, rec: TaskRecord, *, with_hb_seq: bool = False) -> Dict[str, Any]:
         """统一运行态快照: 恒定外壳 + 单一 payload(判别键=kind)。
 
@@ -604,6 +645,7 @@ class TaskHub:
             except Exception as exc:
                 logger.warning(f"[TaskHub] 采样失败 {rec.task_key}: {exc!r}")
                 payload = None
+        payload = self._sanitize_runtime_payload(rec.kind, payload) if payload is not None else None
         if payload is not None:
             rec.runtime_payload = payload
         data: Dict[str, Any] = {
@@ -638,11 +680,14 @@ class TaskHub:
                         continue
                     if now < rec.hb_next:
                         continue
-                    rec.hb_seq += 1
                     rec.hb_next = now + hb
                     due.append(rec)
             for rec in due:
-                data = self._runtime_state(rec, with_hb_seq=True)
+                # hb_seq 采样完成后才递增: 采样失败/违约的拍不再烧水位号, 前端水位即"已收到拍数"真值 — 小欧-2026-12-13
+                data = self._runtime_state(rec)
+                with self._lock:
+                    rec.hb_seq += 1
+                    data["hb_seq"] = rec.hb_seq
                 self._emit(EVENT_TASK_HEARTBEAT, data, rec.session_id)
         except Exception as exc:
             logger.warning(f"[TaskHub] 心跳轮询异常: {exc!r}")
@@ -914,6 +959,18 @@ class TaskHub:
         """
         kind = None
         release_slot_now = not keep_slot
+        # 收敛前终态采样(锁外): 取消收敛的 runtime 不再用陈旧心跳残值; 采不到/违约保留最近快照 — 小欧-2026-12-13
+        _converge_final = None
+        with self._lock:
+            _pre = self._records.get(key)
+            _sample_fn = _pre.sample if _pre is not None and _pre.state not in TERMINAL else None
+        if _sample_fn is not None:
+            try:
+                _cand = _sample_fn()
+                if _cand is not None:
+                    _converge_final = self._sanitize_runtime_payload(_pre.kind, _cand)
+            except Exception as exc:
+                logger.warning(f"[TaskHub] 收敛终态采样失败 {key}: {exc!r}")
         with self._lock:
             rec = self._records.get(key)
             if rec is None or rec.state in TERMINAL:
@@ -925,6 +982,8 @@ class TaskHub:
             if state == "cancelled":
                 rec.cancel_requested = True
             rec.cancel = None
+            if _converge_final is not None:
+                rec.runtime_payload = _converge_final   # 收敛前终态采样落台账(与 finish 同口径, 供 /current 终态快照) — 小欧-2026-12-13
             rec.sample = None      # 收敛即断开采样闭包(与 finish 一致), 防持引用泄漏 — 小欧 2026-12-07
             kind = rec.kind
             if keep_slot:

@@ -33,10 +33,14 @@
 # 2026-11-18 - 小欧 - 历史页批量清理: POST /sessions/cleanup/preview(只统计) + POST /sessions/cleanup(执行软删除),
 #   mode=invalid|older, days=30 默认; 置于动态 /sessions/{session_id} 路由之前避免遮蔽 — 小欧-2026-11-18
 
+# 2026-12-13 小欧 - 全链路整改: 任务三 GET(tasks/running、tasks/{task_id}、{session_id}/tasks) 由裸形状统一 {success,message,data} 并挂 response_model, 与 bg-tasks 三 GET 同口径 — 小欧-2026-12-13
+# 2026-12-13 小欧 - RunningTaskItem 补目标对象字段 user_input_preview(服务端截断80字); updated_at 保留供前端后续优化, 不删
+
+
 """
 sessions — 会话API路由薄壳 (A7 后路由+DTO 调 session_service)
 """
-from typing import Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -61,6 +65,54 @@ from app.services.chat.storage import (
     list_session_tasks,
     list_session_trust,
 )
+from app.utils.response_utils import api_success
+
+
+class RunningTaskItem(BaseModel):
+    """在跑/单任务轻量行六字段(与 storage.list_running_tasks/get_task_status 投影同源): 身份/归属/状态/时间 + 目标对象预览。 — 小欧-2026-12-13"""
+
+    task_id: str = Field(..., description="任务 id")
+    session_id: str = Field(..., description="归属会话 id")
+    status: str = Field(..., description="DB 状态词表")
+    created_at: str = Field(..., description="创建时间")
+    updated_at: str = Field(..., description="更新时间")
+    user_input_preview: str = Field(default="", description="目标对象预览(user_input 首个非空行截前80字, 服务端截断; 空输入为空串)")
+
+
+class RunningTasksData(BaseModel):
+    total: int = Field(default=0, description="tasks 条数")
+    tasks: List[RunningTaskItem] = Field(default_factory=list, description="在跑任务行")
+
+
+class RunningTasksResponse(BaseModel):
+    success: bool = Field(default=True, description="是否成功")
+    message: str = Field(default="ok", description="提示信息")
+    data: RunningTasksData = Field(default_factory=RunningTasksData, description="在跑任务数据")
+
+
+class TaskStatusData(BaseModel):
+    task: Optional[RunningTaskItem] = Field(default=None, description="单任务行; 不存在为 null")
+
+
+class TaskStatusResponse(BaseModel):
+    success: bool = Field(default=True, description="是否成功")
+    message: str = Field(default="ok", description="提示信息")
+    data: TaskStatusData = Field(default_factory=TaskStatusData, description="单任务状态数据")
+
+
+class SessionTasksData(BaseModel):
+    """会话任务列表 data: tasks 为 storage 全量任务行投影(dict 透传, 前端 SessionTaskItem 同源)。"""
+
+    session_id: str = Field(..., description="会话 id")
+    total: int = Field(default=0, description="任务总数")
+    tasks: List[Dict[str, Any]] = Field(default_factory=list, description="任务行列表")
+    latest_task_id: Optional[str] = Field(default=None, description="最新任务 id")
+
+
+class SessionTasksResponse(BaseModel):
+    success: bool = Field(default=True, description="是否成功")
+    message: str = Field(default="ok", description="提示信息")
+    data: SessionTasksData = Field(..., description="会话任务数据")
 
 router = APIRouter()
 
@@ -115,31 +167,31 @@ def get_session_titles_batch_endpoint(
     return get_session_titles_batch(session_ids)
 
 
-@router.get("/sessions/tasks/running")
+@router.get("/sessions/tasks/running", response_model=RunningTasksResponse)
 def list_running_tasks_endpoint():
     """跨会话在跑任务(历史页角标/顶栏浮层的后端权威来源): 非终态且非 idle, 只读。 — 小欧-2026-11-03
-    前端只在挂载/窗口聚焦/列表重载时各调一次, 不做轮询。"""
+    前端只在挂载/窗口聚焦/列表重载时各调一次, 不做轮询。外壳统一 {success,message,data} — 小欧-2026-12-13"""
     with db.get_conn("chat") as conn:
         tasks = list_running_tasks(conn)
-    return {"total": len(tasks), "tasks": tasks}
+    return api_success(data={"total": len(tasks), "tasks": tasks})
 
 
-@router.get("/sessions/tasks/{task_id}")
+@router.get("/sessions/tasks/{task_id}", response_model=TaskStatusResponse)
 def get_task_status_endpoint(task_id: str):
-    """单任务状态轻量读口(退订后 60s 后台复核专用): task_id 为 UNIQUE, 单行读, 不拉任务正文。 — 小欧-2026-11-03
-    任务行不存在返回 {"task": null} 而非 404 —— 前端据此落 idle, "已结束"是常态不是异常。"""
+    """单任务状态轻量读口(退订后 60s 后台复核专用): task_id 为 UNIQUE, 单行读, 只带截断预览不拉任务全文。 — 小欧-2026-11-03, 小欧-2026-12-13
+    任务行不存在返回 data.task=null 而非 404 —— 前端据此落 idle, "已结束"是常态不是异常。外壳统一 {success,message,data} — 小欧-2026-12-13"""
     with db.get_conn("chat") as conn:
         task = get_task_status(conn, task_id)
-    return {"task": task}
+    return api_success(data={"task": task})
 
 
-@router.get("/sessions/{session_id}/tasks")
+@router.get("/sessions/{session_id}/tasks", response_model=SessionTasksResponse)
 def list_session_tasks_endpoint(session_id: str):
     """B1/问题6(10.5): 会话任务列表 + 任务数 + 最新任务id（任务数=用户消息数, chat_tasks 行数新口径）— 小欧 2026-08-20
-    2026-08-30 小欧 会话响应增强 v1.103: 响应新增 latest_task_id(配合 storage 三元组返回, 排序一义后锚点解耦)"""
+    2026-08-30 小欧 会话响应增强 v1.103: 响应新增 latest_task_id(配合 storage 三元组返回, 排序一义后锚点解耦)。外壳统一 {success,message,data} — 小欧-2026-12-13"""
     with db.get_conn("chat") as conn:
         tasks, total, latest_task_id = list_session_tasks(conn, session_id)
-    return {"session_id": session_id, "total": total, "tasks": tasks, "latest_task_id": latest_task_id}
+    return api_success(data={"session_id": session_id, "total": total, "tasks": tasks, "latest_task_id": latest_task_id})
 
 
 @router.get("/sessions/{session_id}/artifacts")

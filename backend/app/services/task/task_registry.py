@@ -56,6 +56,9 @@
 #   挂编排层/业务调用点必漏(resume_session_with_notice 与 _create_and_launch_task 是两条独立路径, timer 是第三条);
 #   返回占位 tid(同会话已占位)时未真正注册, 不播报
 # 2026-12-05 - 小欧 - 取消预告统一由 Hub 发, set_cancelled 只写业务真相; 暂停/恢复经 Hub 台账
+
+# 2026-12-13 小欧 - 全链路整改: 暂停/恢复改 Hub 台账为状态权威闸门——台账已终态时拒绝且不写字典(执行真源), 杜绝字典 paused 与台账终态双真源分叉; 无台账时仍走字典+旧播报回退 — 小欧-2026-12-13
+
 #   播报(无记录时保留旧路径), task_started 信封增 kind; 任务清理改按 owner 交 Hub 级联取消,
 #   删除对工具层的反向依赖
 # 2026-12-05 - 小欧 - 暂停/恢复先查台账状态, 区分"无台账"与"状态未变": 仅无台账才回退旧播报,
@@ -410,6 +413,11 @@ async def set_paused(task_id: str) -> dict:
             return api_failure(message=f"任务 {task_id} 不存在")
         if task.get("cancelled"):
             return api_failure(message=f"任务 {task_id} 已被中断,无法暂停")
+        # 2026-12-13 小欧 - Hub 台账为状态权威——已终态直接拒绝且不动字典(执行真源), 防字典 paused 与台账终态分叉
+        _hub_key = f"chat:{task_id}"
+        _hub_state = hub.state_of(_hub_key)
+        if _hub_state in ("completed", "failed", "cancelled"):
+            return api_failure(message=f"任务 {task_id} 已结束,无法暂停")
         task["paused"] = True
         task["status"] = "paused"
         pause_event = task.get("_pause_event")
@@ -417,8 +425,8 @@ async def set_paused(task_id: str) -> dict:
             pause_event.clear()
         # 2026-12-05 小欧 - 先查台账: 无记录(排队期/治理降级)才回退旧播报;
         #   有记录时 set_state 返回 False(重复暂停/状态未变)不再重复播报, 避免同一状态双发。
-        _hub_key = f"chat:{task_id}"
-        if hub.state_of(_hub_key) is None:
+        # 2026-12-13 小欧 - 台账状态已在上方闸门读取, 有记录直接同步台账, 不再二次查(单点判定) — 小欧-2026-12-13
+        if _hub_state is None:
             publish_event(EVENT_TASK_STATUS_CHANGED,
                           chat_status_payload(task_id, "paused"), task.get("session_id"))
         else:
@@ -436,6 +444,11 @@ async def set_resumed(task_id: str) -> dict:
             return api_failure(message=f"任务 {task_id} 已被中断,无法恢复")
         if not task.get("paused"):
             return api_failure(message=f"任务 {task_id} 未暂停,无法恢复")
+        # 2026-12-13 小欧 - 台账已终态拒绝恢复且不动字典(同 set_paused 闸门)
+        _hub_key = f"chat:{task_id}"
+        _hub_state = hub.state_of(_hub_key)
+        if _hub_state in ("completed", "failed", "cancelled"):
+            return api_failure(message=f"任务 {task_id} 已结束,无法恢复")
         task["paused"] = False
         task["status"] = "running"
         # 2026-11-28 小欧 - 恢复必须一并清 _was_paused: 暂停超时自动恢复走本函数, 原不清会让
@@ -445,8 +458,8 @@ async def set_resumed(task_id: str) -> dict:
         if pause_event:
             pause_event.set()
         # 2026-12-05 小欧 - 同 set_paused: 仅无台账才回退旧播报, 有台账由 Hub 统一播报
-        _hub_key = f"chat:{task_id}"
-        if hub.state_of(_hub_key) is None:
+        # 2026-12-13 小欧 - 复用上方闸门读数, 不再二次查台账 — 小欧-2026-12-13
+        if _hub_state is None:
             publish_event(EVENT_TASK_STATUS_CHANGED,
                           chat_status_payload(task_id, "running"), task.get("session_id"))
         else:

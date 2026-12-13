@@ -9,6 +9,7 @@
 // 编辑历史: 2026-11-03 16:40 小欧 - 「其他在跑」改读 runningTasksStore.useMergedRunningTasks(唯一合并口),
 //   删 STATUS_TEXT.executing(DB 词表已由 toStreamStatus 归一到 active), 本轮流那条按主语过滤 — 小欧-2026-11-03
 // 2026-12-11 小许 - Tone 新增 info 档后补齐 BADGE_OF 映射(info→processing 蓝), 修类型不穷尽 - 小许-2026-12-11
+// 2026-12-13 小欧 - 「其他在跑」行改目标对象预览(user_input_preview)为主标识, 短ID退副信息; 预览为空(内存新任务)回退短ID — 小欧-2026-12-13
 import React from 'react';
 import { Badge } from 'antd';
 
@@ -51,8 +52,8 @@ const STATUS_TEXT: Record<StreamStatus, string> = {
 
 const shortId = (id: string | null): string => (id ? id.slice(0, 8) : '—');
 
-/** 2026-11-03 小欧 - 任务号去 `task-` 前缀再截 8 位: 带前缀时 8 位只剩 3 位十六进制,
- *  并发的两条任务在浮层里根本区分不出来 — 小欧-2026-11-03 */
+/** 2026-11-03 小欧 - 任务号去 `task-` 前缀再截 8 位: 带前缀时 8 位只剩 3 位十六进制。
+ *  2026-12-13 小欧 - 现仅作副信息/预览为空时的回退: 主标识改目标对象预览, 否则并发任务区分不出来。 */
 const shortTaskId = (id: string | null): string =>
   id ? id.replace(/^task-/, '').slice(0, 8) : '—';
 
@@ -73,7 +74,10 @@ const StreamStatusPill: React.FC<StreamStatusPillProps> = ({ subject }) => {
   const otherRows: PillTipRow[] = otherTasks.map((o, idx) => ({
     group: idx === 0 ? `其他在跑 ${otherTasks.length} 条` : undefined,
     label: shortId(o.sessionId),
-    value: `${shortTaskId(o.taskId)} · ${STATUS_TEXT[o.status]}`,
+    value: o.userInputPreview
+      ? `${o.userInputPreview} · ${STATUS_TEXT[o.status]} · ${shortTaskId(o.taskId)}`
+      : `${shortTaskId(o.taskId)} · ${STATUS_TEXT[o.status]}`,
+    title: o.userInputPreview || undefined,
   }));
 
   const rows: PillTipRow[] = p.active

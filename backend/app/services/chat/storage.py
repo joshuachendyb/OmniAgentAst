@@ -155,6 +155,8 @@
 # 2026-12-08 小欧 - 多实例共享库防误收尾: insert_task 落 owner_boot_id/owner_pid/heartbeat_at;
 #   新增 heartbeat_task 只刷 executing 行心跳; reconcile_orphaned_tasks 增条件
 #   "非本进程 owner + 心跳过期", 旧行(两列均空)退回 start_time<boot_iso 原口径。
+# 2026-12-13 小欧 - 在跑任务轻量行补目标对象: list_running_tasks/get_task_status 改带 user_input
+#   并在服务端截断为首个非空行前80字 user_input_preview(不下发全文); updated_at 保留供前端后续优化
 """
 storage — 会话存储业务逻辑
 从 conversation_storage.py 移入
@@ -1329,9 +1331,26 @@ def list_session_tasks(conn: Connection, session_id: str) -> Tuple[list, int, Op
 RUNNING_TASK_MAX_AGE_HOURS = 24
 
 
+def _user_input_preview(value: Optional[str]) -> str:
+    """在跑行目标对象预览: 首个非空行去空白后截前80字, 超长加省略号; 空输入返空串。 — 小欧-2026-12-13"""
+    for line in (value or "").splitlines():
+        text = line.strip()
+        if text:
+            return text[:80] + "…" if len(text) > 80 else text
+    return ""
+
+
+def _running_task_row(row: Any) -> Dict[str, Any]:
+    """chat_tasks 在跑行收口: user_input 只在服务端转预览, 轻量行永不下发正文。 — 小欧-2026-12-13"""
+    d = dict(row)
+    d["user_input_preview"] = _user_input_preview(d.pop("user_input", None))
+    return d
+
+
 def list_running_tasks(conn: Connection) -> List[Dict[str, Any]]:
     """跨会话在跑任务(历史页角标/顶栏浮层的权威来源): 非终态且非 idle, 只读无副作用。 — 小欧-2026-11-03
-    2026-11-03 小欧 - 补僵尸兜底: start_time 早于 RUNNING_TASK_MAX_AGE_HOURS 不算在跑(NULL 视为刚建立, 按在跑)。"""
+    2026-11-03 小欧 - 补僵尸兜底: start_time 早于 RUNNING_TASK_MAX_AGE_HOURS 不算在跑(NULL 视为刚建立, 按在跑)。
+    2026-12-13 小欧 - 带 user_input 在服务端截断为 user_input_preview(目标对象标识), 不下发全文。"""
     cutoff = (
         datetime.now() - timedelta(hours=RUNNING_TASK_MAX_AGE_HOURS)
     ).isoformat()
@@ -1340,14 +1359,14 @@ def list_running_tasks(conn: Connection) -> List[Dict[str, Any]]:
     _excluded = sorted(CHAT_TASK_NON_RUNNING_STATUSES)
     _ph = ",".join("?" * len(_excluded))
     rows = conn.execute(
-        f"""SELECT task_id, session_id, status, created_at, updated_at
+        f"""SELECT task_id, session_id, status, created_at, updated_at, user_input
             FROM chat_tasks
             WHERE status NOT IN ({_ph})
               AND (start_time IS NULL OR start_time > ?)
             ORDER BY created_at DESC""",
         (*_excluded, cutoff),
     ).fetchall()
-    return [dict(r) for r in rows]
+    return [_running_task_row(r) for r in rows]
 
 
 # 2026-11-13 小欧 - 任务产出物清单读口: list_session_task_artifacts 读 chat_tasks.artifacts 真源,
@@ -1404,13 +1423,14 @@ def list_session_task_artifacts(conn: Connection, session_id: str) -> List[Dict[
 
 def get_task_status(conn: Connection, task_id: str) -> Optional[Dict[str, Any]]:
     """单任务状态轻量读口(退订后的后台复核专用): task_id 为 UNIQUE, 单行读, 不拉整会话正文。 — 小欧-2026-11-03
-    不存在返回 None(调用方据此落 idle, 不当异常)。"""
+    不存在返回 None(调用方据此落 idle, 不当异常)。
+    2026-12-13 小欧 - 同口径补 user_input_preview(服务端截断), 只下发预览不下发正文。"""
     row = conn.execute(
-        """SELECT task_id, session_id, status, created_at, updated_at
+        """SELECT task_id, session_id, status, created_at, updated_at, user_input
            FROM chat_tasks WHERE task_id=?""",
         (task_id,),
     ).fetchone()
-    return dict(row) if row is not None else None
+    return _running_task_row(row) if row is not None else None
 
 
 def get_task_tool_stats(conn: Connection, task_id: str) -> list:
