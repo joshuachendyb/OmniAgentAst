@@ -44,6 +44,8 @@
 # 2026-12-12 - 小欧 - SSE 回放前 flush 屏障未完成时重试一次(屏障改返回是否完成, 超时不再静默放行漏帧)
 # 2026-12-13 - 小欧 - bg-tasks 三 GET 响应统一为 {success,message,data} 并挂 response_model:
 #   快照 data{items,count,metrics?}(白名单投影), current/output 同口径 data=运行态对象|null — 小欧-2026-12-13
+# 2026-12-13 - 小欧 - payload 收严为按 kind 判别的子模型(见 models.py), 出参由 response_model
+#   在 HTTP 层单源校验; 尾部多余空行清除 — 小欧-2026-12-13
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -378,7 +380,4 @@ def get_bg_task_output(task_key: str):
         payload["summary"] = (rec.get("result") or {}).get("summary", "")
         state = {**state, "payload": payload}
     return api_success(data=state)
-
-
-
 

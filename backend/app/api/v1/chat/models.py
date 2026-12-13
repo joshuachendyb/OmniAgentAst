@@ -14,6 +14,9 @@
 # 2026-11-14 小欧 - kind 描述串删 log/message(死来源), 收敛 file/selection/attachment/url — 小欧-2026-11-14
 # 2026-12-13 小欧 - 新增 bg-tasks 三 GET 只读端点统一响应模型(success/message/data 外壳),
 #   payload 按 kind 透传 dict 不设错型校验(shell/delegate 子形状由采样器单源负责) — 小欧-2026-12-13
+# 2026-12-13 小欧 - payload 由透传 dict 收严为按 kind 判别的子模型(shell/delegate 字段与采样器
+#   及前端类型逐字段对齐, extra=ignore 白名单剥离未知字段防采样器加字段即 500); 未知 kind 的
+#   payload 一律置 null 不造假; delegate 序列化省略 artifacts/summary 的 None 但保留 current — 小欧-2026-12-13
 
 """
 models — 从 chat_router.py 拷出
@@ -21,9 +24,9 @@ models — 从 chat_router.py 拷出
 拷贝来源: chat_router.py 第152-166行
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 # 2026-10-29 小欧 - MAX_REF_CONTENT_CHARS 已删除(YAGNI): 读取权收归后端, wire 不承载正文,
 #   引用正文上限由 services/refs/limits 按预算反推, DTO 不再设字符上限; 条数上限 MAX_REFS
@@ -78,6 +81,40 @@ class ChatRequest(BaseModel):
                                           description="输入框引用条目列表(当轮有效, 不入库; 上限 20 条)")
 
 
+class BgTaskShellPayload(BaseModel):
+    """shell 运行期采样子形状(与 _sample_shell_runtime 及前端 BgTaskRuntimePayloadShell 对齐)。"""
+    model_config = ConfigDict(extra="ignore")
+
+    output_bytes: int = Field(default=0, description="输出总字节数")
+    output_lines: int = Field(default=0, description="采样段行数(截断时为下界)")
+    tail: str = Field(default="", description="输出尾部文本(限长)")
+    truncated: bool = Field(default=False, description="尾部是否被采样上限截断")
+    exit_code: Optional[int] = Field(default=None, description="退出码, 运行中为 null")
+
+
+class BgTaskDelegateCurrent(BaseModel):
+    """delegate 当前步子形状(与采样器 current 当前步对齐)。"""
+    model_config = ConfigDict(extra="ignore")
+
+    type: str = Field(default="", description="步骤类型")
+    tool: str = Field(default="", description="当前工具名")
+    summary: str = Field(default="", description="当前步摘要")
+
+
+class BgTaskDelegatePayload(BaseModel):
+    """delegate 运行期二级采样子形状(与 sample_delegate_runtime 及前端类型对齐)。
+
+    summary 仅 /output 端点并入时出现; 心跳/current 采样不带, 序列化时省略其 None。"""
+    model_config = ConfigDict(extra="ignore")
+
+    llm_call_count: int = Field(default=0, description="LLM 调用次数")
+    tool_calls: int = Field(default=0, description="工具调用次数")
+    tool_chain: List[str] = Field(default_factory=list, description="工具链(去重保序)")
+    current: Optional[BgTaskDelegateCurrent] = Field(default=None, description="当前步, 无为 null")
+    artifacts: Optional[List[str]] = Field(default=None, description="产物路径, 无则省略")
+    status: str = Field(default="", description="子智能体状态串")
+    summary: Optional[str] = Field(default=None, description="终态摘要, 仅 /output 并入")
+
 
 class BgTaskResult(BaseModel):
     ref: str = Field(default="", description="结果引用")
@@ -107,8 +144,37 @@ class BgTaskRuntimeState(BaseModel):
     state: str = Field(default="", description="当前状态")
     elapsed_s: float = Field(default=0.0, description="已运行秒数")
     heartbeat_interval_s: float = Field(default=20.0, description="当前心跳间隔(秒)")
-    payload: Optional[Dict[str, Any]] = Field(
-        default=None, description="按 kind 判别的运行采样(shell/delegate 子形状由采样器负责); 采不到为 null")
+    payload: Optional[Union[BgTaskShellPayload, BgTaskDelegatePayload]] = Field(
+        default=None, description="按 kind 判别的运行采样子模型(shell/delegate 字段由本模型单源约束); 采不到为 null")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _payload_by_kind(cls, value: Any) -> Any:
+        """按 kind 把采样 dict 收严为对应子模型; 未知 kind 置 null 不造假 — 小欧 2026-12-13。"""
+        if isinstance(value, dict) and isinstance(value.get("payload"), dict):
+            data = dict(value)
+            kind = data.get("kind")
+            raw = data["payload"]
+            if kind == "shell":
+                data["payload"] = BgTaskShellPayload.model_validate(raw)
+            elif kind == "delegate":
+                data["payload"] = BgTaskDelegatePayload.model_validate(raw)
+            else:
+                data["payload"] = None
+            return data
+        return value
+
+    @field_serializer("payload", when_used="json")
+    def _serialize_payload(self, payload: Any) -> Any:
+        """shell 全字段原样(含 exit_code=null); delegate 省略 artifacts/summary 的 None,
+        但 current 恒显式输出(含 null), 与前端必填口径一致 — 小欧 2026-12-13。"""
+        if payload is None:
+            return None
+        if isinstance(payload, BgTaskShellPayload):
+            return payload.model_dump()
+        out = payload.model_dump(exclude_none=True)
+        out["current"] = payload.current.model_dump() if payload.current is not None else None
+        return out
 
 
 class BgTasksData(BaseModel):

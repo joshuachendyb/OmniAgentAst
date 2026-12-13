@@ -28,6 +28,7 @@
 //   供 bgTasksStore 增量+快照对账; 后台轮询同样 _silent 不弹全局 toast — 小欧-2026-12-05
 // 编辑历史: 2026-12-13 小欧 - 三 GET 响应统一 {success,message,data}: BgTasksResponse 改 data{items,count,metrics},
 //   current/output 共用运行态外壳, 删旧平摊输出类型(禁 backward) — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - BgTasksResponse 改继承统一外壳泛型(外壳单源); 删零调用的 getBgTaskCurrent(YAGNI, /current 端点保留仅供直查) — 小欧-2026-12-13
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -330,16 +331,12 @@ export interface BgTaskItem {
   result?: { ref?: string; summary?: string };
 }
 
-export interface BgTasksResponse {
-  success: boolean;
-  message: string;
-  data: {
-    items: BgTaskItem[];
-    count: number;
-    /** 治理指标(include_metrics=1 时给出, 否则 null) */
-    metrics: unknown[] | null;
-  };
-}
+export interface BgTasksResponse extends BgTaskApiEnvelope<{
+  items: BgTaskItem[];
+  count: number;
+  /** 治理指标(include_metrics=1 时给出, 否则 null) */
+  metrics: unknown[] | null;
+}> {}
 
 /** shell 运行期采样: 输出大小/行数/尾部 + 退出码(运行中为空) */
 export interface BgTaskRuntimePayloadShell {
@@ -394,12 +391,6 @@ export const bgTaskApi = {
       .get(`/chat/bg-tasks?${params.toString()}`, cfg)
       .then((r) => r.data);
   },
-  getBgTaskCurrent: (taskKey: string): Promise<BgTaskRuntimeResponse> =>
-    api
-      .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/current`, {
-        _silent: true,
-      } as ApiRequestConfig)
-      .then((r) => r.data),
   getBgTaskOutput: (taskKey: string): Promise<BgTaskOutputResponse> =>
     api
       .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/output`, {

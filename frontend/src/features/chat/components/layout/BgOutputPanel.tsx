@@ -3,6 +3,7 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 终态输出按 taskKey 缓存不重拉/错误可重试/输出文件文案改用户语+复制路径/输出文本单源提取(修 delegate 空摘要双提示) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 终态缓存加 LRU 上限防长会话无界增长; 终态重校验期间保留旧内容不闪空; 复制路径补失败态与定时器卸载清理 — 小欧-2026-12-12
 // 编辑历史: 2026-12-13 小欧 - 输出响应改统一 {success,message,data}: 只缓存/渲染 data 运行态对象, 文本按 kind 读 data.payload(shell tail/delegate summary) — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 加载态三态判别(undefined 未加载/null 无台账/对象有台账)修无台账空白与终态 null 不入缓存; 已加载值按 taskKey 隔离防切换串显 — 小欧-2026-12-13
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
@@ -78,7 +79,14 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
   open,
   finished,
 }) => {
-  const [data, setData] = useState<OutputResult | null>(null);
+  // 三态判别: loaded=null 未加载; loaded.value=null 无台账; 对象=有台账。
+  // 已加载值按 taskKey 隔离: 切换任务时旧值不串显(派生 data 为 undefined) — 小欧 2026-12-13
+  const [loaded, setLoaded] = useState<{
+    taskKey: string;
+    value: OutputResult;
+  } | null>(null);
+  const data: OutputResult | undefined =
+    loaded?.taskKey === taskKey ? loaded.value : undefined;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -93,20 +101,19 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
 
   useEffect(() => {
     if (!open) {
-      setData(null);
+      setLoaded(null);
       setError(null);
       setLoading(false);
       return;
     }
-    if (finished) {
-      const cached = terminalOutputCache.get(taskKey);
-      if (cached) {
-        rememberTerminalOutput(taskKey, cached);
-        setData(cached);
-        setError(null);
-        setLoading(false);
-        return;
-      }
+    if (finished && terminalOutputCache.has(taskKey)) {
+      // 缓存值含无台账 null: 以 .has 判命中, null 也是终态真值不再重拉 — 小欧 2026-12-13
+      const cached = terminalOutputCache.get(taskKey) ?? null;
+      rememberTerminalOutput(taskKey, cached);
+      setLoaded({ taskKey, value: cached });
+      setError(null);
+      setLoading(false);
+      return;
     }
     let cancelled = false;
     setLoading(true);
@@ -115,8 +122,8 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
       .getBgTaskOutput(taskKey)
       .then((res: BgTaskOutputResponse) => {
         if (!cancelled) {
-          setData(res.data);
-          if (finished && res.data) rememberTerminalOutput(taskKey, res.data);
+          setLoaded({ taskKey, value: res.data });
+          if (finished) rememberTerminalOutput(taskKey, res.data);
         }
       })
       .catch((e: unknown) => {
@@ -189,7 +196,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
           <div style={{ fontSize: FontSize.SECONDARY }}>完整输出见此文件。</div>
         </div>
       )}
-      {loading && !data && (
+      {loading && data === undefined && (
         <div style={{ color: Colors.TEXT.MUTED }}>读取输出…</div>
       )}
       {error && (
@@ -215,7 +222,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
           </button>
         </div>
       )}
-      {!error && data && text && (
+      {!error && text && (
         <pre
           style={{
             margin: 0,
@@ -227,7 +234,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
           {text}
         </pre>
       )}
-      {!loading && !error && data && !text && (
+      {!loading && !error && data !== undefined && !text && (
         <div style={{ color: Colors.TEXT.MUTED }}>（暂无输出）</div>
       )}
     </div>
