@@ -59,6 +59,8 @@
 // 编辑历史: 2026-12-07 小欧 - 非会话页后台 task_ended 也触发快照对账: 未知终态(开始事件被丢)不建占位, 靠对账补齐 - 小欧-2026-12-07
 // 编辑历史: 2026-12-07 小欧 - 订阅 task_heartbeat 交 bgTasksStore.applyHeartbeat, 并 5s 巡检 sweepStale: 通道健康下缺心跳 K 拍灰化(通道断不误标) - 小欧-2026-12-07
 // 编辑历史: 2026-12-13 小欧 - HITL 事件改读统一信封 payload(hitl_id/hitl_kind/tool_name/count), 外壳仅留 task_id 定位 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - SRP拆分: 生命周期订阅两段effect迁 useLayoutLifecycle(逻辑原样); AppLayout/ShortcutPanel 改具名导出; 删注释死导入与显示快捷指令空分支(/clear /help 无执行实现, 面板条目同步删除) — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - SRP拆分二轮: 侧栏模式迁 useSidebarMode/初始化骨架门迁 useLayoutInit/顶栏迁 LayoutHeader/侧栏双形态迁 LayoutSidebar(均逻辑与JSX原样, 仅改导入与props注入), 本文件收口为纯组合层 — 小欧-2026-12-13
 /**
  * Layout组件 - 应用主布局（响应式版）
  *
@@ -70,67 +72,28 @@
  * @update 2026-02-18 添加移动端响应式支持
  * @update 2026-08-22 小欧 - model结构化归一(前端随后端修改): updateConfig 改传 ai_model_ref 结构; serviceStatus 的 provider/model 读取点(4处)改经 status.model_ref 派生
  */
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Layout, Avatar, Drawer, Button, Grid } from 'antd';
-import { DesktopOutlined, MenuOutlined } from '@ant-design/icons';
-import NavContent from './NavContent';
-import {
-  SidebarModeSwitcher,
-  getSidebarWidths,
-  readSidebarMode,
-} from './SidebarModeSwitcher';
-import { GlobalModelSelect } from './GlobalModelSelect';
-import { ConfigStatusPill } from './ConfigStatusPill';
-import { ServiceStatusPill } from './ServiceStatusPill';
-import { StreamStatusPill } from './StreamStatusPill';
-import { TitleStreamIcon } from './TitleStreamIcon';
-import { HeaderWaitClock } from './HeaderWaitClock'; // 2026-11-03 小欧: 品牌字后的顶栏钟面 — 小欧-2026-11-03
+import { Layout, Grid } from 'antd';
 import {
   LATEST_RUNNING,
   type PulseSubject,
 } from '@/features/chat/streams/chatStreamStore';
 import { useForegroundSession } from '@/features/chat/services/foregroundSessionStore';
-import { refreshRunningTasks } from '@/features/chat/streams/runningTasksStore';
-import { bgTasksStore } from '@/features/chat/streams/bgTasksStore';
-import {
-  addReconcileHandler,
-  pokeLifecycle,
-  subscribeLifecycle,
-} from '@/features/chat/streams/sessionEventsStore';
-import {
-  addPending,
-  refreshHitlPending,
-  removePending,
-} from '@/features/chat/streams/hitlPendingStore';
-import { HitlPendingPill } from './HitlPendingPill';
-import { PushToggleButton } from './PushToggleButton';
-import ShortcutPanel from '../ShortcutPanel';
-import { useApp } from '../../contexts/AppContext';
+import { useLayoutLifecycle } from './useLayoutLifecycle';
+import { useSidebarMode } from './useSidebarMode';
+import { useLayoutInit } from './useLayoutInit';
+import { LayoutHeader } from './LayoutHeader';
+import { LayoutSidebar } from './LayoutSidebar';
+import { ShortcutPanel } from '../ShortcutPanel';
 import { LayoutSkeleton } from '../Skeleton';
-import {
-  Colors,
-  FontSize,
-  Spacing,
-  Size,
-  Radius,
-} from '../../utils/stepStyles';
-import { handleError, ErrorType } from '@/services/error/handler';
-// import useInitializationProgress from "../../hooks/useInitializationProgress"; // 步骤9预留
+import { Spacing, Radius } from '../../utils/stepStyles';
 
 const { useBreakpoint } = Grid;
 
-const { Sider, Content, Header } = Layout;
+const { Content } = Layout;
 
-// 2026-11-02 小欧 - 魔法数字收口: 壳层专属值命名常量化, 步长/尺寸有令牌处直接用令牌; 色值无同值令牌按stepStyles硬规定留组件常量不进库 — 小欧-2026-11-02
-const MOBILE_DRAWER_WIDTH = 220; // 移动端抽屉宽
-const HEADER_GAP = 24; // 顶栏左组元素间距
-const HEADER_SHADOW = '0 2px 8px rgba(0,0,0,0.05)'; // 顶栏投影
-const SIDER_SHADOW = '2px 0 8px rgba(0,0,0,0.05)'; // 侧栏投影(向右)
-const HEADER_Z_INDEX = 99; // 顶栏层级
-const SIDER_Z_INDEX = 100; // 侧栏层级
-const MENU_BUTTON_FONT_SIZE = 20; // 移动端菜单按钮图标字号
-const SKELETON_SWITCH_DELAY_MS = 100; // 初始化完成→骨架屏收起延迟
+// 2026-12-13 小欧 - 顶栏/侧栏/骨架延迟常量随各自组件与 hook 迁出(见 LayoutHeader/LayoutSidebar/useLayoutInit), 此处仅留内容区底色 — 小欧-2026-12-13
 // 2026-11-02 小欧 - #f8fafc无同值令牌(BG.SECONDARY=#fafafa不混用), 硬规定不新增颜色令牌, 留此处常量 — 小欧-2026-11-02
 const CONTENT_BG = '#f8fafc'; // 内容区底色
 
@@ -159,7 +122,7 @@ interface LayoutProps {
  * @since 2026-02-17
  * @update 2026-02-18 集成React Router导航 - by 小新
  */
-const AppLayout: React.FC<LayoutProps> = ({
+export const AppLayout: React.FC<LayoutProps> = ({
   children,
   activeKey = '/',
   currentSessionId = null,
@@ -170,117 +133,15 @@ const AppLayout: React.FC<LayoutProps> = ({
   const pulseSubject: PulseSubject = foreground.mounted
     ? foreground.sessionId
     : LATEST_RUNNING;
-  // 2026-11-03 小欧 - 后端在跑任务对齐: 内存表只记"本页见过什么", 刷新即空, 真值只在后端。
-  //   挂载/窗口聚焦/标签页可见各拉一次(单飞去重, 不轮询), 拉不到保留上次结果, 不闪成 0。
-  useEffect(() => {
-    void refreshRunningTasks();
-    // 2026-11-24 商量 - HITL 待处理项同样需要"首次加载"真相源: 信封只管变化, 存量靠这一次查询
-    void refreshHitlPending();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshRunningTasks();
-        void refreshHitlPending(); // 切回可见即对账: 后台标签页期间可能丢了信封
-        pokeLifecycle(); // 2026-11-24 商量: 后台标签页定时器被节流, 切回即复核事件流连接健康
-      }
-    };
-    window.addEventListener('focus', onVisible);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.removeEventListener('focus', onVisible);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, []);
-  // 2026-11-24 商量 - 生命周期事件流(壳层订阅): 顶栏"在跑任务"不再只靠挂载/聚焦/可见性触发。
-  //   任何会话有任务起停/状态变更即即时刷新, 覆盖"人在历史页/文件页, 感知不到别的会话新任务"的缺口。
-  //   会话页另有自己的订阅(接流), 两者共享同一条 SSE 连接(store 引用计数, 全站仍只 1 条)。
-  useEffect(() => {
-    const unsubscribe = subscribeLifecycle((ev) => {
-      // 运行期心跳不进 applyEvent(那是生命周期); 后台任务心跳落运行期字段, chat 无消费方
-      if (ev.type === 'task_heartbeat') {
-        const hbKind = (ev.data as { kind?: string }).kind ?? 'chat';
-        if (hbKind !== 'chat') bgTasksStore.applyHeartbeat(ev);
-        return;
-      }
-      if (
-        ev.type === 'task_started' ||
-        ev.type === 'task_ended' ||
-        ev.type === 'task_status_changed'
-      ) {
-        // 2026-12-05 小欧 - 按 kind 分流: 后台任务进 bgTasksStore(胶囊), chat 才刷新在跑任务
-        const kind = (ev.data as { kind?: string }).kind ?? 'chat';
-        if (kind !== 'chat') {
-          bgTasksStore.applyEvent(ev);
-          // 未知终态(开始事件被丢)应用侧不建占位, 靠快照对账补齐; 非会话页也须在此触发, 否则终态永不显 — 小欧-2026-12-07
-          if (ev.type === 'task_ended') void bgTasksStore.reconcile();
-          return;
-        }
-        void refreshRunningTasks(); // 单飞去重, 多事件叠加也只会发一次请求
-        return;
-      }
-      // 2026-11-24 商量 - HITL 待处理项: 信封只带 id+定位, 存进索引即可; 弹窗详情由会话页内容流给出
-      const d = ev.data as {
-        task_id?: unknown;
-        payload?: unknown;
-      };
-      const p = (d.payload ?? {}) as {
-        hitl_id?: unknown;
-        hitl_kind?: unknown;
-        tool_name?: unknown;
-        count?: unknown;
-      };
-      const hitlId = typeof p.hitl_id === 'string' ? p.hitl_id : '';
-      if (ev.type === 'hitl_pending' && hitlId) {
-        addPending(
-          hitlId,
-          p.hitl_kind === 'question' ? 'question' : 'confirm',
-          typeof d.task_id === 'string' ? d.task_id : '',
-          ev.session_id,
-          {
-            toolName: typeof p.tool_name === 'string' ? p.tool_name : '',
-            count: typeof p.count === 'number' ? p.count : undefined,
-          }
-        );
-      } else if (ev.type === 'hitl_settled' && hitlId) {
-        removePending(hitlId); // 任一端处理即收敛, 其余端角标同步消失
-      }
-    });
-    // 重连成功后对账: 断线期间丢的信封无法补, 只能靠权威快照重建
-    const removeReconcile = addReconcileHandler(() => {
-      void refreshHitlPending();
-      void bgTasksStore.reconcile(); // 后台任务全量快照(非会话页也能收敛) — 小欧-2026-12-05
-    });
-    void bgTasksStore.reconcile(); // 壳层挂载首轮对账 — 小欧-2026-12-05
-    // 运行期失联巡检: 5s 一拍, 通道健康且任务缺心跳 K 拍则灰化(通道断不误标) — 小欧-2026-12-07
-    const staleTimer = window.setInterval(
-      () => bgTasksStore.sweepStale(),
-      5000
-    );
-    return () => {
-      window.clearInterval(staleTimer);
-      removeReconcile();
-      unsubscribe();
-    };
-  }, []);
+  // 2026-12-13 小欧 - SRP拆分: 对账与生命周期订阅迁 useLayoutLifecycle(原两段effect逻辑原样, 见该文件) — 小欧-2026-12-13
+  useLayoutLifecycle();
   // 路由导航
   const navigate = useNavigate();
   // 导航折叠状态
   // 2026-09-15 小欧 - 默认折叠(北京老陈令): useState初始true, 用户可手动展开 — 小欧-2026-09-15
   const [collapsed, setCollapsed] = useState(true);
-  // 2026-10-27 小欧 - 侧边栏模式(宽/窄菜单), 从 localStorage 读取
-  const [sidebarMode, setSidebarMode] = useState<'wide' | 'narrow'>(
-    readSidebarMode
-  );
-  // 2026-10-27 小欧 - 监听侧边栏模式变化事件(设置页切换时触发)
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const mode = (e as CustomEvent<{ mode: 'wide' | 'narrow' }>).detail.mode;
-      setSidebarMode(mode);
-    };
-    window.addEventListener('sidebar-mode-change', handler);
-    return () => window.removeEventListener('sidebar-mode-change', handler);
-  }, []);
-  // 2026-10-27 小欧 - 获取当前模式的宽度参数
-  const sidebarWidths = getSidebarWidths(sidebarMode);
+  // 2026-12-13 小欧 - SRP拆分: 侧栏模式状态/事件监听/宽度派生迁 useSidebarMode(逻辑原样, 见该文件) — 小欧-2026-12-13
+  const { sidebarMode, sidebarWidths } = useSidebarMode();
   // 移动端抽屉显示状态
   const [drawerVisible, setDrawerVisible] = useState(false);
   // 快捷指令面板显示状态
@@ -289,72 +150,16 @@ const AppLayout: React.FC<LayoutProps> = ({
   const screens = useBreakpoint();
   const isMobile = !screens.md; // md 以下认为是移动端
 
-  // ⭐ 使用AppContext缓存API数据，避免重复调用
-  const { initializeApp, isInitialized, initError, appVersion } = useApp();
-
-  // 2026-11-02 小欧 - 版本号真源化: 取后端 /health 的 version(version.txt 首行), 由 AppContext 存且只进不退;
-  //   探活失败不再连带把底条版本清成"—"(旧实现直读 healthStatus?.version) — 小欧-2026-11-02
-
-  // 【新增】骨架屏显示状态
-  const [skeletonState, setSkeletonState] = useState<{
-    visible: boolean;
-    error?: string;
-  }>({ visible: true });
-
-  // 【修正】骨架屏切换：监听isInitialized完成后延迟100ms切换
-  // 或监听initError使用errorHandler统一处理错误
-  useEffect(() => {
-    // 初始化成功，延迟切换到实际内容
-    if (isInitialized && skeletonState.visible && !initError) {
-      const timer = setTimeout(() => {
-        setSkeletonState({ visible: false });
-      }, SKELETON_SWITCH_DELAY_MS);
-      return () => clearTimeout(timer);
-    }
-
-    // 初始化失败，使用errorHandler统一处理错误
-    if (initError && skeletonState.visible) {
-      // 使用errorHandler统一错误处理中心显示错误提示+重试按钮
-      handleError(
-        {
-          message: initError,
-          error_type: ErrorType.LOAD_FAILED,
-        },
-        {
-          source: 'manual',
-          onRetry: () => handleSkeletonRetry(),
-        }
-      );
-      // 不在骨架屏显示错误，由errorHandler统一处理
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isInitialized, skeletonState.visible, initError]);
-
-  // 【新增】骨架屏重试函数 - 用于加载失败时重试
-  const handleSkeletonRetry = useCallback(async () => {
-    setSkeletonState({ visible: true, error: undefined });
-    await initializeApp();
-  }, [initializeApp]);
-
-  // 页面加载时初始化 - 使用AppContext
-  // 【2026-04-08修复】页面加载不调用服务检查，与会话加载无关
-  useEffect(() => {
-    initializeApp();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // 2026-12-13 小欧 - SRP拆分: 初始化/骨架屏门/失败处理迁 useLayoutInit(逻辑原样, 见该文件; useApp 改在该 hook 内调用, appVersion 随之返回) — 小欧-2026-12-13
+  const { skeletonVisible, appVersion } = useLayoutInit();
 
   /**
    * 快捷指令执行处理
    */
+
+  // 2026-12-13 小欧 - 删 /clear /help 空分支(无执行实现, 面板条目同步删除); 其余分支原样 — 小欧-2026-12-13
   const handleShortcutExecute = (command: string) => {
-    // 根据快捷指令执行不同操作
     switch (command) {
-      case '/clear':
-        // 清空当前对话
-        break;
-      case '/help':
-        // 显示帮助
-        break;
       case '/history':
         // 跳转到历史记录
         navigate('/history');
@@ -376,145 +181,36 @@ const AppLayout: React.FC<LayoutProps> = ({
         onClose={() => setShortcutPanelVisible(false)}
         onExecute={handleShortcutExecute}
       />
-      {/* 移动端：抽屉式导航 */}
-      {isMobile ? (
-        <Drawer
-          placement="left"
-          closable={false}
-          onClose={() => setDrawerVisible(false)}
-          open={drawerVisible}
-          width={MOBILE_DRAWER_WIDTH}
-          styles={{ body: { padding: 0 } }}
-        >
-          <NavContent
-            activeKey={activeKey}
-            collapsed={collapsed}
-            isMobile={isMobile}
-            sidebarMode={sidebarMode}
-            currentSessionId={currentSessionId}
-            onOpenShortcuts={() => setShortcutPanelVisible(true)}
-            onCloseDrawer={() => setDrawerVisible(false)}
-            appVersion={appVersion || '—'}
-          />
-        </Drawer>
-      ) : (
-        /* 桌面端：左侧导航栏 - 前端小新代修改: 220px→180px */
-        /* 2026-10-27 小欧 - 侧边栏宽度优化: 支持宽/窄菜单切换, 从 localStorage 读取 */
-        <Sider
-          width={sidebarWidths.expanded}
-          collapsedWidth={sidebarWidths.collapsed}
-          theme="light"
-          collapsible
-          collapsed={collapsed}
-          onCollapse={setCollapsed}
-          style={{
-            boxShadow: SIDER_SHADOW,
-            zIndex: SIDER_Z_INDEX,
-          }}
-        >
-          <NavContent
-            activeKey={activeKey}
-            collapsed={collapsed}
-            isMobile={isMobile}
-            sidebarMode={sidebarMode}
-            currentSessionId={currentSessionId}
-            onOpenShortcuts={() => setShortcutPanelVisible(true)}
-            appVersion={appVersion || '—'}
-          />
-        </Sider>
-      )}
+      {/* 2026-12-13 小欧 - SRP拆分: 侧栏双形态(移动端 Drawer/桌面端 Sider)迁 LayoutSidebar(结构原样, 见该文件) — 小欧-2026-12-13 */}
+      <LayoutSidebar
+        isMobile={isMobile}
+        collapsed={collapsed}
+        onCollapse={setCollapsed}
+        drawerVisible={drawerVisible}
+        onCloseDrawer={() => setDrawerVisible(false)}
+        sidebarMode={sidebarMode}
+        sidebarWidths={sidebarWidths}
+        activeKey={activeKey}
+        currentSessionId={currentSessionId}
+        appVersion={appVersion || '—'}
+        onOpenShortcuts={() => setShortcutPanelVisible(true)}
+      />
 
       {/* 右侧内容区 */}
       <Layout>
         {/* 顶部Header - 固定Header高度43px（与LayoutSkeleton一致） */}
-        <Header
-          style={{
-            height: Size.HEADER_HEIGHT,
-            // 2026-09-21 小强 - 令牌零视觉差：#fff=Colors.BG.PRIMARY
-            background: Colors.BG.PRIMARY,
-            boxShadow: HEADER_SHADOW,
-            // 2026-11-02 小欧 - 收口: 16=Spacing.XL, 20=Spacing.XXL(零视差) — 小欧-2026-11-02
-            padding: isMobile ? `0 ${Spacing.XL}px` : `0 ${Spacing.XXL}px`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            zIndex: HEADER_Z_INDEX,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: HEADER_GAP,
-            }}
-          >
-            {/* 移动端菜单按钮 - 前端小新代修改: 增大按钮尺寸，添加tooltip */}
-            {isMobile && (
-              <Button
-                type="text"
-                icon={<MenuOutlined />}
-                onClick={() => setDrawerVisible(true)}
-                title="打开导航菜单"
-                style={{
-                  fontSize: MENU_BUTTON_FONT_SIZE,
-                  // 2026-11-02 小欧 - 收口: 8=Spacing.MD, 12=Spacing.LG(零视差) — 小欧-2026-11-02
-                  padding: `${Spacing.MD}px ${Spacing.LG}px`,
-                }}
-              />
-            )}
-            {/* 2026-09-08 小欧 - 标题图标化(北京老陈令): "对话与任务"文字换D三色弧段loader(蓝绿橙),
-                与对比页 title-icon-compare.html 的 D 三色版一致, 1s逆时针常转; Tooltip 保留原标题, 无障碍 — 小欧-2026-09-08
-                2026-09-15 小欧 - 内联SVG抽离至 AnimatedIcons/TitleSpinIcon — 小欧-2026-09-15
-                2026-11-03 06:40:41 小欧 - 换 TitleStreamIcon 联动流状态: 转速=节奏(停/快/慢), 文案与颜色仍归流胶囊 — 小欧-2026-11-03 */}
-            {/* 2026-10-21 小杨 - 双 tooltip 收敛：原生 title 即可 */}
-            <span title="事项对话">
-              <TitleStreamIcon subject={pulseSubject} />
-            </span>
-            {/* 2026-09-15 小欧 - 品牌文字移此(北京老陈令): 左侧文字Logo挪到动画圈圈之后, 字号/粗细/色与左侧一致 — 小欧-2026-09-15 */}
-            <span className="brand-title-text" aria-label="OmniAgentAst">
-              OmniAgentAst.
-            </span>
-            {/* 2026-11-03 小欧 - 顶栏等待钟面: 紧随品牌字之后, 不插进三粒胶囊节奏; 平时零占宽 — 小欧-2026-11-03 */}
-            <HeaderWaitClock subject={pulseSubject} />
-          </div>
-
-          {/* 右侧操作区 */}
-          {/* 2026-09-21 小强 - 令牌零视觉差：gap 12=Spacing.LG */}
-          <div
-            style={{ display: 'flex', alignItems: 'center', gap: Spacing.LG }}
-          >
-            {/* 模型选择下拉框 - 2026-11-02 小欧 SRP拆分: 领域逻辑迁GlobalModelSelect, 壳层只留插槽 — 小欧-2026-11-02 */}
-            <GlobalModelSelect />
-            {/* 模型配置状态胶囊 - 2026-11-02 小欧 重设计: 五步校验三级分级(绿就绪/黄预警/红错误)语义=可发消息与否, 自动检测+点击重检(config.yaml完整性+凭证预警, 非LLM连通/非后端存活), 替代旧"检查服务"按钮+三态弹窗死链 — 小欧-2026-11-02 */}
-            <ConfigStatusPill />
-            {/* 后端服务状态胶囊 - 2026-11-02 小欧 新建(北京老陈令): 与配置胶囊分立, 只答"后端能不能应答"/health三态(绿正常/黄缓慢或降级/红离线), Tooltip全量常显地址/PID/耗时 — 小欧-2026-11-02 */}
-            <ServiceStatusPill />
-            {/* SSE 流状态小灯 - 2026-11-02 小欧 新建: 与服务胶囊正交, 只答"当前这条流活没活/心跳新不新", 只读 store 不发请求 — 小欧-2026-11-02 */}
-            <StreamStatusPill subject={pulseSubject} />
-            {/* 2026-11-24 商量 - HITL 待处理项角标: 用户不在发起确认的那个会话时也能知道"有活要干",
-                点击直达该会话; 无待处理项时不渲染(不占位)。弹窗详情仍由会话页内容流提供。 */}
-            <HitlPendingPill
-              currentSessionId={
-                foreground.mounted ? foreground.sessionId : null
-              }
-              onOpen={(item) => {
-                if (item.session_id)
-                  navigate(`/?session_id=${item.session_id}`);
-              }}
-            />
-            {/* 2026-11-29 小欧 - 桌面通知开关(离开页面也能收到终态/待处理) — 小欧-2026-11-29 */}
-            <PushToggleButton />
-            {/* 2026-10-27 小欧 - 菜单宽度切换(宽/窄菜单, 漂亮的视觉设计) */}
-            <SidebarModeSwitcher />
-            <Avatar size="small" icon={<DesktopOutlined />} />
-            {/* 2026-09-21 小强 - 令牌零视觉差：fontSize 14=FontSize.PRIMARY；2026-11-02 小欧 #666→TEXT.MUTED令牌收口 — 小欧-2026-11-02 */}
-            <span
-              style={{ color: Colors.TEXT.MUTED, fontSize: FontSize.PRIMARY }}
-            >
-              用户
-            </span>
-          </div>
-        </Header>
+        {/* 2026-12-13 小欧 - SRP拆分: 顶栏整段迁 LayoutHeader(结构原样, 见该文件; HITL 当前会话口径与跳转仍由本层解析注入) — 小欧-2026-12-13 */}
+        <LayoutHeader
+          isMobile={isMobile}
+          pulseSubject={pulseSubject}
+          hitlCurrentSessionId={
+            foreground.mounted ? foreground.sessionId : null
+          }
+          onOpenDrawer={() => setDrawerVisible(true)}
+          onOpenHitlSession={(sessionId) =>
+            navigate(`/?session_id=${sessionId}`)
+          }
+        />
 
         {/* 主内容区 - 只有这层有留白 - 前端小新代修改: 留白优化, 背景色优化 */}
         {/* 
@@ -539,11 +235,9 @@ const AppLayout: React.FC<LayoutProps> = ({
           }}
         >
           {/* 【新增】骨架屏/实际内容切换 */}
-          {skeletonState.visible ? <LayoutSkeleton /> : children}
+          {skeletonVisible ? <LayoutSkeleton /> : children}
         </Content>
       </Layout>
     </Layout>
   );
 };
-
-export default AppLayout;

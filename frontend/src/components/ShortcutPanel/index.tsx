@@ -9,6 +9,7 @@
  */
 
 // 编辑历史: 2026-09-21 小欧 - v4.20 旧设置页退休: 快捷指令 /settings → /settings2（设置2版唯一入口，行内注释在 shortcuts 列表）
+// 编辑历史: 2026-12-13 小欧 - 删 /clear /help 假条目(执行层为空操作, 显示即误导); 改具名导出(组件禁默认导出) — 小欧-2026-12-13
 
 import React from 'react';
 import { Modal, List, Tag, Button } from 'antd';
@@ -27,13 +28,11 @@ interface Shortcut {
 }
 
 const shortcuts: Shortcut[] = [
-  { command: '/clear', description: '清空当前对话', category: '对话' },
-  { command: '/help', description: '显示帮助信息', category: '帮助' },
   { command: '/history', description: '查看历史记录', category: '会话' },
   { command: '/settings2', description: '打开设置页面', category: '系统' }, // 2026-09-21 小欧 - 旧设置页整体退休, /settings → /settings2
 ];
 
-const ShortcutPanel: React.FC<ShortcutPanelProps> = ({
+export const ShortcutPanel: React.FC<ShortcutPanelProps> = ({
   visible,
   onClose,
   onExecute,
@@ -79,5 +78,3 @@ const ShortcutPanel: React.FC<ShortcutPanelProps> = ({
     </Modal>
   );
 };
-
-export default ShortcutPanel;

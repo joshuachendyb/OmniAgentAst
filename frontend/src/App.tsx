@@ -22,7 +22,8 @@
 // 编辑历史: 2026-11-30 小欧 - 新增 /memory 路由（记忆管理页，懒加载；置于 path="*" 之前）— 小欧-2026-11-30
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
-import AppLayout from './components/Layout';
+// 2026-12-13 小欧 - AppLayout 改具名导出(组件禁默认导出) — 小欧-2026-12-13
+import { AppLayout } from './components/Layout';
 // 2026-09-30 小欧 [63]7.x - 引入 readStoredSessionId: 菜单「对话任务」回跳当前会话的 storage 读出口 — 小欧-2026-09-30
 import { readStoredSessionId } from './utils/sessionStorage';
 import ChatPage from './pages/ChatPage';
