@@ -42,6 +42,8 @@
 #   信封补齐 session_id 与 task_id(原 publish_event 传 None 使 session_id 恒缺失) — 小欧-2026-11-29
 # 2026-12-13 小欧 - pending/settled 广播改统一信封: 内容进 payload, kind 改名 hitl_kind(避与外壳 kind=chat 冲突) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名与清理节拍常量收口至 task_constant 单源(与 question 同名同值双源已消), 本模块改导入复用
+# 2026-12-13 小欧 - pending 项 path 恒空修复: paths 收敛删除 path 字段后 list 仍取 entry.path 恒空,
+#   改由 paths 单源派生(path 取首项, paths 下发全量); create 广播同由已存 paths 派生, 只传 paths 的调用方不再丢路径 — 小欧-2026-12-13
 """
 hitl_confirmation — HITL人工确认机制(业务逻辑层)
 
@@ -129,9 +131,10 @@ async def create_confirmation(task_id: str, tool_name: str = "", path: Optional[
         confirm_id = f"{task_id}:{uuid4().hex[:8]}"
         loop = asyncio.get_running_loop()
         future = loop.create_future()
+        _scope_paths = paths or ((path,) if path else ())
         _pending_confirmations[confirm_id] = _PendingConfirmation(
             future=future, created_at=time.time(), tool_name=tool_name,
-            paths=paths or ((path,) if path else ()),
+            paths=_scope_paths,
         )
         # 2026-09-03 小欧: create_confirmation补日志 — 确认confirm_id生命周期起点
         logger.info(f"[HITL] 创建confirm: confirm_id={confirm_id}, tool={tool_name}, path={path}")
@@ -141,7 +144,8 @@ async def create_confirmation(task_id: str, tool_name: str = "", path: Optional[
             "hitl_id": confirm_id,
             "hitl_kind": "confirm",
             "tool_name": tool_name,
-            "path": path or "",
+            "path": _scope_paths[0] if _scope_paths else "",
+            "paths": list(_scope_paths),
         },
     })
     return confirm_id
@@ -252,7 +256,8 @@ def list_pending_confirmations() -> list:
     与信封同为"只报 id + 定位信息", **不含弹窗正文**(params/content/safety_level 由内容流的
     interact 帧提供) —— 信封只负责叫醒, 真相去内容流拿。
 
-    返回项: {hitl_id, kind, task_id, session_id, tool_name, path, created_at, age_s}
+    返回项: {hitl_id, kind, task_id, session_id, tool_name, path, paths, created_at, age_s}
+    path/paths 由 paths 单源派生(path 取首项、无路径为空串, paths 为全量授权根, 与 interact 帧 trust_paths 同口径);
     task_id 取自 hitl_id 前缀(create_confirmation 的 f"{task_id}:{hex}" 约定);
     session_id 从内存活跃表反查, 查不到为 None(前端按 task_id 仍可定位)。
     """
@@ -274,7 +279,8 @@ def list_pending_confirmations() -> list:
             "task_id": task_id,
             "session_id": _t.get("session_id") if _t else None,
             "tool_name": entry.tool_name or "",
-            "path": getattr(entry, "path", None) or "",
+            "path": entry.paths[0] if entry.paths else "",
+            "paths": list(entry.paths or ()),
             "created_at": entry.created_at,
             "age_s": round(now - entry.created_at, 1),
         })

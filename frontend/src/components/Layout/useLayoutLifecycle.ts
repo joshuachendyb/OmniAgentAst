@@ -77,6 +77,8 @@ export function useLayoutLifecycle(): void {
         hitl_id?: unknown;
         hitl_kind?: unknown;
         tool_name?: unknown;
+        path?: unknown;
+        paths?: unknown;
         count?: unknown;
       };
       const hitlId = typeof p.hitl_id === 'string' ? p.hitl_id : '';
@@ -88,6 +90,10 @@ export function useLayoutLifecycle(): void {
           ev.session_id,
           {
             toolName: typeof p.tool_name === 'string' ? p.tool_name : '',
+            path: typeof p.path === 'string' ? p.path : '',
+            paths: Array.isArray(p.paths)
+              ? p.paths.filter((x): x is string => typeof x === 'string')
+              : undefined,
             count: typeof p.count === 'number' ? p.count : undefined,
           }
         );

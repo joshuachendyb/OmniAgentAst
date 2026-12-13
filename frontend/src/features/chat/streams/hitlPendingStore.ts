@@ -16,6 +16,8 @@
  *     这是"断线期间丢信封"的唯一补偿手段——只靠信封会永久遗漏。
  *
  * 编辑历史: 2026-11-24 商量 - 新建: HITL 待处理项跨会话汇集 store, 订阅 EventBus 信封实时更新 + 重连对账兜底
+ * 编辑历史: 2026-12-13 小欧 - confirm 项承接后端 path/paths(由 paths 单源派生, path 取首项): 类型与信封入参同步, 角标据此显路径定位
+ * 编辑历史: 2026-12-13 小欧 - rebuild 比较收口 displayKey(paths/count/tool_name/kind 等显示字段全量), 修 paths 变化不刷新角标 — 小欧-2026-12-13
  */
 import { useSyncExternalStore } from 'react';
 
@@ -36,6 +38,10 @@ export interface HitlPendingItem {
   session_id: string | null;
   /** confirm: 工具名；question: 无（空串） */
   tool_name?: string;
+  /** confirm: 主授权路径(paths 首项, 与后端派生口径一致); 无路径确认空串 */
+  path?: string;
+  /** confirm: 全部授权根(paths 全量), 与 interact 帧 trust_paths 同口径 */
+  paths?: string[];
   /** question 的题量 */
   count?: number;
   created_at: number;
@@ -48,15 +54,27 @@ const listeners = new Set<() => void>();
 let snapshot: HitlPendingItem[] = [];
 let inflight: Promise<void> | null = null;
 
+/** 显示相关字段的稳定键(引用比较替代): 任一项变化都必须触发订阅者重渲 — 小欧-2026-12-13 */
+function displayKey(x: HitlPendingItem): string {
+  return [
+    x.hitl_id,
+    x.kind,
+    x.age_s ?? '',
+    x.tool_name ?? '',
+    x.path ?? '',
+    (x.paths ?? []).join('\n'),
+    x.count ?? '',
+    x.session_id ?? '',
+  ].join('\u0000');
+}
+
 function rebuild(): void {
   const next = [...items.values()].sort((a, b) => a.created_at - b.created_at);
-  // 同上：内容不变就换回旧引用，避免无谓重渲
+  // 同上：内容不变就换回旧引用，避免无谓重渲。
+  // 2026-12-13 小欧 - 比较收口为显示相关字段全量(原只比 hitl_id/age_s/path, paths/count/tool_name/kind 变化不刷新角标) — 小欧-2026-12-13
   const same =
     next.length === snapshot.length &&
-    next.every(
-      (x, i) =>
-        x.hitl_id === snapshot[i].hitl_id && x.age_s === snapshot[i].age_s
-    );
+    next.every((x, i) => displayKey(x) === displayKey(snapshot[i]));
   if (same) return;
   snapshot = next;
   listeners.forEach((fn) => fn());
@@ -68,7 +86,7 @@ export function addPending(
   kind: HitlKind,
   taskId: string,
   sessionId: string | null,
-  extra?: { toolName?: string; count?: number }
+  extra?: { toolName?: string; count?: number; path?: string; paths?: string[] }
 ): void {
   if (!hitlId) return;
   const prev = items.get(hitlId);
@@ -78,6 +96,8 @@ export function addPending(
     task_id: taskId,
     session_id: sessionId ?? prev?.session_id ?? null,
     tool_name: extra?.toolName ?? prev?.tool_name ?? '',
+    path: extra?.path ?? prev?.path ?? '',
+    paths: extra?.paths ?? prev?.paths,
     count: extra?.count ?? prev?.count,
     created_at: prev?.created_at ?? Date.now() / 1000,
   });
