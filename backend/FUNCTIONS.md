@@ -1095,9 +1095,10 @@ def my_parse_json(json_str):
 
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
-| `brace_block_inners` | 顶层大括号块内层文本清单（引号与 `${}` 内花括号不计数；只认 `_brace_events` 块外事件，与 `_split_respect_quotes` 共用同一扫描口） | text: str | List[str] |
+| `brace_block_inners` | 顶层大括号块内层文本清单（引号、注释与 `${}` 内花括号不计数；只认 `_brace_events` 块外事件，与 `_split_respect_quotes` 共用同一扫描口） | text: str | List[str] |
+| `executable_block_inners` | 顶层块中块前上下文确定执行的内层文本清单（控制头收尾/块续接符/`try-catch-finally-else-do` 词尾才出，赋值/参数位/定义头等执行不定不出；北京老陈确定性原则：拿不准不下钻） | text: str | List[str] |
 | `split_statements` / `split_pipeline` | 语句/管道切分（块感知：大括号块内不切 `;`/`&&`/`||`/换行/`|`） | text: str | List[str] |
-| `_brace_events` | 块外花括号事件唯一扫描口（内部，供深度计数与块内层提取共用） | text: str | Iterator[tuple] |
+| `_brace_events` | 块外花括号事件唯一扫描口（内部，供深度计数与块内层提取共用；引号/注释/`${}` 内不产事件，注释跳过走 `_is_comment_start` 同一判据） | text: str | Iterator[tuple] |
 
 > 2026-12-14 小欧 登记：`brace_block_inners` 随花括号块扫描收口首次入清单；深度计数与块提取此前为两份同口径扫描器，已收口为 `_brace_events` 单源。`normalize_persisted_messages` 已迁入 `compaction.assembler` 并公开（见 §3.5），本清单不再记其私有旧名。
 
@@ -1189,6 +1190,7 @@ def my_parse_json(json_str):
 | v5.68 | 2026-12-14 | **函数迁域补登**: `remove_leading_summary_source_labels` 自 assembler 迁入 summary（摘要文本归一归摘要引擎域）、`get_protected_rounds_from_config` 自 split_turn 迁入 agent_utils（配置取值归阈值域），调用方同步改导入，逻辑不变 | 小欧 |
 | v5.69 | 2026-12-14 | **剪枝函数整改补登**: `truncate_tool_results_to_observation_segment` 改名并改末标记截断/不改入参，`keep_valuable_messages` 增 estimator 必填同尺并返回浅拷贝，删 `_msg_cost` 登记行（私有内部改名 `_message_token_cost` 保留供蒸馏），配对/结构锚/时序逻辑不变 | 小欧 |
 | v5.70 | 2026-12-14 22:41:14 | **登记订正**: §3.5 `estimate_tokens` 系数真源改 `agent_utils.CHARS_PER_TOKEN`（原误记 `compaction_constants`，定义在 `agent_utils.py:63`）；`validate_summary_or_return_empty` 的 `template_spec` 改必填关键字参，登记参数列同步补 `*` | 小欧 |
+| v5.71 | 2026-12-14 22:50:57 | **确定性原则收口补登**: §8.10 新增 `executable_block_inners`（只出块前上下文确定执行的块，执行不定不下钻），`_brace_events` 口径补注释态（`_is_comment_start` 同一判据）；`is_path_command` 认子表达式开括号前缀 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

@@ -50,6 +50,7 @@ r"""shell_parse.lexer — shell 命令词法/预处理层(零权限判定) — �
 2026-12-12 - 小欧 - 白名单恢复确认: _PATH_VERBS 删除命令白名单与 is_path_command 闸门恢复至抽取层与段分派层(北京老陈定例, 只拦截白名单删除命令); 严格形态判据不变。
 2026-12-14 - 小欧 - _PATH_VERBS 核查保留原白名单: remove-itemproperty/rp 属注册表属性删除, 按 2026-12-12 定例只入删识别不抽文件路径(交沙箱侧), 与删套动词表分工不同, 不补入(北京老陈令范围核实)。
 2026-12-14 - 小欧 - 花括号扫描收口单源: 新增 _brace_events 块外花括号事件扫描口(引号/${} 跳过规则唯一实现), _split_respect_quotes 深度计数与 brace_block_inners 改共用该事件口, 删除 brace_block_inners 自带扫描循环(此前两份扫描器可静默漂移); 行为由 case 回归(嵌套块/变量花括号/引号内花括号/块内不切分)前后对照不变。
+2026-12-14 - 小欧 - 按北京老陈确定性原则收口: 引号扫描补注释态(# 边界起始整行跳过, 注释内撇号/花括号不再污染块边界); 新增 executable_block_inners 只出块前上下文确定执行的块(控制头/try-catch-finally-else-do/& 调用), 赋值与定义等执行不定块不下钻; is_path_command 认子表达式开括号前缀。拿不准一律不产出(交上层放过), 不猜。
 """
 import os
 import re
@@ -88,7 +89,8 @@ _PATH_UNLIKELY_CHARS = (">", "<", "|")
 # 壳识别线索(动词识别取三壳并集, 识别偏差不影响取全)
 #   2026-10-18 小欧 订正: 原注释称"仅用于 flags 语义与 origin 标注"不实; origin 由各解析器硬编码
 #     (delete/pipe/read/write), flags 取自各自的开关判据, 二者均不读 shell; detect_shell 的返回值
-#     仅作 parse_shell_action 的 shell 形参透传, 当前四个解析器均未消费该形参(YAGNI 死参)。
+#     仅作 parse_shell_action 的 shell 形参透传; 解析器中仅删除特例 find 的工具语义判读消费该形参
+#     (2026-12-14 北京老陈确定性原则: find 在 PS/cmd 是另一工具, 特例只认 bash 型), 其余仍不消费(YAGNI)。
 _BASH_HINT_RE = re.compile(
     r"(?:^|[;&|]\s*)(?:rm|ls|cat|grep|chmod|chown|cp|mv|sed|awk|touch|mkdir|sudo|bash|sh)\b",
     re.IGNORECASE)
@@ -133,11 +135,16 @@ def blank_quotes(text: str) -> str:
     return _blank_out(text or "")
 
 
+def _is_comment_start(text: str, i: int) -> bool:
+    """# 是否注释起点(行首或空白/分隔符后; 引号外由调用方保证): PS/bash 注释到行尾, 其内引号与花括号均不计数 — 小欧-2026-12-14 北京老陈确定性原则"""
+    return text[i] == "#" and (i == 0 or text[i - 1] in " \t\r\n;{}()|&")
+
+
 def _brace_events(text: str) -> Iterator[tuple]:
-    """块外花括号事件唯一扫描口(引号内与 ${} 内不产事件) — 小欧-2026-12-14
+    """块外花括号事件唯一扫描口(引号内、注释内与 ${} 内不产事件) — 小欧-2026-12-14
 
     _split_respect_quotes 的深度计数与 brace_block_inners 共用本口产出的事件:
-    引号/${} 跳过规则只此一份, 两处不再各写一份扫描器而静默漂移。
+    引号/${}/注释跳过规则只此一份, 两处不再各写一份扫描器而静默漂移。
     """
     if not isinstance(text, str):
         return
@@ -149,6 +156,10 @@ def _brace_events(text: str) -> Iterator[tuple]:
             if ch == quote:
                 quote = None
             i += 1
+            continue
+        if _is_comment_start(text, i):
+            j = text.find("\n", i)
+            i = n if j == -1 else j + 1
             continue
         if ch in ("'", '"'):
             quote = ch
@@ -186,6 +197,15 @@ def _split_respect_quotes(text: str, seps) -> List[str]:
             if ch == quote:
                 quote = None
             i += 1
+            continue
+        if _is_comment_start(text, i):
+            # 注释整段入 buf 保原文, 其内引号/分隔符/花括号不参与切分与深度(与 _brace_events 同口径) — 小欧-2026-12-14
+            j = text.find("\n", i)
+            if j == -1:
+                buf.append(text[i:])
+                break
+            buf.append(text[i:j])
+            i = j
             continue
         if ch in ("'", '"'):
             quote = ch
@@ -254,6 +274,38 @@ def brace_block_inners(text: str) -> List[str]:
             depth -= 1
             if depth == 0 and start is not None:
                 inners.append(s[start:idx])
+                start = None
+    return inners
+
+
+def _block_prefix_executes(text: str, brace_idx: int) -> bool:
+    """块前上下文是否确定执行该块: 空前缀/控制头收尾括号/块续接符/try-catch-finally-else-do 词尾 — 小欧-2026-12-14 北京老陈确定性原则(赋值 '=值 {'、参数位、函数定义头等执行不定一律 False)"""
+    prefix = text[:brace_idx].rstrip()
+    if not prefix:
+        return True
+    if prefix[-1] in "){;&":
+        return True
+    return prefix.rsplit(None, 1)[-1].lower() in ("try", "catch", "finally", "else", "do")
+
+
+def executable_block_inners(text: str) -> List[str]:
+    """顶层块中确定会执行的内层文本清单(块前上下文确定才出, 拿不准不猜不下钻) — 小欧-2026-12-14 北京老陈确定性原则"""
+    s = text if isinstance(text, str) else ""
+    inners: List[str] = []
+    depth = 0
+    start = None
+    start_ok = False
+    for idx, ch in _brace_events(s):
+        if ch == "{":
+            if depth == 0:
+                start = idx + 1
+                start_ok = _block_prefix_executes(s, idx)
+            depth += 1
+        elif depth > 0:
+            depth -= 1
+            if depth == 0 and start is not None:
+                if start_ok:
+                    inners.append(s[start:idx])
                 start = None
     return inners
 
@@ -435,7 +487,13 @@ def is_path_command(statement: str) -> bool:
     单一真源: extract_paths 与 parse_shell_action 前置闸门共用。
     """
     tokens = tokenize(statement)
-    return bool(tokens) and tokens[0].strip("\"'").lower() in _PATH_VERBS
+    if not tokens:
+        return False
+    head = tokens[0].strip("\"'")
+    # 子表达式开括号是确定性执行形态((Remove-Item ...) / $(Remove-Item ...)): 机械剥前缀再判, 不猜其余形态 — 小欧-2026-12-14
+    while head.startswith("(") or head.startswith("$("):
+        head = head[1:] if head.startswith("(") else head[2:]
+    return head.lower() in _PATH_VERBS
 
 
 def extract_paths(statement: str, cwd: Optional[str]) -> List[str]:
@@ -587,7 +645,7 @@ def redirect_targets(statement: str, cwd: Optional[str]) -> List[str]:
 __all__ = [
     "PS7", "PS5", "CMD", "BASH", "SHELLS",
     "detect_shell", "prepare", "blank_quotes",
-    "split_statements", "split_pipeline", "tokenize", "brace_block_inners",
+    "split_statements", "split_pipeline", "tokenize", "brace_block_inners", "executable_block_inners",
     "to_absolute", "extract_paths", "shell_extract_abs_win_paths", "is_path_command",
     "pathish", "refpath_like", "split_source_target", "redirect_targets",
     "has_file_redirect",

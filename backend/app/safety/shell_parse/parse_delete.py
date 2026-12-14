@@ -20,11 +20,14 @@
   似是而非或拿不定的构造一律跳过不猜(宁漏勿错); robocopy 仅双操作数确定时取目标端并跳过单个,
   find 只取谓词前的操作数根路径。
 2026-12-14 - 小欧 - 头部补支持解析范围成文(北京老陈令): 承诺边界与不支持范围标注在下方, 无逻辑变更。
+2026-12-14 - 小欧 - 按北京老陈确定性原则收口(定案重申: 只解析能够确定解析的, 搞不清楚的就放过; 宁可放过, 不能错误解析): 块下钻只下确定执行块(executable_block_inners), 跨语句 flags 并集合并废止(各语句原样保留, 精确重复才去重), 递归下钻深度封顶(超限放行不崩), 特例仅确定形态直取(robocopy 目标端独立确定、find 限 bash 型 GNU 语法且操作数边界确定)。
 
 分层: 本文件只出 delete 动作, 不判权限。
 
 支持解析范围(承诺边界 — 小欧-2026-12-14 北京老陈令成文):
 
+北京老陈定案(2026-12-14): 只解析能够确定解析的, 搞不清楚的就放过; 宁可放过, 也不能错误解析和处理。
+落法: 执行上下文不确定(赋值脚本块/函数定义体/注释内块)不下钻; 操作数位置或工具语义不确定(开关夹杂、跨壳同名异义工具)整条放行; 深度超限放行。各语句 flags 按原文绑定, 不跨语句猜测合并。
 确定性原则: 只提取能确定归属的动作与路径; 似是而非、拿不定的构造(动态拼路径、表达式赋值、
 相对位置不定的操作数、引号怪例)一律跳过不猜测, 防假路径误拦正常命令。
 
@@ -34,7 +37,7 @@
   外加 find -delete、robocopy /MIR|/PURGE 特例;
 - 语句形态: 分号与换行、&& 与 || 平铺分隔(引号内与大括号块内不切), 块外管道分段
   (段首删动词正常提取);
-- 块形态: 仅 PowerShell 大括号块(if/foreach/while/try/脚本块, 含嵌套)内的平铺语句,
+- 块形态: 仅 PowerShell 大括号块中执行上下文确定的块(if/foreach/while/try/catch/finally/else/do/& 调用, 含嵌套)内的平铺语句; 赋值脚本块、函数定义体等执行不定的块不下钻(放行),
   递归下钻逐条解析;
 - 路径形态: 盘符绝对路径(含引号内带空格)、相对路径(有 cwd 时补全)、~ 与环境变量开头、
   盘符相对(C:xxx);
@@ -71,6 +74,9 @@ SHELL_DELETE_RE = build_verb_re(DELETE_VERBS_BY_SHELL)
 #   `robocopy src dst /MIR` 镜像会删除目标多余文件, 原只出 write 无 delete。
 _DELETE_SPECIAL_RE = re.compile(
     r"\bfind\b[^|;&]*?\s-delete\b|\brobocopy\b[^|;&]*?\s/(?:mir|purge)\b", re.IGNORECASE)
+
+# 块下钻递归深度上限: 超限视为解析不了, 整条放行(北京老陈确定性原则: 搞不清楚就放过, 不猜不崩) — 小欧-2026-12-14
+_MAX_BLOCK_DEPTH = 32
 
 # 递归删除类(删目录树, 抹除不可逆): 工作区外递归硬拦的判据 — 小欧 2026-10-17
 SHELL_RECURSIVE_DELETE_RES = (
@@ -140,9 +146,10 @@ def _has_delete_special(statement: str) -> bool:
     return bool(_DELETE_SPECIAL_RE.search(lexer.blank_quotes(statement)))
 
 
-def _special_delete_paths(statement: str, cwd) -> List[str]:
-    """删除特例目标路径(确定性直取, 拿不定跳过): robocopy 仅双操作数皆可解析时取目标端(dst),
-    find 只取谓词(-/!/( 开头)之前的根操作数 — 小欧-2026-12-14"""
+def _special_delete_paths(statement: str, shell: str, cwd) -> List[str]:
+    """删除特例目标路径(确定性直取, 拿不定整条放行): robocopy 仅操作数在开关出现前连取两个时取目标端(dst,
+    源可否解析不影响目标确定性); find 仅 bash 型 GNU 语法(-H/-L/-P 引导选项后、首个谓词标记前的根操作数,
+    无根时缺省 '.'; PS/cmd 的 find 是另一工具不认), 其余一律空清单 — 小欧-2026-12-14 北京老陈确定性原则"""
     toks = lexer.tokenize(statement)
     if not toks:
         return []
@@ -151,34 +158,68 @@ def _special_delete_paths(statement: str, cwd) -> List[str]:
         p = lexer.to_absolute(tok, cwd)
         return p if p and lexer.pathish(p, cwd) else None
 
-    if toks[0].lower() == "robocopy":
+    def _cmd_name(tok: str) -> str:
+        # 命令名按基名机械认(& 全路径调用下首词是全路径, 基名仍是确定性语法) — 小欧-2026-12-14
+        name = tok.rsplit("\\", 1)[-1].rsplit("/", 1)[-1].lower()
+        for ext in (".exe", ".cmd", ".bat"):
+            if name.endswith(ext):
+                return name[:-len(ext)]
+        return name
+
+    cmd = _cmd_name(toks[0])
+    if cmd == "robocopy":
         ops = []
         for tok in toks[1:]:
-            if tok.startswith(("/", "-")) or len(ops) == 2:
+            if tok.startswith(("/", "-")):
+                break  # 开关出现在双操作数齐备前 = 位置不确定, 已收集不按序猜语义, 整条放行
+            ops.append(tok)
+            if len(ops) == 2:
                 break  # src/dst 已确定即停, 后续文件规格不猜
-            resolved = _resolve(tok)
-            if resolved is None:
-                return []  # 操作数对不上确定位置, 整条跳过不猜
-            ops.append(resolved)
-        return ops[1:2]
-    if toks[0].lower() == "find":
+        if len(ops) < 2:
+            return []
+        dst = _resolve(ops[1])
+        return [dst] if dst else []
+    if cmd == "find" and shell == BASH:
+        idx = 1
+        while idx < len(toks):
+            tok = toks[idx]
+            if tok in ("-H", "-L", "-P"):
+                idx += 1  # GNU find 路径前全局选项(无参数, 位置确定)
+                continue
+            if tok == "-D":
+                idx += 2  # -D debugopts 带独立参数, 整对跳过
+                continue
+            if tok.startswith("-D") and len(tok) > 2:
+                idx += 1  # -Ddebugopts 附着形态
+                continue
+            break
         out = []
-        for tok in toks[1:]:
-            if tok.startswith(("-", "!", "(")):
+        saw_expr = False
+        while idx < len(toks):
+            tok = toks[idx]
+            if tok.startswith(("-", "!", "(")) or tok.startswith("\\("):
+                saw_expr = True  # 谓词起点(转义括号 \( 同): 操作数边界确定, 此后不取
                 break
             resolved = _resolve(tok)
             if resolved is not None:
                 out.append(resolved)
+            idx += 1
+        if not out and saw_expr:
+            dot = _resolve(".")  # GNU find 无根操作数时缺省根为 '.'(确定语法, cwd 未知则放行)
+            return [dot] if dot else []
         return out
     return []
 
 
-def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
+def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> List[PathAction]:
     """解析一条语句中的删动作, 返回 delete 动作清单 — 小欧 2026-10-18
 
     无删动词且无删除特例 → 空清单。递归/强制开关随每个 delete 动作绑定。
     支持与不支持的解析范围见模块头承诺边界 — 小欧-2026-12-14
+    _depth 为块下钻递归深度(嵌套块套娃): 超过 _MAX_BLOCK_DEPTH 视为解析不了, 整条放行不崩不猜 — 小欧-2026-12-14 北京老陈确定性原则
     """
+    if _depth > _MAX_BLOCK_DEPTH:
+        return []
     intent = lexer.blank_quotes(statement)
     if not (SHELL_DELETE_RE.search(intent) or _has_delete_special(statement)):
         return []
@@ -190,26 +231,21 @@ def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
     _paths = lexer.extract_paths(statement, cwd)
     if _has_delete_special(statement) and not _paths:
         # 2026-12-14 小欧: 特例首词非删动词被抽取闸门拦空, 目标路径按特例语义直取(北京老陈令范围保证) — 小欧-2026-12-14
-        _paths = _special_delete_paths(statement, cwd)
+        _paths = _special_delete_paths(statement, shell, cwd)
     actions = [PathAction(DELETE_KIND, path, dict(flags), origin="delete")
                for path in _paths
                if path.lower() not in redirect]
-    # 2026-12-14 小欧: 块内下钻 — if/foreach 块整条进来时首词非删动词, extract_paths 首词闸门恒空,
-    #   块内删除须逐条递归解析才不漏检; 内层语句自带开关绑定。
-    # 2026-12-14 小欧: 同路径合并改 flags 并集(任一为真即真), 原按路径去重只留先到者, 兄弟块
-    #   (try/catch、if/else)后块的 -Force/-Recurse 被丢弃, 高危删除被降级为普通确认。 — 小欧-2026-12-14
-    merged = {a.path.lower(): a for a in actions}
-    for inner in lexer.brace_block_inners(statement):
+    # 2026-12-14 小欧: 块内下钻 — 只下块前上下文确定执行的块(lexer.executable_block_inners), 赋值脚本块/
+    #   函数定义体/注释内块等执行不定的块不下钻; 动作按各语句原文 flags 保留, 仅路径+flags 精确重复去重,
+    #   不跨语句合并 flags 猜测严重度(北京老陈确定性原则: 搞不清楚的就放过; 下游 _normalize 合并系存量口径)。
+    seen = {(a.path.lower(), a.flags.get("recursive", False), a.flags.get("force", False)) for a in actions}
+    for inner in lexer.executable_block_inners(statement):
         for sub in lexer.split_statements(inner):
-            for act in parse_delete_action(sub, shell, cwd):
-                kept = merged.get(act.path.lower())
-                if kept is None:
-                    merged[act.path.lower()] = act
+            for act in parse_delete_action(sub, shell, cwd, _depth=_depth + 1):
+                key = (act.path.lower(), act.flags.get("recursive", False), act.flags.get("force", False))
+                if key not in seen:
+                    seen.add(key)
                     actions.append(act)
-                    continue
-                for fname, val in act.flags.items():
-                    if val and not kept.flags.get(fname):
-                        kept.flags[fname] = True
     return actions
 
 
