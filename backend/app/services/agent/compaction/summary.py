@@ -48,6 +48,7 @@
 # 2026-12-14 小欧 - 公开化改名: generate_anchored_summary→generate_summary_from_entire_history, generate_chunked_summary→generate_merged_incremental_summary, estimate_feed_tokens→estimate_summary_fed_messages_tokens
 # 2026-12-14 小欧 - 公开化改名续: _valid_summary_or_empty→validate_summary_or_return_empty, _build_feed→_build_summary_request_messages, _sections_complete→_summary_has_all_sections, 变量改名 (逻辑不变, 调用方同步改)
 # 2026-12-14 小欧 - remove_leading_summary_source_labels 自 assembler 迁入 (摘要文本归一归本引擎域, 逻辑不变, 调用方同步改)
+# 2026-12-14 小欧 - 三审整改: validate 的 template_spec 改必填关键字参(删 None 缺省陷阱, 与 _summary_has_all_sections 必填同源, 调用方同步改名参); 往次摘要注入改走 SUMMARY_PREFIX_PREVIOUS 常量(原硬编码字面量); 两生成函数 docstring 旧域 react_cycle 改现行 start_step — 小欧-2026-12-14
 """compaction.summary — 整段历史摘要生成 + 增量消息并入旧摘要生成 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「摘要生成与校验」(调 LLM, 产出摘要文本, 不破坏原库)。
@@ -113,7 +114,7 @@ def remove_leading_summary_source_labels(text: str) -> str:
     return text
 
 
-def validate_summary_or_return_empty(text: str, source_char_count: int = 0, template_spec=None) -> str:
+def validate_summary_or_return_empty(text: str, source_char_count: int = 0, *, template_spec) -> str:  # 2026-12-14 小欧 三审整改: template_spec 改必填关键字参(删 None 缺省陷阱, 与 _summary_has_all_sections 必填同源) — 小欧-2026-12-14
     """摘要结构校验（单函数，两摘要函数共用）— 小欧 2026-10-12; 2026-12-14 公开化改名(原 _valid_summary_or_empty)
 
     任一不过返空串，调用方走现有零退化路径（装配原历史），不改流程：
@@ -182,10 +183,10 @@ async def generate_summary_from_entire_history(llm_agent, messages: List[Dict]) 
     """一次 LLM 调用产出整段历史摘要 — 小欧 2026-08-16
 
     适用场景: 整段历史一次压缩成摘要(当前唯一接入主链路); 长任务跨多轮/续聊需保决策链, 且已放开 R4 零 LLM 原则。
-    使用方法: 由 react_cycle._compact_injected_history await 调用(传 agent + 对话历史); 也可独立对任意消息列表调用。
+    使用方法: 由 start_step._compact_injected_history await 调用(传 agent + 对话历史); 也可独立对任意消息列表调用。 — 小欧-2026-12-14 三审整改订正旧域称
     输入: llm_agent Agent 对象(须含 .llm_client, 用于发起流式调用); messages 对话消息列表。
     输出: str 摘要文本(模板段落 Markdown); 为空表示未产出(上层原样保留历史, 零退化)。
-    前置条件: 由 react_cycle._compact_injected_history await 调用(仅在 start 超窗判定后), 不放宽安全门;
+    前置条件: 由 start_step._compact_injected_history await 调用(仅在 start 超窗判定后), 不放宽安全门; — 小欧-2026-12-14 三审整改订正旧域称
               tools=None 走 Text 模式不触发工具; 首参必须是 agent 对象而非 llm_client
     """
     template_spec = load_summary_template_spec()
@@ -195,7 +196,7 @@ async def generate_summary_from_entire_history(llm_agent, messages: List[Dict]) 
     summary_request_messages = _build_summary_request_messages(messages, tool_content_max_chars)
     summary_request_messages = [{"role": "system", "content": template_spec.template}, *summary_request_messages, {"role": "user", "content": tail}]
     source_char_count = sum(len(str(m.get("content") or "")) for m in messages)
-    return validate_summary_or_return_empty(await call_llm_text_task(llm_agent, summary_request_messages, notice_kind="summarizing"), source_char_count, template_spec)
+    return validate_summary_or_return_empty(await call_llm_text_task(llm_agent, summary_request_messages, notice_kind="summarizing"), source_char_count, template_spec=template_spec)
 
 
 async def generate_merged_incremental_summary(llm_agent, delta_messages: List[Dict],
@@ -214,7 +215,7 @@ async def generate_merged_incremental_summary(llm_agent, delta_messages: List[Di
     tail = template_spec.tail_user
     summary_request_messages: List[Dict] = [{"role": "system", "content": template_spec.template}]
     if previous_summary:
-        summary_request_messages.append({"role": "assistant", "content": f"[往次摘要]: {previous_summary}"})
+        summary_request_messages.append({"role": "assistant", "content": f"{SUMMARY_PREFIX_PREVIOUS}{previous_summary}"})  # 2026-12-14 小欧 三审整改: 前缀走常量真源(原硬编码字面量, 与剥离侧同源) — 小欧-2026-12-14
     tool_content_max_chars = int(get_config().get('tuning.compaction.summary_feed_max_chars', SUMMARY_TOOL_CONTENT_MAX_CHARS))  # 小欧 2026-09-23 compaction配置化
     # 2026-10-31 小欧: 截断循环收口 _build_summary_request_messages(与全量函数/门限估算同一口径) — 小欧-2026-10-31
     summary_request_messages += _build_summary_request_messages(delta_messages, tool_content_max_chars)
@@ -222,4 +223,4 @@ async def generate_merged_incremental_summary(llm_agent, delta_messages: List[Di
     source_char_count = sum(len(str(m.get("content") or "")) for m in delta_messages)
     if previous_summary:
         source_char_count += len(previous_summary)
-    return validate_summary_or_return_empty(await call_llm_text_task(llm_agent, summary_request_messages, notice_kind="summarizing"), source_char_count, template_spec)
+    return validate_summary_or_return_empty(await call_llm_text_task(llm_agent, summary_request_messages, notice_kind="summarizing"), source_char_count, template_spec=template_spec)

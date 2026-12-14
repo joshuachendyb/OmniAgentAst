@@ -64,6 +64,7 @@
 #   matches 空列表截断原因不丢、清孤儿序号 — 小欧-2026-12-14
 # 2026-12-14 小欧 - 两态单选统一(北京老陈令): find/matches/searchtool 三 handler 改为截断与完整二选一呈现
 #   (显示截断或工具层截断任一成立即截断态, 不再同现「✓无截断-完整」与「⚠工具层截断」; searchtool 无原因时补完整标记), case 坐实后整改。
+# 2026-12-14 小欧 - 三审整改: error 帽收回补段作用域(detail 空分支唯一详情不再被 600 帽截断)+省略字符数按实际截断计、补段判据去键名子串、shell 工具层截断与完整标记单选、find/searchtool 空列表保留截断原因、matches str 分支补行列帽 — 小欧-2026-12-14
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -560,6 +561,7 @@ def _format_shell_result(data: dict, llm_data: dict = None) -> str:
     #   _truncated 且正文无内嵌截断说明时补一行(工具层期望 formatter 读该标记); 编码注记在
     #   warning/error 态已由 llm_data.detail 呈现故不重复, 仅 success 态附为注记行 — 小欧-2026-12-14
     _notes = []
+    _tool_truncated = bool(data.get("_truncated"))  # 2026-12-14 小欧 三审整改: 两态单选须认工具层标志本身(正文内嵌标记时注记虽不附, 完整标记亦不得同现) — 小欧-2026-12-14
     if data.get("_truncated") and "[shell输出截断" not in stdout and "[shell输出截断" not in stderr:
         _notes.append("⚠ 输出已截断，内容不完整")
     _enc = str(data.get("_encoding_warning") or "")
@@ -594,9 +596,9 @@ def _format_shell_result(data: dict, llm_data: dict = None) -> str:
     if truncated:
         shown.append("⚠ 已截断")
         shown.append("截断情况：保留%d行,实际 %d 行，截断 %d 行；单行上限 %d 字符（超宽 %d 行尾部截断）" % (max_rows, total, total - max_rows, max_chars, overwide))
-    else:
+    elif not _tool_truncated:
         shown.append("✓ 无截断-完整")
-    shown += _notes  # 2026-12-14 小欧: 截断/编码注记附在两态行之后(北京老陈令) — 小欧-2026-12-14
+    shown += _notes  # 2026-12-14 小欧: 截断/编码注记附在两态行之后(北京老陈令); 工具层截断时完整标记单选让位(截断注记在 _notes 内) — 小欧-2026-12-14
     return "\n".join(shown)
 
 
@@ -869,26 +871,35 @@ def format_llm_observation(data: Any, llm_data: Dict) -> str:
     if _status.get("exec_code") == "error":
         _detail = _status.get("detail", "")
         _extra = ""  # 2026-12-14 小欧 代码复核: 两分支共用同一追加点(DRY) — 小欧-2026-12-14
+        _is_supplement = False  # 2026-12-14 小欧 三审整改: 总量帽只罩补段(detail 非空分支), 唯一详情不截 — 小欧-2026-12-14
         if (not _detail or not str(_detail).strip()) and data:
             _extra = format_data_detail(data, llm_data)
         elif data and isinstance(data, dict):
             # detail 非空: 仅补充 data 中"未被 detail 文本覆盖"的键, 防重复又防遮蔽
             _dtext = str(_detail)
             # 2026-12-14 小欧: 覆盖判据改完整值比对, 原 str(v)[:40] 在前缀命中时会把长值尾部静默丢弃
-            #   (尾部已呈现时又会重复补段); 宁可多补也不丢信息。 — 小欧-2026-12-14
+            #   (尾部已呈现时又会重复补段); 宁可多补也不丢信息。键名子串判据同废(detail 含键名即整键被吞, 三审整改) — 小欧-2026-12-14
             _miss = {
                 k: v for k, v in data.items()
                 if k not in ("success", "params", "hint") and v not in (None, "", [], {})
-                and str(k) not in _dtext and str(v) not in _dtext
+                and str(v) not in _dtext
             }
             if _miss:
                 _extra = format_data_detail(_miss, llm_data)
+                _is_supplement = True
         if _extra:
-            # 2026-12-14 小欧: 恢复补段总量帽(常量归 tool_constants 单源), 超限截断并标注省略字符数。
-            if len(_extra) > OBS_ERROR_SUPPLEMENT_MAX_CHARS:
-                _omitted = len(_extra) - OBS_ERROR_SUPPLEMENT_MAX_CHARS
-                _note = f"\n... (补段超限, 省略 {_omitted} 字符)"
-                _extra = _extra[:OBS_ERROR_SUPPLEMENT_MAX_CHARS - len(_note)] + _note
+            # 2026-12-14 小欧: 补段总量帽(常量归 tool_constants 单源), 超限截断并标注省略字符数;
+            #   帽只罩补段分支——detail 空分支的 _extra 是唯一错误详情, 截断即丢诊断(晚间两分支合流后误罩, 三审整改收回)。
+            #   省略数按实际截断(注记占位后)迭代校准, 不再用原长减帽的近似值。 — 小欧-2026-12-14
+            if _is_supplement and len(_extra) > OBS_ERROR_SUPPLEMENT_MAX_CHARS:
+                _keep = OBS_ERROR_SUPPLEMENT_MAX_CHARS
+                for _ in range(3):
+                    _note = f"\n... (补段超限, 省略 {len(_extra) - _keep} 字符)"
+                    _new_keep = OBS_ERROR_SUPPLEMENT_MAX_CHARS - len(_note)
+                    if _new_keep == _keep:
+                        break
+                    _keep = _new_keep
+                _extra = _extra[:_keep] + f"\n... (补段超限, 省略 {len(_extra) - _keep} 字符)"
             text += f"\n错误详情:\n{_extra}"
         return text
 
@@ -1383,8 +1394,9 @@ def _format_scalar_data(data: dict) -> str:
 def _format_find_results(matches: list, truncated_reason: str = "") -> str:
     """格式化 find 文件搜索结果(行×列: OBS_FIND_MAX_ROWS/CHARS) — 小欧 2026-07-20
     2026-12-14 小欧: 工具层截断原因随形状渲染(与其他 matches 子形状同口径) — 小欧-2026-12-14"""
+    # 2026-12-14 小欧 三审整改: 空列表与 matches 同口径保留截断原因 — 小欧-2026-12-14
     if not matches:
-        return ""
+        return f"⚠ 工具层截断: {truncated_reason}" if truncated_reason else ""
     lines = []
     truncated = False
     for i, m in enumerate(matches):
@@ -1425,8 +1437,9 @@ def _format_searchtool_results(matches: list, truncated_reason: str = "") -> str
       里本就带分类), 反而挤占描述的显示宽度。data.matches 仍保留 category(注入链路依赖它)。
     2026-12-14 小欧: 工具层截断原因随形状渲染(与其余 matches 子形状同口径) — 小欧-2026-12-14
     """
+    # 2026-12-14 小欧 三审整改: 空列表与 matches 同口径保留截断原因 — 小欧-2026-12-14
     if not matches:
-        return ""
+        return f"⚠ 工具层截断: {truncated_reason}" if truncated_reason else ""
     lines = []
     display_truncated = False
     for i, m in enumerate(matches):
@@ -1461,8 +1474,18 @@ def _format_matches(matches: list, truncated_reason: str = "") -> str:
         return f"⚠ 工具层截断: {truncated_reason}" if truncated_reason else ""
     if isinstance(matches[0], str):
         # 2026-12-14 小欧: 与其余分支同口径补两态(原因存在即工具层已截断) - 小欧-2026-12-14
-        body = "\n".join(f"  {m}" for m in matches)
-        return body + (f"\n⚠ 工具层截断: {truncated_reason}" if truncated_reason else "\n✓ 无截断-完整")
+        # 2026-12-14 小欧 三审整改: str 分支补行列帽(OBS_GREP_MAX_ROWS/CHARS, 与 dict 分支同尺), 不再无帽全量且误打完整 — 小欧-2026-12-14
+        _total = len(matches)
+        _over = sum(1 for m in matches if len(str(m)) > OBS_GREP_MAX_ROW_CHARS)
+        _shown = [f"  {str(m)[:OBS_GREP_MAX_ROW_CHARS]}" for m in matches[:OBS_GREP_MAX_ROWS]]
+        if _total > OBS_GREP_MAX_ROWS:
+            _shown.append("⚠ 已截断")
+            _shown.append("截断情况：保留%d行,实际 %d 行，截断 %d 行；单行上限 %d 字符（超宽 %d 行尾部截断）" % (OBS_GREP_MAX_ROWS, _total, _total - OBS_GREP_MAX_ROWS, OBS_GREP_MAX_ROW_CHARS, _over))
+        if truncated_reason:
+            _shown.append(f"⚠ 工具层截断: {truncated_reason}")
+        elif _total <= OBS_GREP_MAX_ROWS:
+            _shown.append("✓ 无截断-完整")
+        return "\n".join(_shown)
     max_rows = OBS_GREP_MAX_ROWS
     max_chars = OBS_GREP_MAX_ROW_CHARS
     is_files_mode = _is_files_mode(matches[0]) if matches else False

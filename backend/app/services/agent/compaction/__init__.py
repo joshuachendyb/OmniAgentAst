@@ -14,16 +14,17 @@
 #   2026-12-14 小欧 - 摘要函数公开化改名同步: generate_anchored_summary→generate_summary_from_entire_history, generate_chunked_summary→generate_merged_incremental_summary; 新增导出 validate_summary_or_return_empty/estimate_summary_fed_messages_tokens (名副其实, 逻辑不变)
 #   2026-12-14 小欧 - 撤销上行新增的 validate/estimate 统一导出 (全仓零包级消费者, 按子模块路径调用即可, 与六备用件取消统一导出收紧口径一致; 函数本体仍公开于 summary 子模块)
 #   2026-12-14 小欧 - 剪枝函数改名同步: use_tool_observation→truncate_tool_results_to_observation_segment (备用件仍不导出, 不改入参浅拷贝与末标记截断另见 prune 头)
+#   2026-12-14 小欧 - 三审整改: 模块能力集补列 normalize_persisted_messages 与 summary 三个子模块路径函数(validate/estimate/remove_leading 不统一导出口径不变, 仅清单对齐实际落点) — 小欧-2026-12-14
 """compaction 压缩/裁剪模块 — 统一导出 — 小欧 2026-08-16 / 小健 2026-08-17
 
 模块能力集(14.9.2 目录树 + 14.9.6 归并总览):
   - 触发判定: trigger.py      CompactionCooldown(should_compact_now 为【备用函数】, 不导出)
   - 剪枝压缩: prune.py        clear_tool_outputs / compress_long_tool_output / prune_tool_output_keeping_tail(摘要降本, 已接入)(use_tool_summary / keep_valuable_messages / truncate_tool_results_to_observation_segment 为【备用函数】, 不导出)
-  - 语义摘要: summary.py      generate_summary_from_entire_history(整段历史一次压缩, 唯一接入主链路) / generate_merged_incremental_summary(增量并入旧摘要, 降本变体)
+  - 语义摘要: summary.py      generate_summary_from_entire_history(整段历史一次压缩, 唯一接入主链路) / generate_merged_incremental_summary(增量并入旧摘要, 降本变体) / validate_summary_or_return_empty / estimate_summary_fed_messages_tokens / remove_leading_summary_source_labels(后三者子模块路径调用, 不统一导出)
   - 固定模板: summary_prompt  不再统一导出(模板真源在 summary_prompt 子模块, 2026-12-12 小欧订正) — 小欧-2026-12-12
   - 保尾切分: split_turn.py   preserve_recent_budget / find_tail_start / truncate_oversized_message
                               / truncate_tool_call_args(第3级: 截工具参数保首)
-  - 装配修剪: assembler.py    remove_dangling_tool_calls / shrink_to_budget(阶梯循环收缩到预算)
+  - 装配修剪: assembler.py    remove_dangling_tool_calls / shrink_to_budget(阶梯循环收缩到预算) / normalize_persisted_messages(持久化归一, 子模块路径调用不统一导出)
                               (split_history_window / get_new_messages_since / inject_compressed_summary 为【备用函数】, 不导出)
   - 专属常量: 见 ../compaction_constants.py(agent 层根, 压缩裁剪核心阈值权威定义; 迁出载体避免 __init__ 重链) — 小健 2026-08-17
 """

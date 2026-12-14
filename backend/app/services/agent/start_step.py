@@ -144,6 +144,7 @@
 # 2026-12-14 小欧 - 公开化改名同步: strip_history_msgs→normalize_persisted_messages, _strip_summary_labels→assembler.remove_leading_summary_source_labels (前缀常量迁 compaction_constants 并保留 re-export), 两个摘要生成函数/估算函数/阈值函数/保护轮数函数同步改名 (名副其实, 逻辑不变)
 # 2026-12-14 小欧 - remove_leading_summary_source_labels 调用改自 compaction.summary, get_protected_rounds_from_config 调用改自 agent_utils (函数迁域同步, 本行补登)
 # 2026-12-14 小欧 - P3-4/P3-1/P2-1 整改: get_protected 惰性导入提顶层(agent_utils 叶子无环); 现行注释旧域 split_turn/assembler 改现行落点 agent_utils/summary; normalize「start/final 共用」订正为现行唯一消费者=start(final 压缩未落码, 设计见[26]), 逻辑不变
+# 2026-12-14 小欧 - 三审整改: _assemble_anchor_delta docstring 阈值函数参数称 (ctx) 改现行 context_window_tokens, 逻辑不变
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -513,7 +514,7 @@ async def _assemble_anchor_delta(agent, context: Optional[Dict[str, Any]]) -> bo
       即"摘要顶掉已压缩的老历史, 原文只保留新增部分", 每段原文至多被压一次, 保真度不低于全量重压。
       2026-10-29 北京老陈令: 本轮产出新摘要时注入件=最后任务usermessage + 新摘要 + delta 段尾部 N 轮
       (delta 整体不注入); 复用/失败回退仍为 [摘要] + delta。
-    关联逻辑: 压缩摘要 limit 与老路同尺(compress_summary_threshold(ctx), 北京老陈 2026-10-14 纠正: 不用
+    关联逻辑: 压缩摘要 limit 与老路同尺(compress_summary_threshold(context_window_tokens), 北京老陈 2026-10-14 纠正: 不用
       COMPACTION_BUFFER —— 它是"输出预留缓冲", 语义不符); 增量压缩复用 generate_merged_incremental_summary;
       失败(取消/异常/校验拒收)回退"旧锚点摘要 + 全量 delta", 比老路的全量历史更省, 链不断。 — 小欧-2026-10-14
       2026-10-31 小欧: 调增量摘要前补窗口闸(与老路同一把尺: estimate_summary_fed_messages_tokens 判 get_summary_overwindow_threshold,

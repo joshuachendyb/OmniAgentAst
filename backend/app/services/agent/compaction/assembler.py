@@ -29,13 +29,15 @@
 #   2026-12-14 小欧 - remove_dangling 空 id 收口: id/tool_call_id 判据由「is not None」改 bool 非空(None 与 "" 同判畸形剪除), 与 _calls_complete「id 非空」docstring 同口径; strip 以 "" 作缺省 id 的配对不再直达 provider(case 坐实后整改)。
 #   2026-12-14 小欧 - 公开化改名: strip_history_msgs→normalize_persisted_messages (参数 prev→persisted_messages), 自 start_step 迁入 remove_leading_summary_source_labels 并公开 (名副其实, 逻辑不变, 调用方同步改)
 #   2026-12-14 小欧 - remove_leading_summary_source_labels 迁出至 compaction.summary (摘要文本归一归摘要引擎域, 本模块只留消息归一与配对修剪, 调用方同步改)
+#   2026-12-14 小欧 - 三审整改: remove_dangling 畸形收口补齐(顶层非 dict 跳过、不可哈希 id 判畸形、合法调用中剥离畸形元素保 content 与完整调用, 半残同删不变); normalize 顶层非 dict 跳过; 头部职责与 docstring 补 normalize、final 共用改如实表述 — 小欧-2026-12-14
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
-职责(SRP): 仅承载「装配」三步:
+职责(SRP): 仅承载「装配」四步:
   - split_history_window: 按 tail_start 切出 {old_head, tail_part, absolute_tail_start}
   - inject_compressed_summary: 用摘要 assistant 消息替换 old_head, 保 system + 摘要 + tail + 最新 task
   - remove_dangling_tool_calls: FC 配对前置修剪(K3, 设计文档 [4] 14.9.6 K3)
     + shrink_to_budget: 阶梯循环收缩到 token 预算(每级后复检, 达标即停, 全程零 LLM)
+  - normalize_persisted_messages: 持久化消息归一(畸形 tool_calls 剥离 + 末尾剪孤儿, start 全量/增量共用) — 小欧-2026-12-14 三审整改补列
 装配语义: tail_start 之后原样保留、之前被摘要覆盖; FC 配对修剪保完整。
 
 装配只编排注入/保留, 摘要生成归 summary; K3 复用既有 _trim_fc_pairs 思路(不重造);
@@ -52,6 +54,7 @@ remove_dangling_tool_calls 与 keep_valuable_messages(C3 prune 删 tool)协同�
 
 字段名口径(以代码为准): tool_calls 参数原文存 `_args_raw`(编辑历史早期写作 `_raw`, 系迁移前旧名)。
 """
+from collections.abc import Hashable  # 2026-12-14 小欧 三审整改: id 合法判据(可哈希且非空) — 小欧-2026-12-14
 from typing import Dict, List, Tuple
 
 from app.logger import logger
@@ -151,33 +154,55 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
     # 2026-12-14 小欧: 畸形元素收口 — id/tool_call_id 为空(None 或 "") 不得在集合中互等放行(原畸形对直达
     #   provider); 非 dict 调用元素同判畸形(直接调用本函数时未经 strip 预过滤); 判据用 bool 与
     #   _calls_complete docstring「id 非空」同口径, strip 以 "" 作缺省 id 时在此一并被剪 — 小欧-2026-12-14
+    # 2026-12-14 小欧 三审整改: 顶层非 dict 元素跳过(原 .get 直崩)、不可哈希 id 判畸形(原入集合 TypeError);
+    #   合法调用集内剥离畸形元素只删坏元素(保 content 与完整调用), 全部畸形则回退 content;
+    #   半残(合法调用缺结果)整条同删不变。 — 小欧-2026-12-14
+    if not isinstance(messages, list):
+        return []
+    messages = [m for m in messages if isinstance(m, dict)]
+
+    def _valid_id(value) -> bool:
+        """id 合法判据: 可哈希且非空(空串/None/list/dict 等畸形同判)。"""
+        return isinstance(value, Hashable) and bool(value)
+
+    def _clean_calls(msg: Dict) -> List[Dict]:
+        """该条 tool_calls 中的合法调用元素(dict 且 id 合法), 非 list 形状恒空。"""
+        calls = msg.get("tool_calls")
+        if not isinstance(calls, list):
+            return []
+        return [tc for tc in calls if isinstance(tc, dict) and _valid_id(tc.get("id"))]
+
     tool_ids = {m.get("tool_call_id") for m in messages
-                if m.get("role") == "tool" and m.get("tool_call_id")}
+                if m.get("role") == "tool" and _valid_id(m.get("tool_call_id"))}
 
     def _calls_complete(msg: Dict) -> bool:
-        """调用元素全部合法(dict 且 id 非空)且都拿到结果, 该决策才判存活。"""
-        calls = msg.get("tool_calls")
-        return bool(calls) and all(
-            isinstance(tc, dict) and bool(tc.get("id")) and tc.get("id") in tool_ids
-            for tc in calls)
+        """合法调用元素全部拿到结果, 该决策才判存活(畸形元素不参与, 由主循环剥离)。"""
+        cleaned = _clean_calls(msg)
+        return bool(cleaned) and all(tc.get("id") in tool_ids for tc in cleaned)
 
     # 2026-12-14 小欧: 调用方集合只认「全部拿到结果而存活」的 assistant — 原按原表全集比对致半残对
     #   (部分调用无结果、已有结果) 的已有结果被留成孤儿; 改为与下方存活判据同源 — 小欧-2026-12-14
     called_ids = {
         tc.get("id")
         for m in messages if m.get("role") == "assistant" and _calls_complete(m)
-        for tc in m["tool_calls"] if isinstance(tc, dict) and tc.get("id")
+        for tc in _clean_calls(m)
     }
     result: List[Dict] = []
     for m in messages:
         if m.get("role") == "assistant" and m.get("tool_calls"):
-            # 只留"全部 tool_calls 都拿到结果"的决策, 防留一个指向不存在结果的调用
+            # 只留"合法 tool_calls 都拿到结果"的决策, 防留一个指向不存在结果的调用;
+            #   畸形元素混入时剥离坏元素保整条(content 与合法调用不陪绑), 半残整条同删
             if _calls_complete(m):
+                cleaned = _clean_calls(m)
+                if len(cleaned) != len(m["tool_calls"]):
+                    m = {**m, "tool_calls": cleaned}
                 result.append(m)
+            elif not _clean_calls(m) and m.get("content"):
+                result.append({k: v for k, v in m.items() if k != "tool_calls"})
             continue
         if m.get("role") == "tool":
             # 只留"确有调用方"的 tool 结果, 防留一条无对应 tool_calls 的孤立结果
-            if m.get("tool_call_id") and m.get("tool_call_id") in called_ids:
+            if _valid_id(m.get("tool_call_id")) and m.get("tool_call_id") in called_ids:
                 result.append(m)
             continue
         result.append(m)
@@ -188,7 +213,7 @@ def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user:
     """把持久化原始消息归一成可喂 LLM 的规范消息(校验+剔除畸形+剪孤儿) — 小欧 2026-10-14; 2026-12-14 改名(原 strip_history_msgs, 名副其实)
 
     适用场景: ① 全量注入历史构建; ② 增量摘要的 delta 段(drop_last_user=False);
-              ③ final 压缩的增量拼装 —— start/final 共用同一实现(单一真源, 防两处漂移)。
+              ③ final 压缩增量拼装的归一落点(final_summary 尚未落码, 落码时复用本实现, 防两处漂移) — 小欧-2026-12-14 三审整改如实表述。
     使用方法: 传持久化原始消息列表(+是否丢末条 user), 返回规范消息列表。
     规则: tool_calls 逐元素 isinstance 校验(非 dict 剥离, 防 provider 400); 末尾统一剪孤儿。
 
@@ -203,12 +228,15 @@ def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user:
     skip_idx = -1
     if drop_last_user:
         for i in range(len(persisted_messages) - 1, -1, -1):
-            if persisted_messages[i].get("role") == "user":
+            if isinstance(persisted_messages[i], dict) and persisted_messages[i].get("role") == "user":
                 skip_idx = i
                 break
     history_msgs = []
     for i, msg in enumerate(persisted_messages):
         if i == skip_idx:
+            continue
+        # 2026-12-14 小欧 三审整改: 顶层非 dict 元素跳过(原 .get 直崩, 与 remove_dangling 同口径) — 小欧-2026-12-14
+        if not isinstance(msg, dict):
             continue
         role = msg.get("role")
         if role == "tool":
