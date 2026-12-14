@@ -13,6 +13,8 @@
   Force 必须是开关 `-Force`, 路径名里的 "Force" 不再误设。
 2026-10-18 - 小欧 - DRY: 删私有 `_has_force`(与 `shell_has_force_delete` 函数体逐字重复),
   parse_delete_action 改用公开口 `shell_has_force_delete`(单一真源)。
+2026-12-14 - 小欧 - 块内删除下钻: parse_delete_action 递归块内语句逐条解析(if/foreach 块整条时
+  首词闸门恒空致块内删除漏检), 去重合并; 全量测试块内删除红项修复(北京老陈令)。
 
 分层: 本文件只出 delete 动作, 不判权限。
 """
@@ -105,6 +107,42 @@ def _has_delete_special(statement: str) -> bool:
     return bool(_DELETE_SPECIAL_RE.search(lexer.blank_quotes(statement)))
 
 
+def _brace_block_inners(text: str) -> List[str]:
+    """顶层 {} 块内层文本清单(引号与 ${} 变量花括号不计数, 与 lexer 块感知同口径) — 小欧-2026-12-14"""
+    s = text or ""
+    inners: List[str] = []
+    depth = 0
+    start = None
+    quote = None
+    i, n = 0, len(s)
+    while i < n:
+        ch = s[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and s[i + 1] == "{":
+            j = s.find("}", i + 2)
+            i = j + 1 if j != -1 else n
+            continue
+        if ch == "{":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start is not None:
+                inners.append(s[start:i])
+                start = None
+        i += 1
+    return inners
+
+
 def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
     """解析一条语句中的删动作, 返回 delete 动作清单 — 小欧 2026-10-18
 
@@ -118,9 +156,19 @@ def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
     # 2026-10-18 小欧: 重定向目标(`> log.txt`)是写动作, 不该落删线;
     #   从抽取结果中剔除, 交 _parse_segment 追加的写套动作判定。
     redirect = {p.lower() for p in lexer.redirect_targets(statement, cwd)}
-    return [PathAction(DELETE_KIND, path, dict(flags), origin="delete")
-            for path in lexer.extract_paths(statement, cwd)
-            if path.lower() not in redirect]
+    actions = [PathAction(DELETE_KIND, path, dict(flags), origin="delete")
+               for path in lexer.extract_paths(statement, cwd)
+               if path.lower() not in redirect]
+    # 2026-12-14 小欧: 块内下钻 — if/foreach 块整条进来时首词非删动词, extract_paths 首词闸门恒空,
+    #   块内删除须逐条递归解析才不漏检; 内层语句自带开关绑定, 按路径去重合并 — 小欧-2026-12-14
+    seen = {a.path.lower() for a in actions}
+    for inner in _brace_block_inners(statement):
+        for sub in lexer.split_statements(inner):
+            for act in parse_delete_action(sub, shell, cwd):
+                if act.path.lower() not in seen:
+                    seen.add(act.path.lower())
+                    actions.append(act)
+    return actions
 
 
 __all__ = ["parse_delete_action", "SHELL_DELETE_RE", "DELETE_VERBS_PS", "DELETE_VERBS_CMD",
