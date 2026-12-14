@@ -78,7 +78,7 @@ from app.safety.path_dir_lists import (  # 2026-10-19 小欧 - 目录名单收�
 from app.safety.safety_result import SafetyLevel, SafetyResult  # 契约: 安全层单源
 from app.safety.shell_parse import parse_shell_action
 from app.safety.shell_parse.action import DELETE_KIND, READ_KIND, WRITE_KIND, PathAction
-from app.safety.shell_parse.parse_delete import shell_has_destructive_delete
+# shell_has_destructive_delete 已删(北京老陈令删繁, 谓词正则删除) — 小欧-2026-12-14
 
 # shell 元字符: 出现即视为畸形路径, 通道 B fail-closed 硬拦(> < | 与换行 \r \n)
 #   2026-10-18 小欧 订正: 注释原误列 "/"(正斜杠是合法路径分隔, 拦它会误伤全部正斜杠路径), 改注释不改代码。
@@ -239,16 +239,13 @@ def check_shell_permission(tool_name: str, params: Dict[str, Any]) -> SafetyResu
     #   因赋值与删除分属两段而恒判缺库, 整条被拒。
     #
     # 因此本分支【只记日志, 不产生任何控制流】——它不是判定, 只是可观测记录。
-    #   删除动词本身已由 shell_has_destructive_delete 识别;
+    #   删除动词本身已由解析层识别;
     #   能解析出的目标照常在下方 _judge_actions 判权限(禁区拦 / 工作区外授权);
     #   解析不出的一律放行, 不得在此处或任何后续位置补拦截/兜底/改判 needs_confirm。
     #
     # 若将来要收紧, 只能从"提升解析能力"(lexer 认更多形态)入手, 不得回退到"解析不出即拒"。
     # ─────────────────────────────────────────────────────────────────────────
-    if shell_has_destructive_delete(normalized) and not any(a.kind == DELETE_KIND for a in actions):
-        logger.warning(
-            f"[shell_path_check] 高危删除未解析出目标路径(放行, 依铁律不拦截): "
-            f"command={command.strip()[:200]}")
+    # (原高危观测日志分支随谓词删除, 放行铁律不变, 下方照常判权限) — 小欧-2026-12-14
     # 【判定】逐动作判权限(删线优先)
     judged = _judge_actions(actions, command)
     return judged if judged is not None else SafetyResult.pass_result()

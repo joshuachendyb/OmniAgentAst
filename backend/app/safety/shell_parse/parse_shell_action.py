@@ -32,11 +32,9 @@ from typing import List, Optional
 
 from app.safety.shell_parse import lexer
 from app.safety.shell_parse.action import DELETE_KIND, READ_KIND, WRITE_KIND, PathAction
-from app.safety.shell_parse.parse_delete import (
+from app.safety.shell_parse.parse_delete import (  # 谓词 shell_has_* 已删(北京老陈令删繁) — 小欧-2026-12-14
     SHELL_DELETE_RE,
     parse_delete_action,
-    shell_has_force_delete,
-    shell_has_recursive_delete,
 )
 from app.safety.shell_parse.parse_move import SHELL_MOVE_RE, SHELL_RENAME_RE, parse_move_action
 from app.safety.shell_parse.parse_read import READ_RE, parse_read_action
@@ -135,12 +133,9 @@ def parse_shell_action(command: str, shell_type: Optional[str] = None,
             # 管道继承: 下游删/搬移段无显式路径时, 取上游读段产物路径为删除目标
             if not segment_actions and upstream_reads:
                 segment_intent = lexer.blank_quotes(segment)
-                if SHELL_DELETE_RE.search(segment_intent) or SHELL_MOVE_RE.search(segment_intent):
-                    # 2026-10-18 小欧: 继承出的 delete 原 flags 全空, 使递归属性被绕过;
-                    #   按下游段文本绑定 recursive/force, 与 parse_delete_action 同口径。
-                    pipe_flags = {"recursive": shell_has_recursive_delete(segment),
-                                  "force": shell_has_force_delete(segment)}
-                    segment_actions = [PathAction(DELETE_KIND, p, dict(pipe_flags), origin="pipe")
+                # 删除管道继承已删(北京老陈确定性原则: 删除目标来自上游运行时输入不可确定 → 放行); 仅搬移继承保留, flags 不猜 — 小欧-2026-12-14
+                if SHELL_MOVE_RE.search(segment_intent):
+                    segment_actions = [PathAction(DELETE_KIND, p, {"recursive": False, "force": False}, origin="pipe")
                                        for p in upstream_reads]
             for action in segment_actions:
                 if action.kind == READ_KIND:

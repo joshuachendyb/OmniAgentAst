@@ -61,7 +61,6 @@
 - 极端引号怪例(反引号转义、单引号双写、here-string)导致的块边界误判。
 静态解析对动态构造原理上不可完备, 本层为多层防线中的路径提取层。
 """
-import re
 from typing import Dict, List
 
 from app.safety.shell_parse import lexer
@@ -76,81 +75,12 @@ DELETE_VERBS_BASH = ("rm", "rmdir", "unlink", "shred")
 DELETE_VERBS_BY_SHELL: Dict[str, tuple] = {PS: DELETE_VERBS_PS, CMD: DELETE_VERBS_CMD, BASH: DELETE_VERBS_BASH}
 SHELL_DELETE_RE = build_verb_re(DELETE_VERBS_BY_SHELL)
 
-# 删套特例: 无独立删动词但确实不可逆删除: 批量删/镜像删
-#   2026-10-18 小欧: `find C:\\work -name *.tmp -delete` 原被判纯读;
-#   `robocopy src dst /MIR` 镜像会删除目标多余文件, 原只出 write 无 delete。
-_DELETE_SPECIAL_RE = re.compile(
-    r"\bfind\b[^|;&]*?\s-delete\b|\brobocopy\b[^|;&]*?\s/(?:mir|purge)\b", re.IGNORECASE)
+# 特例正则路由 _DELETE_SPECIAL_RE/_has_delete_special 已删(北京老陈令删繁: 直调 _special_delete_paths 严格提取, 不做正则预筛) — 小欧-2026-12-14
 
 # 块下钻递归深度上限: 超限视为解析不了, 整条放行(北京老陈确定性原则: 搞不清楚就放过, 不猜不崩) — 小欧-2026-12-14
 _MAX_BLOCK_DEPTH = 32
 
-# 递归删除类(删目录树, 抹除不可逆): 工作区外递归硬拦的判据 — 小欧 2026-10-17
-SHELL_RECURSIVE_DELETE_RES = (
-    # PS: Remove-Item/rm/del + -Recurse + -Force; -Recurse:$false 不算递归
-    re.compile(r"(?:Remove-Item|rm|del|ri|erase)\s+.*?-Recurse\b(?!:\$false\b).*\b-?Force\b", re.IGNORECASE),
-    # PS: Remove-Item/rm + -Recurse(排除显式 -Recurse:$false)
-    re.compile(r"(?:Remove-Item|rm|del|ri|erase)\s+(?:.*?-Recurse\b(?!:\$false\b))", re.IGNORECASE),
-    # PS 字母flag: rm -rf(等价于 -Recurse -Force)
-    re.compile(r"(?:Remove-Item|rm|ri|erase|del)\s+.*?-[rR][fF]\b", re.IGNORECASE),
-    # PS 字母flag 分离形态: rm -r -f
-    re.compile(r"(?:Remove-Item|rm|ri|erase|del)\s+.*?-[rR]\b.*?-[fF]\b", re.IGNORECASE),
-    # bash: rm -r(递归删目录树, 无 -f 也算)
-    re.compile(r"\brm\b.*?-[rR]\b", re.IGNORECASE),
-    # CMD: del /s(递归删文件)
-    re.compile(r"\bdel\b.*?/s\b", re.IGNORECASE),
-    # CMD: rd /s(递归删目录)
-    re.compile(r"\brd\b.*?/s\b", re.IGNORECASE),
-    # CMD: rmdir /s(递归删目录)
-    re.compile(r"\brmdir\b.*?/s\b", re.IGNORECASE),
-    # bash: rm -rf /(递归删根路径)
-    re.compile(r"\brm\b.*?-rf\s+/", re.IGNORECASE),
-)
-
-# 强制删除类(仅 Force, 非递归): 只供 shell_has_destructive_delete 使用, 不作递归判据
-#   2026-10-18 小欧: Force 必须是开关(-Force), 否则路径名里的 "Force" 会误设标志。
-SHELL_FORCE_DELETE_RES = (
-    re.compile(r"(?:Remove-Item|rm|del|ri|erase)\s+.*?-Force\b", re.IGNORECASE),
-    re.compile(r"\bdel\b.*?/f\b", re.IGNORECASE),
-)
-
-# 高危删除全集(递归 + 强制): shell_has_destructive_delete 的判据
-SHELL_DESTRUCTIVE_DELETE_RES = SHELL_RECURSIVE_DELETE_RES + SHELL_FORCE_DELETE_RES
-
-
-def shell_has_recursive_delete(command: str) -> bool:
-    r"""这条命令是否含"递归删除"(删目录树) — 小欧 2026-10-17
-
-    用途: 本模块把 recursive 随动作绑定, 最终喂入 delete_path_check.delete_permission,
-          使"工作区外递归=硬拦"在 shell 通道生效。
-    口径: 只认递归开关(Recurse / -rf / -r -f / del|rd|rmdir /s / rm -rf /);
-          不含 Force 单开关(-Force/del /f 非递归, 应落普通确认, 不得误升为递归硬拦)。
-    """
-    return any(rx.search(command or "") for rx in SHELL_RECURSIVE_DELETE_RES)
-
-
-def shell_has_destructive_delete(command: str) -> bool:
-    r"""这条命令是不是高危删除(递归/强制/带开关) — 小欧 2026-10-16
-
-    干什么用: 供 shell_path_check.check_shell_permission 做 fail-closed 处理:
-              高危删除若解析不出任何删路径(如 `rm -rf /`, 路径提取只认 Windows 绝对路径),
-              说明无从判权限, 一律硬拦 system。判据成立才拒, 不是"高危即拒"。
-    口径    : 只认"删除动词 + 递归/强制/s 开关"组合; 普通 `rm C:\x` 不算(走普通删线)。
-    """
-    return any(rx.search(command or "") for rx in SHELL_DESTRUCTIVE_DELETE_RES)
-
-
-def shell_has_force_delete(command: str) -> bool:
-    """这条命令是否含强制删除开关(-Force / del /f) — 小欧 2026-10-18
-
-    公开口: 供 parse_shell_action 管道继承的 delete 动作绑定 force 标志。
-    """
-    return any(rx.search(command or "") for rx in SHELL_FORCE_DELETE_RES)
-
-
-def _has_delete_special(statement: str) -> bool:
-    """语句是否命中不可逆删除特例(find -delete / robocopy /MIR) — 小欧 2026-10-18"""
-    return bool(_DELETE_SPECIAL_RE.search(lexer.blank_quotes(statement)))
+# 谓词正则表与 shell_has_* 已删(北京老陈令删繁: flags 只由严格式开关原文绑定, 不做命令级正则扫描) — 小欧-2026-12-14
 
 
 def _special_delete_paths(statement: str, shell: str, cwd) -> List[str]:
@@ -329,13 +259,10 @@ def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> 
         paths, flags = flat
         return [PathAction(DELETE_KIND, path, dict(flags), origin="delete") for path in paths]
     actions: List[PathAction] = []
-    if _has_delete_special(statement):
-        flags = {"recursive": shell_has_recursive_delete(statement),
-                 "force": shell_has_force_delete(statement)}
-        actions = [PathAction(DELETE_KIND, path, dict(flags), origin="delete")
-                   for path in _special_delete_paths(statement, shell, cwd)]
-        if actions:
-            return actions
+    _special = _special_delete_paths(statement, shell, cwd)  # 直调严格提取(正则预筛已删, 提取器内部守卫定夺) — 小欧-2026-12-14
+    if _special:
+        return [PathAction(DELETE_KIND, path, {"recursive": False, "force": False}, origin="delete")
+                for path in _special]
     # 2026-12-14 小欧: 块内下钻 — 只下块前上下文确定执行的块(lexer.executable_block_inners), 赋值脚本块/
     #   函数定义体/注释内块等执行不定的块不下钻; 动作按各语句原文 flags 保留, 仅路径+flags 精确重复去重,
     #   不跨语句合并 flags 猜测严重度(北京老陈确定性原则: 搞不清楚的就放过; 下游 _normalize 合并系存量口径)。
@@ -351,6 +278,4 @@ def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> 
 
 
 __all__ = ["parse_delete_action", "SHELL_DELETE_RE", "DELETE_VERBS_PS", "DELETE_VERBS_CMD",
-           "DELETE_VERBS_BASH", "DELETE_VERBS_BY_SHELL",
-           "SHELL_RECURSIVE_DELETE_RES", "SHELL_FORCE_DELETE_RES", "SHELL_DESTRUCTIVE_DELETE_RES",
-           "shell_has_recursive_delete", "shell_has_destructive_delete", "shell_has_force_delete"]
+           "DELETE_VERBS_BASH", "DELETE_VERBS_BY_SHELL"]
