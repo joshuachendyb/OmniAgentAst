@@ -1,3 +1,71 @@
+1.18.9
+发布时间: 2026-12-15 07:32:14 - OmniAgent-2026-12-15
+
+## 1.18.9汇总 从上一个 tag v1.18.8(2026-12-12)以来全部 60 个 commit(feat 1 / fix 23 / docs 19 / refactor 17); 本批主线: ①后台任务统一信封与响应模型收口: 总线发布校验与 Hub payload 单槽(result/runtime 同槽)、bg-tasks 三 GET 统一外壳并按 kind 子模型收严、task_constant 任务域常量单源、R1/R2 与三线改名、HITL 待处理项 paths 单源派生; ②后台任务前端浮层与壳层整改: 图标浮层交互模型统一与失效口径单源、终态计时冻结与 elapsedAt 三路校准、Layout 壳层 SRP 拆分; ③压缩与裁剪链路整改: 冷却出生状态订正、价值判定四路信号合成、FC 轮蒸馏与观察收敛、两函数末标记截断与同尺计量、start 函数公开化改名与迁域、Final 压缩方案 [26] 全量核查对账; ④shell 删除解析确定性收口: 块内删除下钻、删形态扫描与谓词正则、留三型 verb 平铺与确定执行块下钻(robocopy/find 特例删除)、三审错误解析与 P3 收口; ⑤assembler 与观察输出收口: 半残配对同删、空 id 判据、截断与完整标记单选、error 帽补段; ⑥文档 [21][23][26] 系列一致性订正
+### 1.18.9.1 新增功能
+[feat] feat:prune.py,observation_formatter.py,tool_constants.py,compaction_constants.py FC轮蒸馏与观察收敛新增、错误详情统一与handler形状键收口、data形状契约铁规与tool规范同步 - 小欧-2026-12-14
+### 1.18.9.2 缺陷修复
+[fix] fix:ContextOverviewCard.tsx 上下文浮层删数据行重复渲染的inject_context.compressed(压缩率成品文字在段右侧与数据行末尾各显一次,删数据行那份只保留段右侧)+文件头编辑历史补一条 - 小欧-2026-12-12
+[fix] fix:BgTaskIcon.tsx,PillShell.tsx,PillTip.tsx,BgHoverPopover.tsx,BgOutputPanel.tsx,ChatToolbar.tsx,ToolCallLine.tsx,bgTaskState.ts,bgTasksStore.ts,ChatPage等13个前端文件 后台任务图标浮层UI整改(交互模型统一:鼠标悬停延迟开合/点击切换,触屏不再双重开合;失联口径单源isEffectiveStale暂停与终态不算失联;sweepStale不标暂停任务;状态文案单源failed统一已失败;终态输出缓存LRU上限100;同kind序号O(n)预计算;阶段着色抽resolvePhaseColor;浮层秒拍随开关启停;定位失败可见提示;复制路径失败态;打开时焦点移入对话框;PillTip动作改原生button;顶栏隐藏链累计token) - 小欧-2026-12-12
+[fix] fix:trigger.py,message_builder.py 冷却初始状态订正:CompactionCooldown出生_since_last由0改cooldown_rounds(出生即冷却完毕)+新增reset_ready();reset_per_run的mark_compacted复位改reset_ready(新任务出生不再被冷却误拦头5轮,注入超100K首轮调用前即可裁;原每run归零使每个新任务恒冷5轮,340K注入等到第6轮才首裁,DB时间线铁证) - 小欧-2026-12-13
+[fix] fix:trigger.py,message_builder.py P3整改:__init__改调reset_ready()消除就绪哨值双写(DRY)+allow()明示先自增再严格大于不变式锁住哨值耦合+reset_per_run的docstring订正(原计数保留跨会话误述与每run冷却复位矛盾) - 小欧-2026-12-13
+[fix] fix:start_step.py,ContextOverviewCard.tsx 已注入摘要来源标签贴标题行、正文Earlier Tasks换行顶格(后端前缀加\\n+前端标题正文同行) - 小欧-2026-12-13
+[fix] fix:conftest.py 测试侧建表DDL对齐生产schema(chat_tasks补owner_boot_id/owner_pid/heartbeat_at三列,消除共享conn no such column) - 小欧-2026-12-13
+[fix] fix:ChatToolbar.tsx 图标上下不居中与新建会话按钮不靠右根治:包图标span加display:flex+alignItems:center脱离行盒基线居中+按钮marginLeft:auto钉死最右(图标只在其左侧向左生长,无任务时不再漂左;有任务态布局与改前一致) - 小欧-2026-12-13
+[fix] fix:text_codec.py 候选评分对严格解码零损坏的utf候选豁免rare罚分(阿拉伯/希腊等小语种文本被GB18030全字节可解码抢判乱码,严格解码零损坏本身即字节层证据,BOM签名可信门与legacy候选判据不变) - 小欧-2026-12-13
+[fix] fix:event_bus.py,task_hub.py,task_registry.py,hitl_confirmation.py,hitl_question.py,webpush_sink.py,shell_background.py,subagent_runner.py,BgHoverPopover.tsx,bgTasksStore.ts,Layout/index.tsx 统一信封整改:总线publish_event加信封校验(业务六事件缺payload键拒发,事件常量与落库集合单源前移)+Hub事实键与单一payload收口(result/runtime同槽,adapter内容进payload,状态无内容null)+心跳间隔收口单源heartbeat_interval_s+前端信封解包同步 - 小欧-2026-12-13
+[fix] fix:chat_routes.py,models.py,task_hub.py,BgOutputPanel.tsx,bgTasksStore.ts,task.api.ts bg-tasks三GET端点统一响应模型:(success,message,data)外壳+response_model挂载(BgTasksResponse/BgTaskRuntimeResponse,BgTaskItem台账公开投影白名单,payload按kind透传不设错型校验),前端解包同步data层 - 小欧-2026-12-13
+[fix] fix:models.py 嵌套采样子形状补导入期单源断言(BgTaskDelegateCurrent.model_fields == task_constant.NESTED_RUNTIME_KEYS[delegate][current]),与顶层RUNTIME_PAYLOAD_KEYS断言同口径,漂移在启动即失败不再靠运行期500发现 - 小欧-2026-12-13
+[fix] fix:hitl_confirmation.py,HitlPendingPill.tsx,useLayoutLifecycle.ts,hitlPendingStore.ts HITL待处理项路径定位整改:list与广播改由paths单源派生path(原读不存在的entry.path恒空)+paths全量下发与interact帧trust_paths同口径+前端信封解析与store承接并显路径末段(多路径标等N处,全文走title)+去非空断言+rebuild比较收口displayKey(paths等显示字段变化必刷新) - 小欧-2026-12-13
+[fix] fix:parse_delete.py 块内删除下钻递归解析(if/foreach块内Remove-Item不再漏检,按路径去重合并) - 小欧-2026-12-14
+[fix] fix:parse_shell_action.py,parse_delete.py,lexer.py 生产入口闸门放行块内与特例删除下钻、find与robocopy目标路径直取、支持解析范围成文标注 - 小欧-2026-12-14
+[fix] fix:parse_delete.py 确定性原则落实(特例只取确定操作数,拿不定整条跳过不猜) - 小欧-2026-12-14
+[fix] fix:assembler.py remove_dangling半残FC对同删(调用方集合改认存活assistant,已有结果不再留孤儿直达provider) - 小欧-2026-12-14
+[fix] fix:parse_delete.py,assembler.py,observation_formatter.py,tool_constants.py,start_step.py 块内删除同路径flags取并集/畸形FC元素收口/error补段总量帽恢复/matches截断原因与两态统一/strip_history_msgs迁入assembler - 小欧-2026-12-14
+[fix] fix:lexer.py,assembler.py,observation_formatter.py,start_step.py,observation_builder.py 空id判据收口/花括号扫描单源事件口/截断满完整两态单选统一,头部历史与FUNCTIONS补登,附调试笔记与Final压缩方案文档 - 小欧-2026-12-14
+[fix] fix:observation_formatter.py,assembler.py,summary.py,observation_builder.py,start_step.py,parse_shell_action.py,__init__.py,FUNCTIONS.md,[26]Final压缩摘要方案说明 error帽收回补段作用域且省略数按实截计/补段判据去键名子串/shell工具层截断与完整标记单选/matches-str分支补行列帽/find-searchtool空列表保留截断原因/assembler畸形收口补齐保content半残同删不变/validate改必填关键字参/往次前缀走常量单源/旧域注释与登记文档订正 - 小欧-2026-12-14
+[fix] fix:lexer.py,parse_delete.py,FUNCTIONS.md 按北京老陈确定性原则收口(只解析能够确定解析的搞不清楚就放过宁可放过不能错误解析): 原则写入头部承诺边界/块下钻只下确定执行块赋值脚本块与函数定义体及注释内块不下钻/扫描补注释态注释内撇号与花括号不污染块边界/递归下钻深度封顶超限放行/废止跨语句flags并集合并各语句原样保留精确重复才去重/特例仅确定形态robocopy目标端独立确定且全路径基名认命令find限bash型GNU引导选项与谓词边界确定/子表达式开括号认删命令 - 小欧-2026-12-14
+[fix] fix:parse_delete.py,parse_shell_action.py,FUNCTIONS.md 自审收口目标参数重复指定与值位开关整条放过表达式段整条放过不落入其它解析器产错动作 - 小欧-2026-12-14
+[fix] fix:parse_delete.py,lexer.py,FUNCTIONS.md 三审错误解析收口尾注剥离注册表动词不入平铺集bash大小写敏感根相对放过env赋值守卫扩大小写与CMDset - 小欧-2026-12-14
+[fix] fix:observation_formatter.py,assembler.py,prune.py,FUNCTIONS.md 三审复验收口matches列截断不打完整标记dict形单调用与normalize同口径锚前缀走常量真源导入行格式订正 - 小欧-2026-12-14
+### 1.18.9.3 重构与文档
+[refactor] refactor:proc_io.py,execute_shell_command.py verdict无消费方死代码清理(subprocess.run纯文本等价)+cmd分支bat编码流程图注释同步_bat_encoding - 小欧-2026-12-13
+[docs] docs:[21]shell后台任务前端显示分析说明 V1.14代码事实对账整改(state/reason混列订正/flush屏障与SSE重试/WebPush只推kind=chat终态/浮层行序与按钮钉右/isEffectiveStale单源/行号刷新)+V1.15第10章按技术特点重编(17条问题归位只述机制)+V1.16第9章改为图1-18线框帧呈现 - 小欧-2026-12-13
+[docs] docs:[11][13][21]后台任务架构与前端显示文档订正(V1.17起统一信封口径与代码事实对账)+新增[23]后台tool前端显示整改事项分析与[24]统一信封整改代码三堂会审报告 - 小欧-2026-12-13
+[refactor] refactor:Layout/index.tsx,LayoutHeader.tsx,LayoutSidebar.tsx,useLayoutInit.ts,useLayoutLifecycle.ts,useSidebarMode.ts,ShortcutPanel/index.tsx,App.tsx 壳层SRP拆分:顶栏迁LayoutHeader/侧栏双形态迁LayoutSidebar/侧栏模式迁useSidebarMode/初始化骨架门迁useLayoutInit/生命周期订阅迁useLayoutLifecycle(均复制原样仅改导入与props注入),AppLayout与ShortcutPanel改具名导出,/clear /help空条目与空分支双删;三堂会审整改ShortcutPanel导出尾随空行格式 - 小欧-2026-12-13
+[docs] docs:[21]统一信封与响应模型口径订正+[24]统一信封三堂会审报告删除(结论已并入[21]) - 小欧-2026-12-13
+[refactor] refactor:models.py,chat_routes.py,task.api.ts,bgTasksStore.ts,BgOutputPanel.tsx bg-tasks payload收严:按kind判别子模型(shell/delegate字段与采样器及前端类型逐字段对齐,extra=ignore剥离未知字段防500,未知kind置null不造假,delegate序列化省略None但保current显式null)+reconcile加count一致性校验(截断/错配快照保留增量不清空)+删零调用getBgTaskCurrent(YAGNI,/current端点保留直查)+BgOutputPanel加载三态判别与按taskKey隔离(修无台账空白/终态null不入缓存/切换串显) - 小欧-2026-12-13
+[docs] docs:[21]响应模型收严订正(payload按kind子模型/三态序列化/reconcile一致性校验/BgOutputPanel三态判别口径同步) - 小欧-2026-12-13
+[docs] docs:[11][13][21][23] 四文档统一信封与GET统一外壳口径同步:[23]新增V1.3-GET外壳闭合+V1.4第2章浮层两场景信息分工+V1.5 chat事件与GET统一账+V1.6节奏三条线定版+V1.7二级三级分界订正+V1.8三级划出本轮范围+V1.9三级标注复核+V1.10一致性12条整改;[11]v2.12/[13]v1.32/[21]V1.19 GET外壳回填订正 - 小欧-2026-12-13
+[refactor] refactor:task_hub.py,task_registry.py,event_bus.py,constants.py,stream_orchestrator.py,chat_routes.py,useLayoutLifecycle.ts,BgHoverPopover.tsx,bgTasksStore.ts,task.api.ts R1+R2+三线改名:心跳跳过无采样记录(chat恒null死流量消除,保活由事件流ping独立承担)+started/status载荷收口build_started_data/build_status_data单一构造口(四处调用同源)+三线心跳常量改名区分(值与配置键线缆字段零变更);前端删chat心跳丢弃分支+浮层打开拉/current补新鲜帧(hbSeq水位防迟到覆盖单飞)+delegate二级六项承接(tool_calls/current/status) - 小欧-2026-12-13
+[docs] docs:[21][23] R1/R2/三线改名与浮层双场景分工口径回填(心跳跳过无采样/构造口收口/三线常量改名/[23]§2浮层两场景) - 小欧-2026-12-13
+[refactor] refactor:task_hub.py,event_bus.py,sessions.py,chat_routes.py,bgTasksStore.ts,task.api.ts 后台任务全链路整改(bg-tasks三GET统一外壳/output改名result,事件总线发布校验,Hub台账状态权威,shell采样与前端浮层同口径)+注释编辑历史审查整改 - 小欧-2026-12-13
+[refactor] refactor:task_constant.py 新建任务域常量单一真源(事件名/KIND/事实键/采样键集/状态词表/保活分页及私有实现常量全归拢,子模型字段导入期断言守恒,删PAYLOAD_REQUIRED_EVENTS/STATES死常量) - 小欧-2026-12-13
+[refactor] refactor:task_constant.py,task_hub.py,lifecycle_journal.py,event_bus.py,sessions.py,models.py,chat_routes.py,task.api.ts,session.api.ts,time.ts,runningTasksStore.ts,chatStreamStore.ts 后台任务P2/P3综合整改(回放字段改名表REPLAY_FIELD_RENAMES补HITL与started旧帧映射+采样键与类型双执法递归净化且不改入参+snapshot锁外取retain并删_runtime_state死参+RunningTaskItem时间列可空防500+前端ChatTaskRowBase基座单源两投影扩展与时间可空承接) - 小欧-2026-12-13
+[docs] docs:[11] v2.13端点改名现行正文订正(/output改名/result三处现行表述同步,第十章历史快照保留旧名) - 小欧-2026-12-13
+[docs] docs:lifecycle_journal/task_constant 注明回放归一旧帧日落删除节点 - 小欧-2026-12-13
+[docs] docs:[21]shell后台任务前端显示分析说明 V1.22全面对账整改(V1.22)+V1.23 HITL pending path恒空整改口径回填 - 小欧-2026-12-13
+[docs] docs:[21]shell后台任务前端显示分析说明 V1.29新增§1.4设计守则(后端组装/前端渲染,label按{name,value}后端单点收口)+§10.2 shell消息与端点payload逐端复核清单 - 小欧-2026-12-13
+[docs] docs:[21]shell后台任务前端显示分析说明 V1.30-V1.38新增第11章shell收尾构造与payload条目统一规范(result/runtime两槽定版,build_shell_outcome唯一构造口,摘要五段与detail/限时字段口径,§1.4前端职责订正) - 小欧-2026-12-14
+[docs] docs:[21]shell后台任务前端显示分析说明 V1.39章节结构调整后全文一致性订正(失效引用§10.3/§10.4改§13.1/§14.1,§1.4适用范围改§7-§14,§13.1.2取消端点订正为/chat/stream/cancel/{task_id},§12-§14标题与占位标记统一) - 小欧-2026-12-14
+[refactor] refactor:prune.py,compaction_constants.py,FUNCTIONS.md,task_hub.py,BgHoverPopover.tsx,bgTasksStore.ts keep_valuable_messages价值判定改四路信号合成(基线分保留为下限+报错/裁定/写类工具内容信号VALUE_SIGNAL_*单源+后文引用+时序位置-成本惩罚,error加分只给tool输出,结构锚扩至摘要锚前缀,组分取组内最高分整组装箱)+task_hub elapsed_s终态按finished_at冻结不再增长+前端elapsedAt锚点三路承接与浮层偏差>3s才以后端elapsed_s外推校准(终态不校准) - 小欧-2026-12-14
+[docs] docs:[21]shell后台任务前端显示分析说明 V1.53全文一致性核查订正+V1.54章节归并(§1.3.1 HITL明细/§11.2受理终局帧/§11.3 tool_cancel更名)+V1.55恢复误删V1.29-V1.39版本历史行并订正§1.3标题HTL为HITL(三堂会审整改) - 小欧-2026-12-14
+[docs] docs:[21]shell后台任务前端显示分析说明 按北京老陈裁定删除无用的V1.29-V1.39版本历史行(V1.55行改为如实记述该裁定及§1.3标题HTL订正HITL,更正上一提交的误恢复) - 小欧-2026-12-14
+[docs] docs:[23]后台tool前端显示的整改事项分析 新增第4章整改清单(Q01~Q74问题索引+4.1总清单对账+逐项要点+实施顺序与验收)V1.17删改6项重编号+V1.18双向对账 - 小欧-2026-12-14
+[refactor] refactor:lexer.py,parse_delete.py,bgTasksStore.ts 花括号块扫描收口lexer单源+elapsedAt三路口径注释 - 小欧-2026-12-14
+[refactor] refactor:agent_utils.py,split_turn.py,summary_prompt.py,summary.py,compaction_constants.py,assembler.py,__init__.py,history_loader.py,start_step.py,message_builder.py,stream_orchestrator.py,storage.py,FUNCTIONS.md,[26]Final压缩摘要方案说明 start用函数公开化改名+注释与编辑历史整改+P3三项复核收尾 - 小欧-2026-12-14
+[docs] docs:FUNCTIONS.md,message_builder.py 六段登记与(ctx)残留文字纠正对齐七段模板与参数改名 - 小欧-2026-12-14
+[refactor] refactor:agent_utils.py,assembler.py,split_turn.py,summary.py,message_builder.py,start_step.py,FUNCTIONS.md,[26]Final压缩摘要方案说明 函数迁域(remove_leading归summary、get_protected归agent_utils)+六段(ctx)文字纠正 - 小欧-2026-12-14
+[docs] docs:[26]Final压缩摘要方案说明 基于最新代码全量核查整改(六段过期表述/引用行号/§12恢复待确认/草案早跳过门)升V1.31 - 小欧-2026-12-14
+[refactor] refactor:prune.py,__init__.py,FUNCTIONS.md,[26]Final压缩摘要方案说明 两函数整改(use_tool改名truncate末标记截断/keep_valuable estimator同尺)+信号修正+补测试 - 小欧-2026-12-14
+[refactor] refactor:parse_delete.py,lexer.py,FUNCTIONS.md 删形态扫描留五式确定解析废止全语句路径扫描主路径只留PS平铺CMD平铺bash平铺robocopy规范形find的GNU规范形与确定执行块下钻其余整条放过env同文本赋值跳过展开防错径 - 小欧-2026-12-14
+[refactor] refactor:parse_delete.py,parse_shell_action.py,shell_path_check.py,FUNCTIONS.md 删不能100%正确的谓词正则与路由函数删除shell_has三函数与谓词正则表特例正则预筛高危观测分支与删除管道继承flags只由严格式开关原文绑定放行铁律不变 - 小欧-2026-12-14
+[refactor] refactor:parse_delete.py,parse_shell_action.py,FUNCTIONS.md 留三型verb表为作用域单一真源严格式verb集由表派生删SHELL_DELETE_RE正则与意图早退门各段自判判不出即空清单 - 小欧-2026-12-14
+[docs] docs:parse_delete.py 三型动词表标注北京老陈定案(就解析这些务必百分之百正确宁可不能解析也不能解析错误) - 小欧-2026-12-14
+[refactor] refactor:parse_delete.py,FUNCTIONS.md 减少功能删除robocopy与find特例解析只留三型verb平铺与确定执行块下钻其余整条放过 - 小欧-2026-12-14
+[docs] docs:parse_delete.py 审查修正注释错误并补齐四轮编辑历史删谓词删早退门自审收口删特例 - 小欧-2026-12-14
+[refactor] refactor:parse_delete.py,lexer.py,parse_shell_action.py,FUNCTIONS.md 三审P3收口(P3-1现行注释旧域订正/P3-2 seen死初始化改空集/P3-3 v5.71重复行合并/P3-4五式条目补M4M5废止注) - 小欧-2026-12-14
+
 1.18.8
 发布时间: 2026-12-12 21:20:04 - OmniAgent-2026-12-12
 
