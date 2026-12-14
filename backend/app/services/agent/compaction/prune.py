@@ -45,6 +45,7 @@
 #   2026-12-14 小欧 详情标记收口(北京老陈令): _OBS_DETAIL_MARKERS 只保留详情/错误详情两段(与 observation_formatter
 #     同一通道), 不再保留已下线的 JSON 补丁段标记 — 小欧-2026-12-14
 #   2026-12-14 小欧 - 两函数整改: use_tool_observation 改名 truncate_tool_results_to_observation_segment 并改末标记截断与不改入参浅拷贝, keep_valuable_messages 增 estimator 必填改同一把尺并返回浅拷贝, _msg_cost 改名 _message_token_cost 保留供蒸馏用 (配对/结构锚/时序逻辑不变, 调用方同步改)
+#   2026-12-14 小欧 - 函数名改回 use_tool_observation (截断长名不够顺口, 北京老陈定; 末标记截断与不改入参浅拷贝逻辑保留不变)
 """compaction.prune — C3 剪枝压缩 + use_tool_summary + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
@@ -53,7 +54,7 @@
 函数关系:
   - clear_tool_outputs: 通用清零旧 tool output, 保留 tool_call 参数(零 LLM)。
   - use_tool_summary: 复用工具层已 stash 的 `_summary` 做一行语义摘要(DRY 升级)。
-  - truncate_tool_results_to_observation_segment: tool 结果只留 llm_data 观察段(丢 data 详情段), 结构与 FC 配对不动, 不改入参元素。
+  - use_tool_observation: tool 结果只留 llm_data 观察段(丢 data 详情段), 结构与 FC 配对不动, 不改入参元素。
   - compress_long_tool_output: 通用字符串级摘要兜底(无 per-tool 模板, 依赖前置 stash `_summary` 缺位时回溯首段)。
   - keep_valuable_messages: 按价值权重保留, 预算内先丢低价值 FC 轮(保真增强, FC 对原子不可拆)。
   - distill_fc_rounds: 指定 FC 轮区间内整轮折叠为索引消息(轮级蒸馏, 保留轮次语义, 不产生 dangling FC 对)。
@@ -184,8 +185,8 @@ def use_tool_summary(messages: List[Dict]) -> List[Dict]:
 _OBS_DETAIL_MARKERS = ("\n错误详情:", "\n详情:")
 
 
-def truncate_tool_results_to_observation_segment(messages: List[Dict]) -> tuple[List[Dict], int]:
-    """tool 结果只留 llm_data 观察段, 丢弃 data 详情段; assistant 与 FC 配对不动 — 小欧 2026-12-14; 2026-12-14 改名(原 use_tool_observation)并改末标记截断与不改入参
+def use_tool_observation(messages: List[Dict]) -> tuple[List[Dict], int]:
+    """tool 结果只留 llm_data 观察段, 丢弃 data 详情段; assistant 与 FC 配对不动 — 小欧 2026-12-14; 2026-12-14 改末标记截断与不改入参(函数名定回 use_tool_observation)
 
     适用场景: FC 轮里 tool 正文远大于结构化观察时, 保留"观察行/状态/参数/metrics"骨架,
               丢掉由 data 渲染的详情(命中明细/文件清单/错误堆栈补充)。
