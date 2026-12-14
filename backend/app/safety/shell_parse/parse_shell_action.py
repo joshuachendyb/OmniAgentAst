@@ -53,11 +53,13 @@ def _parse_segment(statement: str, shell: str, cwd) -> List[PathAction]:
     if not lexer.is_path_command(statement):
         # 2026-12-14 小欧: 块内删除与删除特例首词非删动词, 须直达删除解析下钻与特例提取,
         #   否则 if/foreach 块与 find/robocopy 在生产入口被闸门拦死(北京老陈令范围保证);
-        #   删除解析内部以删动词/特例正则自闸, 非删除语句恒空返回不放大 — 小欧-2026-12-14
+        #   删除解析内部以严格式自闸(动词集+全 token 归类), 非删除语句恒空返回不放大 — 小欧-2026-12-14
         actions = parse_delete_action(statement, shell, cwd)
         if actions and lexer.has_file_redirect(statement):
             actions = actions + parse_write_action(statement, shell, cwd)
         return actions
+    if any(any(ch in t for ch in '$(){}@') for t in lexer.tokenize(statement)):
+        return []  # 表达式段整条放过: 落入其它解析器形态扫描会产错动作(北京老陈确定性原则) — 小欧-2026-12-14
     for parser in _SEGMENT_PARSERS:
         actions = parser(statement, shell, cwd)
         if actions:

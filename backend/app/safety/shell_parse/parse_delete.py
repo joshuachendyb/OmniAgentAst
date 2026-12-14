@@ -168,6 +168,7 @@ def _flat_operands(statement: str, shell: str, cwd):
         if verb not in _PS_FLAT_VERBS:
             return None
         i = 1
+        seen_target = False  # -Path/-LiteralPath 重复指定运行时报错, 解析收双收即错 → 整条放过(见下收口) — 小欧-2026-12-14
         while i < len(toks):
             tok, low = toks[i], toks[i].lower()
             if low == "-recurse":
@@ -179,8 +180,9 @@ def _flat_operands(statement: str, shell: str, cwd):
                 i += 1
                 continue
             if low in ("-path", "-literalpath"):
-                if i + 1 >= len(toks):
-                    return None
+                if i + 1 >= len(toks) or toks[i + 1].startswith("-") or seen_target:
+                    return None  # 值缺失/值位是开关/目标参数重复指定: 归属不定整条放过 — 小欧-2026-12-14
+                seen_target = True
                 p = _operand(toks[i + 1])
                 if p is None:
                     return None
