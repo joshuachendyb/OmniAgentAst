@@ -1,3 +1,10 @@
+1.18.10
+发布时间: 2026-12-15 07:44:18 - OmniAgent-2026-12-15
+
+## 1.18.10汇总 从上一个 tag v1.18.9(2026-12-15)以来全部 1 个 commit(refactor 1); 本批主线: prune 函数 truncate_tool_results_to_observation_segment 改回 use_tool_observation(北京老陈定, 末标记截断与不改入参行为不变), [26] 文档一致性整改(V1.34)与 §3.4 final/start 差异对照表(V1.35)及版本历史行恢复
+### 1.18.10.1 重构与文档
+[refactor] refactor:prune.py,__init__.py,FUNCTIONS.md,[26]Final压缩摘要方案说明 truncate_tool_results_to_observation_segment改回use_tool_observation(北京老陈定,末标记截断与不改入参行为不变)+[26]一致性整改V1.34与§3.4对照表V1.35及版本历史恢复 - 小欧-2026-12-15
+
 1.18.9
 发布时间: 2026-12-15 07:32:14 - OmniAgent-2026-12-15
 
