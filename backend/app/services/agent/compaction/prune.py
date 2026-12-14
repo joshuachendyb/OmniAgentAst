@@ -37,21 +37,31 @@
 #   2026-12-14 小欧 keep_valuable_messages 价值判定改造(北京老陈令): 由纯 role 六档拍脑袋权重改为
 #     基线分(_value_weight 保留为下限) + 内容信号(报错/裁定词/写类工具)+ 后文引用 + 时序位置 - 成本惩罚
 #     四路修正(修正值归 compaction_constants.VALUE_SIGNAL_*), 装箱排序改组有效分; 分组/原序还原不变 — 小欧-2026-12-14
+#   2026-12-14 小欧 新增 distill_fc_rounds(北京老陈令): 指定 FC 轮区间, 区间内每整轮折叠为一条索引
+#     assistant 消息(轮级蒸馏, 非消息级压缩); 私有辅助 _round_digest/_result_brief/_args_brief/_clip_inline/_size_text,
+#     常量归 compaction_constants.DISTILL_*; 未接线, 零行为变化 — 小欧-2026-12-14
+#   2026-12-14 小欧 新增 use_tool_observation(北京老陈令): tool 结果只留 llm_data 观察段, 丢弃 data 详情段
+#     (详情/错误详情/诊断补充), assistant 与 FC 配对不动; 原文存 _raw 并标 _compressed; 未接线, 零行为变化 — 小欧-2026-12-14
+#   2026-12-14 小欧 详情标记收口(北京老陈令): _OBS_DETAIL_MARKERS 只保留详情/错误详情两段(与 observation_formatter
+#     同一通道), 不再保留已下线的 JSON 补丁段标记 — 小欧-2026-12-14
 """compaction.prune — C3 剪枝压缩 + use_tool_summary + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
-职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
+职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
 依据: [4] 14.9.3②(clear_tool_outputs) / 14.9.6 C2(use_tool_summary) / 14.9.6 T1 策略(keep_valuable_messages)
       / compress_long_tool_output 设计)。
 
 函数关系:
   - clear_tool_outputs: 通用清零旧 tool output, 保留 tool_call 参数(零 LLM, [4] 14.9.3②)。
   - use_tool_summary: 复用工具层已 stash 的 `_summary` 做一行语义摘要(DRY 升级, [4] 14.9.6 C2 推荐)。
+  - use_tool_observation: tool 结果只留 llm_data 观察段(丢 data 详情段), 结构与 FC 配对不动。
   - compress_long_tool_output: 通用字符串级摘要兜底(无 per-tool 模板, 依赖前置 stash `_summary` 缺位时回溯首段)。
   - keep_valuable_messages: 按价值权重保留, 预算内先丢低价值 FC 轮(T1 保真增强, FC 对原子不可拆)。
+  - distill_fc_rounds: 指定 FC 轮区间内整轮折叠为索引消息(轮级蒸馏, 保留轮次语义, 不产生 dangling FC 对)。
 
 全部纯规则零 LLM; 复用既有 `_compressed` 防重复标记; 常量不硬编码(DRY);
 内部标记 `_summary`/`_compressed`/`_pruned`/`_raw` 由 prepare_messages_for_llm 与 `_temp_*` 同段剥离。
 """
+import json
 import logging
 import math
 import re
@@ -63,6 +73,12 @@ from app.services.agent.agent_utils import (
     estimate_tokens,  # 2026-10-30 小欧: chars→token 唯一实现(原私有 _released_tokens, DRY); 2026-10-31 迁 agent_utils
 )
 from app.services.agent.compaction_constants import (
+    DISTILL_ARG_CHARS,  # 2026-12-14 小欧: FC 轮蒸馏门槛与索引行各段截长 — 小欧-2026-12-14
+    DISTILL_ERROR_CHARS,
+    DISTILL_HEAD_CHARS,
+    DISTILL_INTENT_CHARS,
+    DISTILL_MAX_LINES,
+    DISTILL_ROUND_MIN_CHARS,
     PRUNE_MINIMUM_TOKENS,
     PRUNE_PROTECT_TOKENS,
     TOOL_SUMMARY_HEAD_CHARS,  # 2026-10-29 小欧: 原文摘要头部截长(魔法数字清账)
@@ -156,6 +172,49 @@ def use_tool_summary(messages: List[Dict]) -> List[Dict]:
                 msg["content"] = f"[tool-summary] {summ}"
                 msg["_compressed"] = True
     return messages
+
+
+# ---- 观察段收敛: tool 结果只留 llm_data 渲染段(丢 data 详情) — 小欧-2026-12-14 ----
+
+# data 详情段的追加标记(与 observation_formatter.format_llm_observation 的拼接一一对应):
+#   "\n详情:"(成功/警告) / "\n错误详情:"(错误)。
+# 只在换行后匹配, 降低工具正文里出现同样字样的误切概率。
+_OBS_DETAIL_MARKERS = ("\n错误详情:", "\n详情:")
+
+
+def use_tool_observation(messages: List[Dict]) -> tuple[List[Dict], int]:
+    """tool 结果只留 llm_data 观察段, 丢弃 data 详情段; assistant 与 FC 配对不动 — 小欧 2026-12-14
+
+    适用场景: FC 轮里 tool 正文远大于结构化观察时, 保留"观察行/状态/参数/metrics"骨架,
+              丢掉由 data 渲染的详情(命中明细/文件清单/错误堆栈补充)。
+    使用方法: 对 conv 消息列表调用, 原地改 role=tool 的 content, 返回 (同一列表, 释放 token 估算)。
+    输入: messages 消息列表。
+    输出: (处理后同一列表, 释放的 token 估算 int); 被收敛消息带 `_raw`(原 content) 与 `_compressed=True`。
+    前置条件: 无; 无详情标记、content 非 str/空、切完不省 token 的消息原样跳过(天然幂等)。
+    2026-12-14 小欧: data_text 是 LLM 与历史回放的唯一文本源, 故只切其尾部详情段、绝不整条删除;
+      与 use_tool_summary 的区别——后者只留一行 `_summary`, 本函数留整个 llm_data 渲染段
+      (summary+action+status+metrics), 信息更全、压缩率更低; 两者互斥选用, 不叠加接线。 — 小欧-2026-12-14
+    """
+    released = 0
+    for msg in messages:
+        if msg.get("role") != "tool":
+            continue
+        raw = msg.get("content")
+        if not isinstance(raw, str) or not raw:
+            continue
+        cuts = [raw.find(mark) for mark in _OBS_DETAIL_MARKERS if mark in raw]
+        cut = min(cuts) if cuts else -1
+        if cut <= 0:
+            continue
+        kept = raw[:cut].rstrip()
+        saved = estimate_tokens(raw) - estimate_tokens(kept)
+        if saved <= 0:
+            continue
+        MessageBuilder.keep_full_raw(msg, raw)
+        msg["content"] = kept
+        msg["_compressed"] = True
+        released += saved
+    return messages, released
 
 
 # ---- C3 策略实现: compress_long_tool_output 通用摘要兜底(设计文档) —————
@@ -354,3 +413,142 @@ def keep_valuable_messages(messages: List[Dict], budget_tokens: int) -> List[Dic
             used += cost
     # 按原始下标升序还原(保 LLM 阅读时序)
     return [messages[i] for i in sorted(kept_idx)]
+
+
+# ---- FC 轮级蒸馏: 指定轮区间整轮折叠为索引消息(北京老陈令) — 小欧-2026-12-14 ----
+
+
+def _clip_inline(text: object, limit: int) -> str:
+    """单行化并截长(whitespace 归一 + 省略号), 索引行各字段共用 — 小欧-2026-12-14"""
+    flat = " ".join(str(text or "").split())
+    return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
+def _args_brief(tc: Dict) -> str:
+    """工具参数摘要: 关键键 k=v 优先, 无关键键退整串, 总长 DISTILL_ARG_CHARS — 小欧-2026-12-14"""
+    raw = (tc.get("function") or {}).get("arguments")
+    data = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            data = None
+    if isinstance(data, dict):
+        keyed = [f"{k}={_clip_inline(data[k], DISTILL_ARG_CHARS)}"
+                 for k in ("path", "file", "file_path", "cmd", "command", "query", "url")
+                 if data.get(k) is not None]
+        if keyed:
+            return _clip_inline(", ".join(keyed), DISTILL_ARG_CHARS)
+        pairs = [f"{k}={v}" for k, v in data.items() if isinstance(v, (str, int, float, bool))]
+        if pairs:
+            return _clip_inline(", ".join(pairs), DISTILL_ARG_CHARS)
+    if isinstance(raw, str):
+        return _clip_inline(raw, DISTILL_ARG_CHARS)
+    return _clip_inline(json.dumps(data, ensure_ascii=False) if data is not None else "", DISTILL_ARG_CHARS)
+
+
+def _result_brief(msgs: List[Dict]) -> Dict:
+    """一组 tool 结果的体积/首行/错误行/成败(错误行按 _ERROR_MARKERS 取首条) — 小欧-2026-12-14"""
+    text = "".join(str(m.get("content") or "") for m in msgs)
+    line_list = text.splitlines()
+    head = next((ln.strip() for ln in line_list if ln.strip()), "")
+    err = next((ln.strip() for ln in line_list
+                if any(mark in ln.casefold() for mark in _ERROR_MARKERS)), "")
+    return {"chars": len(text), "lines": len(line_list) if text else 0,
+            "head": head, "err": err, "ok": not err}
+
+
+def _size_text(chars: int, lines: int) -> str:
+    """体积文案: ≥1024 字符折 KB, 否则原字符数; 均带行数 — 小欧-2026-12-14"""
+    size = f"{chars / 1024:.1f}KB" if chars >= 1024 else f"{chars}字符"
+    return f"{size}/{lines}行"
+
+
+def _round_digest(messages: List[Dict], unit: List[int], round_no: int) -> str:
+    """一轮 FC → 一条索引文本: [FCn] 意图 | 工具(参数) → 成败 | 体积 | 首行 | 错误行 — 小欧-2026-12-14
+
+    多调用逐行列出(最多 DISTILL_MAX_LINES 行), 其余折成 …(+N 调用);
+    索引是目录卡: 保留"做过什么/成没成/错在哪", 丢正文细节。
+    """
+    head_msg = messages[unit[0]]
+    intent = _clip_inline(head_msg.get("content") or "", DISTILL_INTENT_CHARS)
+    header = f"[FC{round_no}]" + (f" 意图: {intent}" if intent else "")
+    calls = [tc for tc in (head_msg.get("tool_calls") or []) if isinstance(tc, dict)]
+    segs: List[str] = []
+    for tc in calls[:DISTILL_MAX_LINES]:
+        name = (tc.get("function") or {}).get("name") or "?"
+        results = [messages[j] for j in unit
+                   if messages[j].get("role") == "tool" and messages[j].get("tool_call_id") == tc.get("id")]
+        if not results:
+            segs.append(f"{name}({_args_brief(tc)}) → 无结果")
+            continue
+        brief = _result_brief(results)
+        seg = f"{name}({_args_brief(tc)}) → {'成功' if brief['ok'] else '失败'} | {_size_text(brief['chars'], brief['lines'])}"
+        if brief["head"]:
+            seg += f" | 首: \"{_clip_inline(brief['head'], DISTILL_HEAD_CHARS)}\""
+        if brief["err"] and brief["err"] != brief["head"]:
+            seg += f" | 错: \"{_clip_inline(brief['err'], DISTILL_ERROR_CHARS)}\""
+        segs.append(seg)
+    if len(calls) > len(segs):
+        segs.append(f"…(+{len(calls) - len(segs)} 调用)")
+    if not segs:
+        return header
+    return header + " | " + segs[0] + "".join(f"\n  | {s}" for s in segs[1:])
+
+
+def distill_fc_rounds(messages: List[Dict], from_round: int, to_round: int = 1,
+                      *, keep_raw: bool = False) -> tuple[List[Dict], int, int]:
+    """指定 FC 轮区间, 把区间内每一整轮折叠为一条索引 assistant 消息 — 小欧 2026-12-14
+
+    适用场景: loop 远期历史只删不压时, 用接近删除的体积保留"做过什么/成没成/错在哪"的骨架;
+              区间由调用方指定(如 M-N..1 = 保护区之外全部), 本函数不做"该不该蒸"的策略判断。
+    使用方法: 对 conv 消息列表调用, 返回 (新列表, 释放 token 估算, 实际蒸馏轮数);
+              有改动时必须用返回值覆盖原历史, 无改动时原样返回入参列表。
+    输入: messages 消息列表; from_round/to_round FC 轮序号(1 基, 自最前面数, 两端可反, 越界夹取);
+          keep_raw 是否把被替换整组原文存进索引消息的 `_round_raw`(默认否)。
+    输出: (处理后列表, 释放 token 估算 int, 蒸馏轮数 int)。
+    前置条件: 无; 只处理以 assistant(tool_calls) 开头的 FC 原子单元(fc_atomic_units 分组),
+              组内总字符 < DISTILL_ROUND_MIN_CHARS 或蒸后不省 token 的轮原样跳过。
+    2026-12-14 小欧: 整组原子替换(assistant 决策 + 全部 tool 结果 → 一条不带 tool_calls 的
+      assistant 索引), 两端同时移除, 不产生 dangling FC 对, 无需 remove_dangling_tool_calls;
+      轮号按当前列表现算, 已蒸过的轮不占号, 调用方每轮重算端点即可。 — 小欧-2026-12-14
+    """
+    int_from, int_to = int(from_round), int(to_round)
+    lo, hi = min(int_from, int_to), max(int_from, int_to)
+    units = fc_atomic_units(messages)
+    rounds = [u for u in units
+              if messages[u[0]].get("role") == "assistant" and messages[u[0]].get("tool_calls")]
+    lo, hi = max(1, lo), min(len(rounds), hi)
+    if lo > hi:
+        return messages, 0, 0
+    replace_at: Dict[int, Dict] = {}
+    drop: Set[int] = set()
+    released = 0
+    for round_no in range(lo, hi + 1):
+        unit = rounds[round_no - 1]
+        group = [messages[j] for j in unit]
+        if sum(len(str(m.get("content") or "")) for m in group) < DISTILL_ROUND_MIN_CHARS:
+            continue
+        index_msg: Dict = {"role": "assistant",
+                           "content": _round_digest(messages, unit, round_no),
+                           "_distilled": True}
+        if keep_raw:
+            index_msg["_round_raw"] = group
+        before = sum(_msg_cost(m) for m in group)
+        after = _msg_cost(index_msg)
+        if before <= after:
+            continue
+        replace_at[unit[0]] = index_msg
+        drop.update(unit[1:])
+        released += before - after
+    if not replace_at:
+        return messages, 0, 0
+    out: List[Dict] = []
+    for i, msg in enumerate(messages):
+        if i in replace_at:
+            out.append(replace_at[i])
+        elif i in drop:
+            continue
+        else:
+            out.append(msg)
+    return out, released, len(replace_at)

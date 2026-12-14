@@ -48,6 +48,7 @@
 # 2026-12-06 小欧 - 读不了的文件(safe_read_lines 返回 error)不再静默跳过: 收进 unreadable_files
 #   并在 llm_data.warning 显性列出(旧实现 return 无声, 用户以为"没有匹配"其实是没读成)。
 # 2026-12-09 23:42 小欧 - 三修(全仓404可疑拆解驱动): ①无后缀/未知后缀统一内容级二进制探测(is_binary_file纯扩展名对无后缀恒False, ruff缓存哈希文件曾逃逸误报编码可疑); ②正文替换符分桶 replacement_files(判定干净且整体strict可解码者=正文字面损坏, 更换encoding无用; 采样外真损坏仍入suspect_files); ③遍历剪枝改走 is_skip_dir(精确名单+改名venv前缀) — 小欧-2026-12-09
+# 2026-12-14 小欧 - 路由注释同步(北京老陈令): _format_matches 新增 truncated_reason 参数随附渲染 — 小欧-2026-12-14
 """
 F7: grep_file_content — 搜索文件内容
 
@@ -512,15 +513,15 @@ async def grep(
         # ---- observation_formatter route -------------------------------------------
         # branch: #9 matches (grep subtype)
         # trigger: "matches" in data → ms[0] 含 "file" 键
-        # handler: _format_matches(ms)
-        # file:    observation_formatter.py:152-178
+        # handler: _format_matches(ms, data.get("truncated_reason", "")) — 工具层截断原因随附渲染
+        # file:    observation_formatter.py _format_matches
         # ------------------------------------------------------------------------------
         return build_warning(data=data, llm_data=llm_data)
     # ---- observation_formatter route -------------------------------------------
     # branch: #9 matches (grep subtype)
     # trigger: "matches" in data → ms[0] 含 "file" 键
-    # handler: _format_matches(ms)
-    # file:    observation_formatter.py:152-178
+    # handler: _format_matches(ms, data.get("truncated_reason", "")) — 工具层截断原因随附渲染
+    # file:    observation_formatter.py _format_matches
     # ------------------------------------------------------------------------------
     return build_success(data=data, llm_data=llm_data)
 

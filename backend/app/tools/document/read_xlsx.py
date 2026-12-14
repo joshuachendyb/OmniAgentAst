@@ -33,6 +33,7 @@
 # 2026-10-20 05:27 小欧 - FIX: _read_csv_stdlib_inner 的 rows/headers 初化移入编码尝试循环内——
 #   原在循环外, 长文件前次编码读入的部分行在 UnicodeDecodeError 换编码重读时不被清空,
 #   下次尝试叠加造成数据重复(实测3000行文件读出5499行/2498条重复)
+# 2026-12-14 小欧 - 路由注释同步(北京老陈令): 多 sheet 改走专属分支逐表渲染、工作表名由 handler 呈现, 原注不再成立 — 小欧-2026-12-14
 """
 D4: read_xlsx — 读取Excel/CSV/XLS文档
 
@@ -306,10 +307,10 @@ def read_xlsx(path: str, sheet_name: Optional[str] = None) -> Dict[str, Any]:
         # — 小欧 2026-07-06 18:46:13
         # =============================================================================
         # ---- observation_formatter route -------------------------------------------
-        # branch:  read_xlsx 专属(单sheet/CSV headers+rows) /  scalar fallback(多sheet)
-        # trigger: action.tool=="read_xlsx" 且 "headers" in data and "rows" in data
-        # handler: _format_xlsx_result(data, llm_data) — 专属  全量展示(无显示域行/列截断, read_xlsx 无offset分页); 两态说明仅反映 Tool 层 truncated
-        # note:    多sheet返回 {"sheets": [...], "sheet_names": [...]}, 无headers/rows, 走  fallback
-        # file:    observation_formatter.py
+        # branch:  read_xlsx 专属(headers+rows 单表 / sheets 多表同分支逐表渲染)
+        # trigger: action.tool=="read_xlsx" 且 (headers+rows 在 data 中 或 "sheets" 在 data 中)
+        # handler: _format_xlsx_result(data, llm_data) — 专属渲染工作表名(sheet_name/sheet_names)、表头与全量行; 两态说明仅反映 Tool 层 truncated
+        # note:    多sheet返回 {"sheets": [...], "sheet_names": [...]}, 由专属分支逐表渲染(2026-12-14 小欧同步, 此前走标量兜底)
+        # file:    observation_formatter.py _format_xlsx_result
         # ------------------------------------------------------------------------------
         return build_success(data=result, llm_data=llm_data)

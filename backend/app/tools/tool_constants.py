@@ -124,6 +124,7 @@
 # 2026-12-03 01:05 小欧 - 新增 SELF_TIMED_TOOLS(subagent/question): 自管超时工具的父层通用保险丝作废, 超时由工具自己控制; 根治 subagent 被 default=60s 抢先掐断
 # 2026-12-03 08:10 小欧 - 订正 EXIT_CODE_MEANING: 3221225786 = 0xC000013A 实为 STATUS_CONTROL_C_EXIT(Ctrl+C 终止), 原误标 STATUS_DATATYPE_MISALIGNMENT
 # 2026-12-12 小欧 - 新增 ERR_SAFETY_INTERCEPTED/ERR_OUTPUT_TRUNCATED: 编排层体外合成llm_data的错误码单源, 供安全拦截与输出截断合成结果落status.code, 不在消费文件自造字符串
+# 2026-12-14 小欧 - 删除 OBS_ERROR_SUPPLEMENT_MAX_CHARS: error 详情段统一走错误详情文本通道后该上限无消费方(北京老陈令) — 小欧-2026-12-14
 """
 【工具层常量】— 工具函数运行时常量集中管理 — 北京老陈 2026-05-30
 
@@ -265,7 +266,6 @@ OBS_MAX_STRING_LENGTH: int = 1000     # 【系统级】使用对象: observation
 OBS_DICT_MAX_KEYS: int = 100           # 【系统级】使用对象: observation_formatter.py(_format_key_value 最大键数)
 OBS_METRICS_MAX_ITEMS: int = 10           # 【系统级】使用对象: observation_formatter.py(metrics 渲染最大项数, 防撑爆 observation)
 OBS_METRICS_VALUE_MAX_CHARS: int = 100    # 【系统级】使用对象: observation_formatter.py(metrics 单个值最大显示长度)
-OBS_ERROR_SUPPLEMENT_MAX_CHARS: int = 600 # 【系统级】使用对象: observation_formatter.py(error分支"诊断补充"段最大长度)
 # —— 以下 B 组: 原 observation_formatter.py 内硬编码, 迁入统一(【系统级】) ——
 OBS_HTML_SUMMARY_MAX_CHARS: int = 500  # 【系统级】使用对象: observation_formatter.py(HTML→纯文本摘要上限; 原 _extract_html_summary max_len)
 OBS_SYSINFO_FIELD_MAX_CHARS: int = 120 # 【系统级】使用对象: observation_formatter.py(sysinfo 每节字段值截断)

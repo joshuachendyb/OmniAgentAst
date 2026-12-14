@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-11-20
 **制定人**: 小欧
-**更新时间**: 2026-12-11 06:58:34
+**更新时间**: 2026-12-14 15:22:53
 **更新人**: 小欧
 **适用范围**: OmniAgentAs 后端所有 tool（`backend/app/tools/**`）
 **总结来源**: `write_text_file` / `read_text_file` / `read_media_file` / `query_sql` / `search_web` / `question` / `schedule` 七个代表工具的实际代码
@@ -13,6 +13,7 @@
 
 | 版本 | 时间 | 签名 | 修改简介 |
 |---|---|---|---|
+| V2.11 | 2026-12-14 15:22:53 | 小欧 | 新增 §3.1.1 `data` 形状契约铁规：工具侧必须先看 `format_data_detail` 已支持类型选形状组装 `data`，已有类型全部不适合才新增专用分支（handler＋分发＋映射表登记，三件缺一不可）；禁止先造任意 dict 交 formatter 猜形状；handler 必须渲染其形状的全部键，元数据键走 `llm_data` 段呈现防双出。第五章自查清单同步加形状合规项。与 `observation_formatter.py` 头部铁规同步 |
 | V2.10 | 2026-12-11 06:58:34 | 小欧 | §3.2.4 增补 content 竖线分隔与参数键登记规范：外层五段统一竖线拼接、参数段内部同口径；新工具 `action.params` 每键必须登记 `PARAM_ZH` 中文模板、布尔键登记 `BOOL_ZH`，未登记会泄漏英文键名；message 已含的参数登记 `MSG_DUP_KEYS` 防重复。据 observation_content.py 本轮整改（read 补检测编码片段、memory 两件套与 subagent 补登记七键）同步 |
 | V2.9 | 2026-12-09 08:35:00 | 小欧 | 文档更名并同步全仓引用（`[1]` 标题与文件名改为「…入口与出口参数规范说明」，`[12]`/`[17]`/`[19]` 引用路径同步）。内部一致性复核：§3.2.3 三态表与 §3.2.4 message 口径一致，字段→消费者表 message 行"按需"改为"原则必填"与 3.2.4 对齐。不改代码 |
 | V2.8 | 2026-12-09 08:20:00 | 小欧 | §3.2.4 补充 observation 行（content）的组装字段与顺序：按 `render_line` 实测列出 5 段（tool→tool_zh→参数片段→message→耗时）、各段来源与规则、空段跳过、exec_code/detail 不入句子；据此说明 message 是 content 行唯一"结果"文本段、第2段不可省。不改代码 |
@@ -242,6 +243,18 @@ tool 返回 {data, llm_data, other_data}
 **禁止**把入参（prompt/path/sql/model 等）回显进 `data`——那是 `llm_data.action.params` 的职责。证据：`read_text_file` 的 data 是文件内容，不是 `{path, offset}`。
 
 失败且无产出时 `data={}`（如 `query_sql` / `search_web` 的错误分支）。
+
+#### 3.1.1 `data` 形状契约（必须遵守）
+
+**`data` 不是任意 dict。** `data` 的形状必须由 `observation_formatter.format_data_detail` 已支持的格式类型决定，不是工具侧随意组装：
+
+1. **先选已有类型**：新增或修改 tool 时，先看 formatter 已支持的类型（工具→handler 映射表见 `observation_formatter.py` 头部）与最接近的现有工具写法，选一种适合自己的形状组装 `data`；
+2. **全部不适合才写专用分支**：已有类型全部不适合时，才在 `observation_formatter.py` 新增专用 data detail 格式分支，三件事缺一不可：handler 函数、`format_data_detail` 分发条件、映射表登记；
+3. **禁止任意 dict 交 formatter 猜形状**：不得先造任意键组合的 dict 再让 formatter 兜底猜测；标量兜底只服务无专属形状的简单键值结果，不是任意形状的入口。
+
+**handler 消费全集**：选定或新建的 handler 必须渲染其形状的全部键（主形状键与附带键，如截断原因、警告、工作表名）；元数据键（统计数、退出码、耗时等）走 `llm_data` 段（metrics/summary）呈现，同一信息禁止在 data 段与 llm_data 段重复呈现。
+
+证据：`multi_edit` 的 data 形状按 formatter 分发顺序定（success/warning 只带 `diff`、error 只带 `rows+columns`，同带两键必丢其一，见 `multi_edit_text_file.py`）；`read_xlsx` 单表走 `_format_xlsx_result` 专属分支，多表同分支逐表渲染。
 
 ### 3.2 `llm_data` = 结论 + 状态 + 元信息
 
@@ -671,6 +684,7 @@ return build_success(data=<执行结果的输出>, llm_data=_build_<tool>_llm_da
 - [ ] 入口第一行 `t0`，所有出口 `duration_ms` 按实际耗时计算，不得硬编码 `0`（见 2.2）
 - [ ] 出口只用 `build_success/error/warning`，顶层仅三字段；缺库走 `build_missing_dep_error`，不自造"请安装 xxx"
 - [ ] `data` 是 tool 执行结果的输出，**无入参回显**
+- [ ] `data` 形状合规：先选 formatter 已有类型组装，全部不适合才新增专用分支（handler＋分发＋映射表登记，见 3.1.1）；handler 渲染形状全部键，元数据走 `llm_data` 防双出
 - [ ] `data.action` 与 `llm_data.action` 严格区分（同名不同层，见 3.2）
 - [ ] `llm_data` 字段结构齐全（summary/action/status 五字段/duration_ms/metrics）；经私有 builder 三态复用构造
 - [ ] `summary` 用 `{tool_zh}{target}，{成功/完成但有警告/失败}：{结果}` 口径（委托类工具按 3.2.2 例外截断）

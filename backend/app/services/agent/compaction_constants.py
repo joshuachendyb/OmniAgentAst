@@ -219,6 +219,18 @@ TOOL_SUMMARY_HEAD_CHARS = SPLIT_TURN_MAX_ASSISTANT_CHARS // 8  # 超长 tool 输
 # 可选范围: 200~800(过低重现信息灭失, 过高使替换通道大面积空转)。
 USE_SUMMARY_MIN_CHARS = 300  # use_tool_summary 最小参与长度门槛(三堂会审修复, 北京老陈定案 2026-10-29)
 
+# ---- FC 轮蒸馏(distill_fc_rounds) ————————————————————————
+# 意义: 把一整轮 FC(assistant 决策 + 全部 tool 结果)折叠成一条索引消息时的参与门槛与各段摘录长度。
+# 默认值依据: 800 字符约 444 tok(CHARS_PER_TOKEN=1.8), 低于此蒸馏后与原文体积相当, 白丢细节;
+#   参数/意图/首行/错误行的截长比 TOOL_SUMMARY_HEAD_CHARS(500) 更短, 因索引是目录卡不是正文。
+# 可选范围: 门槛 400~2000; 各截长 60~300; 行数 1~5。
+DISTILL_ROUND_MIN_CHARS = 800  # 组内总字符低于此不蒸馏(蒸完不省, 只丢细节)
+DISTILL_ARG_CHARS = 120        # 工具参数摘要截长(够看清读哪个文件/跑什么命令)
+DISTILL_HEAD_CHARS = 160       # 结果首行截长(容得下一行测试汇总或一句错误)
+DISTILL_ERROR_CHARS = 200      # 错误行截长(容得下 文件:行: 异常)
+DISTILL_INTENT_CHARS = 120     # 意图前缀截长(assistant.content 前 N 字)
+DISTILL_MAX_LINES = 3         # 单轮并行多调用最多列几行, 超出折成 …(+N 调用)
+
 # ---- 装配线(Assembler) ————————————————————————————
 # 状态: 以备后用（2026-09-23 小欧核查：assembler 装配函数尚未接入主链路，暂无消费方，保留供后续接线，禁止删除；运行时保尾数以 tuning.compaction.keep_tail 配置为准）
 # 意义: ASSEMBLE_KEEP_TAIL/注入摘要后保留的尾部最新消息条数(防摘要顶掉最新 task)。

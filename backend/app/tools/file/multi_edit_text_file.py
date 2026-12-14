@@ -13,6 +13,7 @@
 # 2026-12-09 小欧 - 整改(全局KISS/10规范, 功能增强不退化): 阶段2逐文件try隔离+原子写(同目录临时文件fsync后os.replace, 失败清理临时文件不留半成品; hook路径备份由execute_with_safety提供, 无hook路径靠原子写保完整); 归一化补总量字节闸门+逐项裁剪记失败+sorted(key=repr)/resolve捕获ValueError+normcase去重; CRLF探测改open().read(8192)且读失败记文件级失败不静默按LF; 阶段1整文件处理下沉to_thread防阻塞事件循环; 失败翻转收敛单一_flip_file_records(异常分支翻转过不再双记); 全无操作判态明示未写盘; error metrics改真实计数; builder分类词显式传参category去冒号反解析+默认metrics补files键; 产物条目改artifact_from_file; _err_data/_fail_lines/_err_metrics提模块级。
 # 2026-12-09 小欧 - 闸门复核整改: 删文件数/单文件编辑数/new_string总量三道入参硬闸(入参已被LLM输出长度天然封顶, 裁剪/拒执行白费一次调用, 改为全部执行逐项隔离); 失败表两常量改名MULTI_EDIT_OUTLIMIT_*归输出截断类; 单文件超EDIT_INPUT_MAX_BYTES改警告照常执行不再整文件拒绝, 警告并入plan safety_hint走warning出口。
 # 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名): action.tool 同步改; 函数名 multi_edit 不动(内部调用)
+# 2026-12-14 小欧 - 注释同步: error 详情段名称随 observation_formatter 统一为错误详情段, 逻辑不变 — 小欧-2026-12-14
 """
 F14: multi_edit — 一次调用编辑多个文件的多处内容(逐项隔离部分成功)
 """
@@ -589,8 +590,8 @@ async def multi_edit(files: List[Dict[str, Any]]) -> Dict[str, Any]:
     """一次编辑多个文件的多处内容; 逐项隔离部分成功(全部成功success/部分成功warning/全部失败failure) — 2026-12-08 小欧"""
     t0 = _time_mod.perf_counter()   # 计时只在主函数(铁规3), 第一行
     # data 形状按 formatter 分发顺序定(冒烟实测): rows 段先于 diff 段命中且只渲染一键,
-    #   故 success/warning 只带 diff(失败明细由 status.detail 承载)、error 只带 rows+columns(诊断补充段渲染);
-    #   同带两键必丢 diff、detail 写 data.rows 指针会触发补充段键名过滤整表丢失 — 小欧 2026-12-09
+    #   故 success/warning 只带 diff(失败明细由 status.detail 承载)、error 只带 rows+columns(错误详情段渲染);
+    #   同带两键必丢 diff、detail 写 data.rows 指针会触发错误详情段键名过滤整表丢失 — 小欧 2026-12-09
     def _fc_of(_recs: List[Dict[str, Any]]) -> int:
         return sum(1 for _r in _recs if _r["status"] != "passed")
 

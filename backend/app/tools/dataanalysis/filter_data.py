@@ -17,6 +17,7 @@
 # 2026-10-17 小欧 - 接入 path_utils.check_path_four_level 四级合法性总入口(数据文件与 data 互斥, 传 path 才查 EXISTS)
 # 2026-10-20 05:27 小欧 - FIX: 删 _check_module("pandas") 死守卫 — 本模块顶层已 import pandas,
 #   缺库在导入期即 ImportError, 该检查永真不可达; 同文件 _check_module 导入一并移除
+# 2026-12-14 小欧 - 路由注释同步(北京老陈令): _format_rows 新增 truncated_reason/warnings 参数随附渲染 — 小欧-2026-12-14
 """
 filter_data  按条件筛选/过滤数据
 【2026-06-22 小健】从 dataanalysis_tools.py 拆分为独立文件
@@ -220,8 +221,8 @@ def filter_data(path: Optional[str] = None, data: Optional[str] = None,
         # ---- observation_formatter route -------------------------------------------
         # branch:  rows
         # trigger: "rows" in data - rows 是 List[list|dict]
-        # handler: _format_rows(data["rows"], data.get("columns"))
-        # file:    observation_formatter.py:140-142
+        # handler: _format_rows(data["rows"], data.get("columns"), data.get("truncated_reason", ""), data.get("warnings"))
+        # file:    observation_formatter.py _format_rows
         # ------------------------------------------------------------------------------
         return build_success(data=result_data, llm_data=llm_data)
     except Exception as e:

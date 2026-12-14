@@ -17,6 +17,7 @@
 # 2026-10-12 小欧 - tool_zh改短名词: 查询→查询SQL
 # 2026-10-14 小欧 - schema timeout 改秒: 默认 15 秒; _get_connection/Timer 毫秒边界处换算 — 小欧-2026-10-14
 # 2026-10-17 小欧 - 接入 path_utils.check_path_four_level 四级合法性总入口(sqlite 文件路径用 EXISTS, 未传 path 则跳过)
+# 2026-12-14 小欧 - 路由注释同步(北京老陈令): _format_rows 新增 truncated_reason 参数随附渲染 — 小欧-2026-12-14
 """
 query_sql — 执行只读SQL查询
 【2026-06-22 小健】从 database_tools.py 拆分为独立文件
@@ -295,8 +296,8 @@ def query_sql(sql: str, connection_type: Literal["sqlite", "mysql", "postgresql"
         # ---- observation_formatter route -------------------------------------------
         # branch: #5 rows
         # trigger: "rows" in data — rows 是 List[list|dict]
-        # handler: _format_rows(data["rows"], data.get("columns"))
-        # file:    observation_formatter.py:140-142
+        # handler: _format_rows(data["rows"], data.get("columns"), data.get("truncated_reason", ""))
+        # file:    observation_formatter.py _format_rows
         # ------------------------------------------------------------------------------
         return build_success(data=data, llm_data=llm_data)
 

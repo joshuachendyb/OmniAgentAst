@@ -9,8 +9,8 @@
 # 2026-07-20 小欧 _format_matches 无截断时仅输出"✓ 无截断-完整"一行, 不再附加冗余截断明细; 有截断明细行去除多余花括号与错配标点
 # 2026-07-20 小欧 _format_shell_result 改行×列(200行/1000字符): 仿 _format_matches 截断收口, 末尾追加两态说明(有截断⚠已截断/无截断✓无截断-完整); 删除 OBS_MAX_STRING_LENGTH 单串截断, 解决 shell 长输出被盲截尾部问题
 # 2026-07-20 小欧 _format_fetchpage_result 新增(fetchpage 专属行×列 OBS_FETCHPAGE_MAX_ROWS=200/OBS_FETCHPAGE_MAX_ROW_CHARS=500 + 两态说明); #2 raw str handler 按 action.tool=="fetchpage" 分流, read 维持 OBS_MAX_STRING_LENGTH 不变
-# 2026-07-20 小欧 _format_read_result 新增(read 专属行×列 OBS_READ_MAX_ROWS=200/OBS_READ_MAX_ROW_CHARS=1000 + 两态说明); #2 raw str handler 按 action.tool=="read" 分流, OBS_MAX_STRING_LENGTH 退为未知 content 工具兜底
-# 2026-07-20 小欧 章18 listdir: _format_entries 改专属行×列(OBS_LISTDIR_MAX_ROWS=200/OBS_LISTDIR_MAX_ROW_CHARS=300) + 两态说明(truncated=显示域行×列截断 或 Tool层deadline截断 data.truncated); 空目录独立分支返回"(空目录)"不显示两态行; 删除 OBS_MAX_DISPLAY_ITEMS 引用(已由 OBS_LISTDIR_* 专属取代)
+# 2026-07-20 小欧 _format_read_result 新增(read 专属行×列 OBS_READ_MAX_ROWS=1000/OBS_READ_MAX_ROW_CHARS=2000 + 两态说明); #2 raw str handler 按 action.tool=="read" 分流, OBS_MAX_STRING_LENGTH 退为未知 content 工具兜底
+# 2026-07-20 小欧 listdir: _format_entries 改专属行×列(OBS_LISTDIR_MAX_ROWS=500/OBS_LISTDIR_MAX_ROW_CHARS=300) + 两态说明(truncated=显示域行×列截断 或 Tool层deadline截断 data.truncated); 空目录独立分支返回"(空目录)"不显示两态行; 删除 OBS_MAX_DISPLAY_ITEMS 引用(已由 OBS_LISTDIR_* 专属取代)
 # 2026-07-20 小欧 门限复查: #11 _format_shell_result 移除 meta 行(shell_type/duration_ms/rc), 改由 _format_llm_data 在 llm_data 段统一呈现(退出码/耗时/shell类型); data 详情仅 stdout/stderr+两态, 严禁与 llm_data 段重复显示(原 #11 从 data 取恒为默认空值 powershell/0ms, 既错又重复)
 # 2026-07-20 小欧 门限复查: _format_llm_data 渲染 llm_data 顶层 "diff" 加行×列收口(OBS_EDIT_MAX_ROWS/CHARS)+两态; write 的 diff 改放 llm_data 顶层经此呈现, edit 的 diff 统一走 data["diff"]→#24, 二者均单行×列收口、严禁重复
 # 2026-07-20 小欧 httpget ②修复: _format_httpget_result 识别 _truncated 模式(安全截断), 醒目标示 _reason+⚠, 确保LLM知悉截断原因(零错觉); 正常 body 维持 json.dumps+行×列收口不变
@@ -20,21 +20,21 @@
 # 2026-08-05 小欧 修复: compress 触发字段 "compression_ratio"→"compression_level"
 #   【病根】compress_files.py safe_data 去噪剥掉 compression_ratio(与llm_data ratio重复), 原 trigger 永不成立 → #18 成死代码
 #   【解决】改 data 恒在且 compress 独有字段 compression_level, #18 分支恢复工作; 去噪不复原大文件列表/ratio
-# 2026-08-18 - 小健 - 三堂会审 修复(同源补全): status/action 可能为 str(工具实现不规范), 全文件 .get("action",{}).get("tool")/.get("status",{}).get 共4处 + _format_llm_data 统一收敛 _safe_llm_sub 防御 AttributeError; 实测 _truncation_msg({"action":"...STR"}) 原崩已修
-# 2026-08-18 - 小健 - 三堂会审(target截断收敛): _format_llm_data 中 target 截断由手写[:200]+"..."改为公共 truncate_text(target,200,suffix="..."), 与action侧(按设计不截断)消除手写分歧, 满足复用优先
-# 2026-08-18 - 小健 - 三堂会审(target去重): 新增 _tool_target(llm_data) 助手, 收敛 _format_llm_data 与 4 个 per-tool formatter 共 5 处 llm_data.action.target 重复读取(DRY), 并补齐 per-tool formatter 缺失的 str action 防御
-# 2026-08-18 - 小欧 - 三堂会审 补全(同源防御): _safe_llm_sub / _format_llm_data / format_llm_observation 三处入口补 llm_data 顶层非 dict(str 等工具实现不规范真值) 前置归一为空 dict, 防下游 .get('…') 崩——原 (llm_data or {}) 仅防 None/空值, 真值 str 仍触发, 与 _safe_llm_sub 同源
+# 2026-08-18 - 小健 - 修复(同源补全): status/action 可能为 str(工具实现不规范), 全文件 .get("action",{}).get("tool")/.get("status",{}).get 共4处 + _format_llm_data 统一收敛 _safe_llm_sub 防御 AttributeError; 实测 _truncation_msg({"action":"...STR"}) 原崩已修
+# 2026-08-18 - 小健 - target截断收敛: _format_llm_data 中 target 截断由手写[:200]+"..."改为公共 truncate_text(target,200,suffix="..."), 与action侧(按设计不截断)消除手写分歧, 满足复用优先
+# 2026-08-18 - 小健 - target去重: 新增 _tool_target(llm_data) 助手, 收敛 _format_llm_data 与 4 个 per-tool formatter 共 5 处 llm_data.action.target 重复读取(DRY), 并补齐 per-tool formatter 缺失的 str action 防御
+# 2026-08-18 - 小欧 - 补全(同源防御): _safe_llm_sub / _format_llm_data / format_llm_observation 三处入口补 llm_data 顶层非 dict(str 等工具实现不规范真值) 前置归一为空 dict, 防下游 .get('…') 崩——原 (llm_data or {}) 仅防 None/空值, 真值 str 仍触发, 与 _safe_llm_sub 同源
 # 2026-10-02 - 小欧 - 注册名收敛: _truncation_msg 分流 edit→edit(按 action.tool 新注册名)
-# 2026-10-05 - 小欧 - 文档[8]第八章(信息无损优先): ①P1 metrics通用渲染(此前完全不渲染, 未拼进summary的数字LLM拿不到) ②P3 error分支补data诊断补充段(detail非空时data被跳过, 遮蔽deleted_files等部分成功信息) ③P5 diff双通道固化"二选一"约束注释 ④序7 message/summary叠字去重(前缀同义与完全同义均去重, 语义不同保双段)
-# 2026-10-05 - 小欧 - 报告 P6: 新增 _TARGET_KEYS_BY_TOOL 按工具名覆盖 target 取键优先级(未列走 FALLBACK), 修多参工具固定序显示不准; 新工具只加一行。
-# 2026-10-05 - 小欧 - 文档[10]5.1.1: _METRICS_RENDERED_BY_HANDLER 移出 total_lines(改走统计段通用渲染);
+# 2026-10-05 - 小欧 - 信息无损优先: ①metrics通用渲染(此前完全不渲染, 未拼进summary的数字LLM拿不到) ②error分支补data未覆盖键段(detail非空时data被跳过, 遮蔽deleted_files等部分成功信息) ③diff双通道固化"二选一"约束注释 ④message/summary叠字去重(前缀同义与完全同义均去重, 语义不同保双段)
+# 2026-10-05 - 小欧 - 新增 _TARGET_KEYS_BY_TOOL 按工具名覆盖 target 取键优先级(未列走 FALLBACK), 修多参工具固定序显示不准; 新工具只加一行。
+# 2026-10-05 - 小欧 - _METRICS_RENDERED_BY_HANDLER 移出 total_lines(改走统计段通用渲染);
 #   read_docx 的 hint 去「共 N 行」防统计段双出(单通道)
 # 2026-10-14 - 小欧 - _format_searchtool_results: 每项渲染为"工具名: 能力描述", 不带分类(分类对LLM无意义);
 #   搜到几个组织几个(≤TOOL_SEARCH_INER_RESULTS_TOP)。data.matches 仍保留 category, 注入链路依赖它。
 # 2026-10-30 - 小欧 - _format_read_result 补 truncated_by_tool 入参(#2 raw str handler 透传 data["truncated"]):
 #   工具层截断(READ_OUTLIMIT_CHARS / 5MiB 读入闸门)此前只在正文尾部留标记, 截断后剩余行数 < OBS_READ_MAX_ROWS 时
 #   页脚仍打 "✓ 无截断-完整", 与正文标记矛盾(内容看起来完整) —— 页脚判定纳入工具层截断。
-# 2026-10-31 - 小欧 - 三堂会审同源收口: 删除本模块 _safe_llm_sub(与 toolhelper.tool_utils 各写一份
+# 2026-10-31 - 小欧 - 同源收口: 删除本模块 _safe_llm_sub(与 toolhelper.tool_utils 各写一份
 #   类型防御, DRY 违反), 8 处调用改调 app.utils.type_utils.safe_sub_dict(单一真源); 判断语义完全一致
 #   (非 dict 顶层/子值一律归一为空 dict), 零行为变更。
 # 2026-11-19 - 小欧 - #5 rows 分支注释补登 schedule: 其 data.rows(二维数组, 无 columns)走 _format_rows 无列名分支,
@@ -50,8 +50,27 @@
 # 2026-12-06 08:42 小欧 - subagent 正文键名 content→response(对齐 FinalStep.response 来源): 专属分支判定同步改 data.response, 前置保证全文不截
 # 2026-12-08 小欧 - 观察行去叠字收敛: status.message 归一化为三态词后与首行"执行结果"完全重复,
 #   三态词不再拼入观察行; 非三态词(未收敛返回)仍按原 startswith 去叠字逻辑保留, 信息不丢。
+# 2026-12-14 小欧 - error 详情段统一(北京老陈令): detail 非空分支取消 JSON 补丁段, 改与 detail 空分支
+#   同一通道(错误详情 + format_data_detail 文本渲染); OBS_ERROR_SUPPLEMENT_MAX_CHARS 随之删除 — 小欧-2026-12-14
+# 2026-12-14 小欧 - handler 形状键收口(北京老陈令): xlsx 渲染 sheet_name/sheet_names(含多 sheet 分支复用)、
+#   matches 渲染 truncated_reason、rows 渲染 truncated_reason/warnings、shell 渲染 _truncated(无内嵌标记时)
+#   与 _encoding_warning(success 态注记), 只补各 handler 自有形状键, 不加通用兜底 — 小欧-2026-12-14
+# 2026-12-14 小欧 - 头部加 data 形状契约铁规(北京老陈令): 工具侧先选 formatter 已有类型组装 data,
+#   全部不适配才新增专用分支; 新增/修改 tool 必须遵守 — 小欧-2026-12-14
+# 2026-12-14 小欧 - 注释规范清理(北京老陈令): 删除头部历史与正文注释中的禁用字样
+#   (流程称谓、文档与章节引用、定案字样)并保留条目日期署名与事实; 订正映射表与截断对照表过期数值
+#   (read/listdir/grep/tree/shell/xlsx 按现常量) — 小欧-2026-12-14
+# 2026-12-14 小欧 - 代码复核整改(北京老陈令): error 分支两处追加合一、rows warnings 类型守卫、
+#   matches 空列表截断原因不丢、清孤儿序号 — 小欧-2026-12-14
 """
 observation_formatter — 工具结果格式化为LLM observation文本
+
+【铁规·data 形状契约 — 必须遵守 — 小欧 2026-12-14】
+工具返回的 data 不是任意 dict。新增或修改 tool 时, 必须先看 format_data_detail 已支持的
+格式类型, 选一种适合自己的形状组装 data(见下方工具映射表); 已有类型全部不适合时, 才在
+本文件新增专用 data detail 格式分支(handler + 分发 + 映射表登记)。禁止先造任意 dict 再让
+formatter 猜形状。handler 必须渲染其形状的全部键; 元数据键走 llm_data 段呈现, 同一信息
+禁止在 data 段与 llm_data 段重复呈现。
 
 【Phase 1 v6.0 重写 — 小欧 2026-06-21】
 format_llm_observation 改为 (data, llm_data) 签名，三段式输出
@@ -71,25 +90,25 @@ format_llm_observation 改为 (data, llm_data) 签名，三段式输出
 工具 → handler 映射（全部 63 个工具）:
  工具            data 键                        命中 handler              formatter上限(机器二)                  tool上限(机器一)
   ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  read        {content: str}                 #2-read              OBS_READ_MAX_ROWS=200/OBS_READ_MAX_ROW_CHARS=1000  INER_READ_READ_SIZE=10MB保留为3.4硬安全网(文件过大拒绝, 不截断)
+  read        {content: str}                 #2-read              OBS_READ_MAX_ROWS=1000/OBS_READ_MAX_ROW_CHARS=2000  INER_READ_READ_SIZE=10MB保留为硬安全网(文件过大拒绝, 不截断)
   fetchpage       {content: str}                 #2-fetchpage             OBS_FETCHPAGE_MAX_ROWS=200/OBS_FETCHPAGE_MAX_ROW_CHARS=500  WEB_FETCH_MAX_CHARS 已删除(正文零截断, 显示域行×列收口)
-  edit        {diff: str}                    #24 edit             OBS_EDIT_MAX_ROWS=200/OBS_EDIT_MAX_ROW_CHARS=1000  INER_EDIT_READ_SIZE=10MB保留为3.4硬安全网(文件过大拒绝, 不截断); diff 零截断, 显示域行×列收口
-  write       {content_preview: str}          #23 write           Tool 层 _build_content_preview 文首50+文末50 预览(用户裁定恢复); 简单拼接 "已写入内容\n"+preview, 无 OBS_WRITE_*(无截断/无死代码)
-   clipboard_ctl   {text: str}                    #10b 文本行窗口          OBS_READ_MAX_ROWS=200/OBS_READ_MAX_ROW_CHARS=1000  N/A
+  edit        {diff: str}                    #24 edit             OBS_EDIT_MAX_ROWS=200/OBS_EDIT_MAX_ROW_CHARS=1000  INER_EDIT_READ_SIZE=10MB保留为硬安全网(文件过大拒绝, 不截断); diff 零截断, 显示域行×列收口
+  write       {content_preview: str}          #23 write           Tool 层 _build_content_preview 文首50+文末50 预览(用户定案恢复); 简单拼接 "已写入内容\n"+preview, 无 OBS_WRITE_*(无截断/无死代码)
+   clipboard_ctl   {text: str}                    #10b 文本行窗口          OBS_READ_MAX_ROWS=1000/OBS_READ_MAX_ROW_CHARS=2000  N/A
    read_pdf        {text: str, ...}               #10a PDF页感知          OBS_PDF_MAX_ROWS=150/OBS_PDF_MAX_ROW_CHARS=1000  页数不限(page=N取指定页, 保留"--- 第N页---"标记)
-   read_docx       {text: str, ...}               #10b 段落窗口           OBS_READ_MAX_ROWS=200/OBS_READ_MAX_ROW_CHARS=1000  字符数不限(offset/limit续读)
-  read_xlsx       {headers, rows}                #25 read_xlsx            无显示域截断(无offset分页, 行/列全展示); INER_READ_XLSX_MAX_ROWS=10000保留为3.4硬安全网(超上限置truncated, 不删)
+   read_docx       {text: str, ...}               #10b 段落窗口           OBS_READ_MAX_ROWS=1000/OBS_READ_MAX_ROW_CHARS=2000  字符数不限(offset/limit续读)
+  read_xlsx       {headers, rows}                #25 read_xlsx            无显示域截断(无offset分页, 行/列全展示); XLSX_OUTLIMIT_ROWS_MAX=1000硬安全网(超上限置truncated, 不删)
   query_sql       {columns, rows}                #5 _format_rows          行: OBS_MAX_DISPLAY_ITEMS=200         limit=50
   filter_data     {columns, rows}                #5 _format_rows+columns  行: OBS_MAX_DISPLAY_ITEMS=200         top_n(用户指定,无默认)
-  listdir         {entries}                      #3 _format_entries       项: OBS_LISTDIR_MAX_ROWS=200          返回全部条目(无Tool层分页, 有offset可翻页); 显示域行×列OBS_LISTDIR_*收口(3.7)
+  listdir         {entries}                      #3 _format_entries       项: OBS_LISTDIR_MAX_ROWS=500          返回全部条目(无Tool层分页, 有offset可翻页); 显示域行×列OBS_LISTDIR_*收口
   find            {matches}                      #9b _format_find_results 项: OBS_FIND_MAX_ROWS=200        返回全部匹配(deadline超时保护), 显示域行×列收口
-  grep            {matches}                      #9 _format_matches       项: OBS_MAX_DISPLAY_ITEMS=200         上限500(=OBS_MAX_DISPLAY_ITEMS,条目数)
+  grep            {matches}                      #9 _format_matches       项: OBS_GREP_MAX_ROWS=200/OBS_GREP_MAX_ROW_CHARS=150  GREP_OUTLIMIT_MATCHES_MAX=2000截断置标记
   searchweb       {items}                        #4 _format_items         项: OBS_SEARCHWEB_MAX_ROWS=100     返回全部(num_results≤50); 显示域行×列(snippet 500字符)
   search_memory   {results}                         _format_memory_results 条: OBS_MEMORY_MAX_ROWS=100      top_k(工具侧); 显示域条目×正文行×列(OBS_MEMORY_*)
   event_log       {events}                       #8 _format_events        条: OBS_MAX_DISPLAY_ITEMS=200         max_events=50
   searchtool      {matches}                      #9c _format_searchtool   项: OBS_MAX_DISPLAY_ITEMS=200         small(内置)
   get_db_schema   {tables}                       #6 _format_schema        张表: OBS_MAX_DISPLAY_ITEMS=200       不限
-  shell           {stdout, stderr, ...}          #11 shell stdout         OBS_MAX_STRING_LENGTH=1000          不限
+  shell           {stdout, stderr, ...}          #11 shell stdout         OBS_SHELL_MAX_ROWS=200/OBS_SHELL_MAX_ROW_CHARS=1000          不限
   timer_list      bare list                      non-dict str()           N/A                                  N/A
   list_tasks      {tasks, ...}                   #14 tasks table          行: OBS_MAX_DISPLAY_ITEMS=200         max_results=100
   window_info     {windows}                      #15 windows table        行: OBS_MAX_DISPLAY_ITEMS=200         不限
@@ -105,12 +124,12 @@ format_llm_observation 改为 (data, llm_data) 签名，三段式输出
 【注意】listdir 的 offset 分页由工具层自行处理（tools/file/）, formatter 仅展示当前 page;
   find 自 2026-07-20 起返回全部匹配(offset 仅作跳过, 无条数上限), formatter 按 OBS_FIND_MAX_ROWS 行×列收口。
 
-Author: 小欧 2026-06-21; 小欧 2026-07-04 更新映射表; 小欧 2026-07-05 修复4个Bug, 新增专用handler分组; 小欧 2026-07-05 拆分compress/httpget/analyze_data专用handler
+Author: 小欧 2026-06-21; 小欧 2026-07-04 更新映射表; 小欧 2026-07-05 修复4处缺陷, 新增专用handler分组; 小欧 2026-07-05 拆分compress/httpget/analyze_data专用handler
 
-  小欧 2026-07-20 章12 edit 专属handler(#24 _format_edit_result + OBS_EDIT_MAX_ROWS/CHARS + 两态说明); edit 由#21 fallback移出为专属handler; 映射表/截断对照表同步
-  小欧 2026-07-20 章13 readmedia 专属handler(#13 _format_readmedia_result); base64 为二进制编码非可读文本, 用户裁定不按文本行×列处理, 回退为仅元数据+base64字符数摘要(原行为), 不新增 OBS_READMEDIA_*(避免死代码); INER_READMEDIA_READ_SIZE 保留3.4硬安全网
-   小欧 2026-07-20 章14 用户裁定回退: write 恢复 Tool 层 content_preview 预览(文首50+文末50, _build_content_preview), #23 专属简单拼接 "已写入内容\n"+preview(无 OBS_WRITE_* 截断/无死代码); OBS_WRITE_* 删除; WRITE_TEXT_MAX_CHARS 仍依3.6删除(入参长度限制)
-   小欧 2026-07-20 章15 read_xlsx 门限治理: 新增 _format_xlsx_result 专属handler(#25, 按 action.tool=="read_xlsx" 分流 headers+rows); 无显示域行/列截断(read_xlsx 无offset分页, 截断会永久丢数据且无法翻页取回); 仅 3.4 硬安全网 INER_READ_XLSX_MAX_ROWS(原 XLSX_MAX_ROWS, 依3.5改名)兜底, 超上限置 data["truncated"]=True; 不新增 OBS_XLSX_*(死代码); 映射表/截断对照表同步
+  小欧 2026-07-20 edit 专属handler(#24 _format_edit_result + OBS_EDIT_MAX_ROWS/CHARS + 两态说明); edit 由#21 fallback移出为专属handler; 映射表/截断对照表同步
+  小欧 2026-07-20 readmedia 专属handler(#13 _format_readmedia_result); base64 为二进制编码非可读文本, 用户定案不按文本行×列处理, 回退为仅元数据+base64字符数摘要(原行为), 不新增 OBS_READMEDIA_*(避免死代码); INER_READMEDIA_READ_SIZE 保留硬安全网
+   小欧 2026-07-20 write 恢复 Tool 层 content_preview 预览(文首50+文末50, _build_content_preview), #23 专属简单拼接 "已写入内容\n"+preview(无 OBS_WRITE_* 截断/无死代码); OBS_WRITE_* 删除; WRITE_TEXT_MAX_CHARS 删除(入参长度限制)
+   小欧 2026-07-20 read_xlsx 门限治理: 新增 _format_xlsx_result 专属handler(#25, 按 action.tool=="read_xlsx" 分流 headers+rows); 无显示域行/列截断(read_xlsx 无offset分页, 截断会永久丢数据且无法翻页取回); 仅硬安全网 XLSX_OUTLIMIT_ROWS_MAX(原 XLSX_MAX_ROWS 改名)兜底, 超上限置 data["truncated"]=True; 不新增 OBS_XLSX_*(死代码); 映射表/截断对照表同步
    小欧 2026-11-30 memory 门限治理: 新增 _format_memory_results/_format_memory_item 专属handler(按 action.tool 分流 results/item, 防 fallback 把 list repr 成单行再截 1000 腰斩正文); 新增 OBS_MEMORY_MAX_ROWS/OBS_MEMORY_MAX_ROW_CHARS/OBS_MEMORY_SEARCH_ROW_LINES; 映射表同步; update/forget 为扁平标量仍走 fallback
 
 # 2026-12-01 小沈 - 记忆工具统一为动词前置命名: search_memory/get_memory/create_memory/update_memory/delete_memory,
@@ -129,7 +148,6 @@ from app.tools.tool_constants import (
     OBS_DICT_MAX_KEYS,
     OBS_EDIT_MAX_ROW_CHARS,
     OBS_EDIT_MAX_ROWS,
-    OBS_ERROR_SUPPLEMENT_MAX_CHARS,
     OBS_FETCHPAGE_MAX_ROW_CHARS,
     OBS_FETCHPAGE_MAX_ROWS,
     OBS_FIND_MAX_ROW_CHARS,
@@ -163,14 +181,14 @@ from app.tools.tool_constants import (
     OBS_TREE_MAX_ROWS,
 )
 from app.utils.text_utils import (
-    truncate_text,  # 2026-08-18 小健 三堂会审: target展示截断收敛到公共函数(消除120/200手写分歧)
+    truncate_text,  # 2026-08-18 小健: target展示截断收敛到公共函数(消除120/200手写分歧)
 )
 from app.utils.type_utils import (
-    safe_sub_dict,  # 2026-10-31 小欧 三堂会审: status/action 防御取值收口公用函数(与 toolhelper 同源)
+    safe_sub_dict,  # 2026-10-31 小欧: status/action 防御取值收口公用函数(与 toolhelper 同源)
 )
 
-# 2026-10-05 小欧 文档[8]P1: 已被 handler 自行呈现的 metrics 键, 通用渲染跳过防重复 — 小欧 2026-10-05
-# 2026-10-05 小欧 [10]4.5/5.1.1: total_lines 移出跳集合, 改走统计段通用渲染(单呈现源);
+# 2026-10-05 小欧 已被 handler 自行呈现的 metrics 键, 通用渲染跳过防重复 — 小欧 2026-10-05
+# 2026-10-05 小欧 total_lines 移出跳集合, 改走统计段通用渲染(单呈现源);
 #   配套 read_text_file summary 去 `/{total_lines}`、read_docx hint 去「共 N 行」(以下本函数的 hint 同步),
 #   三处同批落地防 total_lines 从 LLM text 消失或双出。
 _METRICS_RENDERED_BY_HANDLER = frozenset({"page_count"})
@@ -241,24 +259,24 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
     # ────────────────  ───────────────────────────────  ──────────────────────────────────  ──────────────────────────────────────
     # non-dict          timer_list                       无限制                             直接 str()，无截断
     # #2 raw str        read                         无行数限制(仅INER_READ_READ_SIZE=10MB)  OBS_MAX_STRING_LENGTH=1000
-    # #2-read      read                         无行数限制(仅INER_READ_READ_SIZE=10MB, 3.4拒绝)  OBS_READ_MAX_ROWS=200/OBS_READ_MAX_ROW_CHARS=1000
+    # #2-read      read                         无行数限制(仅INER_READ_READ_SIZE=10MB, 拒绝)  OBS_READ_MAX_ROWS=1000/OBS_READ_MAX_ROW_CHARS=2000
     # #2-fetchpage     fetchpage                        正文零截断(无 Tool 层上限)            OBS_FETCHPAGE_MAX_ROWS=200/OBS_FETCHPAGE_MAX_ROW_CHARS=500
-    # #24 edit     edit                         diff 零截断(仅INER_EDIT_READ_SIZE=10MB, 3.4拒绝)  OBS_EDIT_MAX_ROWS=200/OBS_EDIT_MAX_ROW_CHARS=1000
+    # #24 edit     edit                         diff 零截断(仅INER_EDIT_READ_SIZE=10MB, 拒绝)  OBS_EDIT_MAX_ROWS=200/OBS_EDIT_MAX_ROW_CHARS=1000
     # #23 write    write                       content_preview 为 Tool 层预览(文首50+文末50), 简单拼接 "已写入内容\n"+preview; 无 formatter 截断(无 OBS_WRITE_*)
     # #10 raw text      read_pdf, read_docx, clipboard_ctl 页数/字符数不限                    OBS_MAX_STRING_LENGTH=1000(旧, 已废除); 2026-07-20 改自然单位: read_pdf→#10a页感知(OBS_PDF_*), read_docx/clipboard→#10b段落/文本行窗口(OBS_READ_*)
-    # #3 entries        listdir                          返回全部条目(LISTDIR_PAGE_SIZE依3.7作废删除, 有offset可翻页); 显示域行×列  OBS_LISTDIR_MAX_ROWS=200/OBS_LISTDIR_MAX_ROW_CHARS=300(两态说明)
+    # #3 entries        listdir                          返回全部条目(分页大小限制已删除, 有offset可翻页); 显示域行×列  OBS_LISTDIR_MAX_ROWS=500/OBS_LISTDIR_MAX_ROW_CHARS=300(两态说明)
     # #4 items          searchweb                         返回全部(num_results≤50); 显示域行×列   OBS_SEARCHWEB_MAX_ROWS=100/CHARS=500
-    # #25 read_xlsx    read_xlsx                        INER_READ_XLSX_MAX_ROWS=10000(3.4硬安全网, 超上限置truncated, 不删)  无显示域行/列截断(无offset, 全量展示)
+    # #25 read_xlsx    read_xlsx                        XLSX_OUTLIMIT_ROWS_MAX=1000(硬安全网, 超上限置truncated, 不删)  无显示域行/列截断(无offset, 全量展示)
     # #2b flat table    其他 headers+rows 形状             max_rows=10000                      OBS_MAX_DISPLAY_ITEMS=200
     # #5 rows           query_sql                         limit=50                            OBS_MAX_DISPLAY_ITEMS=200
     #                   filter_data                       top_n(用户指定,无默认值)              OBS_MAX_DISPLAY_ITEMS=200
     # #6 schema         get_db_schema                     不限                                OBS_MAX_DISPLAY_ITEMS=200
     # #8 events         event_log                         max_events=50                       OBS_MAX_DISPLAY_ITEMS=200
-    # #9 matches        grep                              上限500(=OBS_MAX_DISPLAY_ITEMS,条目数)   OBS_MAX_DISPLAY_ITEMS=200
+    # #9 matches        grep                              GREP_OUTLIMIT_MATCHES_MAX=2000截断   OBS_GREP_MAX_ROWS=200/OBS_GREP_MAX_ROW_CHARS=150
     #                   find                              返回全部匹配(deadline超时)        OBS_FIND_MAX_ROWS=200/CHARS=300
     #                   searchtool                        小(内置)                            OBS_MAX_DISPLAY_ITEMS=200
     # #11 shell stdout  shell                             不限                                OBS_MAX_STRING_LENGTH=1000
-    # #12 tree          tree                              不限                                层级感知: OBS_TREE_MAX_ROWS=300/CHILDREN=50(每节点子项封顶; 两态提示 max_depth/进子目录)
+    # #12 tree          tree                              不限                                层级感知: OBS_TREE_MAX_ROWS=100/CHILDREN=50(每节点子项封顶; 两态提示 max_depth/进子目录)
     # #13 readmedia     readmedia                         INER_READMEDIA_READ_SIZE=50MB         仅元数据+base64字符数摘要(不按文本行×列, base64非可读文本)
     # #14 tasks table   list_tasks                        max_results=100                     OBS_MAX_DISPLAY_ITEMS=200
     # #15 windows table window_info                       不限                                OBS_MAX_DISPLAY_ITEMS=200
@@ -329,9 +347,9 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
         if _mt == "search_memory" and isinstance(data.get("results"), list):
             return _format_memory_results(data)
 
-        # ── #25 read_xlsx — 1 tool: read_xlsx（含CSV, 单sheet headers+rows 专属行×列 + 两态） ──
+        # ── #25 read_xlsx — 1 tool: read_xlsx（含CSV, 单sheet headers+rows 专属行×列 + 两态；多 sheet 的 sheets 同走专属分支逐表渲染） ── 小欧-2026-12-14
         _act_tool = safe_sub_dict(llm_data, "action").get("tool", "") if llm_data else ""
-        if _act_tool == "read_xlsx" and "headers" in data and "rows" in data:
+        if _act_tool == "read_xlsx" and (("headers" in data and "rows" in data) or "sheets" in data):
             return _format_xlsx_result(data, llm_data)
 
         # ── #2b flat table — 其他工具的 headers+rows 形状（read_xlsx 已由 #25 专属处理） ──
@@ -339,8 +357,9 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
             return _format_table(data["headers"], data["rows"])
 
         # ── #5 rows — 3 tools: query_sql, filter_data(带 columns 显示列名), schedule(无 columns, 事项|完成标志) ──
+        # 2026-12-14 小欧: 附带截断原因与筛选警告(北京老陈令, 同属 rows 形状键, 此前被 handler 丢弃) — 小欧-2026-12-14
         if "rows" in data:
-            return _format_rows(data["rows"], data.get("columns"))
+            return _format_rows(data["rows"], data.get("columns"), data.get("truncated_reason", ""), data.get("warnings"))
 
         # ── #6 schema — 1 tool: get_db_schema ──
         if "tables" in data:
@@ -355,7 +374,7 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
             ms = data["matches"]
             if ms and isinstance(ms[0], dict):
                 if "file" in ms[0]:
-                    return _format_matches(ms)
+                    return _format_matches(ms, data.get("truncated_reason", ""))  # 2026-12-14 小欧: grep 工具层截断原因随形状渲染(北京老陈令) — 小欧-2026-12-14
                 elif "category" in ms[0]:
                     return _format_searchtool_results(ms)
                 elif "path" in ms[0]:
@@ -406,7 +425,7 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
             return _format_analyze_data(data)
 
         # ── #24 edit — 1 tool: edit（diff 专属行×列 + 两态） ──
-        # 2026-10-05 小欧 文档[8]P5: diff 双通道必须二选一(本通道 data["diff"] / llm_data顶层diff),
+        # 2026-10-05 小欧 diff 双通道必须二选一(本通道 data["diff"] / llm_data顶层diff),
         #   同填会双显 — 小欧 2026-10-05
         if "diff" in data:
             return _format_edit_result(data["diff"], llm_data)
@@ -529,12 +548,23 @@ def _format_prose_result(content: str, data: dict, retrieval_hint: str = "") -> 
 def _format_shell_result(data: dict, llm_data: dict = None) -> str:
     """#11 shell handler — 行×列(200×1000): 自由文本档, 长日志/JSON 原样保头部, 不盲截尾部
     小欧 2026-07-05 初版; 小欧 2026-07-06 returncode从llm_data.metrics取;
-    小欧 2026-07-20 改行×列(200×1000)+截断说明行两态(Tool 输出不截断, 仅显示域按行×列收口, 见 6.4)
+    小欧 2026-07-20 改行×列(200×1000)+截断说明行两态(Tool 输出不截断, 仅显示域按行×列收口)
     小欧 2026-07-20 门限复查: #11 不再渲染 meta(shell_type/duration_ms/rc), 该结构化信息归 llm_data 段(_format_llm_data 统一呈现), data 详情仅 stdout/stderr + 两态, 严禁重复"""
     stdout = data.get("stdout", "") or ""
     stderr = data.get("stderr", "") or ""
+    # 2026-12-14 小欧: 截断标记与编码注记是本形状自有键, 此前 handler 未渲染(北京老陈令补齐):
+    #   _truncated 且正文无内嵌截断说明时补一行(工具层期望 formatter 读该标记); 编码注记在
+    #   warning/error 态已由 llm_data.detail 呈现故不重复, 仅 success 态附为注记行 — 小欧-2026-12-14
+    _notes = []
+    if data.get("_truncated") and "[shell输出截断" not in stdout and "[shell输出截断" not in stderr:
+        _notes.append("⚠ 输出已截断，内容不完整")
+    _enc = str(data.get("_encoding_warning") or "")
+    if _enc:
+        _exec = safe_sub_dict(llm_data, "status").get("exec_code", "") if isinstance(llm_data, dict) else ""
+        if _exec not in ("error", "warning"):
+            _notes.append(f"注记: {_enc}")
     if not stdout and not stderr:
-        return ""
+        return "\n".join(_notes)
     max_rows = OBS_SHELL_MAX_ROWS
     max_chars = OBS_SHELL_MAX_ROW_CHARS
     # 第一遍：按行构建全部渲染行，并统计超宽行数（用于截断说明行）
@@ -562,6 +592,7 @@ def _format_shell_result(data: dict, llm_data: dict = None) -> str:
         shown.append("截断情况：保留%d行,实际 %d 行，截断 %d 行；单行上限 %d 字符（超宽 %d 行尾部截断）" % (max_rows, total, total - max_rows, max_chars, overwide))
     else:
         shown.append("✓ 无截断-完整")
+    shown += _notes  # 2026-12-14 小欧: 截断/编码注记附在两态行之后(北京老陈令) — 小欧-2026-12-14
     return "\n".join(shown)
 
 
@@ -643,9 +674,9 @@ def _format_tree(data: dict) -> str:
 #   输入: {"file_name": "photo.jpg", "mime_type": "image/jpeg", "file_size": 204800, "base64_data": "/9j/4AAQ..."}
 #   输出: photo.jpg [image/jpeg, 204800 bytes] [base64: 273104 chars]
 def _format_readmedia_result(data: dict, llm_data: dict = None) -> str:
-    """readmedia 媒体文件 — 2026-07-20 门限治理(章13.4): 仅元数据 + base64 字符数摘要
+    """readmedia 媒体文件 — 2026-07-20 门限治理: 仅元数据 + base64 字符数摘要
     base64 为二进制编码, 非可读文本, 不可按文本行×列处理(LLM 无法消费截断 base64, 且体积大浪费 token);
-    Tool 输出零截断(3.7); observation 仅渲染元数据摘要, 不展开 base64(6.4)。"""
+    Tool 输出零截断; observation 仅渲染元数据摘要, 不展开 base64。"""
     name = data.get("file_name", "?")
     mime = data.get("mime_type", "?")
     size = data.get("file_size", 0)
@@ -708,7 +739,7 @@ def _format_readmedia_result(data: dict, llm_data: dict = None) -> str:
 
 def _format_llm_data(llm_data: Dict) -> str:
     """格式化llm_data为observation文本（精简版: 合并观察+结果为一行,去掉统计,保留建议）— 小沈 2026-07-06 — 小沈 2026-07-08 修复空target/前置空格/缺空格/空parts
-    2026-08-18 小健 三堂会审 修复: status/action 可能为 str(工具实现不规范), 防御防 AttributeError(实测 build_observation 链路因 status='FAILED_STR' 崩溃)
+    2026-08-18 小健 修复: status/action 可能为 str(工具实现不规范), 防御防 AttributeError(实测 build_observation 链路因 status='FAILED_STR' 崩溃)
     2026-08-18 小欧 补全: llm_data 顶层非 dict 时入口归一为空 dict, 防后续 summary/action 等 .get 崩(与 type_utils.safe_sub_dict 同源防御)"""
     if not isinstance(llm_data, dict):
         llm_data = {}
@@ -721,7 +752,7 @@ def _format_llm_data(llm_data: Dict) -> str:
     tool_zh = action.get("tool_zh", "")
     # 小欧 2026-07-12: 防御性转换 — action.target可能为非str类型(如文档工具泄漏的WindowsPath),
     # 直接len()会触发TypeError,统一str()化兜底
-    # 2026-08-18 小健 三堂会审: target展示截断收敛到公共 truncate_text(复用优先); 原两处手写截断(此处200/action侧120)消除,
+    # 2026-08-18 小健 target展示截断收敛到公共 truncate_text(复用优先); 原两处手写截断(此处200/action侧120)消除,
     #   action侧按设计不截断(保留完整入参值), 此处统一200截断供LLM观察; target 取值收敛到 _tool_target
     target = _tool_target(llm_data)
     if target:
@@ -740,7 +771,7 @@ def _format_llm_data(llm_data: Dict) -> str:
         status_line = f"工具执行: {_st} - 执行结果: 未知({exec_code})"
 
     # 第2行: 观察: {message} - {summary} — 小沈 2026-07-06
-    # 2026-10-05 小欧 文档[8]序7: summary 以 message 开头时只取其一带内容, 去叠字; 语义不同保双段 — 小欧 2026-10-05
+    # 2026-10-05 小欧 summary 以 message 开头时只取其一带内容, 去叠字; 语义不同保双段 — 小欧 2026-10-05
     # 2026-12-08 小欧: message 归一化为三态词后与首行"执行结果"完全重复, 三态词丢弃不拼;
     #   非三态词(未收敛返回)保留并沿用原 startswith 去叠字
     _msg = "" if message in ("成功", "完成但有警告", "失败") else message
@@ -763,7 +794,7 @@ def _format_llm_data(llm_data: Dict) -> str:
         if hint:
             text += f"\n建议: {hint}"
 
-    # 2026-10-05 小欧 文档[8]P1: metrics 此前不渲染, 未拼进summary的数字LLM拿不到; 现补通用渲染(取text/标量, 限项数与单值长) — 小欧 2026-10-05
+    # 2026-10-05 小欧 metrics 此前不渲染, 未拼进summary的数字LLM拿不到; 现补通用渲染(取text/标量, 限项数与单值长) — 小欧 2026-10-05
     metrics = llm_data.get("metrics")
     if isinstance(metrics, dict) and metrics:
         _lines = []
@@ -811,7 +842,7 @@ def format_llm_observation(data: Any, llm_data: Dict) -> str:
     【去详情】error时不追加详情段(原始dict混淆LLM),详情已含在✖错误/建议中 — 小欧 2026-07-07
 
     llm_data → _format_llm_data（观察行+error/warning详情+diff）
-    data     → 详情行（通过 format_data_detail）——仅success/warning
+    data     → 详情行（通过 format_data_detail）——success/warning 走详情段, error 走错误详情段 — 小欧-2026-12-14
 
     设计原则：工具的统计数据（total_matches/total_files等）已通过
     llm_data.metrics → summary → _format_llm_data 嵌入"观察:"行，
@@ -828,14 +859,14 @@ def format_llm_observation(data: Any, llm_data: Dict) -> str:
     # 仅当 detail 为空且 data 含诊断信息时,受控渲染 data(复用既有 format_data_detail),
     # 收敛 build_error(data={}) 不一致且不退化已有 detail 的工具 — 小欧 2026-07-13
     # 2026-08-18 小健 修复: status 可能为 str, .get 前防御
-    # 2026-10-05 小欧 文档[8]P3: detail非空时data被跳过会遮蔽deleted_files等部分成功信息, 故补诊断补充段 — 小欧 2026-10-05
+    # 2026-10-05 小欧 detail非空时data被跳过会遮蔽deleted_files等部分成功信息, 故补未覆盖键;
+    # 2026-12-14 小欧: 补段改走错误详情文本通道(北京老陈令), 不再另起 JSON 段 — 小欧-2026-12-14
     _status = llm_data.get("status") if isinstance(llm_data.get("status"), dict) else {}
     if _status.get("exec_code") == "error":
         _detail = _status.get("detail", "")
+        _extra = ""  # 2026-12-14 小欧 代码复核: 两分支共用同一追加点(DRY) — 小欧-2026-12-14
         if (not _detail or not str(_detail).strip()) and data:
             _extra = format_data_detail(data, llm_data)
-            if _extra:
-                text += f"\n错误详情:\n{_extra}"
         elif data and isinstance(data, dict):
             # detail 非空: 仅补充 data 中"未被 detail 文本覆盖"的键, 防重复又防遮蔽
             _dtext = str(_detail)
@@ -845,10 +876,9 @@ def format_llm_observation(data: Any, llm_data: Dict) -> str:
                 and str(k) not in _dtext and str(v)[:40] not in _dtext
             }
             if _miss:
-                _sup = json.dumps(_miss, ensure_ascii=False, default=str)
-                if len(_sup) > OBS_ERROR_SUPPLEMENT_MAX_CHARS:
-                    _sup = _sup[: OBS_ERROR_SUPPLEMENT_MAX_CHARS] + f"…(已截{len(_sup) - OBS_ERROR_SUPPLEMENT_MAX_CHARS}字符)"
-                text += f"\n诊断补充:\n{_sup}"
+                _extra = format_data_detail(_miss, llm_data)
+        if _extra:
+            text += f"\n错误详情:\n{_extra}"
         return text
 
     if data:
@@ -886,7 +916,7 @@ def _format_table(headers: list, rows: list) -> str:
 #   输出:   src [目录]\n  readme.md [文件, 2048字节]
 def _format_entries(data: dict, llm_data: dict = None) -> str:
     """格式化目录列表 — 小欧 2026-06-21 — 小沈 2026-07-08 加列表已展示提示（避免LLM重复请求）
-    章18(2026-07-20) 门限治理: 依3.7 Tool层零截断(返回全部条目), 显示域改专属 OBS_LISTDIR_MAX_ROWS/CHARS 行×列收口;
+    门限治理: Tool层零截断(返回全部条目), 显示域改专属 OBS_LISTDIR_MAX_ROWS/CHARS 行×列收口;
     两态说明(⚠已截断/✓无截断-完整): truncated = 显示域行×列截断 或 Tool层deadline截断(data.truncated); 空目录独立分支不显示两态行"""
     entries = data.get("entries", []) if isinstance(data, dict) else (data or [])
     tool_truncated = bool(data.get("truncated", False)) if isinstance(data, dict) else False
@@ -1034,10 +1064,24 @@ def _format_memory_results(data: dict) -> str:
 # #5 rows 样式:
 #   输入: columns=["name","age"], rows=[["Alice",30],["Bob",25]]
 #   输出: name=Alice | age=30\nname=Bob | age=25
-def _format_rows(rows: list, columns: list = None) -> str:
-    """格式化数据库行 — 小欧 2026-06-21"""
+def _format_rows(rows: list, columns: list = None, truncated_reason: str = "", warnings: list = None) -> str:
+    """格式化数据库行 — 小欧 2026-06-21; 2026-12-14 小欧: 附带工具层截断原因与筛选警告(同属 rows 形状键, 北京老陈令此前被丢弃) — 小欧-2026-12-14"""
+    _notes = []
+    if truncated_reason:
+        _notes.append(f"⚠ {truncated_reason}")
+    # 2026-12-14 小欧: warnings 非 list 时整体作为一条(防字符串被逐字迭代) — 小欧-2026-12-14
+    if isinstance(warnings, str):
+        _warn_items = [warnings]
+    elif isinstance(warnings, (list, tuple, set)):
+        _warn_items = list(warnings)
+    else:
+        _warn_items = []
+    _warns = [str(w) for w in _warn_items if str(w).strip()]
+    _notes += [f"⚠ {w}" for w in _warns[:20]]
+    if len(_warns) > 20:
+        _notes.append(f"⚠ ...还有 {len(_warns) - 20} 条警告未显示")
     if not rows:
-        return ""
+        return "\n".join(_notes)
     lines = []
     for row in rows[:OBS_MAX_DISPLAY_ITEMS]:
         if isinstance(row, (list, tuple)):
@@ -1051,6 +1095,7 @@ def _format_rows(rows: list, columns: list = None) -> str:
             lines.append(" | ".join(parts))
     if len(rows) > OBS_MAX_DISPLAY_ITEMS:
         lines.append(f"  ... 还有 {len(rows) - OBS_MAX_DISPLAY_ITEMS} 行")
+    lines += _notes  # 2026-12-14 小欧: 截断原因/警告附在行表之后(北京老陈令) — 小欧-2026-12-14
     return "\n".join(lines)
 
 
@@ -1360,7 +1405,7 @@ def _format_find_results(matches: list) -> str:
 #   输出:   http_request [network]\n  read_file [file]
 def _format_searchtool_results(matches: list) -> str:
     """格式化 searchtool 工具搜索结果 — 小欧 2026-07-05
-    2026-10-14 小欧(北京老陈裁定): 每项 = 工具名 + 能力描述, 不带分类 ——
+    2026-10-14 小欧(北京老陈定案): 每项 = 工具名 + 能力描述, 不带分类 ——
       LLM 只关心"搜到的这些能干什么、要不要换词重搜"; 分类对其无意义(注入后 tools schema
       里本就带分类), 反而挤占描述的显示宽度。data.matches 仍保留 category(注入链路依赖它)。
     """
@@ -1385,11 +1430,12 @@ def _is_files_mode(m: dict) -> bool:
     return "lines" in m and "line" not in m
 
 
-def _format_matches(matches: list) -> str:
+def _format_matches(matches: list, truncated_reason: str = "") -> str:
     """格式化 grep 内容匹配结果 — 行×列: OBS_GREP_MAX_ROWS 行 / OBS_GREP_MAX_ROW_CHARS 列
     小欧 2026-07-04 初版; 小欧 2026-07-20 改行×列(200×150)+截断说明行两态(Tool 输出不截断, 仅显示域按行×列收口)"""
+    # 2026-12-14 小欧: 空匹配时截断原因仍须呈现(与 rows 空行口径一致) — 小欧-2026-12-14
     if not matches:
-        return ""
+        return f"⚠ 工具层截断: {truncated_reason}" if truncated_reason else ""
     if isinstance(matches[0], str):
         return "\n".join(f"  {m}" for m in matches)
     max_rows = OBS_GREP_MAX_ROWS
@@ -1439,6 +1485,9 @@ def _format_matches(matches: list) -> str:
         shown.append("截断情况：保留%d行,实际 %d 行，截断 %d 行；单行上限 %d 字符（超宽 %d 行尾部截断）" % (max_rows, total, total - max_rows, max_chars, overwide))
     else:
         shown.append("✓ 无截断-完整")
+    # 2026-12-14 小欧: 工具层截断原因(grep OUTLIMIT 帽)与显示层两态分开呈现, 此前被丢弃 — 小欧-2026-12-14
+    if truncated_reason:
+        shown.append(f"⚠ 工具层截断: {truncated_reason}")
     return "\n".join(shown)
 
 
@@ -1469,7 +1518,7 @@ def _extract_html_summary(html: str, max_len: int = OBS_HTML_SUMMARY_MAX_CHARS) 
 #   输入: {"status_code":200,"body":{"userId":1,"title":"hello"},"headers":{"content-type":"application/json","date":"2026-07-05"}}
 #   输出: ── HTTP GET ── 200\n── Body ──\n{\n  "userId": 1,\n  "title": "hello"\n}\n── Headers ──\n  content-type: application/json\n  date: 2026-07-05
 def _format_httpget_result(data: dict) -> str:
-    """httpget HTTP 响应 — 小欧 2026-07-05; 2026-07-20 门限治理(章9.4): 专属行×列 OBS_HTTPGET_MAX_ROWS/CHARS + 两态说明; 2026-07-20 门限复查②: 识别 _truncated 模式, 醒目标示 _reason+⚠(零错觉)"""
+    """httpget HTTP 响应 — 小欧 2026-07-05; 2026-07-20 门限治理: 专属行×列 OBS_HTTPGET_MAX_ROWS/CHARS + 两态说明; 2026-07-20 门限复查②: 识别 _truncated 模式, 醒目标示 _reason+⚠(零错觉)"""
     lines = [f"── HTTP GET ── {data.get('status_code', '?' )}"]
     truncated = False
 
@@ -1490,7 +1539,7 @@ def _format_httpget_result(data: dict) -> str:
                 body_str = _extract_html_summary(body)
             else:
                 body_str = str(body)
-            # 行×列截断收口(章9.4): OBS_HTTPGET_MAX_ROWS 行 / OBS_HTTPGET_MAX_ROW_CHARS 字符
+            # 行×列截断收口: OBS_HTTPGET_MAX_ROWS 行 / OBS_HTTPGET_MAX_ROW_CHARS 字符
             body_lines = body_str.split("\n")
             total_lines = len(body_lines)
             if total_lines > OBS_HTTPGET_MAX_ROWS:
@@ -1516,7 +1565,7 @@ def _format_httpget_result(data: dict) -> str:
 
 
 def _format_fetchpage_result(content: str, llm_data: dict = None) -> str:
-    """fetchpage 网页正文 — 2026-07-20 门限治理(章10.4): 专属行×列 OBS_FETCHPAGE_MAX_ROWS/CHARS + 两态说明"""
+    """fetchpage 网页正文 — 2026-07-20 门限治理: 专属行×列 OBS_FETCHPAGE_MAX_ROWS/CHARS + 两态说明"""
     _act = (llm_data or {}).get("action", {}) if llm_data else {}
     _url = _tool_target(llm_data)
     _fmt = _act.get("params", {}).get("extract_format", "")
@@ -1542,7 +1591,7 @@ def _format_fetchpage_result(content: str, llm_data: dict = None) -> str:
 
 
 def _format_read_result(content: str, llm_data: dict = None, truncated_by_tool: bool = False) -> str:
-    """read 文件内容 — 2026-07-20 门限治理(章11.4): 专属行×列 OBS_READ_MAX_ROWS/CHARS + 两态说明
+    """read 文件内容 — 2026-07-20 门限治理: 专属行×列 OBS_READ_MAX_ROWS/CHARS + 两态说明
 
     2026-10-30 小欧 - 补 truncated_by_tool: 工具层截断(READ_OUTLIMIT_CHARS/读入闸门)此前只有
     正文尾部的标记说明, 若截断后剩余行数 < OBS_READ_MAX_ROWS, 页脚仍会打 "✓ 无截断-完整",
@@ -1569,8 +1618,8 @@ def _format_read_result(content: str, llm_data: dict = None, truncated_by_tool: 
 
 
 def _format_edit_result(diff: str, llm_data: dict = None) -> str:
-    """edit 编辑差异 — 2026-07-20 门限治理(章12.4): 专属行×列 OBS_EDIT_MAX_ROWS/CHARS + 两态说明
-    Tool 输出 diff 不截断(3.7); 仅显示域按行×列收口(6.4)。无 diff 时回退标量摘要。"""
+    """edit 编辑差异 — 2026-07-20 门限治理: 专属行×列 OBS_EDIT_MAX_ROWS/CHARS + 两态说明
+    Tool 输出 diff 不截断; 仅显示域按行×列收口。无 diff 时回退标量摘要。"""
     _path = _tool_target(llm_data)
     lines = [f"── 编辑差异 ── {_path}"]
     if not diff:
@@ -1599,21 +1648,38 @@ def _format_edit_result(diff: str, llm_data: dict = None) -> str:
 
 
 def _format_xlsx_result(data: dict, llm_data: dict = None) -> str:
-    """read_xlsx 表格预览 — 2026-07-20 门限治理(章15)
+    """read_xlsx 表格预览 — 2026-07-20 门限治理
     read_xlsx 无 offset 分页, 显示域行/列均不截断(否则 LLM 永久丢失数据且无法翻页取回);
-    仅展示 Tool 已读出的全量数据(由 3.4 硬安全网 INER_READ_XLSX_MAX_ROWS 兜底防 OOM);
+    仅展示 Tool 已读出的全量数据(由硬安全网 XLSX_OUTLIMIT_ROWS_MAX 兜底防 OOM);
     两态说明仅反映 Tool 层 truncated(命中硬安全网时 ⚠, 否则 ✓)。"""
+    # 2026-12-14 小欧: 多 sheet 形状复用同一专属分支逐表渲染(北京老陈令: 已有类型优先, 不走标量兜底) — 小欧-2026-12-14
+    _sheets = data.get("sheets") or []
+    if _sheets:
+        _names = data.get("sheet_names") or [s.get("sheet_name", "") for s in _sheets]
+        _head = " | ".join(
+            p for p in (f"── xlsx 表格预览 ── {_tool_target(llm_data)}",
+                        f"工作表: 共{len(_names)}个: {'、'.join(str(n) for n in _names if str(n))}" if _names else "")
+            if p)
+        return "\n\n".join([_head] + [_format_xlsx_result(s, llm_data) for s in _sheets])
     headers = data.get("headers", []) or []
     rows = data.get("rows", []) or []
     tool_truncated = bool(data.get("truncated", False))
     _path = _tool_target(llm_data)
     lines = [f"── xlsx 表格预览 ── {_path}"]
+    # 2026-12-14 小欧: 工作表名是本形状自有键, 此前 handler 未渲染导致表名无处呈现(北京老陈令) — 小欧-2026-12-14
+    _sheet_name = str(data.get("sheet_name") or "")
+    _sheet_names = [str(n) for n in (data.get("sheet_names") or []) if str(n)]
+    if len(_sheet_names) > 1:
+        lines.append(f"工作表: {_sheet_name}（共{len(_sheet_names)}个: {'、'.join(_sheet_names)}）" if _sheet_name
+                     else f"工作表: 共{len(_sheet_names)}个: {'、'.join(_sheet_names)}")
+    elif _sheet_name:
+        lines.append(f"工作表: {_sheet_name}")
     if not headers or not rows:
         # 分支一: 空表/无数据 —— 仅占位提示, 不显示两态说明行
         lines.append("(空表或无数据)")
         return "\n".join(lines)
     lines.append(" | ".join(str(h) for h in headers))
-    # 不截断行/列: 展示 Tool 读出的全部行(上限由 INER_READ_XLSX_MAX_ROWS 硬安全网约束)
+    # 不截断行/列: 展示 Tool 读出的全部行(上限由 XLSX_OUTLIMIT_ROWS_MAX 硬安全网约束)
     for row in rows:
         if isinstance(row, (list, tuple)):
             parts = ["" if v is None else str(v) for v in row]
