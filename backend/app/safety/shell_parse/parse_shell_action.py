@@ -32,14 +32,10 @@ from typing import List, Optional
 
 from app.safety.shell_parse import lexer
 from app.safety.shell_parse.action import DELETE_KIND, READ_KIND, WRITE_KIND, PathAction
-from app.safety.shell_parse.parse_delete import (  # 谓词 shell_has_* 已删(北京老陈令删繁) — 小欧-2026-12-14
-    SHELL_DELETE_RE,
-    parse_delete_action,
-)
-from app.safety.shell_parse.parse_move import SHELL_MOVE_RE, SHELL_RENAME_RE, parse_move_action
-from app.safety.shell_parse.parse_read import READ_RE, parse_read_action
+from app.safety.shell_parse.parse_delete import parse_delete_action
+from app.safety.shell_parse.parse_move import SHELL_MOVE_RE, parse_move_action
+from app.safety.shell_parse.parse_read import parse_read_action
 from app.safety.shell_parse.parse_write import parse_write_action
-from app.safety.shell_sandbox_tables import SHELL_WRITE_INTENT_RE  # 沙箱宽表(派生自四套动词表)
 
 # 分类优先级: 搬移 → 删 → 写 → 读(删/搬移优先)
 _SEGMENT_PARSERS = (parse_move_action, parse_delete_action, parse_write_action, parse_read_action)
@@ -109,17 +105,7 @@ def parse_shell_action(command: str, shell_type: Optional[str] = None,
     if not isinstance(command, str) or not command.strip():
         return []
     shell = shell_type if shell_type in lexer.SHELLS else lexer.detect_shell(command)
-    text = lexer.prepare(command)
-    intent = lexer.blank_quotes(text)
-    # 全局早退: 无写/删/搬移/改名动词、无重定向、无读动词 → 无任何动作(引号内字面量不算)
-    # 搬移与改名须单独判: 沙箱宽表(SHELL_WRITE_INTENT_RE)只收 Move-Item/mi/mv, 不含
-    #   CMD `move`/`ren` 与 PS `Rename-Item`, 仅靠宽表会漏判而绕过全部路径检查(2026-10-18 小欧)。
-    #   改名动词已自 SHELL_MOVE_RE 拆出(源动作档位与搬移不同), 故本门须同判 SHELL_RENAME_RE。
-    # 删动词显式判 SHELL_DELETE_RE: 不依赖宽表"顺带包含", 删动词表变更时门不失效。
-    if not (SHELL_WRITE_INTENT_RE.search(intent) or SHELL_MOVE_RE.search(intent)
-            or SHELL_RENAME_RE.search(intent)
-            or SHELL_DELETE_RE.search(intent) or ">" in intent or READ_RE.search(intent)):
-        return []
+    text = lexer.prepare(command)  # 早退门已删(北京老陈令删繁: 无意图正则预筛, 各段解析器自判, 判不出即空清单) — 小欧-2026-12-14
 
     actions: List[PathAction] = []
     # 2026-10-19 小欧 - 跨段变量代入: 赋值与使用分属两段时(`$base="E:\x"; if(..){ Remove-Item $base }`),

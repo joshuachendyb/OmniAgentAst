@@ -1193,6 +1193,7 @@ def my_parse_json(json_str):
 | v5.71 | 2026-12-14 22:50:57 | **删形态扫描留五式**: 删除解析废止全语句形态扫描主路径，只留 M1 PS 平铺/M2 CMD 平铺/M3 bash 平铺（`_flat_operands` 全 token 可归类才出操作数）与 M4 robocopy 规范形/M5 find 的 GNU 规范形及确定执行块下钻，其余整条放过；`lexer.prepare` 同文本 `$env:` 赋值在先时跳过展开防错径；`_brace_events` 口径补注释态、`executable_block_inners` 已登 §8.10 | 小欧 |
 | v5.71 | 2026-12-14 22:50:57 | **确定性原则收口补登**: §8.10 新增 `executable_block_inners`（只出块前上下文确定执行的块，执行不定不下钻），`_brace_events` 口径补注释态（`_is_comment_start` 同一判据）；`is_path_command` 认子表达式开括号前缀 | 小欧 |
 | v5.72 | 2026-12-14 23:10:17 | **删非确定函数**: 删除解析链谓词正则表与 `shell_has_*` 三函数、`_has_delete_special` 正则路由、高危观测日志分支、删除管道继承与继承 flags 谓词绑定（北京老陈令：不能 100% 正确的函数全删，flags 只由严格式开关原文绑定）；`shell_path_check` 放行铁律不变（无控制流改动），`parse_delete` 只留五式直取与确定执行块下钻 | 小欧 |
+| v5.73 | 2026-12-14 23:12:41 | **留 verb 表删正则门**: `DELETE_VERBS_*` 三型表保留为 verb 作用域单一真源（北京老陈定案，就解析这些），严格式 verb 集由表派生（`_PS_FLAT_VERBS` 等），删除 `SHELL_DELETE_RE` 正则与 `parse_shell_action` 意图正则早退门，各段解析器自判、判不出即空清单；头部五式条目压缩 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

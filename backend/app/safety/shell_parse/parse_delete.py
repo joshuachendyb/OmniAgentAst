@@ -34,14 +34,9 @@
 相对位置不定的操作数、引号怪例)一律跳过不猜测, 防假路径误拦正常命令。
 
 严格支持五式(入口 parse_shell_action 口径; 五式之外一律放过, 命中项内承诺路径与 flags 提取正确):
-- P1 PS 平铺: 首词 Remove-Item/ri/rm/del/erase/rd/rmdir, 其后仅严格形态操作数、-Recurse/-Force 开关与
-  -Path/-LiteralPath 单值参数(值即操作数); 其余任何 token(未知参数/表达式/逗号粘连/$残留)整条放过;
-- P2 CMD 平铺: 首词 del/erase/rd/rmdir, 开关仅已知无值集(del: /f /s /q /p /a; rd: /s /q), 未知开关整条放过;
-- P3 bash 平铺: 首词 rm/rmdir/unlink(shred 不在严格式内), 选项仅短簇已知集(rm: rRfvdiI; rmdir: pv; unlink: 无)
-  与 -- 终止符, 长选项与未知选项整条放过;
-- P4 robocopy 规范形: 操作数在首开关前连取两个且含 /MIR|/PURGE 时目标端(dst)为删, 源可否解析不影响;
-- P5 find 的 GNU 规范形(仅 bash 型): -H/-L/-P 引导选项与 -D 参数对之后、首个谓词标记前的根路径,
-  无根时缺省 '.'(cwd 已知时); PS/cmd 型 find 是另一工具, 不认;
+- M1 PS平铺(动词+严格操作数+-Recurse/-Force+-Path/-LiteralPath单值) / M2 CMD平铺(动词+已知开关集) /
+  M3 bash平铺(rm/rmdir/unlink/shred+已知短簇与--, shred仅无选项形态): 全 token 可归类才出, 任一不定整条放过;
+- M4 robocopy规范形(双操作数在开关前连取且/MIR|/PURGE时取目标端) / M5 find的GNU规范形(仅bash型, 引导选项后谓词前根路径, 无根缺省'.');
 - 块形态: PowerShell 大括号块中执行上下文确定的块(if/foreach/while/try/catch/finally/else/do/& 调用, 含嵌套,
   深度 ≤32)内的语句按同一五式递归解析; 赋值脚本块、函数定义体等执行不定的块不下钻(放行);
 - 路径形态: 操作数 token 须严格形态——盘符绝对(引号内带空格、通配符原文)、严格相对多段、cwd 已知时单文件名;
@@ -65,15 +60,16 @@ from typing import Dict, List
 
 from app.safety.shell_parse import lexer
 from app.safety.shell_parse.action import DELETE_KIND, PathAction
-from app.safety.shell_parse.verb_table import BASH, CMD, PS, build_verb_re
+from app.safety.shell_parse.verb_table import BASH, CMD, PS
 
-# ── 删套 · 三型动词表(单一真源) ─────────────────────────────────────────
+# 删套 · 三型动词表(单一真源, 严格式 verb 集由表派生; 就解析这些, 其余放过) — 小欧-2026-12-14 北京老陈令
 DELETE_VERBS_PS = ("Remove-Item", "Remove-ItemProperty", "ri", "rp", "rm", "del", "erase", "rd", "rmdir")
 DELETE_VERBS_CMD = ("del", "erase", "rd", "rmdir")
 DELETE_VERBS_BASH = ("rm", "rmdir", "unlink", "shred")
-
 DELETE_VERBS_BY_SHELL: Dict[str, tuple] = {PS: DELETE_VERBS_PS, CMD: DELETE_VERBS_CMD, BASH: DELETE_VERBS_BASH}
-SHELL_DELETE_RE = build_verb_re(DELETE_VERBS_BY_SHELL)
+_PS_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_PS}
+_CMD_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_CMD}
+_BASH_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_BASH}
 
 # 特例正则路由 _DELETE_SPECIAL_RE/_has_delete_special 已删(北京老陈令删繁: 直调 _special_delete_paths 严格提取, 不做正则预筛) — 小欧-2026-12-14
 
@@ -168,7 +164,7 @@ def _flat_operands(statement: str, shell: str, cwd):
     paths: List[str] = []
     flags = {"recursive": False, "force": False}
     if shell in ("ps7", "ps5"):
-        if verb not in ("remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"):
+        if verb not in _PS_FLAT_VERBS:
             return None
         i = 1
         while i < len(toks):
@@ -198,7 +194,7 @@ def _flat_operands(statement: str, shell: str, cwd):
             paths.append(p)
             i += 1
     elif shell == "cmd":
-        if verb not in ("del", "erase", "rd", "rmdir"):
+        if verb not in _CMD_FLAT_VERBS:
             return None
         allowed = {"f", "s", "q", "p", "a"} if verb in ("del", "erase") else {"s", "q"}
         for tok in toks[1:]:
@@ -218,9 +214,9 @@ def _flat_operands(statement: str, shell: str, cwd):
                 return None
             paths.append(p)
     elif shell == "bash":
-        if verb not in ("rm", "rmdir", "unlink"):
+        if verb not in _BASH_FLAT_VERBS:
             return None
-        short = {"rm": set("rRfvdiI"), "rmdir": set("pv"), "unlink": set()}[verb]
+        short = {"rm": set("rRfvdiI"), "rmdir": set("pv"), "unlink": set(), "shred": set()}[verb]  # shred 仅无选项形态(带 -n 等值选项整条放过)
         end_opts = False
         for tok in toks[1:]:
             if not end_opts and tok == "--":
@@ -277,5 +273,5 @@ def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> 
     return actions
 
 
-__all__ = ["parse_delete_action", "SHELL_DELETE_RE", "DELETE_VERBS_PS", "DELETE_VERBS_CMD",
+__all__ = ["parse_delete_action", "DELETE_VERBS_PS", "DELETE_VERBS_CMD",
            "DELETE_VERBS_BASH", "DELETE_VERBS_BY_SHELL"]
