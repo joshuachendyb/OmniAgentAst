@@ -62,6 +62,8 @@
 #   (read/listdir/grep/tree/shell/xlsx 按现常量) — 小欧-2026-12-14
 # 2026-12-14 小欧 - 代码复核整改(北京老陈令): error 分支两处追加合一、rows warnings 类型守卫、
 #   matches 空列表截断原因不丢、清孤儿序号 — 小欧-2026-12-14
+# 2026-12-14 小欧 - 两态单选统一(北京老陈令): find/matches/searchtool 三 handler 改为截断与完整二选一呈现
+#   (显示截断或工具层截断任一成立即截断态, 不再同现「✓无截断-完整」与「⚠工具层截断」; searchtool 无原因时补完整标记), case 坐实后整改。
 """
 observation_formatter — 工具结果格式化为LLM observation文本
 
@@ -1402,13 +1404,14 @@ def _format_find_results(matches: list, truncated_reason: str = "") -> str:
         if p:
             lines.append(f"    {p}")
     total = len(matches)
+    # 两态单选: 显示截断或工具层截断任一成立即整体截断态, 不再同现「完整」与「工具层截断」 — 小欧-2026-12-14
     if truncated:
         lines.append(f"  ... 还有 {total - OBS_FIND_MAX_ROWS} 个匹配项（输入已全部返回, 仅展示前 {OBS_FIND_MAX_ROWS} 项）")
         lines.append("⚠ 已截断")
-    else:
-        lines.append("✓ 无截断-完整")
     if truncated_reason:
         lines.append(f"⚠ 工具层截断: {truncated_reason}")
+    if not truncated and not truncated_reason:
+        lines.append("✓ 无截断-完整")
     return "\n".join(lines)
 
 
@@ -1425,15 +1428,20 @@ def _format_searchtool_results(matches: list, truncated_reason: str = "") -> str
     if not matches:
         return ""
     lines = []
+    display_truncated = False
     for i, m in enumerate(matches):
         if i >= OBS_MAX_DISPLAY_ITEMS:
             lines.append(f"  ... 还有 {len(matches) - OBS_MAX_DISPLAY_ITEMS} 个匹配项")
+            display_truncated = True
             break
         name = m.get("name", "")
         desc = str(m.get("description") or "").strip()
         lines.append(f"  {name}: {desc}" if desc else f"  {name}")
+    # 两态单选(searchtool 此前无原因时无标记, 与 find/matches 不齐) — 小欧-2026-12-14
     if truncated_reason:
         lines.append(f"⚠ 工具层截断: {truncated_reason}")
+    if not display_truncated and not truncated_reason:
+        lines.append("✓ 无截断-完整")
     return "\n".join(lines)
 
 
@@ -1497,14 +1505,14 @@ def _format_matches(matches: list, truncated_reason: str = "") -> str:
     total = len(all_rows)
     truncated = total > max_rows
     shown = all_rows[:max_rows]
+    # 两态单选: 显示截断与工具层截断任一成立即整体截断态, 不再同现「完整」与「工具层截断」 — 小欧-2026-12-14
     if truncated:
         shown.append("⚠ 已截断")
         shown.append("截断情况：保留%d行,实际 %d 行，截断 %d 行；单行上限 %d 字符（超宽 %d 行尾部截断）" % (max_rows, total, total - max_rows, max_chars, overwide))
-    else:
-        shown.append("✓ 无截断-完整")
-    # 2026-12-14 小欧: 工具层截断原因(grep OUTLIMIT 帽)与显示层两态分开呈现, 此前被丢弃 — 小欧-2026-12-14
     if truncated_reason:
         shown.append(f"⚠ 工具层截断: {truncated_reason}")
+    if not truncated and not truncated_reason:
+        shown.append("✓ 无截断-完整")
     return "\n".join(shown)
 
 

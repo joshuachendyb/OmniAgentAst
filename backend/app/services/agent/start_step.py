@@ -92,7 +92,7 @@
 # 2026-10-29 小欧 - 魔法数字清账(北京老陈令): _extract_summary_tail 解析失败兜底 _tail_n=5 写死改 KEEP_RECENT_ROUNDS
 #   常量引用(与解析函数缺省同源), 代码零行为变化。— 小欧-2026-10-29
 # 2026-10-30 小欧 - 三堂会审二轮两修(北京老陈令"坐实问题再修"):
-#   ①strip_history_msgs 末尾统一剪 FC 孤儿(2026-12-14 迁入 compaction.assembler) —— 上方剥离畸形 tool_calls 后其 tool 结果失去调用方, 而注入历史
+#   ①strip_history_msgs 末尾统一剪 FC 孤儿 —— 上方剥离畸形 tool_calls 后其 tool 结果失去调用方, 而注入历史
 #     全链路从不调用 remove_dangling_tool_calls(唯一调用点在 trim 裁剪分支), 孤儿直达 provider 首帧 400
 #     (实测注入件 tool 1 条/有调用方 0 条);
 #   ②摘要来源标签归一 —— 落库带"[本次摘要]: ", 读回锚点再标"[往次摘要]: "成双层(实测), 且该串还作为
@@ -140,6 +140,7 @@
 # 2026-12-01 opencode - _build_injected_msgs 记忆块由追加末尾改前置到注入区最前(紧贴 system),
 #   进入 system 固定前缀不被后续历史稀释/裁剪; 装配顺序 = 记忆块 + 历史/摘要 + 本轮任务。
 # 2026-12-13 小欧 - _prefix_summary 标签后加\n: 来源标签贴标题行、正文首段(Earlier Tasks)换行顶格; lstrip防多轮累积; 前端同步标题与正文同行渲染
+# 2026-12-14 小欧 - strip_history_msgs 迁入 compaction.assembler 单源(本模块改 import 复用, 逻辑原样; 上方 2026-10-30 历史行中的迁入注记回滚还原, 本行补登)。
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 

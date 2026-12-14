@@ -1084,6 +1084,16 @@ def my_parse_json(json_str):
 
 > 消费链：`_get_needs_confirmation` 的 shell 分支前置 `is_process_kill_protected(cmd, _protected_pids())`，命中即 `blocked=True` 直返（不进弹窗、不进沙箱预检）。
 
+### 8.10 Shell 命令词法层（shell_parse/lexer.py）— 小欧 2026-12-14 登记
+
+| 函数名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `brace_block_inners` | 顶层大括号块内层文本清单（引号与 `${}` 内花括号不计数；只认 `_brace_events` 块外事件，与 `_split_respect_quotes` 共用同一扫描口） | text: str | List[str] |
+| `split_statements` / `split_pipeline` | 语句/管道切分（块感知：大括号块内不切 `;`/`&&`/`||`/换行/`|`） | text: str | List[str] |
+| `_brace_events` | 块外花括号事件唯一扫描口（内部，供深度计数与块内层提取共用） | text: str | Iterator[tuple] |
+
+> 2026-12-14 小欧 登记：`brace_block_inners` 随花括号块扫描收口首次入清单；深度计数与块提取此前为两份同口径扫描器，已收口为 `_brace_events` 单源。`strip_history_msgs` 已迁入 `compaction.assembler`（见 §3.5），本清单不再记其私有旧名。
+
 ---
 
 ## 九、E2E测试层（backend/e2etests/e2emodel/）
@@ -1166,6 +1176,7 @@ def my_parse_json(json_str):
 
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
+| v5.65 | 2026-12-14 | **Shell 词法登记补登**: §8.10 新增 `lexer.brace_block_inners`/`_brace_events`，花括号扫描收口单源（深度计数与块提取共用事件口）；strip_history_msgs 迁入 assembler 表述订正 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

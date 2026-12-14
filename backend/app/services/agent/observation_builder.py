@@ -24,6 +24,7 @@
 # 2026-12-12 小欧 - 安全拦截合成占位status由单exec_code补全五字段(message纯"失败"/code=ERR_SAFETY_INTERCEPTED/detail点名被拦截工具/hint给替代出口), summary原文保留
 # 2026-12-12 小欧 - 安全拦截合成占位改走build_synthetic_llm_data统一出口(体外合成llm_data收口), 并新增action(被拦截工具名)及duration_ms/metrics空键, 其余字段内容不变
 # 2026-12-12 小欧 - 安全拦截message经msg_suffix追加短句(失败：已被安全拦截)
+# 2026-12-14 小欧 - 订正旧名引用: 上方 2026-10-29 条中的 _strip_history_msgs 现名为 compaction.assembler.strip_history_msgs(已迁入单源), 仅补登订正不回改历史行。
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any, Dict, List

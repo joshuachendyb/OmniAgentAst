@@ -26,6 +26,7 @@
 #   2026-12-14 小欧 - remove_dangling 半残对同删: 调用方集合改认存活 assistant 的调用, 原按原表全集比对致
 #     半残对已有结果留成孤儿直达 provider(组装过程测试揪出, 北京老陈令)。
 #   2026-12-14 小欧 - 新增 strip_history_msgs(自 start_step 迁入, start/final 两路共用同一归一实现), 逻辑原样。
+#   2026-12-14 小欧 - remove_dangling 空 id 收口: id/tool_call_id 判据由「is not None」改 bool 非空(None 与 "" 同判畸形剪除), 与 _calls_complete「id 非空」docstring 同口径; strip 以 "" 作缺省 id 的配对不再直达 provider(case 坐实后整改)。
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
 职责(SRP): 仅承载「装配」三步:
@@ -145,16 +146,17 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
       (自己也在集合里) → tool 侧从未真被剪过, 连缺 tool_call_id 的也因 None in seen_ids 留下, 与函数名不符;
       现 tool 侧改比对"调用方 id 集合"(assistant.tool_calls), 双向各剪一次。仅改判据不改结构与入参。 — 小欧-2026-10-08
     """
-    # 2026-12-14 小欧: 畸形元素收口 — id/tool_call_id 为 None 不得在集合中互等放行(原畸形对直达
-    #   provider); 非 dict 调用元素同判畸形(直接调用本函数时未经 strip 预过滤) — 小欧-2026-12-14
+    # 2026-12-14 小欧: 畸形元素收口 — id/tool_call_id 为空(None 或 "") 不得在集合中互等放行(原畸形对直达
+    #   provider); 非 dict 调用元素同判畸形(直接调用本函数时未经 strip 预过滤); 判据用 bool 与
+    #   _calls_complete docstring「id 非空」同口径, strip 以 "" 作缺省 id 时在此一并被剪 — 小欧-2026-12-14
     tool_ids = {m.get("tool_call_id") for m in messages
-                if m.get("role") == "tool" and m.get("tool_call_id") is not None}
+                if m.get("role") == "tool" and m.get("tool_call_id")}
 
     def _calls_complete(msg: Dict) -> bool:
         """调用元素全部合法(dict 且 id 非空)且都拿到结果, 该决策才判存活。"""
         calls = msg.get("tool_calls")
         return bool(calls) and all(
-            isinstance(tc, dict) and tc.get("id") is not None and tc.get("id") in tool_ids
+            isinstance(tc, dict) and bool(tc.get("id")) and tc.get("id") in tool_ids
             for tc in calls)
 
     # 2026-12-14 小欧: 调用方集合只认「全部拿到结果而存活」的 assistant — 原按原表全集比对致半残对
@@ -162,7 +164,7 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
     called_ids = {
         tc.get("id")
         for m in messages if m.get("role") == "assistant" and _calls_complete(m)
-        for tc in m["tool_calls"] if isinstance(tc, dict) and tc.get("id") is not None
+        for tc in m["tool_calls"] if isinstance(tc, dict) and tc.get("id")
     }
     result: List[Dict] = []
     for m in messages:
@@ -173,7 +175,7 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
             continue
         if m.get("role") == "tool":
             # 只留"确有调用方"的 tool 结果, 防留一条无对应 tool_calls 的孤立结果
-            if m.get("tool_call_id") is not None and m.get("tool_call_id") in called_ids:
+            if m.get("tool_call_id") and m.get("tool_call_id") in called_ids:
                 result.append(m)
             continue
         result.append(m)

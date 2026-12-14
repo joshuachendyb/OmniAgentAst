@@ -49,6 +49,7 @@ r"""shell_parse.lexer — shell 命令词法/预处理层(零权限判定) — �
   盘符绝对或严格相对多段, 不含引号/换行/空字符; 相对候选不得含 shell 元字符。
 2026-12-12 - 小欧 - 白名单恢复确认: _PATH_VERBS 删除命令白名单与 is_path_command 闸门恢复至抽取层与段分派层(北京老陈定例, 只拦截白名单删除命令); 严格形态判据不变。
 2026-12-14 - 小欧 - _PATH_VERBS 核查保留原白名单: remove-itemproperty/rp 属注册表属性删除, 按 2026-12-12 定例只入删识别不抽文件路径(交沙箱侧), 与删套动词表分工不同, 不补入(北京老陈令范围核实)。
+2026-12-14 - 小欧 - 花括号扫描收口单源: 新增 _brace_events 块外花括号事件扫描口(引号/${} 跳过规则唯一实现), _split_respect_quotes 深度计数与 brace_block_inners 改共用该事件口, 删除 brace_block_inners 自带扫描循环(此前两份扫描器可静默漂移); 行为由 case 回归(嵌套块/变量花括号/引号内花括号/块内不切分)前后对照不变。
 """
 import os
 import re
@@ -132,6 +133,36 @@ def blank_quotes(text: str) -> str:
     return _blank_out(text or "")
 
 
+def _brace_events(text: str) -> Iterator[tuple]:
+    """块外花括号事件唯一扫描口(引号内与 ${} 内不产事件) — 小欧-2026-12-14
+
+    _split_respect_quotes 的深度计数与 brace_block_inners 共用本口产出的事件:
+    引号/${} 跳过规则只此一份, 两处不再各写一份扫描器而静默漂移。
+    """
+    if not isinstance(text, str):
+        return
+    quote = None
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "{":
+            j = text.find("}", i + 2)
+            i = j + 1 if j != -1 else n
+            continue
+        if ch in ("{", "}"):
+            yield i, ch
+        i += 1
+
+
 def _split_respect_quotes(text: str, seps) -> List[str]:
     """按给定分隔符在"引号外 + 块外"切分文本(引号内/大括号块内的分隔符不算) — 小欧 2026-10-18
 
@@ -143,6 +174,8 @@ def _split_respect_quotes(text: str, seps) -> List[str]:
     """
     if not isinstance(text, str):
         return []
+    # 深度只认 _brace_events 产出的块外花括号(引号/${} 口径单源) — 小欧-2026-12-14
+    brace_at = dict(_brace_events(text))
     out: List[str] = []
     buf: List[str] = []
     i, n, quote, depth = 0, len(text), None, 0
@@ -168,12 +201,12 @@ def _split_respect_quotes(text: str, seps) -> List[str]:
             buf.append(text[i:j + 1])
             i = j + 1
             continue
-        if ch == "{":
+        if ch == "{" and i in brace_at:
             depth += 1
             buf.append(ch)
             i += 1
             continue
-        if ch == "}":
+        if ch == "}" and i in brace_at:
             if depth > 0:
                 depth -= 1
             buf.append(ch)
@@ -207,42 +240,21 @@ def split_pipeline(statement: str) -> List[str]:
 
 
 def brace_block_inners(text: str) -> List[str]:
-    """顶层 {} 块内层文本清单(引号与 ${} 变量花括号不计数) — 小欧-2026-12-14
-
-    与 _split_respect_quotes 的块感知共用同一扫描口径(引号、${}、深度计数):
-    两处口径必须同步修改, 否则块内删除下钻与语句切分将静默漂移。
-    """
-    s = text or ""
+    """顶层 {} 块内层文本清单(只认 _brace_events 块外事件, 与 _split_respect_quotes 共用同一扫描口) — 小欧-2026-12-14"""
+    s = text if isinstance(text, str) else ""
     inners: List[str] = []
     depth = 0
     start = None
-    quote = None
-    i, n = 0, len(s)
-    while i < n:
-        ch = s[i]
-        if quote:
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            i += 1
-            continue
-        if ch == "$" and i + 1 < n and s[i + 1] == "{":
-            j = s.find("}", i + 2)
-            i = j + 1 if j != -1 else n
-            continue
+    for idx, ch in _brace_events(s):
         if ch == "{":
             if depth == 0:
-                start = i + 1
+                start = idx + 1
             depth += 1
-        elif ch == "}" and depth > 0:
+        elif depth > 0:
             depth -= 1
             if depth == 0 and start is not None:
-                inners.append(s[start:i])
+                inners.append(s[start:idx])
                 start = None
-        i += 1
     return inners
 
 
