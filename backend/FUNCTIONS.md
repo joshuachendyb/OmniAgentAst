@@ -1190,6 +1190,7 @@ def my_parse_json(json_str):
 | v5.68 | 2026-12-14 | **函数迁域补登**: `remove_leading_summary_source_labels` 自 assembler 迁入 summary（摘要文本归一归摘要引擎域）、`get_protected_rounds_from_config` 自 split_turn 迁入 agent_utils（配置取值归阈值域），调用方同步改导入，逻辑不变 | 小欧 |
 | v5.69 | 2026-12-14 | **剪枝函数整改补登**: `truncate_tool_results_to_observation_segment` 改名并改末标记截断/不改入参，`keep_valuable_messages` 增 estimator 必填同尺并返回浅拷贝，删 `_msg_cost` 登记行（私有内部改名 `_message_token_cost` 保留供蒸馏），配对/结构锚/时序逻辑不变 | 小欧 |
 | v5.70 | 2026-12-14 22:41:14 | **登记订正**: §3.5 `estimate_tokens` 系数真源改 `agent_utils.CHARS_PER_TOKEN`（原误记 `compaction_constants`，定义在 `agent_utils.py:63`）；`validate_summary_or_return_empty` 的 `template_spec` 改必填关键字参，登记参数列同步补 `*` | 小欧 |
+| v5.71 | 2026-12-14 22:50:57 | **删形态扫描留五式**: 删除解析废止全语句形态扫描主路径，只留 M1 PS 平铺/M2 CMD 平铺/M3 bash 平铺（`_flat_operands` 全 token 可归类才出操作数）与 M4 robocopy 规范形/M5 find 的 GNU 规范形及确定执行块下钻，其余整条放过；`lexer.prepare` 同文本 `$env:` 赋值在先时跳过展开防错径；`_brace_events` 口径补注释态、`executable_block_inners` 已登 §8.10 | 小欧 |
 | v5.71 | 2026-12-14 22:50:57 | **确定性原则收口补登**: §8.10 新增 `executable_block_inners`（只出块前上下文确定执行的块，执行不定不下钻），`_brace_events` 口径补注释态（`_is_comment_start` 同一判据）；`is_path_command` 认子表达式开括号前缀 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |

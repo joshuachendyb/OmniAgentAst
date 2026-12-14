@@ -21,6 +21,8 @@
   find 只取谓词前的操作数根路径。
 2026-12-14 - 小欧 - 头部补支持解析范围成文(北京老陈令): 承诺边界与不支持范围标注在下方, 无逻辑变更。
 2026-12-14 - 小欧 - 按北京老陈确定性原则收口(定案重申: 只解析能够确定解析的, 搞不清楚的就放过; 宁可放过, 不能错误解析): 块下钻只下确定执行块(executable_block_inners), 跨语句 flags 并集合并废止(各语句原样保留, 精确重复才去重), 递归下钻深度封顶(超限放行不崩), 特例仅确定形态直取(robocopy 目标端独立确定、find 限 bash 型 GNU 语法且操作数边界确定)。
+2026-12-14 - 小欧 - 严格模式重构(北京老陈令: 能100%解析正确的才解析, 其余全部放过): 废止形态扫描抽路径, 改参数归属解析五式(PS平铺/CMD平铺/bash平铺/robocopy规范形/find的GNU规范形, 块下钻只下确定执行块且内层同口径); token/语句任一不定(表达式、重定向、逗号粘连、未知参数、$残留)整条放过。
+2026-12-14 - 小欧 - 按北京老陈令删繁就简: 删形态扫描主路径(全语句路径扫描+重定向剔除+闸门预筛), 只留五式直取(M1 PS平铺/M2 CMD平铺/M3 bash平铺/M4 robocopy规范形/M5 find的GNU规范形)与确定执行块下钻, 其余整条放过。
 
 分层: 本文件只出 delete 动作, 不判权限。
 
@@ -31,22 +33,27 @@
 确定性原则: 只提取能确定归属的动作与路径; 似是而非、拿不定的构造(动态拼路径、表达式赋值、
 相对位置不定的操作数、引号怪例)一律跳过不猜测, 防假路径误拦正常命令。
 
-支持(入口 parse_shell_action 口径, 命中项内承诺删除动作与路径提取正确):
-- 三型删动词表: PS Remove-Item 等 7 个入路径白名单(Remove-ItemProperty/rp 为注册表属性删除,
-  只入删识别不抽文件路径, 按白名单定例交沙箱侧)、CMD del/erase/rd/rmdir、bash rm/rmdir/unlink/shred,
-  外加 find -delete、robocopy /MIR|/PURGE 特例;
-- 语句形态: 分号与换行、&& 与 || 平铺分隔(引号内与大括号块内不切), 块外管道分段
-  (段首删动词正常提取);
-- 块形态: 仅 PowerShell 大括号块中执行上下文确定的块(if/foreach/while/try/catch/finally/else/do/& 调用, 含嵌套)内的平铺语句; 赋值脚本块、函数定义体等执行不定的块不下钻(放行),
-  递归下钻逐条解析;
-- 路径形态: 盘符绝对路径(含引号内带空格)、相对路径(有 cwd 时补全)、~ 与环境变量开头、
-  盘符相对(C:xxx);
-- 变量形态: 同一条命令文本内的字面赋值, 拆分前整条代入;
-- 开关绑定: -Recurse/-Force(PS)、-r/-rf(bash)、/s(cmd) 随动作记录, 重定向目标剔除。
+严格支持五式(入口 parse_shell_action 口径; 五式之外一律放过, 命中项内承诺路径与 flags 提取正确):
+- P1 PS 平铺: 首词 Remove-Item/ri/rm/del/erase/rd/rmdir, 其后仅严格形态操作数、-Recurse/-Force 开关与
+  -Path/-LiteralPath 单值参数(值即操作数); 其余任何 token(未知参数/表达式/逗号粘连/$残留)整条放过;
+- P2 CMD 平铺: 首词 del/erase/rd/rmdir, 开关仅已知无值集(del: /f /s /q /p /a; rd: /s /q), 未知开关整条放过;
+- P3 bash 平铺: 首词 rm/rmdir/unlink(shred 不在严格式内), 选项仅短簇已知集(rm: rRfvdiI; rmdir: pv; unlink: 无)
+  与 -- 终止符, 长选项与未知选项整条放过;
+- P4 robocopy 规范形: 操作数在首开关前连取两个且含 /MIR|/PURGE 时目标端(dst)为删, 源可否解析不影响;
+- P5 find 的 GNU 规范形(仅 bash 型): -H/-L/-P 引导选项与 -D 参数对之后、首个谓词标记前的根路径,
+  无根时缺省 '.'(cwd 已知时); PS/cmd 型 find 是另一工具, 不认;
+- 块形态: PowerShell 大括号块中执行上下文确定的块(if/foreach/while/try/catch/finally/else/do/& 调用, 含嵌套,
+  深度 ≤32)内的语句按同一五式递归解析; 赋值脚本块、函数定义体等执行不定的块不下钻(放行);
+- 路径形态: 操作数 token 须严格形态——盘符绝对(引号内带空格、通配符原文)、严格相对多段、cwd 已知时单文件名;
+  无 cwd 的相对操作数整条放过;
+- 变量形态: 上游字面量代入已完成者可解析(残留 $ 整条放过; 同文本 $env: 赋值在先时 prepare 不展开、残留 $ 放过);
+  同文本以 function/Set-Alias/New-Alias 覆盖删动词名的跨语句情形不承诺(单语句口径);
+- 开关绑定: flags 只由本语句开关原文绑定(-Recurse:$false 字面形含 $ 整条放过), 不跨语句合并猜测。
   单独直调 parse_delete_action 不含变量代入与管道继承, 不在本承诺内。
 
 不支持(不承诺提取正确):
 - bash then/do 块、cmd (...) 块;
+- 含重定向(>、<)、反引号、逗号粘连、未知参数/选项的语句(整条放过, 不做部分解析);
 - 块内管道段(段首非删动词)及块内管道路径继承; 管道路径继承(白名单定例下读段放行, 继承不生效);
 - Unix 绝对路径(/tmp/... 形态, 本机以盘符路径为准);
 - 动态拼路径(字符串拼接、Join-Path、子表达式、运行时变量值);
@@ -153,6 +160,8 @@ def _special_delete_paths(statement: str, shell: str, cwd) -> List[str]:
     toks = lexer.tokenize(statement)
     if not toks:
         return []
+    if any(c in statement for c in "`<>") or any(any(ch in t for ch in '$(){}|;&@"`,') for t in toks):
+        return []  # 严格口径: 任一 token 不定整条放过(与平铺式同守卫) — 小欧-2026-12-14
 
     def _resolve(tok: str):
         p = lexer.to_absolute(tok, cwd)
@@ -211,6 +220,100 @@ def _special_delete_paths(statement: str, shell: str, cwd) -> List[str]:
     return []
 
 
+def _flat_operands(statement: str, shell: str, cwd):
+    """严格平铺式(M1 PS/M2 CMD/M3 bash): 全 token 可归类才返回 (路径清单, flags), 任一不定返回 None 整条放过 — 小欧-2026-12-14 北京老陈确定性原则(删形态扫描后唯一平铺口)"""
+    if any(c in statement for c in "`<>"):
+        return None
+    toks = lexer.tokenize(statement)
+    if not toks or any(any(ch in t for ch in '$(){}|;&@"`,') for t in toks):
+        return None
+    verb = toks[0].lower()
+    if "\\" in toks[0] or "/" in toks[0]:
+        return None
+
+    def _operand(tok: str):
+        p = lexer.to_absolute(tok, cwd)
+        return p if p is not None and lexer.pathish(p, cwd) else None
+
+    paths: List[str] = []
+    flags = {"recursive": False, "force": False}
+    if shell in ("ps7", "ps5"):
+        if verb not in ("remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"):
+            return None
+        i = 1
+        while i < len(toks):
+            tok, low = toks[i], toks[i].lower()
+            if low == "-recurse":
+                flags["recursive"] = True
+                i += 1
+                continue
+            if low == "-force":
+                flags["force"] = True
+                i += 1
+                continue
+            if low in ("-path", "-literalpath"):
+                if i + 1 >= len(toks):
+                    return None
+                p = _operand(toks[i + 1])
+                if p is None:
+                    return None
+                paths.append(p)
+                i += 2
+                continue
+            if tok.startswith("-"):
+                return None
+            p = _operand(tok)
+            if p is None:
+                return None
+            paths.append(p)
+            i += 1
+    elif shell == "cmd":
+        if verb not in ("del", "erase", "rd", "rmdir"):
+            return None
+        allowed = {"f", "s", "q", "p", "a"} if verb in ("del", "erase") else {"s", "q"}
+        for tok in toks[1:]:
+            if tok.startswith("/") and len(tok) > 1 and tok[1].isalpha():
+                name = tok[1:].split(":")[0].lower()
+                if name not in allowed:
+                    return None
+                if name == "s":
+                    flags["recursive"] = True
+                elif name == "f":
+                    flags["force"] = True
+                continue
+            if tok.startswith(("-", "/")):
+                return None
+            p = _operand(tok)
+            if p is None:
+                return None
+            paths.append(p)
+    elif shell == "bash":
+        if verb not in ("rm", "rmdir", "unlink"):
+            return None
+        short = {"rm": set("rRfvdiI"), "rmdir": set("pv"), "unlink": set()}[verb]
+        end_opts = False
+        for tok in toks[1:]:
+            if not end_opts and tok == "--":
+                end_opts = True
+                continue
+            if not end_opts and tok.startswith("-") and len(tok) > 1:
+                if tok.startswith("--") or any(c not in short for c in tok[1:]):
+                    return None
+                if verb == "rm":
+                    if "r" in tok or "R" in tok:
+                        flags["recursive"] = True
+                    if "f" in tok:
+                        flags["force"] = True
+                continue
+            p = _operand(tok)
+            if p is None:
+                return None
+            paths.append(p)
+    else:
+        return None
+    return (paths, flags) if paths else None
+
+
 def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> List[PathAction]:
     """解析一条语句中的删动作, 返回 delete 动作清单 — 小欧 2026-10-18
 
@@ -220,21 +323,19 @@ def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> 
     """
     if _depth > _MAX_BLOCK_DEPTH:
         return []
-    intent = lexer.blank_quotes(statement)
-    if not (SHELL_DELETE_RE.search(intent) or _has_delete_special(statement)):
-        return []
-    flags = {"recursive": shell_has_recursive_delete(statement),
-             "force": shell_has_force_delete(statement)}
-    # 2026-10-18 小欧: 重定向目标(`> log.txt`)是写动作, 不该落删线;
-    #   从抽取结果中剔除, 交 _parse_segment 追加的写套动作判定。
-    redirect = {p.lower() for p in lexer.redirect_targets(statement, cwd)}
-    _paths = lexer.extract_paths(statement, cwd)
-    if _has_delete_special(statement) and not _paths:
-        # 2026-12-14 小欧: 特例首词非删动词被抽取闸门拦空, 目标路径按特例语义直取(北京老陈令范围保证) — 小欧-2026-12-14
-        _paths = _special_delete_paths(statement, shell, cwd)
-    actions = [PathAction(DELETE_KIND, path, dict(flags), origin="delete")
-               for path in _paths
-               if path.lower() not in redirect]
+    # 严格平铺式(M1-M3)优先: 全 token 可归类才出动作; 删形态扫描(全语句路径扫描+重定向剔除+闸门预筛已删) — 小欧-2026-12-14 北京老陈令删繁就简
+    flat = _flat_operands(statement, shell, cwd)
+    if flat is not None:
+        paths, flags = flat
+        return [PathAction(DELETE_KIND, path, dict(flags), origin="delete") for path in paths]
+    actions: List[PathAction] = []
+    if _has_delete_special(statement):
+        flags = {"recursive": shell_has_recursive_delete(statement),
+                 "force": shell_has_force_delete(statement)}
+        actions = [PathAction(DELETE_KIND, path, dict(flags), origin="delete")
+                   for path in _special_delete_paths(statement, shell, cwd)]
+        if actions:
+            return actions
     # 2026-12-14 小欧: 块内下钻 — 只下块前上下文确定执行的块(lexer.executable_block_inners), 赋值脚本块/
     #   函数定义体/注释内块等执行不定的块不下钻; 动作按各语句原文 flags 保留, 仅路径+flags 精确重复去重,
     #   不跨语句合并 flags 猜测严重度(北京老陈确定性原则: 搞不清楚的就放过; 下游 _normalize 合并系存量口径)。
