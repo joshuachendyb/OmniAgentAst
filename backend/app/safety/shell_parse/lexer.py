@@ -206,6 +206,46 @@ def split_pipeline(statement: str) -> List[str]:
     return _split_respect_quotes(statement, (_PIPE_SEP,))
 
 
+def brace_block_inners(text: str) -> List[str]:
+    """顶层 {} 块内层文本清单(引号与 ${} 变量花括号不计数) — 小欧-2026-12-14
+
+    与 _split_respect_quotes 的块感知共用同一扫描口径(引号、${}、深度计数):
+    两处口径必须同步修改, 否则块内删除下钻与语句切分将静默漂移。
+    """
+    s = text or ""
+    inners: List[str] = []
+    depth = 0
+    start = None
+    quote = None
+    i, n = 0, len(s)
+    while i < n:
+        ch = s[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and s[i + 1] == "{":
+            j = s.find("}", i + 2)
+            i = j + 1 if j != -1 else n
+            continue
+        if ch == "{":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start is not None:
+                inners.append(s[start:i])
+                start = None
+        i += 1
+    return inners
+
+
 def tokenize(statement: str) -> List[str]:
     """按空白/引号/元字符切词(去首尾引号) — 小欧 2026-10-18"""
     return [t.strip("\"'") for t in _TOKEN_RE.findall(statement or "")]
@@ -535,7 +575,7 @@ def redirect_targets(statement: str, cwd: Optional[str]) -> List[str]:
 __all__ = [
     "PS7", "PS5", "CMD", "BASH", "SHELLS",
     "detect_shell", "prepare", "blank_quotes",
-    "split_statements", "split_pipeline", "tokenize",
+    "split_statements", "split_pipeline", "tokenize", "brace_block_inners",
     "to_absolute", "extract_paths", "shell_extract_abs_win_paths", "is_path_command",
     "pathish", "refpath_like", "split_source_target", "redirect_targets",
     "has_file_redirect",

@@ -173,42 +173,6 @@ def _special_delete_paths(statement: str, cwd) -> List[str]:
     return []
 
 
-def _brace_block_inners(text: str) -> List[str]:
-    """顶层 {} 块内层文本清单(引号与 ${} 变量花括号不计数, 与 lexer 块感知同口径) — 小欧-2026-12-14"""
-    s = text or ""
-    inners: List[str] = []
-    depth = 0
-    start = None
-    quote = None
-    i, n = 0, len(s)
-    while i < n:
-        ch = s[i]
-        if quote:
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            i += 1
-            continue
-        if ch == "$" and i + 1 < n and s[i + 1] == "{":
-            j = s.find("}", i + 2)
-            i = j + 1 if j != -1 else n
-            continue
-        if ch == "{":
-            if depth == 0:
-                start = i + 1
-            depth += 1
-        elif ch == "}" and depth > 0:
-            depth -= 1
-            if depth == 0 and start is not None:
-                inners.append(s[start:i])
-                start = None
-        i += 1
-    return inners
-
-
 def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
     """解析一条语句中的删动作, 返回 delete 动作清单 — 小欧 2026-10-18
 
@@ -235,7 +199,7 @@ def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
     # 2026-12-14 小欧: 同路径合并改 flags 并集(任一为真即真), 原按路径去重只留先到者, 兄弟块
     #   (try/catch、if/else)后块的 -Force/-Recurse 被丢弃, 高危删除被降级为普通确认。 — 小欧-2026-12-14
     merged = {a.path.lower(): a for a in actions}
-    for inner in _brace_block_inners(statement):
+    for inner in lexer.brace_block_inners(statement):
         for sub in lexer.split_statements(inner):
             for act in parse_delete_action(sub, shell, cwd):
                 kept = merged.get(act.path.lower())

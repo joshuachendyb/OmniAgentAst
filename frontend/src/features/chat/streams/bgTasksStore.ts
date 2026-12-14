@@ -73,7 +73,10 @@ export interface BgTaskView {
   /** shell 退出码(运行期恒 null, 终态为真值; 仅 shell) — 小欧-2026-12-13 */
   exitCode?: number | null;
   elapsedS?: number;
-  /** elapsedS 的接收时刻(本地 ms): 校准外推的锚点时刻, 不随视图上报 */
+  /** elapsedS 的接收时刻(本地 ms): 校准外推的锚点时刻, 不随视图上报。
+   *  三路口径: 心跳/refreshCurrent 在有 elapsed_s 时刷新本值; reconcile 沿用旧视图值(不重算)。
+   *  参与 sameViews 判等是有意的: 锚点变化意味着外推需校正, 必须通知订阅者重算;
+   *  心跳本身另有 hbSeq 变化, 短路收益本就不由本字段决定 — 小欧-2026-12-14 */
   elapsedAt?: number;
   runtimePayload?: BgTaskRuntimeState['payload'];
   /** 后端心跳间隔(秒), 随 start/心跳下发; 用于失联阈值, 缺省回落 DEFAULT_HEARTBEAT_INTERVAL_S */
