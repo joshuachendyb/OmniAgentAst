@@ -15,8 +15,35 @@
   parse_delete_action 改用公开口 `shell_has_force_delete`(单一真源)。
 2026-12-14 - 小欧 - 块内删除下钻: parse_delete_action 递归块内语句逐条解析(if/foreach 块整条时
   首词闸门恒空致块内删除漏检), 去重合并; 全量测试块内删除红项修复(北京老陈令)。
+2026-12-14 - 小欧 - 删除特例路径直取: find -delete 取根路径、robocopy /MIR 取目标端, 原被抽取首词闸门拦空恒无动作(北京老陈令范围保证)。
+2026-12-14 - 小欧 - 头部补支持解析范围成文(北京老陈令): 承诺边界与不支持范围标注在下方, 无逻辑变更。
 
 分层: 本文件只出 delete 动作, 不判权限。
+
+支持解析范围(承诺边界 — 小欧-2026-12-14 北京老陈令成文):
+
+支持(入口 parse_shell_action 口径, 命中项内承诺删除动作与路径提取正确):
+- 三型删动词表: PS Remove-Item 等 7 个入路径白名单(Remove-ItemProperty/rp 为注册表属性删除,
+  只入删识别不抽文件路径, 按白名单定例交沙箱侧)、CMD del/erase/rd/rmdir、bash rm/rmdir/unlink/shred,
+  外加 find -delete、robocopy /MIR|/PURGE 特例;
+- 语句形态: 分号与换行、&& 与 || 平铺分隔(引号内与大括号块内不切), 块外管道分段
+  (段首删动词正常提取);
+- 块形态: 仅 PowerShell 大括号块(if/foreach/while/try/脚本块, 含嵌套)内的平铺语句,
+  递归下钻逐条解析;
+- 路径形态: 盘符绝对路径(含引号内带空格)、相对路径(有 cwd 时补全)、~ 与环境变量开头、
+  盘符相对(C:xxx);
+- 变量形态: 同一条命令文本内的字面赋值, 拆分前整条代入;
+- 开关绑定: -Recurse/-Force(PS)、-r/-rf(bash)、/s(cmd) 随动作记录, 重定向目标剔除。
+  单独直调 parse_delete_action 不含变量代入与管道继承, 不在本承诺内。
+
+不支持(不承诺提取正确):
+- bash then/do 块、cmd (...) 块;
+- 块内管道段(段首非删动词)及块内管道路径继承; 管道路径继承(白名单定例下读段放行, 继承不生效);
+- Unix 绝对路径(/tmp/... 形态, 本机以盘符路径为准);
+- 动态拼路径(字符串拼接、Join-Path、子表达式、运行时变量值);
+- 动态执行(Invoke-Expression、EncodedCommand、网络拉取脚本);
+- 极端引号怪例(反引号转义、单引号双写、here-string)导致的块边界误判。
+静态解析对动态构造原理上不可完备, 本层为多层防线中的路径提取层。
 """
 import re
 from typing import Dict, List
@@ -107,6 +134,20 @@ def _has_delete_special(statement: str) -> bool:
     return bool(_DELETE_SPECIAL_RE.search(lexer.blank_quotes(statement)))
 
 
+def _special_delete_paths(statement: str, cwd) -> List[str]:
+    """删除特例目标路径: robocopy 取目标端(dst), find 取根路径(绝对径全取, 相对首操作数补 cwd) — 小欧-2026-12-14"""
+    abs_paths = [t for t in lexer.shell_extract_abs_win_paths(statement) if lexer.pathish(t, cwd)]
+    if re.search(r"\brobocopy\b[^|;&]*\s/(?:mir|purge)\b", lexer.blank_quotes(statement), re.IGNORECASE):
+        return abs_paths[1:2] or abs_paths[:1]
+    out = list(abs_paths)
+    toks = lexer.tokenize(statement)
+    if len(toks) > 1 and toks[0].lower() == "find" and not toks[1].startswith("-"):
+        root = lexer.to_absolute(toks[1], cwd)
+        if root and lexer.pathish(root, cwd) and root.lower() not in {p.lower() for p in out}:
+            out.append(root)
+    return out
+
+
 def _brace_block_inners(text: str) -> List[str]:
     """顶层 {} 块内层文本清单(引号与 ${} 变量花括号不计数, 与 lexer 块感知同口径) — 小欧-2026-12-14"""
     s = text or ""
@@ -147,6 +188,7 @@ def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
     """解析一条语句中的删动作, 返回 delete 动作清单 — 小欧 2026-10-18
 
     无删动词且无删除特例 → 空清单。递归/强制开关随每个 delete 动作绑定。
+    支持与不支持的解析范围见模块头承诺边界 — 小欧-2026-12-14
     """
     intent = lexer.blank_quotes(statement)
     if not (SHELL_DELETE_RE.search(intent) or _has_delete_special(statement)):
@@ -156,8 +198,12 @@ def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
     # 2026-10-18 小欧: 重定向目标(`> log.txt`)是写动作, 不该落删线;
     #   从抽取结果中剔除, 交 _parse_segment 追加的写套动作判定。
     redirect = {p.lower() for p in lexer.redirect_targets(statement, cwd)}
+    _paths = lexer.extract_paths(statement, cwd)
+    if _has_delete_special(statement) and not _paths:
+        # 2026-12-14 小欧: 特例首词非删动词被抽取闸门拦空, 目标路径按特例语义直取(北京老陈令范围保证) — 小欧-2026-12-14
+        _paths = _special_delete_paths(statement, cwd)
     actions = [PathAction(DELETE_KIND, path, dict(flags), origin="delete")
-               for path in lexer.extract_paths(statement, cwd)
+               for path in _paths
                if path.lower() not in redirect]
     # 2026-12-14 小欧: 块内下钻 — if/foreach 块整条进来时首词非删动词, extract_paths 首词闸门恒空,
     #   块内删除须逐条递归解析才不漏检; 内层语句自带开关绑定, 按路径去重合并 — 小欧-2026-12-14

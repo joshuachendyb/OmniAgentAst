@@ -24,6 +24,8 @@
   `2>&1` 等 fd 复制不再触发写套追加。
 2026-12-04 - 小欧 - 路径抽取收口: 前置闸门只放删除命令进入解析, 其余命令(读/写/未知/脚本等)
   直接放行; 闸门与 lexer.is_path_command 共用单一真源。
+2026-12-14 - 小欧 - 闸门补块内与特例直达(北京老陈令): 首词非删动词但块内含删除语义时
+  直达删除解析执行块内下钻, find/robocopy 特例同理; 删除解析内部仍以删动词/特例正则自闸, 非删除恒空 — 小欧-2026-12-14
 """
 from typing import List, Optional
 
@@ -53,7 +55,13 @@ def _parse_segment(statement: str, shell: str, cwd) -> List[PathAction]:
     2026-12-04 小欧 - 前置闸门: 非删除命令不进入任何解析器, 直接放行。
     """
     if not lexer.is_path_command(statement):
-        return []
+        # 2026-12-14 小欧: 块内删除与删除特例首词非删动词, 须直达删除解析下钻与特例提取,
+        #   否则 if/foreach 块与 find/robocopy 在生产入口被闸门拦死(北京老陈令范围保证);
+        #   删除解析内部以删动词/特例正则自闸, 非删除语句恒空返回不放大 — 小欧-2026-12-14
+        actions = parse_delete_action(statement, shell, cwd)
+        if actions and lexer.has_file_redirect(statement):
+            actions = actions + parse_write_action(statement, shell, cwd)
+        return actions
     for parser in _SEGMENT_PARSERS:
         actions = parser(statement, shell, cwd)
         if actions:
