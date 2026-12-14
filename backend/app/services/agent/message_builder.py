@@ -696,7 +696,7 @@ class MessageBuilder:
     #   | # | 条件 | 代码 |
     #   |---|------|------|
     #   | 1 | 增量触发 | rough - last_total_tokens > COMPACTION_BUFFER |
-    #   | 2 | 绝对值触发 | rough > trim_trigger_line(ctx) = min(基准×系数, trigger_max_tokens) |
+    #   | 2 | 绝对值触发 | rough > trim_trigger_line(context_window_tokens) = min(基准×系数, trigger_max_tokens) |
     #   | 3 | 消息数兜底 | msg_count > MAX_ROUNDS × 2 + 5 |
     #   | 守卫 | 新任务不裁 | msg_count <= 5 → return False |
     # 裁剪后达标标准(6条):
