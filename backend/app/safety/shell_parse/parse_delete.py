@@ -62,7 +62,8 @@ from app.safety.shell_parse import lexer
 from app.safety.shell_parse.action import DELETE_KIND, PathAction
 from app.safety.shell_parse.verb_table import BASH, CMD, PS
 
-# 删套 · 三型动词表(单一真源, 严格式 verb 集由表派生; 就解析这些, 其余放过) — 小欧-2026-12-14 北京老陈令
+# ── 删套 · 三型动词表(单一真源) ─────────────────────────────────────────
+# 北京老陈定案(2026-12-14): 就解析这些动词, 务必百分之百正确; 留下的代码不能有一点含糊和错误 —— 宁可不能解析, 也不能解析错误(归类不定的整条放过)。严格式 verb 集由本表派生。 — 小欧-2026-12-14
 DELETE_VERBS_PS = ("Remove-Item", "Remove-ItemProperty", "ri", "rp", "rm", "del", "erase", "rd", "rmdir")
 DELETE_VERBS_CMD = ("del", "erase", "rd", "rmdir")
 DELETE_VERBS_BASH = ("rm", "rmdir", "unlink", "shred")
