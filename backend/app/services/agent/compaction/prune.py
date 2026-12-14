@@ -34,6 +34,9 @@
 #   2026-10-31 小欧 clear_tool_outputs 增 _compressed 守卫(北京老陈令): 已按首段压过的 tool 消息不得再被清零,
 #     供 shrink_to_budget 第2级"保首 + 清零"两步串联(先 compress_long_tool_output 再清剩余);
 #     此前该函数只服务"远段全清零", 无 _compressed 来源, 故旧调用方行为不变 — 小欧-2026-10-31
+#   2026-12-14 小欧 keep_valuable_messages 价值判定改造(北京老陈令): 由纯 role 六档拍脑袋权重改为
+#     基线分(_value_weight 保留为下限) + 内容信号(报错/裁定词/写类工具)+ 后文引用 + 时序位置 - 成本惩罚
+#     四路修正(修正值归 compaction_constants.VALUE_SIGNAL_*), 装箱排序改组有效分; 分组/原序还原不变 — 小欧-2026-12-14
 """compaction.prune — C3 剪枝压缩 + use_tool_summary + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
@@ -50,7 +53,9 @@
 内部标记 `_summary`/`_compressed`/`_pruned`/`_raw` 由 prepare_messages_for_llm 与 `_temp_*` 同段剥离。
 """
 import logging
-from typing import Dict, List
+import math
+import re
+from typing import Dict, List, Set
 
 # 2026-10-31 小欧: CHARS_PER_TOKEN 迁至 agent_utils(与 token 估算代码同址), 改从此处导入 — 小欧-2026-10-31
 from app.services.agent.agent_utils import (
@@ -62,6 +67,12 @@ from app.services.agent.compaction_constants import (
     PRUNE_PROTECT_TOKENS,
     TOOL_SUMMARY_HEAD_CHARS,  # 2026-10-29 小欧: 原文摘要头部截长(魔法数字清账)
     USE_SUMMARY_MIN_CHARS,  # 2026-10-29 小欧: use_tool_summary 最小参与长度门槛(三堂会审修复)
+    VALUE_SIGNAL_CONSTRAINT_BONUS,  # 2026-12-14 小欧 - 四路信号修正值 — 小欧-2026-12-14
+    VALUE_SIGNAL_COST_PENALTY_CAP,
+    VALUE_SIGNAL_ERROR_BONUS,
+    VALUE_SIGNAL_RECENCY_MAX,
+    VALUE_SIGNAL_REFERENCED_BONUS,
+    VALUE_SIGNAL_STATE_CHANGE_BONUS,
     VALUE_WEIGHT_ASSISTANT,  # 2026-10-29 小欧: 消息价值权重族(魔法数字清账, 原内联权重值直迁)
     VALUE_WEIGHT_HISTORY_MEM,
     VALUE_WEIGHT_OTHER,
@@ -77,11 +88,6 @@ from app.services.agent.message_builder import (
 )
 
 logger = logging.getLogger(__name__)
-
-# 2026-10-08 小欧 - 无条件保留的权重门槛: 仅 system(90)/_history_mem(100) 属结构性必需
-#   (丢掉 system 等于丢掉系统约束, agent 不可用), 其余一律受 budget 约束 — 小欧-2026-10-08
-_WEIGHT_ALWAYS_KEEP = 90
-
 
 # ---- C3 策略实现: clear_tool_outputs 通用清零(14.9.3②) ————————————————————————————————
 
@@ -207,7 +213,7 @@ def prune_tool_output_keeping_tail(messages: List[Dict],
 
 
 def _value_weight(msg: Dict) -> int:
-    """消息语义价值权重(越高越优先保留) — 小欧 2026-08-16"""
+    """消息类型基线分(下限, 非最终价值) — 小欧 2026-08-16; 2026-12-14 小欧: 最终分见 _value_score, 本值仅作起点 — 小欧-2026-12-14"""
     role = msg.get("role")
     if msg.get("_history_mem"):
         return VALUE_WEIGHT_HISTORY_MEM         # History Memory 最高
@@ -218,8 +224,88 @@ def _value_weight(msg: Dict) -> int:
     if role == "assistant":
         return VALUE_WEIGHT_ASSISTANT           # thought/answer
     if role == "tool":
-        return VALUE_WEIGHT_TOOL                # 纯输出, 价值最低, 先删
+        return VALUE_WEIGHT_TOOL                # 纯输出基线最低; 含报错等内容信号时由 _value_score 大幅修正
+    if role == "user":
+        return VALUE_WEIGHT_ASSISTANT           # 2026-12-14 小欧 - 任务定义不得低于模型正文(原 OTHER=50 本末倒置) — 小欧-2026-12-14
     return VALUE_WEIGHT_OTHER
+
+
+# ---- 四路信号修正(2026-12-14 小欧, 纯文本扫描零 LLM) ——————————————————————————————
+# 报错标记: 英中双语常见失败词(casefold 后子串匹配, 词表刻意短小防误报泛滥) — 小欧-2026-12-14
+_ERROR_MARKERS = ("error", "failed", "failure", "traceback", "exception", "timeout",
+                  "报错", "失败", "异常", "超时")
+# 裁定词: 约束/决策文本的显性标志 — 小欧-2026-12-14
+_CONSTRAINT_MARKERS = ("禁止", "必须", "不要", "定为", "改为", "裁定", "结论", "决定", "约束")
+# 写类工具名子串: 命中即状态已变更(结果是现态依据) — 小欧-2026-12-14
+_STATE_CHANGE_TOOL_HINTS = ("write", "edit", "delete", "patch", "shell", "exec", "bash", "move", "rename", "create")
+# 显著 token: 路径式串(供后文引用扫描), 长度下限防 "a.py" 级短串满屏误命中 — 小欧-2026-12-14
+_PATH_TOKEN_RE = re.compile(r"[^\s'\"`<>|]+(?:/[^\s'\"`<>|]+)+\.[A-Za-z0-9]{1,8}|[^\s'\"`<>|]+\.[A-Za-z0-9]{1,8}")
+# 结构锚前缀: start 摘要/loop 锚常驻豁免(与 [24] 方案 _EXEMPT_PREFIXES 同口径, 此处独立副本防跨模块环) — 小欧-2026-12-14
+_ANCHOR_PREFIXES = ("[loop摘要锚] ", "[本次摘要]: ", "[往次摘要]: ")
+
+
+def _msg_text(msg: Dict) -> str:
+    """取消息可扫文本(content 非 str 时归一空串; tool_calls 参数不进正文扫描) — 小欧-2026-12-14"""
+    c = msg.get("content")
+    return c if isinstance(c, str) else ""
+
+
+def _is_structural_anchor(msg: Dict) -> bool:
+    """结构锚判定: _history_mem/system/start摘要/loop锚 无条件保留, 不参与打分 — 小欧-2026-12-14"""
+    if msg.get("_history_mem") or msg.get("role") == "system":
+        return True
+    return _msg_text(msg).lstrip().startswith(_ANCHOR_PREFIXES)
+
+
+def _salient_tokens(text: str) -> Set[str]:
+    """提取显著 token(路径/含路径片段), 供后文引用扫描; 单条上限 20 防病态长文爆量 — 小欧-2026-12-14"""
+    out = [t.strip(".,;:()[]{}") for t in dict.fromkeys(_PATH_TOKEN_RE.findall(text))]
+    return {t for t in out[:20] if len(t) >= 4}
+
+
+def _referenced_flags(messages: List[Dict]) -> List[bool]:
+    """后文引用标志: 本条显著 token 出现在任一后文 content 中即 True(承重墙信号) — 小欧-2026-12-14
+
+    复杂度: 每条文本只抽一次显著 token 并记 token→最后出现位, 逐条比下标, O(n·L) 不全扫 — 小欧-2026-12-14
+    """
+    toks_per = [_salient_tokens(_msg_text(m)) for m in messages]
+    last_seen: Dict[str, int] = {}
+    for idx, tset in enumerate(toks_per):
+        for t in tset:
+            last_seen[t] = idx
+    return [any(last_seen.get(t, -1) > i for t in toks_per[i]) for i in range(len(messages))]
+
+
+def _value_score(msg: Dict, idx: int, total: int, referenced: bool) -> float:
+    """单条消息最终价值分: 基线分 + 内容/时序/引用信号 - 成本惩罚 — 小欧-2026-12-14
+
+    四路修正(修正值全归 compaction_constants.VALUE_SIGNAL_*):
+      ①内容: tool 输出含报错词 +ERROR; 正文含裁定词 +CONSTRAINT; tool_calls 命中写类工具名 +STATE_CHANGE;
+      ②引用: 显著 token 被后文提到 +REFERENCED(由 _referenced_flags 前置算好);
+      ③时序: 相对位置 idx/total 线性 0~RECENCY_MAX(最新最高; 早期强信号凭①②翻盘, 年龄不设硬门);
+      ④成本: -min(CAP, 10*log10(1+cost/1000)), cost 为该条估算 token(_msg_cost 同口径), 防巨型条挤占预算。
+    结构锚由调用方先行无条件保留, 本函数不处理。纯文本扫描, 零 LLM、零外部状态。
+    """
+    score = float(_value_weight(msg))
+    text = _msg_text(msg)
+    low = text.casefold()
+    # 报错加分只给真实 tool 输出(2026-12-14 小欧实测修正): thought 正文“讨论错误”亦含报错词, 全角色加分会挤掉真报错组 — 小欧-2026-12-14
+    if msg.get("role") == "tool" and any(m in low for m in _ERROR_MARKERS):
+        score += VALUE_SIGNAL_ERROR_BONUS
+    if any(m in text for m in _CONSTRAINT_MARKERS):
+        score += VALUE_SIGNAL_CONSTRAINT_BONUS
+    if msg.get("role") == "assistant" and msg.get("tool_calls"):
+        names = " ".join(str((tc.get("function") or {}).get("name", ""))
+                         for tc in msg["tool_calls"] if isinstance(tc, dict)).casefold()
+        if any(h in names for h in _STATE_CHANGE_TOOL_HINTS):
+            score += VALUE_SIGNAL_STATE_CHANGE_BONUS
+    if referenced:
+        score += VALUE_SIGNAL_REFERENCED_BONUS
+    if total > 0:
+        score += VALUE_SIGNAL_RECENCY_MAX * (idx + 1) / total
+    cost = _msg_cost(msg)
+    score -= min(VALUE_SIGNAL_COST_PENALTY_CAP, 10 * math.log10(1 + cost / 1000.0))
+    return score
 
 
 def _msg_cost(msg: Dict) -> int:
@@ -234,26 +320,36 @@ def _msg_cost(msg: Dict) -> int:
 
 # 【备用函数·有独特价值】未接线（用途/概要逻辑见 docstring 首段；后续按价值保关键轮时可接线）— 小欧-2026-12-12
 def keep_valuable_messages(messages: List[Dict], budget_tokens: int) -> List[Dict]:
-    """按价值权重保留, 预算内先丢低价值 FC 轮 — 小欧 2026-08-16
+    """按四路信号价值分保留, 预算内先丢低价值 FC 轮 — 小欧 2026-08-16; 2026-12-14 小欧 改造价值判定 — 小欧-2026-12-14
 
-    【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 组价值取组内最高权重（历史记忆>system>工具决策>assistant 正文>纯 tool 输出）→ 高价值组优先装入预算、整组不拆 → 按原始时序还原；system/历史记忆无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：从未接线（原为 T1 紧急裁剪保真增强件）；后续做“按价值保关键轮”时为现成可接实现，保留备用（2026-12-12 小欧补注）。
+    【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 每条按 _value_score 四路合成（基线分 + 内容信号：报错/裁定词/写类工具名 + 后文引用 + 时序位置 − 成本惩罚）→ 组分取组内最高 → 高分整组优先装箱、整组不拆 → 按原始时序还原；结构锚（history_mem/system/摘要锚）无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：仍未接线（原为 T1 紧急裁剪保真增强件，本次仅升级判法）；后续做“按价值保关键轮”时为现成可接实现，保留备用（2026-12-12 小欧补注；2026-12-14 小欧更新判法说明）。
 
     适用场景: 关键决策发生在早期轮时, 替代"保最近 N 轮"; 与 T1 组合增强保真。
     使用方法: 对消息列表 + 预算 token 调用, 返回按原始时序还原的保留列表。
     输入: messages 消息列表; budget_tokens 允许保留的 token 预算上限。
-    输出: 保留的消息列表(原始顺序)。system/_history_mem 无条件保留(结构性必需), 其余受 budget 约束。
+    输出: 保留的消息列表(原始顺序)。结构锚无条件保留(结构性必需), 其余组按有效分降序、整组装箱至预算, 装不下整组丢弃后继续试更小的组。
     2026-10-08 小欧 两处修正(单测实测暴露): ①FC 对原子化(修"决策留下/结果被删"→ provider 400);
       ②无条件保留收窄到 system(原 ≥70 使 FC 单元永不丢, 实测 budget=2000 输出 83164 tok 超 41 倍)。 — 小欧-2026-10-08
+    2026-12-14 小欧 价值判定改造(北京老陈令): 纯 role 六档权重废为基线下限, 叠四路信号修正(_value_score);
+      装箱排序键由基线权重改组有效分(组内最高条分 − 组成本惩罚已含在条分内, 组不再二次扣); 结构锚判定
+      扩至 start 摘要/loop 锚前缀(原仅 _WEIGHT_ALWAYS_KEEP>=90 的两类)。 — 小欧-2026-12-14
     """
+    if not messages:
+        return []
+    total = len(messages)
+    referenced = _referenced_flags(messages)
+    scores = [_value_score(m, i, total, referenced[i]) for i, m in enumerate(messages)]
     units = fc_atomic_units(messages)
+    # 组有效分: 组内最高条分(FC 组由决策条抬分, tool 结果不单独计价); 成本已在条分内扣罚, 组级不再二次扣 — 小欧-2026-12-14
+    ranked = sorted(units, key=lambda g: max(scores[j] for j in g), reverse=True)
     kept_idx: List[int] = []
     used = 0
-    for grp in sorted(units,
-                      key=lambda g: max(_value_weight(messages[j]) for j in g),
-                      reverse=True):
+    for grp in ranked:
         cost = sum(_msg_cost(messages[j]) for j in grp)
-        weight = max(_value_weight(messages[j]) for j in grp)
-        if used + cost <= budget_tokens or weight >= _WEIGHT_ALWAYS_KEEP:
+        if any(_is_structural_anchor(messages[j]) for j in grp):
+            kept_idx.extend(grp)
+            used += cost
+        elif used + cost <= budget_tokens:
             kept_idx.extend(grp)
             used += cost
     # 按原始下标升序还原(保 LLM 阅读时序)

@@ -33,6 +33,7 @@
  * 编辑历史: 2026-12-13 小欧 - reconcile 形状校验补 count 与 items 长度一致性(截断/错配快照保留增量不清空台账) — 小欧-2026-12-13
  * 编辑历史: 2026-12-13 小欧 - 新增 refreshCurrent(浮层打开拉 /current 补新鲜帧, hbSeq 水位防迟到覆盖, 单飞, 只合并 payload/state/elapsed 不整份替换); delegate 二级六项补 tool_calls/current/status 承接字段, 心跳/终态采样/拉取三路共用同一 payload 解包口; chat 心跳后端停发后删 chat 显式丢弃分支(无视图自然落空) — 小欧-2026-12-13
  * 编辑历史: 2026-12-13 小欧 - 全链路整改: 重复 started 不冲视图(已有视图直接忽略); 心跳 hb_seq 单调守卫+终态不消费心跳; refreshCurrent 新鲜帧补 lastBeatAt/清 stale; shell exit_code 承接至视图 exitCode(运行期 payload 与终态 payload 同口径); 未知 kind 事件记 warn 留痕不静默吞 — 小欧-2026-12-13
+ * 编辑历史: 2026-12-14 小欧 - elapsedS 增加接收时刻 elapsedAt(心跳/拉取/对账三路同口径保留), 供浮层以后端 elapsed_s 为锚校准本地计时; 仅新增字段, 不改既有判变与解包逻辑 — 小欧-2026-12-14
  */
 import { useSyncExternalStore } from 'react';
 
@@ -72,6 +73,8 @@ export interface BgTaskView {
   /** shell 退出码(运行期恒 null, 终态为真值; 仅 shell) — 小欧-2026-12-13 */
   exitCode?: number | null;
   elapsedS?: number;
+  /** elapsedS 的接收时刻(本地 ms): 校准外推的锚点时刻, 不随视图上报 */
+  elapsedAt?: number;
   runtimePayload?: BgTaskRuntimeState['payload'];
   /** 后端心跳间隔(秒), 随 start/心跳下发; 用于失联阈值, 缺省回落 DEFAULT_HEARTBEAT_INTERVAL_S */
   heartbeatIntervalS?: number;
@@ -212,6 +215,7 @@ const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
       v.hbSeq === b[i].hbSeq &&
       v.exitCode === b[i].exitCode &&
       v.elapsedS === b[i].elapsedS &&
+      v.elapsedAt === b[i].elapsedAt &&
       v.heartbeatIntervalS === b[i].heartbeatIntervalS &&
       v.stale === b[i].stale
   );
@@ -391,6 +395,8 @@ export function applyHeartbeat(ev: LifecycleEvent): void {
     state: typeof d.state === 'string' ? d.state : existing.state,
     hbSeq: typeof d.hb_seq === 'number' ? d.hb_seq : existing.hbSeq,
     elapsedS: typeof d.elapsed_s === 'number' ? d.elapsed_s : existing.elapsedS,
+    elapsedAt:
+      typeof d.elapsed_s === 'number' ? Date.now() : existing.elapsedAt,
     heartbeatIntervalS:
       parseIntervalS(d.heartbeat_interval_s) ?? existing.heartbeatIntervalS,
     stale: false,
@@ -435,6 +441,8 @@ export function refreshCurrent(taskKey: string): Promise<void> {
           typeof data.state === 'string' && data.state ? data.state : cur.state,
         elapsedS:
           typeof data.elapsed_s === 'number' ? data.elapsed_s : cur.elapsedS,
+        elapsedAt:
+          typeof data.elapsed_s === 'number' ? Date.now() : cur.elapsedAt,
         heartbeatIntervalS:
           parseIntervalS(data.heartbeat_interval_s) ?? cur.heartbeatIntervalS,
         // 新鲜帧四补: 后端能应答 /current 即存活证明, 刷新失联计时并清 stale(水位无 hb_seq 不推进, 仅时间戳) — 小欧-2026-12-13
@@ -582,6 +590,7 @@ export function reconcile(sessionId?: string): Promise<void> {
           hbSeq: oldView?.hbSeq,
           exitCode: oldView?.exitCode,
           elapsedS: oldView?.elapsedS,
+          elapsedAt: oldView?.elapsedAt,
           runtimePayload: oldView?.runtimePayload,
           heartbeatIntervalS: oldView?.heartbeatIntervalS,
           stale: oldView?.stale,

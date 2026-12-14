@@ -9,6 +9,7 @@
 // 编辑历史: 2026-12-13 小欧 - 运行期行改读统一信封心跳续传字段(task.runtimePayload, 即 payload 子槽): 轮数/调用链/产出物运行中实时显; 类型改收窄判别读 task.api 单源形状(删内联重复声明与双重断言): 以 'llm_call_count' in 判别 delegate 载荷 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 打开瞬间拉 /current 补新鲜帧(store.refreshCurrent, 终态不拉); delegate 二级补当前动作/调用计数两行与子任务状态提示(已发未接三项接线, status 只附状态行不单独成行) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 全链路整改: shell 运行期遥测上浮层(输出字节/行数含截断下界标记/尾部预览/退出码, 与 delegate 同分区口径); 失败态文案拼真退出码(exitCode 承接后)不再只剩英文 reason — 小欧-2026-12-13
+// 编辑历史: 2026-12-14 小欧 - 耗时与后端 elapsed_s 校准: 偏差 ≤3s 本地秒拍不动, 超出才以后端值为锚外推(防时钟漂移/休眠累积误差); 终态用 finishedAt 精确区间不校准; 后端 elapsed_s 终态已冻结不再增长
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -46,17 +47,25 @@ const REASON_TEXT: Record<string, string> = {
   killed: '已取消',
 };
 
-/** 耗时格式化(不校验毫秒, 差不多有即可) */
-function formatElapsed(
-  startIso: string,
-  endIso: string | null,
-  nowMs: number
-): string {
-  const start = Date.parse(startIso);
-  if (!Number.isFinite(start)) return '';
-  const end = endIso ? Date.parse(endIso) : nowMs;
-  if (!Number.isFinite(end) || end < start) return '';
-  const s = Math.floor((end - start) / 1000);
+/** 后端 elapsed_s 校准阈值: 偏差在此内本地计时不动, 超出才以后端为锚 */
+const ELAPSED_CALIBRATE_THRESHOLD_MS = 3000;
+
+/** 耗时(ms): 运行期本地 startedAt→now; 有后端 elapsed_s 且偏差超阈值时改用后端锚点外推。
+ *  终态用 finishedAt 精确区间, 不校准。 */
+function elapsedMs(task: BgTaskView, nowMs: number): number | null {
+  const start = Date.parse(task.startedAt);
+  if (!Number.isFinite(start)) return null;
+  const end = task.finishedAt ? Date.parse(task.finishedAt) : nowMs;
+  if (!Number.isFinite(end) || end < start) return null;
+  const local = end - start;
+  if (task.finishedAt || task.elapsedS == null || task.elapsedAt == null)
+    return local;
+  const ref = task.elapsedS * 1000 + Math.max(0, nowMs - task.elapsedAt);
+  return Math.abs(ref - local) > ELAPSED_CALIBRATE_THRESHOLD_MS ? ref : local;
+}
+
+function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
@@ -177,8 +186,8 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       mono: true,
       title: task.label || undefined,
     });
-    const elapsed = formatElapsed(task.startedAt, task.finishedAt, nowMs);
-    if (elapsed) rows.push({ label: '耗时', value: elapsed });
+    const ms = elapsedMs(task, nowMs);
+    if (ms != null) rows.push({ label: '耗时', value: formatDuration(ms) });
     if (isTerminal) {
       const ended = timeText(task.finishedAt);
       if (ended) rows.push({ label: '结束时间', value: ended });

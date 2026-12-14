@@ -143,7 +143,14 @@ VALUE_WEIGHT_SYSTEM = 90                  # system 消息权重(对话身份/规
 VALUE_WEIGHT_TOOL_CALL_DECISION = 80      # assistant(tool_calls) 决策消息权重(调了什么工具)
 VALUE_WEIGHT_ASSISTANT = 70               # assistant 正文权重(thought/answer)
 VALUE_WEIGHT_OTHER = 50                   # 其余角色兜底权重
-VALUE_WEIGHT_TOOL = 10                    # tool 纯输出权重(价值最低, 先删)
+VALUE_WEIGHT_TOOL = 10                    # tool 纯输出权重(价值最低的基线分; 内容信号在其上修正, 见 VALUE_SIGNAL_* — 小欧-2026-12-14)
+# 2026-12-14 小欧 - keep_valuable_messages 四路信号修正值(基线分之上叠加, 非独立权重序): 误差/裁定/状态变更/被引用/时序/成本, 全部纯文本扫描零 LLM — 小欧-2026-12-14
+VALUE_SIGNAL_ERROR_BONUS = 55             # tool 输出含报错/失败标记: 错误是避坑证据, 不得按纯输出基线(10)先删(55 实测档: 基线10+55 须压过末尾普通正文70+时序15 — 小欧-2026-12-14)
+VALUE_SIGNAL_CONSTRAINT_BONUS = 25        # 正文含裁定词(禁止/必须/定为/改为/裁定/结论): 约束与决策文本
+VALUE_SIGNAL_STATE_CHANGE_BONUS = 15      # assistant tool_calls 命中写类工具名(write/edit/delete/exec/shell 等): 状态已变更, 结果是现态依据
+VALUE_SIGNAL_REFERENCED_BONUS = 20        # 本条显著 token(路径/代码引用)被后文再次提到: 承重墙, 已被后续决策引用
+VALUE_SIGNAL_RECENCY_MAX = 15             # 时序加分上限(按相对位置线性 0~15, 最新最高; 早期强信号可凭内容翻盘, 不设年龄硬保护)
+VALUE_SIGNAL_COST_PENALTY_CAP = 30        # 成本惩罚上限(10*log10(1+cost/1000) 封顶 30): 巨型消息按体积扣分, 防挤占整预算
 TOOL_SUMMARY_PREVIEW_CHARS = 200          # get_last_tool_summary 死循环纠偏预览截长
 TRIM_MIN_MESSAGES = 5                     # 历史条数<=此值不评估裁剪(防小历史抖动)
 TRIM_CEILING_ROUND_FACTOR = 2             # 裁剪兜底上限 = max_rounds × 此系数 + 余量

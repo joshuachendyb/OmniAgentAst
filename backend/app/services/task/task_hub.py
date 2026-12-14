@@ -48,6 +48,7 @@
 # 2026-12-13 小欧 - KIND/状态词表/采样键集/配额与心跳常量收口至 task_constant 单源, 本模块改导入复用(台账逻辑不变); KIND/STATES/TERMINAL 不再经本模块导出
 # 2026-12-13 小欧 - 复核整改: ①采样净化递归到嵌套子形状(NESTED_RUNTIME_KEYS, 消 current 内脏键致 GET 500); ②snapshot 锁外取一次 retain_s(消锁内读配置 stat); ③删 _runtime_state 死参 with_hb_seq(心跳处单点注入, 全仓无 True 调用); ④hb_seq 注释订正为如实描述(失败拍续发防前端误判失联, 非"不烧号") — 小欧-2026-12-13
 # 2026-12-13 小欧 - 采样净化升级键+类型双执法(RUNTIME_PAYLOAD_TYPES 单源类型表, 非法字段单剔不陪绑, 嵌套非 dict/子字段非 str 剔除, 恒建新 dict 不改调用方入参) — 小欧-2026-12-13
+# 2026-12-14 小欧 - elapsed_s 终态冻结: 终态以 finished_at 截止, 运行期才取当前时刻; 原先一律 now-started_at 使终态耗时仍增长, 与 finished_at_iso 矛盾且不可作前端计时校准源
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -692,11 +693,15 @@ class TaskHub:
         payload = self._sanitize_runtime_payload(rec.kind, payload) if payload is not None else None
         if payload is not None:
             rec.runtime_payload = payload
+        # 2026-12-14 小欧 - 终态耗时冻结: 终态取 finished_at 截止, 运行期才取当前时刻
+        end_at = (rec.finished_at
+                  if rec.state in TERMINAL and rec.finished_at is not None
+                  else time.monotonic())
         data: Dict[str, Any] = {
             "task_id": rec.local_id, "kind": rec.kind,
             "owner_task_id": rec.owner_task_id, "session_id": rec.session_id,
             "state": rec.state,
-            "elapsed_s": round(max(0.0, time.monotonic() - rec.started_at), 1),
+            "elapsed_s": round(max(0.0, end_at - rec.started_at), 1),
             "payload": rec.runtime_payload,
             "heartbeat_interval_s": self.heartbeat_interval_s(),
         }
