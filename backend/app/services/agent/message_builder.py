@@ -136,6 +136,7 @@
 # 2026-12-12 小欧 大窗口触发线与出口封顶: 入口 trim_trigger_line=min(基准×系数, trigger_max_tokens), 出口 trim_exit_budget=min(队列预算, 上限×系数²); keep_recent_rounds 缺省 10、trigger_ratio 缺省 0.7 — 小欧-2026-12-12
 # 2026-12-14 小欧 - 保护轮数改调 get_protected_rounds_from_config (原 resolve_protect_rounds 改名, 逻辑不变)
 # 2026-12-14 小欧 - get_protected_rounds_from_config 调用改自 agent_utils (函数迁域同步, 本行补登)
+# 2026-12-14 小欧 - P3-4 整改: get_protected_rounds_from_config 惰性导入提顶层(与同块阈值函数同源, agent_utils 为叶子模块无环), 逻辑不变
 """
 MessageBuilder — conversation_history 状态管理器
 
@@ -170,6 +171,7 @@ from app.ref_slots import slot_writer
 # 2026-11-15 小欧: 目录块标签/引用块标签与条目标识收归 app.wire_prefix(ENV_WS_*/ENV_REFS_*/ITEM_REF), 消除纪律残留 — 小欧-2026-11-15
 from app.services.agent.agent_utils import (
     CHARS_PER_TOKEN,
+    get_protected_rounds_from_config,  # 2026-12-14 小欧迁域在案: 保护轮数配置取值唯一真源(agent_utils)
     trim_budget_base,
     trim_exit_budget,  # 2026-12-12 小欧 - 出口 = min(队列预算, 触发线上限×系数²) — 小欧-2026-12-12
     trim_trigger_line,  # 2026-12-12 小欧 - 触发线封顶(大窗口模型), 替代原 trim_conv_threshold 直接导入 — 小欧-2026-12-12
@@ -302,7 +304,6 @@ class MessageBuilder:
         # 2026-10-31 小欧: _tools_token_reserve 属性删除 —— trim_budget_base 已单点持有该口径,
         #   生产侧零读取(仅测试读), 保留即成死属性; tools 预留改由 agent_utils 读配置
         # 2026-10-29 小欧 保护区轮数改唯一解析(北京老陈令断案): 与 start_step 注入件尾部轮数同源单一真源(agent_utils.get_protected_rounds_from_config), 原地夹取算式收敛
-        from app.services.agent.agent_utils import get_protected_rounds_from_config
         self._keep_recent_rounds: int = get_protected_rounds_from_config()  # 最近N工具步硬保护(北京老陈令), 5-20 默认5
         # 重复触发抑制: 触发后 rough≤budget_base 时 find_tail_start 无可裁, cooldown 抑制 N 轮内重复进入 — 小欧 2026-10-25
         from app.services.agent.compaction.trigger import (

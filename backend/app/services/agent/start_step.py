@@ -143,6 +143,7 @@
 # 2026-12-14 小欧 - strip_history_msgs 迁入 compaction.assembler 单源(本模块改 import 复用, 逻辑原样; 上方 2026-10-30 历史行中的迁入注记回滚还原, 本行补登)。
 # 2026-12-14 小欧 - 公开化改名同步: strip_history_msgs→normalize_persisted_messages, _strip_summary_labels→assembler.remove_leading_summary_source_labels (前缀常量迁 compaction_constants 并保留 re-export), 两个摘要生成函数/估算函数/阈值函数/保护轮数函数同步改名 (名副其实, 逻辑不变)
 # 2026-12-14 小欧 - remove_leading_summary_source_labels 调用改自 compaction.summary, get_protected_rounds_from_config 调用改自 agent_utils (函数迁域同步, 本行补登)
+# 2026-12-14 小欧 - P3-4/P3-1/P2-1 整改: get_protected 惰性导入提顶层(agent_utils 叶子无环); 现行注释旧域 split_turn/assembler 改现行落点 agent_utils/summary; normalize「start/final 共用」订正为现行唯一消费者=start(final 压缩未落码, 设计见[26]), 逻辑不变
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -170,20 +171,21 @@ if TYPE_CHECKING:  # 2026-11-03 小欧 - 仅供注解解析: StartStep 实体在
 from app.logger import log_and_print, logger
 from app.services.agent.agent_utils import (
     compress_summary_threshold,  # 小欧-2026-10-31: 压缩摘要阈值唯一真源迁 agent_utils(agent 层公用函数收口)
+    get_protected_rounds_from_config,  # 2026-12-14 小欧迁域在案: 保护轮数配置取值唯一真源(agent_utils)
 )
 from app.services.agent.compaction.assembler import (
-    normalize_persisted_messages,  # 2026-12-14 小欧: 剥离归一自本模块迁出, start/final 共用
+    normalize_persisted_messages,  # 2026-12-14 小欧: 剥离归一自本模块迁出, 现行唯一消费者=start 路径(final 压缩未落码, 设计见[26])
 )
 from app.services.agent.compaction.summary import remove_leading_summary_source_labels
 from app.services.agent.compaction_constants import (
-    KEEP_RECENT_ROUNDS,  # 2026-10-29 小欧: 尾部轮数解析失败兜底常量(魔法数字清账, 与 split_turn.get_protected_rounds_from_config 同源)
+    KEEP_RECENT_ROUNDS,  # 2026-10-29 小欧: 尾部轮数解析失败兜底常量(魔法数字清账, 与 agent_utils.get_protected_rounds_from_config 同源)
     SUMMARY_PREFIX_CURRENT,
     SUMMARY_PREFIX_PREVIOUS,
 )
 
 # 2026-10-26 小欧 - _start_summary 来源前缀: 让前端/日志一眼区分摘要来源
 #   往次摘要=复用锚点；本次摘要=本轮新压
-# 2026-12-14 小欧 - 前缀常量迁 compaction_constants 单一真源(上方导入同名, 本模块保留引用), 标签剥离函数迁 assembler.remove_leading_summary_source_labels
+# 2026-12-14 小欧 - 前缀常量迁 compaction_constants 单一真源(上方导入同名, 本模块保留引用), 标签剥离函数现行落点 compaction.summary.remove_leading_summary_source_labels(2026-12-14 迁域后)
 
 
 def _prefix_summary(summary: str, prefix: str) -> str:
@@ -202,7 +204,7 @@ def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str,
     使用方法: 传摘要源数组(增量=delta_msgs, 老路=_injected_history_msgs), 返回 {last_user, tail_rounds}。
     输出: last_user=倒数第一条有内容的 user 消息(链式任务下即上一任务的任务输入);
           tail_rounds=源数组倒数第 _tail_n 个 assistant(tool_calls) 起至末尾(含 tool 结果与末条 final answer)。
-    关联逻辑: 轮数 _tail_n 调 split_turn.get_protected_rounds_from_config() 取值(与运行时裁剪保护区同源单一真源,
+    关联逻辑: 轮数 _tail_n 调 agent_utils.get_protected_rounds_from_config() 取值(与运行时裁剪保护区同源单一真源,
       默认 5); 轮次切分复用 find_recent_rounds_start(split_turn, DRY)——FC 配对天然不拆散; 聚合工具轮
       不足 _tail_n 时返回起点=数组开头(整段即"最后几轮", 与需求一致); user 切片内重复照注不去重
       (北京老陈确认, 保持简单直线)。切分原语异常时附件为空, 注入件退化为纯摘要(零退化)。
@@ -221,7 +223,6 @@ def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str,
             break
     _tail_n = KEEP_RECENT_ROUNDS   # 解析失败兜底(常量与解析函数缺省同源, 非内联数)
     try:
-        from app.services.agent.agent_utils import get_protected_rounds_from_config
         from app.services.agent.compaction.split_turn import find_recent_rounds_start
         _tail_n = get_protected_rounds_from_config()
         _start = find_recent_rounds_start(msgs, _tail_n)
@@ -233,7 +234,7 @@ def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str,
 
 def _build_summary_injection(summary: str, extras: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """新摘要注入件组装(顺序=北京老陈令): usermessage + 摘要 + 摘要源数组尾部 N 轮(_tail_n 由
-    split_turn.get_protected_rounds_from_config 解析, 缺省 5) — 小欧 2026-10-29
+    split_turn.find_recent_rounds_start 切分, 轮数由 agent_utils.get_protected_rounds_from_config 解析, 缺省 5) — 小欧 2026-10-29
 
     单一组装点(DRY): start_step 算 telemetry 事实数与 react_loop 装配注入共用同一份, 防两处口径分叉。
     extras 为空/缺失时自动退化为纯摘要(零退化)。

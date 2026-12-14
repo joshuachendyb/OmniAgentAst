@@ -44,18 +44,18 @@
 #     (详情/错误详情/诊断补充), assistant 与 FC 配对不动; 原文存 _raw 并标 _compressed; 未接线, 零行为变化 — 小欧-2026-12-14
 #   2026-12-14 小欧 详情标记收口(北京老陈令): _OBS_DETAIL_MARKERS 只保留详情/错误详情两段(与 observation_formatter
 #     同一通道), 不再保留已下线的 JSON 补丁段标记 — 小欧-2026-12-14
+#   2026-12-14 小欧 - 两函数整改: use_tool_observation 改名 truncate_tool_results_to_observation_segment 并改末标记截断与不改入参浅拷贝, keep_valuable_messages 增 estimator 必填改同一把尺并返回浅拷贝, _msg_cost 改名 _message_token_cost 保留供蒸馏用 (配对/结构锚/时序逻辑不变, 调用方同步改)
 """compaction.prune — C3 剪枝压缩 + use_tool_summary + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
-依据: [4] 14.9.3②(clear_tool_outputs) / 14.9.6 C2(use_tool_summary) / 14.9.6 T1 策略(keep_valuable_messages)
-      / compress_long_tool_output 设计)。
+函数关系见下行清单。
 
 函数关系:
-  - clear_tool_outputs: 通用清零旧 tool output, 保留 tool_call 参数(零 LLM, [4] 14.9.3②)。
-  - use_tool_summary: 复用工具层已 stash 的 `_summary` 做一行语义摘要(DRY 升级, [4] 14.9.6 C2 推荐)。
-  - use_tool_observation: tool 结果只留 llm_data 观察段(丢 data 详情段), 结构与 FC 配对不动。
+  - clear_tool_outputs: 通用清零旧 tool output, 保留 tool_call 参数(零 LLM)。
+  - use_tool_summary: 复用工具层已 stash 的 `_summary` 做一行语义摘要(DRY 升级)。
+  - truncate_tool_results_to_observation_segment: tool 结果只留 llm_data 观察段(丢 data 详情段), 结构与 FC 配对不动, 不改入参元素。
   - compress_long_tool_output: 通用字符串级摘要兜底(无 per-tool 模板, 依赖前置 stash `_summary` 缺位时回溯首段)。
-  - keep_valuable_messages: 按价值权重保留, 预算内先丢低价值 FC 轮(T1 保真增强, FC 对原子不可拆)。
+  - keep_valuable_messages: 按价值权重保留, 预算内先丢低价值 FC 轮(保真增强, FC 对原子不可拆)。
   - distill_fc_rounds: 指定 FC 轮区间内整轮折叠为索引消息(轮级蒸馏, 保留轮次语义, 不产生 dangling FC 对)。
 
 全部纯规则零 LLM; 复用既有 `_compressed` 防重复标记; 常量不硬编码(DRY);
@@ -65,7 +65,7 @@ import json
 import logging
 import math
 import re
-from typing import Dict, List, Set
+from typing import Callable, Dict, List, Set
 
 # 2026-10-31 小欧: CHARS_PER_TOKEN 迁至 agent_utils(与 token 估算代码同址), 改从此处导入 — 小欧-2026-10-31
 from app.services.agent.agent_utils import (
@@ -178,43 +178,51 @@ def use_tool_summary(messages: List[Dict]) -> List[Dict]:
 
 # data 详情段的追加标记(与 observation_formatter.format_llm_observation 的拼接一一对应):
 #   "\n详情:"(成功/警告) / "\n错误详情:"(错误)。
-# 只在换行后匹配, 降低工具正文里出现同样字样的误切概率。
+# 只在换行后匹配且取最后一个标记(拼接详情段追加在观察段末尾, 正文前段偶现同字样不误切)。
 _OBS_DETAIL_MARKERS = ("\n错误详情:", "\n详情:")
 
 
-def use_tool_observation(messages: List[Dict]) -> tuple[List[Dict], int]:
-    """tool 结果只留 llm_data 观察段, 丢弃 data 详情段; assistant 与 FC 配对不动 — 小欧 2026-12-14
+def truncate_tool_results_to_observation_segment(messages: List[Dict]) -> tuple[List[Dict], int]:
+    """tool 结果只留 llm_data 观察段, 丢弃 data 详情段; assistant 与 FC 配对不动 — 小欧 2026-12-14; 2026-12-14 改名(原 use_tool_observation)并改末标记截断与不改入参
 
     适用场景: FC 轮里 tool 正文远大于结构化观察时, 保留"观察行/状态/参数/metrics"骨架,
               丢掉由 data 渲染的详情(命中明细/文件清单/错误堆栈补充)。
-    使用方法: 对 conv 消息列表调用, 原地改 role=tool 的 content, 返回 (同一列表, 释放 token 估算)。
+    使用方法: 对 conv 消息列表调用, 返回新列表(被截工具消息为浅拷贝, 入参元素不改)与释放 token 估算。
     输入: messages 消息列表。
-    输出: (处理后同一列表, 释放的 token 估算 int); 被收敛消息带 `_raw`(原 content) 与 `_compressed=True`。
-    前置条件: 无; 无详情标记、content 非 str/空、切完不省 token 的消息原样跳过(天然幂等)。
+    输出: (处理后新列表, 释放的 token 估算 int); 被截消息的浅拷贝带 `_raw`(原 content) 与 `_compressed=True`。
+    前置条件: 无; 无详情标记、content 非 str/空、切完不省 token 的消息原样保留(天然幂等)。
+    截断点: 取最后一个详情标记(拼接详情段追加在观察段末尾), 正文前段偶现的同字样标题不误切。
     2026-12-14 小欧: data_text 是 LLM 与历史回放的唯一文本源, 故只切其尾部详情段、绝不整条删除;
       与 use_tool_summary 的区别——后者只留一行 `_summary`, 本函数留整个 llm_data 渲染段
       (summary+action+status+metrics), 信息更全、压缩率更低; 两者互斥选用, 不叠加接线。 — 小欧-2026-12-14
     """
     released = 0
+    out: List[Dict] = []
     for msg in messages:
         if msg.get("role") != "tool":
+            out.append(msg)
             continue
         raw = msg.get("content")
         if not isinstance(raw, str) or not raw:
+            out.append(msg)
             continue
-        cuts = [raw.find(mark) for mark in _OBS_DETAIL_MARKERS if mark in raw]
-        cut = min(cuts) if cuts else -1
+        cuts = [raw.rfind(mark) for mark in _OBS_DETAIL_MARKERS if mark in raw]
+        cut = max(cuts) if cuts else -1
         if cut <= 0:
+            out.append(msg)
             continue
         kept = raw[:cut].rstrip()
         saved = estimate_tokens(raw) - estimate_tokens(kept)
         if saved <= 0:
+            out.append(msg)
             continue
-        MessageBuilder.keep_full_raw(msg, raw)
-        msg["content"] = kept
-        msg["_compressed"] = True
+        new_msg = dict(msg)
+        MessageBuilder.keep_full_raw(new_msg, raw)
+        new_msg["content"] = kept
+        new_msg["_compressed"] = True
+        out.append(new_msg)
         released += saved
-    return messages, released
+    return out, released
 
 
 # ---- C3 策略实现: compress_long_tool_output 通用摘要兜底(设计文档) —————
@@ -268,7 +276,7 @@ def prune_tool_output_keeping_tail(messages: List[Dict],
     return head + [dict(m) for m in messages[cut:]], released
 
 
-# ---- T1 策略实现: keep_valuable_messages(14.9.6, 保真增强) ——————————————————————
+# ---- 按价值保留策略实现: keep_valuable_messages(保真增强) ——————————————————————
 
 
 def _value_weight(msg: Dict) -> int:
@@ -298,7 +306,7 @@ _CONSTRAINT_MARKERS = ("禁止", "必须", "不要", "定为", "改为", "裁定
 # 写类工具名子串: 命中即状态已变更(结果是现态依据) — 小欧-2026-12-14
 _STATE_CHANGE_TOOL_HINTS = ("write", "edit", "delete", "patch", "shell", "exec", "bash", "move", "rename", "create")
 # 显著 token: 路径式串(供后文引用扫描), 长度下限防 "a.py" 级短串满屏误命中 — 小欧-2026-12-14
-_PATH_TOKEN_RE = re.compile(r"[^\s'\"`<>|]+(?:/[^\s'\"`<>|]+)+\.[A-Za-z0-9]{1,8}|[^\s'\"`<>|]+\.[A-Za-z0-9]{1,8}")
+_PATH_TOKEN_RE = re.compile(r"[^\s'\"`<>|]+(?:/[^\s'\"`<>|]+)+\.[A-Za-z0-9]{1,8}|[^\s'\"`<>|]*[A-Za-z][^\s'\"`<>|]*\.[A-Za-z]{1,8}")
 # 结构锚前缀: start 摘要/loop 锚常驻豁免(与 [24] 方案 _EXEMPT_PREFIXES 同口径, 此处独立副本防跨模块环) — 小欧-2026-12-14
 _ANCHOR_PREFIXES = ("[loop摘要锚] ", "[本次摘要]: ", "[往次摘要]: ")
 
@@ -327,7 +335,14 @@ def _referenced_flags(messages: List[Dict]) -> List[bool]:
 
     复杂度: 每条文本只抽一次显著 token 并记 token→最后出现位, 逐条比下标, O(n·L) 不全扫 — 小欧-2026-12-14
     """
-    toks_per = [_salient_tokens(_msg_text(m)) for m in messages]
+    def _scan_text(m: Dict) -> str:
+        _text = _msg_text(m)
+        _calls = m.get("tool_calls") or []
+        if _calls:
+            _text += " " + " ".join(str((tc.get("function") or {}).get("arguments", "")) for tc in _calls if isinstance(tc, dict))
+        return _text
+
+    toks_per = [_salient_tokens(_scan_text(m)) for m in messages]
     last_seen: Dict[str, int] = {}
     for idx, tset in enumerate(toks_per):
         for t in tset:
@@ -335,14 +350,14 @@ def _referenced_flags(messages: List[Dict]) -> List[bool]:
     return [any(last_seen.get(t, -1) > i for t in toks_per[i]) for i in range(len(messages))]
 
 
-def _value_score(msg: Dict, idx: int, total: int, referenced: bool) -> float:
+def _value_score(msg: Dict, idx: int, total: int, referenced: bool, estimator: Callable[[List[Dict]], int]) -> float:
     """单条消息最终价值分: 基线分 + 内容/时序/引用信号 - 成本惩罚 — 小欧-2026-12-14
 
     四路修正(修正值全归 compaction_constants.VALUE_SIGNAL_*):
       ①内容: tool 输出含报错词 +ERROR; 正文含裁定词 +CONSTRAINT; tool_calls 命中写类工具名 +STATE_CHANGE;
       ②引用: 显著 token 被后文提到 +REFERENCED(由 _referenced_flags 前置算好);
       ③时序: 相对位置 idx/total 线性 0~RECENCY_MAX(最新最高; 早期强信号凭①②翻盘, 年龄不设硬门);
-      ④成本: -min(CAP, 10*log10(1+cost/1000)), cost 为该条估算 token(_msg_cost 同口径), 防巨型条挤占预算。
+      ④成本: -min(CAP, 10*log10(1+cost/1000)), cost 为该条估算 token(estimator 同口径, 与装箱成本同一把尺), 防巨型条挤占预算。
     结构锚由调用方先行无条件保留, 本函数不处理。纯文本扫描, 零 LLM、零外部状态。
     """
     score = float(_value_weight(msg))
@@ -351,7 +366,8 @@ def _value_score(msg: Dict, idx: int, total: int, referenced: bool) -> float:
     # 报错加分只给真实 tool 输出(2026-12-14 小欧实测修正): thought 正文“讨论错误”亦含报错词, 全角色加分会挤掉真报错组 — 小欧-2026-12-14
     if msg.get("role") == "tool" and any(m in low for m in _ERROR_MARKERS):
         score += VALUE_SIGNAL_ERROR_BONUS
-    if any(m in text for m in _CONSTRAINT_MARKERS):
+    # 裁定词只认本方文本(user/assistant/system): tool 输出里的约束词多为被读文件内容引用, 非本方裁定
+    if msg.get("role") != "tool" and any(m in text for m in _CONSTRAINT_MARKERS):
         score += VALUE_SIGNAL_CONSTRAINT_BONUS
     if msg.get("role") == "assistant" and msg.get("tool_calls"):
         names = " ".join(str((tc.get("function") or {}).get("name", ""))
@@ -362,12 +378,12 @@ def _value_score(msg: Dict, idx: int, total: int, referenced: bool) -> float:
         score += VALUE_SIGNAL_REFERENCED_BONUS
     if total > 0:
         score += VALUE_SIGNAL_RECENCY_MAX * (idx + 1) / total
-    cost = _msg_cost(msg)
+    cost = estimator([msg])
     score -= min(VALUE_SIGNAL_COST_PENALTY_CAP, 10 * math.log10(1 + cost / 1000.0))
     return score
 
 
-def _msg_cost(msg: Dict) -> int:
+def _message_token_cost(msg: Dict) -> int:
     """单条消息的预算占用 token — 小欧 2026-10-08
 
     原用 len(content)/CHARS_PER_TOKEN 自算, 漏算 assistant.tool_calls 结构开销(实测决策消息 0 vs 41)
@@ -378,15 +394,15 @@ def _msg_cost(msg: Dict) -> int:
 
 
 # 【备用函数·有独特价值】未接线（用途/概要逻辑见 docstring 首段；后续按价值保关键轮时可接线）— 小欧-2026-12-12
-def keep_valuable_messages(messages: List[Dict], budget_tokens: int) -> List[Dict]:
+def keep_valuable_messages(messages: List[Dict], budget_tokens: int, estimator: Callable[[List[Dict]], int]) -> List[Dict]:
     """按四路信号价值分保留, 预算内先丢低价值 FC 轮 — 小欧 2026-08-16; 2026-12-14 小欧 改造价值判定 — 小欧-2026-12-14
 
-    【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 每条按 _value_score 四路合成（基线分 + 内容信号：报错/裁定词/写类工具名 + 后文引用 + 时序位置 − 成本惩罚）→ 组分取组内最高 → 高分整组优先装箱、整组不拆 → 按原始时序还原；结构锚（history_mem/system/摘要锚）无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：仍未接线（原为 T1 紧急裁剪保真增强件，本次仅升级判法）；后续做“按价值保关键轮”时为现成可接实现，保留备用（2026-12-12 小欧补注；2026-12-14 小欧更新判法说明）。
+    【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 每条按 _value_score 四路合成（基线分 + 内容信号：报错/裁定词/写类工具名 + 后文引用 + 时序位置 − 成本惩罚）→ 组分取组内最高 → 高分整组优先装箱、整组不拆 → 按原始时序还原；结构锚（history_mem/system/摘要锚）无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：仍未接线（原为紧急裁剪保真增强件，本次仅升级判法）；后续做“按价值保关键轮”时为现成可接实现，保留备用（2026-12-12 小欧补注；2026-12-14 小欧更新判法说明）。
 
     适用场景: 关键决策发生在早期轮时, 替代"保最近 N 轮"; 与 T1 组合增强保真。
     使用方法: 对消息列表 + 预算 token 调用, 返回按原始时序还原的保留列表。
-    输入: messages 消息列表; budget_tokens 允许保留的 token 预算上限。
-    输出: 保留的消息列表(原始顺序)。结构锚无条件保留(结构性必需), 其余组按有效分降序、整组装箱至预算, 装不下整组丢弃后继续试更小的组。
+    输入: messages 消息列表; budget_tokens 允许保留的 token 预算上限; estimator 体积估算函数(与判定同一把尺, 摘要路径传 estimate_summary_fed_messages_tokens)。
+    输出: 保留的消息列表(原始顺序, 元素为浅拷贝, 不改入参)。结构锚无条件保留(结构性必需), 其余组按有效分降序、整组装箱至预算, 装不下整组丢弃后继续试更小的组。
     2026-10-08 小欧 两处修正(单测实测暴露): ①FC 对原子化(修"决策留下/结果被删"→ provider 400);
       ②无条件保留收窄到 system(原 ≥70 使 FC 单元永不丢, 实测 budget=2000 输出 83164 tok 超 41 倍)。 — 小欧-2026-10-08
     2026-12-14 小欧 价值判定改造(北京老陈令): 纯 role 六档权重废为基线下限, 叠四路信号修正(_value_score);
@@ -397,14 +413,14 @@ def keep_valuable_messages(messages: List[Dict], budget_tokens: int) -> List[Dic
         return []
     total = len(messages)
     referenced = _referenced_flags(messages)
-    scores = [_value_score(m, i, total, referenced[i]) for i, m in enumerate(messages)]
+    scores = [_value_score(m, i, total, referenced[i], estimator) for i, m in enumerate(messages)]
     units = fc_atomic_units(messages)
     # 组有效分: 组内最高条分(FC 组由决策条抬分, tool 结果不单独计价); 成本已在条分内扣罚, 组级不再二次扣 — 小欧-2026-12-14
     ranked = sorted(units, key=lambda g: max(scores[j] for j in g), reverse=True)
     kept_idx: List[int] = []
     used = 0
     for grp in ranked:
-        cost = sum(_msg_cost(messages[j]) for j in grp)
+        cost = estimator([messages[j] for j in grp])
         if any(_is_structural_anchor(messages[j]) for j in grp):
             kept_idx.extend(grp)
             used += cost
@@ -412,7 +428,7 @@ def keep_valuable_messages(messages: List[Dict], budget_tokens: int) -> List[Dic
             kept_idx.extend(grp)
             used += cost
     # 按原始下标升序还原(保 LLM 阅读时序)
-    return [messages[i] for i in sorted(kept_idx)]
+    return [dict(messages[i]) for i in sorted(kept_idx)]
 
 
 # ---- FC 轮级蒸馏: 指定轮区间整轮折叠为索引消息(北京老陈令) — 小欧-2026-12-14 ----
@@ -534,8 +550,8 @@ def distill_fc_rounds(messages: List[Dict], from_round: int, to_round: int = 1,
                            "_distilled": True}
         if keep_raw:
             index_msg["_round_raw"] = group
-        before = sum(_msg_cost(m) for m in group)
-        after = _msg_cost(index_msg)
+        before = sum(_message_token_cost(m) for m in group)
+        after = _message_token_cost(index_msg)
         if before <= after:
             continue
         replace_at[unit[0]] = index_msg
