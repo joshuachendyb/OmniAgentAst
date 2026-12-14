@@ -16,11 +16,17 @@
 2026-12-14 - 小欧 - 块内删除下钻: parse_delete_action 递归块内语句逐条解析(if/foreach 块整条时
   首词闸门恒空致块内删除漏检), 去重合并; 全量测试块内删除红项修复(北京老陈令)。
 2026-12-14 - 小欧 - 删除特例路径直取: find -delete 取根路径、robocopy /MIR 取目标端, 原被抽取首词闸门拦空恒无动作(北京老陈令范围保证)。
+2026-12-14 - 小欧 - 确定性原则成文并收紧特例提取(北京老陈令): 只提取能确定归属的动作与路径,
+  似是而非或拿不定的构造一律跳过不猜(宁漏勿错); robocopy 仅双操作数确定时取目标端并跳过单个,
+  find 只取谓词前的操作数根路径。
 2026-12-14 - 小欧 - 头部补支持解析范围成文(北京老陈令): 承诺边界与不支持范围标注在下方, 无逻辑变更。
 
 分层: 本文件只出 delete 动作, 不判权限。
 
 支持解析范围(承诺边界 — 小欧-2026-12-14 北京老陈令成文):
+
+确定性原则: 只提取能确定归属的动作与路径; 似是而非、拿不定的构造(动态拼路径、表达式赋值、
+相对位置不定的操作数、引号怪例)一律跳过不猜测, 防假路径误拦正常命令。
 
 支持(入口 parse_shell_action 口径, 命中项内承诺删除动作与路径提取正确):
 - 三型删动词表: PS Remove-Item 等 7 个入路径白名单(Remove-ItemProperty/rp 为注册表属性删除,
@@ -135,17 +141,36 @@ def _has_delete_special(statement: str) -> bool:
 
 
 def _special_delete_paths(statement: str, cwd) -> List[str]:
-    """删除特例目标路径: robocopy 取目标端(dst), find 取根路径(绝对径全取, 相对首操作数补 cwd) — 小欧-2026-12-14"""
-    abs_paths = [t for t in lexer.shell_extract_abs_win_paths(statement) if lexer.pathish(t, cwd)]
-    if re.search(r"\brobocopy\b[^|;&]*\s/(?:mir|purge)\b", lexer.blank_quotes(statement), re.IGNORECASE):
-        return abs_paths[1:2] or abs_paths[:1]
-    out = list(abs_paths)
+    """删除特例目标路径(确定性直取, 拿不定跳过): robocopy 仅双操作数皆可解析时取目标端(dst),
+    find 只取谓词(-/!/( 开头)之前的根操作数 — 小欧-2026-12-14"""
     toks = lexer.tokenize(statement)
-    if len(toks) > 1 and toks[0].lower() == "find" and not toks[1].startswith("-"):
-        root = lexer.to_absolute(toks[1], cwd)
-        if root and lexer.pathish(root, cwd) and root.lower() not in {p.lower() for p in out}:
-            out.append(root)
-    return out
+    if not toks:
+        return []
+
+    def _resolve(tok: str):
+        p = lexer.to_absolute(tok, cwd)
+        return p if p and lexer.pathish(p, cwd) else None
+
+    if toks[0].lower() == "robocopy":
+        ops = []
+        for tok in toks[1:]:
+            if tok.startswith(("/", "-")) or len(ops) == 2:
+                break  # src/dst 已确定即停, 后续文件规格不猜
+            resolved = _resolve(tok)
+            if resolved is None:
+                return []  # 操作数对不上确定位置, 整条跳过不猜
+            ops.append(resolved)
+        return ops[1:2]
+    if toks[0].lower() == "find":
+        out = []
+        for tok in toks[1:]:
+            if tok.startswith(("-", "!", "(")):
+                break
+            resolved = _resolve(tok)
+            if resolved is not None:
+                out.append(resolved)
+        return out
+    return []
 
 
 def _brace_block_inners(text: str) -> List[str]:
