@@ -23,6 +23,8 @@
 #     _message 同为单条超长截断原语), 本模块只做装配编排; ②第2/4/5级 find_tail_start 一律传 estimator —— 保尾边界
 #     与超预算判定必须同一把尺(feed 口径下预算 8000 可保 14 条/6981 tok, 原文口径只保 6 条/2648 tok, 白丢 8 条)。— 小欧-2026-10-31
 #   2026-10-31 小欧 - 补 _args_raw 字段口径注记; 第2级日志分列压缩/清零释放; 第4/5级判据改 start>prefix。— 小欧-2026-10-31
+#   2026-12-14 小欧 - remove_dangling 半残对同删: 调用方集合改认存活 assistant 的调用, 原按原表全集比对致
+#     半残对已有结果留成孤儿直达 provider(组装过程测试揪出, 北京老陈令)。
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
 职责(SRP): 仅承载「装配」三步:
@@ -143,11 +145,13 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
       现 tool 侧改比对"调用方 id 集合"(assistant.tool_calls), 双向各剪一次。仅改判据不改结构与入参。 — 小欧-2026-10-08
     """
     tool_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+    # 2026-12-14 小欧: 调用方集合只认「全部拿到结果而存活」的 assistant — 原按原表全集比对致半残对
+    #   (部分调用无结果、已有结果) 的已有结果被留成孤儿; 改为与下方存活判据同源 — 小欧-2026-12-14
     called_ids = {
         tc.get("id")
-        for m in messages if m.get("role") == "assistant"
-        for tc in (m.get("tool_calls") or [])
-        if isinstance(tc, dict)
+        for m in messages if m.get("role") == "assistant" and m.get("tool_calls")
+        if all(tc.get("id") in tool_ids for tc in m["tool_calls"] if isinstance(tc, dict))
+        for tc in m["tool_calls"] if isinstance(tc, dict)
     }
     result: List[Dict] = []
     for m in messages:
