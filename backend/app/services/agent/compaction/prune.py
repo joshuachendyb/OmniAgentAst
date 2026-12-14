@@ -81,6 +81,8 @@ from app.services.agent.compaction_constants import (
     DISTILL_ROUND_MIN_CHARS,
     PRUNE_MINIMUM_TOKENS,
     PRUNE_PROTECT_TOKENS,
+    SUMMARY_PREFIX_CURRENT,  # 2026-12-14 小欧 三审收口: 结构锚前缀走常量真源(原独立副本) — 小欧-2026-12-14
+    SUMMARY_PREFIX_PREVIOUS,
     TOOL_SUMMARY_HEAD_CHARS,  # 2026-10-29 小欧: 原文摘要头部截长(魔法数字清账)
     USE_SUMMARY_MIN_CHARS,  # 2026-10-29 小欧: use_tool_summary 最小参与长度门槛(三堂会审修复)
     VALUE_SIGNAL_CONSTRAINT_BONUS,  # 2026-12-14 小欧 - 四路信号修正值 — 小欧-2026-12-14
@@ -307,8 +309,8 @@ _CONSTRAINT_MARKERS = ("禁止", "必须", "不要", "定为", "改为", "裁定
 _STATE_CHANGE_TOOL_HINTS = ("write", "edit", "delete", "patch", "shell", "exec", "bash", "move", "rename", "create")
 # 显著 token: 路径式串(供后文引用扫描), 长度下限防 "a.py" 级短串满屏误命中 — 小欧-2026-12-14
 _PATH_TOKEN_RE = re.compile(r"[^\s'\"`<>|]+(?:/[^\s'\"`<>|]+)+\.[A-Za-z0-9]{1,8}|[^\s'\"`<>|]*[A-Za-z][^\s'\"`<>|]*\.[A-Za-z]{1,8}")
-# 结构锚前缀: start 摘要/loop 锚常驻豁免(与 [24] 方案 _EXEMPT_PREFIXES 同口径, 此处独立副本防跨模块环) — 小欧-2026-12-14
-_ANCHOR_PREFIXES = ("[loop摘要锚] ", "[本次摘要]: ", "[往次摘要]: ")
+# 结构锚前缀: start 摘要/loop 锚常驻豁免; 摘要来源前缀走常量真源(本模块已 import compaction_constants 叶子模块, 无环) — 小欧-2026-12-14
+_ANCHOR_PREFIXES = ("[loop摘要锚] ", SUMMARY_PREFIX_CURRENT, SUMMARY_PREFIX_PREVIOUS)
 
 
 def _msg_text(msg: Dict) -> str:

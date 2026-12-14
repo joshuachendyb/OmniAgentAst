@@ -54,7 +54,8 @@ remove_dangling_tool_calls 与 keep_valuable_messages(C3 prune 删 tool)协同�
 
 字段名口径(以代码为准): tool_calls 参数原文存 `_args_raw`(编辑历史早期写作 `_raw`, 系迁移前旧名)。
 """
-from collections.abc import Hashable  # 2026-12-14 小欧 三审整改: id 合法判据(可哈希且非空) — 小欧-2026-12-14
+# id 合法判据(可哈希且非空)用 — 小欧-2026-12-14
+from collections.abc import Hashable
 from typing import Dict, List, Tuple
 
 from app.logger import logger
@@ -168,6 +169,8 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
     def _clean_calls(msg: Dict) -> List[Dict]:
         """该条 tool_calls 中的合法调用元素(dict 且 id 合法), 非 list 形状恒空。"""
         calls = msg.get("tool_calls")
+        if isinstance(calls, dict):
+            calls = [calls]  # dict 单调用形与 normalize 同口径包为单元素表(直调与归一路径一致) — 小欧-2026-12-14
         if not isinstance(calls, list):
             return []
         return [tc for tc in calls if isinstance(tc, dict) and _valid_id(tc.get("id"))]
@@ -194,7 +197,7 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
             #   畸形元素混入时剥离坏元素保整条(content 与合法调用不陪绑), 半残整条同删
             if _calls_complete(m):
                 cleaned = _clean_calls(m)
-                if len(cleaned) != len(m["tool_calls"]):
+                if not isinstance(m.get("tool_calls"), list) or len(cleaned) != len(m["tool_calls"]):
                     m = {**m, "tool_calls": cleaned}
                 result.append(m)
             elif not _clean_calls(m) and m.get("content"):

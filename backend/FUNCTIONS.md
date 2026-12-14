@@ -1197,6 +1197,7 @@ def my_parse_json(json_str):
 | v5.74 | 2026-12-14 23:19:10 | **自审收口**: PS 目标参数重复指定或值位为开关时整条放过（防双收/错收）；含 `$(){ }@` 的表达式段在段分派层整条放过，不落入其它解析器形态扫描产错动作 | 小欧 |
 | v5.75 | 2026-12-14 23:20:06 | **减少功能**: 删除 robocopy/find 特例解析（`_special_delete_paths` 整函数与直调），删除解析只剩三型 verb 平铺（M1–M3）与确定执行块下钻，robocopy/find 语句整条放过 | 小欧 |
 | v5.76 | 2026-12-14 23:29:55 | **三审错误解析收口**: 平铺尾注剥离防伪路径、注册表动词（`Remove-ItemProperty/rp`）不入平铺文件集、bash 动词大小写敏感校验、根相对/Unix 操作数整条放过、token 守卫加 `%`；`lexer.prepare` 展开跳过条件扩至大小写任意的 `$env:`/`${env:}`/`Set-Item Env:` 赋值与 CMD `set` 前置（防进程 env 错径，kill 解析同受其益） | 小欧 |
+| v5.77 | 2026-12-14 23:30:51 | **三审复验收口**: matches str 分支超宽行（列截断）不再打完整标记；`remove_dangling` 直调接受 dict 形单调用与 normalize 同口径；`prune._ANCHOR_PREFIXES` 摘要前缀改走常量真源；`assembler` 导入行 ruff I001 订正 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

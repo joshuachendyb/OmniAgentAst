@@ -1483,7 +1483,7 @@ def _format_matches(matches: list, truncated_reason: str = "") -> str:
             _shown.append("截断情况：保留%d行,实际 %d 行，截断 %d 行；单行上限 %d 字符（超宽 %d 行尾部截断）" % (OBS_GREP_MAX_ROWS, _total, _total - OBS_GREP_MAX_ROWS, OBS_GREP_MAX_ROW_CHARS, _over))
         if truncated_reason:
             _shown.append(f"⚠ 工具层截断: {truncated_reason}")
-        elif _total <= OBS_GREP_MAX_ROWS:
+        elif _total <= OBS_GREP_MAX_ROWS and _over == 0:  # 列截断(_over>0)同为截断态, 不得打完整标记 — 小欧-2026-12-14 三审收口
             _shown.append("✓ 无截断-完整")
         return "\n".join(_shown)
     max_rows = OBS_GREP_MAX_ROWS
