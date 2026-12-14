@@ -231,14 +231,21 @@ def parse_delete_action(statement: str, shell: str, cwd) -> List[PathAction]:
                for path in _paths
                if path.lower() not in redirect]
     # 2026-12-14 小欧: 块内下钻 — if/foreach 块整条进来时首词非删动词, extract_paths 首词闸门恒空,
-    #   块内删除须逐条递归解析才不漏检; 内层语句自带开关绑定, 按路径去重合并 — 小欧-2026-12-14
-    seen = {a.path.lower() for a in actions}
+    #   块内删除须逐条递归解析才不漏检; 内层语句自带开关绑定。
+    # 2026-12-14 小欧: 同路径合并改 flags 并集(任一为真即真), 原按路径去重只留先到者, 兄弟块
+    #   (try/catch、if/else)后块的 -Force/-Recurse 被丢弃, 高危删除被降级为普通确认。 — 小欧-2026-12-14
+    merged = {a.path.lower(): a for a in actions}
     for inner in _brace_block_inners(statement):
         for sub in lexer.split_statements(inner):
             for act in parse_delete_action(sub, shell, cwd):
-                if act.path.lower() not in seen:
-                    seen.add(act.path.lower())
+                kept = merged.get(act.path.lower())
+                if kept is None:
+                    merged[act.path.lower()] = act
                     actions.append(act)
+                    continue
+                for fname, val in act.flags.items():
+                    if val and not kept.flags.get(fname):
+                        kept.flags[fname] = True
     return actions
 
 

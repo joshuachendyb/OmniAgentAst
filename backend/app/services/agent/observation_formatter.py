@@ -148,6 +148,7 @@ from app.tools.tool_constants import (
     OBS_DICT_MAX_KEYS,
     OBS_EDIT_MAX_ROW_CHARS,
     OBS_EDIT_MAX_ROWS,
+    OBS_ERROR_SUPPLEMENT_MAX_CHARS,
     OBS_FETCHPAGE_MAX_ROW_CHARS,
     OBS_FETCHPAGE_MAX_ROWS,
     OBS_FIND_MAX_ROW_CHARS,
@@ -372,14 +373,15 @@ def format_data_detail(data: Any, llm_data: dict = None) -> str:
         # ── #9 matches — 3 tools: grep(file+line), find(path), searchtool(category) ──
         if "matches" in data:
             ms = data["matches"]
+            _reason = data.get("truncated_reason", "")
             if ms and isinstance(ms[0], dict):
                 if "file" in ms[0]:
-                    return _format_matches(ms, data.get("truncated_reason", ""))  # 2026-12-14 小欧: grep 工具层截断原因随形状渲染(北京老陈令) — 小欧-2026-12-14
+                    return _format_matches(ms, _reason)  # 2026-12-14 小欧: grep 工具层截断原因随形状渲染(北京老陈令) — 小欧-2026-12-14
                 elif "category" in ms[0]:
-                    return _format_searchtool_results(ms)
+                    return _format_searchtool_results(ms, _reason)  # 2026-12-14 小欧: 三个子形状同口径随附截断原因
                 elif "path" in ms[0]:
-                    return _format_find_results(ms)
-            return _format_matches(ms)
+                    return _format_find_results(ms, _reason)
+            return _format_matches(ms, _reason)
 
         # ── #11 shell stdout — 1 tool: shell ──
         if "stdout" in data:
@@ -870,14 +872,21 @@ def format_llm_observation(data: Any, llm_data: Dict) -> str:
         elif data and isinstance(data, dict):
             # detail 非空: 仅补充 data 中"未被 detail 文本覆盖"的键, 防重复又防遮蔽
             _dtext = str(_detail)
+            # 2026-12-14 小欧: 覆盖判据改完整值比对, 原 str(v)[:40] 在前缀命中时会把长值尾部静默丢弃
+            #   (尾部已呈现时又会重复补段); 宁可多补也不丢信息。 — 小欧-2026-12-14
             _miss = {
                 k: v for k, v in data.items()
                 if k not in ("success", "params", "hint") and v not in (None, "", [], {})
-                and str(k) not in _dtext and str(v)[:40] not in _dtext
+                and str(k) not in _dtext and str(v) not in _dtext
             }
             if _miss:
                 _extra = format_data_detail(_miss, llm_data)
         if _extra:
+            # 2026-12-14 小欧: 恢复补段总量帽(常量归 tool_constants 单源), 超限截断并标注省略字符数。
+            if len(_extra) > OBS_ERROR_SUPPLEMENT_MAX_CHARS:
+                _omitted = len(_extra) - OBS_ERROR_SUPPLEMENT_MAX_CHARS
+                _note = f"\n... (补段超限, 省略 {_omitted} 字符)"
+                _extra = _extra[:OBS_ERROR_SUPPLEMENT_MAX_CHARS - len(_note)] + _note
             text += f"\n错误详情:\n{_extra}"
         return text
 
@@ -1369,8 +1378,9 @@ def _format_scalar_data(data: dict) -> str:
 # #9b find 样式:
 #   输入: [{"name":"main.py","type":"file","size":2048,"path":"/project/src/main.py"}, {"name":"test","type":"dir","path":"/project/test"}]
 #   输出:   main.py [文件, 2048字节]\n    /project/src/main.py\n  test [目录]\n    /project/test
-def _format_find_results(matches: list) -> str:
-    """格式化 find 文件搜索结果(行×列: OBS_FIND_MAX_ROWS/CHARS) — 小欧 2026-07-20"""
+def _format_find_results(matches: list, truncated_reason: str = "") -> str:
+    """格式化 find 文件搜索结果(行×列: OBS_FIND_MAX_ROWS/CHARS) — 小欧 2026-07-20
+    2026-12-14 小欧: 工具层截断原因随形状渲染(与其他 matches 子形状同口径) — 小欧-2026-12-14"""
     if not matches:
         return ""
     lines = []
@@ -1397,17 +1407,20 @@ def _format_find_results(matches: list) -> str:
         lines.append("⚠ 已截断")
     else:
         lines.append("✓ 无截断-完整")
+    if truncated_reason:
+        lines.append(f"⚠ 工具层截断: {truncated_reason}")
     return "\n".join(lines)
 
 
 # #9c searchtool 样式:
 #   输入: [{"name":"http_request","category":"network"}, {"name":"read_file","category":"file"}]
 #   输出:   http_request [network]\n  read_file [file]
-def _format_searchtool_results(matches: list) -> str:
+def _format_searchtool_results(matches: list, truncated_reason: str = "") -> str:
     """格式化 searchtool 工具搜索结果 — 小欧 2026-07-05
     2026-10-14 小欧(北京老陈定案): 每项 = 工具名 + 能力描述, 不带分类 ——
       LLM 只关心"搜到的这些能干什么、要不要换词重搜"; 分类对其无意义(注入后 tools schema
       里本就带分类), 反而挤占描述的显示宽度。data.matches 仍保留 category(注入链路依赖它)。
+    2026-12-14 小欧: 工具层截断原因随形状渲染(与其余 matches 子形状同口径) — 小欧-2026-12-14
     """
     if not matches:
         return ""
@@ -1419,6 +1432,8 @@ def _format_searchtool_results(matches: list) -> str:
         name = m.get("name", "")
         desc = str(m.get("description") or "").strip()
         lines.append(f"  {name}: {desc}" if desc else f"  {name}")
+    if truncated_reason:
+        lines.append(f"⚠ 工具层截断: {truncated_reason}")
     return "\n".join(lines)
 
 
@@ -1437,7 +1452,9 @@ def _format_matches(matches: list, truncated_reason: str = "") -> str:
     if not matches:
         return f"⚠ 工具层截断: {truncated_reason}" if truncated_reason else ""
     if isinstance(matches[0], str):
-        return "\n".join(f"  {m}" for m in matches)
+        # 2026-12-14 小欧: 与其余分支同口径补两态(原因存在即工具层已截断) - 小欧-2026-12-14
+        body = "\n".join(f"  {m}" for m in matches)
+        return body + (f"\n⚠ 工具层截断: {truncated_reason}" if truncated_reason else "\n✓ 无截断-完整")
     max_rows = OBS_GREP_MAX_ROWS
     max_chars = OBS_GREP_MAX_ROW_CHARS
     is_files_mode = _is_files_mode(matches[0]) if matches else False

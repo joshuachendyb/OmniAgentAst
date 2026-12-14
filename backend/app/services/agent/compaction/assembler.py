@@ -25,6 +25,7 @@
 #   2026-10-31 小欧 - 补 _args_raw 字段口径注记; 第2级日志分列压缩/清零释放; 第4/5级判据改 start>prefix。— 小欧-2026-10-31
 #   2026-12-14 小欧 - remove_dangling 半残对同删: 调用方集合改认存活 assistant 的调用, 原按原表全集比对致
 #     半残对已有结果留成孤儿直达 provider(组装过程测试揪出, 北京老陈令)。
+#   2026-12-14 小欧 - 新增 strip_history_msgs(自 start_step 迁入, start/final 两路共用同一归一实现), 逻辑原样。
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
 职责(SRP): 仅承载「装配」三步:
@@ -144,29 +145,101 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
       (自己也在集合里) → tool 侧从未真被剪过, 连缺 tool_call_id 的也因 None in seen_ids 留下, 与函数名不符;
       现 tool 侧改比对"调用方 id 集合"(assistant.tool_calls), 双向各剪一次。仅改判据不改结构与入参。 — 小欧-2026-10-08
     """
-    tool_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+    # 2026-12-14 小欧: 畸形元素收口 — id/tool_call_id 为 None 不得在集合中互等放行(原畸形对直达
+    #   provider); 非 dict 调用元素同判畸形(直接调用本函数时未经 strip 预过滤) — 小欧-2026-12-14
+    tool_ids = {m.get("tool_call_id") for m in messages
+                if m.get("role") == "tool" and m.get("tool_call_id") is not None}
+
+    def _calls_complete(msg: Dict) -> bool:
+        """调用元素全部合法(dict 且 id 非空)且都拿到结果, 该决策才判存活。"""
+        calls = msg.get("tool_calls")
+        return bool(calls) and all(
+            isinstance(tc, dict) and tc.get("id") is not None and tc.get("id") in tool_ids
+            for tc in calls)
+
     # 2026-12-14 小欧: 调用方集合只认「全部拿到结果而存活」的 assistant — 原按原表全集比对致半残对
     #   (部分调用无结果、已有结果) 的已有结果被留成孤儿; 改为与下方存活判据同源 — 小欧-2026-12-14
     called_ids = {
         tc.get("id")
-        for m in messages if m.get("role") == "assistant" and m.get("tool_calls")
-        if all(tc.get("id") in tool_ids for tc in m["tool_calls"] if isinstance(tc, dict))
-        for tc in m["tool_calls"] if isinstance(tc, dict)
+        for m in messages if m.get("role") == "assistant" and _calls_complete(m)
+        for tc in m["tool_calls"] if isinstance(tc, dict) and tc.get("id") is not None
     }
     result: List[Dict] = []
     for m in messages:
         if m.get("role") == "assistant" and m.get("tool_calls"):
             # 只留"全部 tool_calls 都拿到结果"的决策, 防留一个指向不存在结果的调用
-            if all(tc.get("id") in tool_ids for tc in m["tool_calls"] if isinstance(tc, dict)):
+            if _calls_complete(m):
                 result.append(m)
             continue
         if m.get("role") == "tool":
             # 只留"确有调用方"的 tool 结果, 防留一条无对应 tool_calls 的孤立结果
-            if m.get("tool_call_id") in called_ids:
+            if m.get("tool_call_id") is not None and m.get("tool_call_id") in called_ids:
                 result.append(m)
             continue
         result.append(m)
     return result
+
+
+def strip_history_msgs(prev: List[Dict], drop_last_user: bool = True) -> List[Dict]:
+    """把持久化原始消息剥成可喂 LLM 的规范消息(校验+剔除畸形+剪孤儿) — 小欧 2026-10-14; 2026-12-14 迁入本模块
+
+    适用场景: ① 全量注入历史构建; ② 增量摘要的 delta 段(drop_last_user=False);
+              ③ final 压缩的增量拼装 —— start/final 共用同一实现(单一真源, 防两处漂移)。
+    使用方法: 传原始消息列表(+是否丢末条 user), 返回规范消息列表。
+    规则: tool_calls 逐元素 isinstance 校验(非 dict 剥离, 防 provider 400); 末尾统一剪孤儿。
+
+    drop_last_user 语义:
+      - True(全量路径): 丢末条 user。原设计意图=防与本轮 task 重复, 全量加载上界已排除本轮
+        提问, 故末条 user 实为"上一轮提问", 沿用丢弃以保持与改造前 100% 一致。
+      - False(delta 路径): **必须保留**。delta 段同样不含本轮提问(同一下一上界), 其末条 user
+        是链内真实发生的提问; 若照丢, delta 被整段掏空 → 上一轮对话凭空消失。 — 小欧-2026-10-14
+    """
+    if not prev or not isinstance(prev, list):
+        return []
+    skip_idx = -1
+    if drop_last_user:
+        for i in range(len(prev) - 1, -1, -1):
+            if prev[i].get("role") == "user":
+                skip_idx = i
+                break
+    history_msgs = []
+    for i, msg in enumerate(prev):
+        if i == skip_idx:
+            continue
+        role = msg.get("role")
+        if role == "tool":
+            entry = {"role": "tool", "tool_call_id": msg.get("tool_call_id", ""), "content": msg.get("content", "")}
+            # FC协议需要name字段 — 小欧 2026-07-10
+            name = msg.get("name")
+            if name:
+                entry["name"] = name
+            history_msgs.append(entry)
+        elif role == "assistant":
+            tc_raw = msg.get("tool_calls")
+            # 历史重载边界校验: 持久化 assistant.tool_calls 若含非dict元素(截断/畸形LLM响应落库),
+            #   原样回传致 provider 400("Can only get item pairs from a mapping")并触发FC降级。
+            #   仅保留dict元素, 非dict一律剥离; 剥离后为空则回退content分支(无退化)。
+            if isinstance(tc_raw, list):
+                tc = [t for t in tc_raw if isinstance(t, dict)]
+            elif isinstance(tc_raw, dict):
+                tc = [tc_raw]
+            else:
+                tc = []
+            if tc:
+                history_msgs.append({
+                    "role": "assistant",
+                    "tool_calls": tc,
+                    "content": msg.get("content"),
+                })
+            elif msg.get("content"):
+                history_msgs.append({"role": "assistant", "content": msg["content"]})
+        elif role == "user" and msg.get("content"):
+            history_msgs.append({"role": "user", "content": msg["content"]})
+        elif role == "system" and msg.get("content"):
+            history_msgs.append({"role": "system", "content": msg["content"]})
+    # 上方剥离畸形 tool_calls 后, 其 tool 结果失去调用方成孤儿; 全链路(全量/增量/final)
+    #   统一在本函数末尾剪孤儿(全路径同源), 顺带剪掉"有调用无结果"的残缺决策。
+    return remove_dangling_tool_calls(history_msgs)
 
 
 def shrink_to_budget(messages: List[Dict], limit_tokens: int,

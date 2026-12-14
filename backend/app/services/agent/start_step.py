@@ -92,7 +92,7 @@
 # 2026-10-29 小欧 - 魔法数字清账(北京老陈令): _extract_summary_tail 解析失败兜底 _tail_n=5 写死改 KEEP_RECENT_ROUNDS
 #   常量引用(与解析函数缺省同源), 代码零行为变化。— 小欧-2026-10-29
 # 2026-10-30 小欧 - 三堂会审二轮两修(北京老陈令"坐实问题再修"):
-#   ①_strip_history_msgs 末尾统一剪 FC 孤儿 —— 上方剥离畸形 tool_calls 后其 tool 结果失去调用方, 而注入历史
+#   ①strip_history_msgs 末尾统一剪 FC 孤儿(2026-12-14 迁入 compaction.assembler) —— 上方剥离畸形 tool_calls 后其 tool 结果失去调用方, 而注入历史
 #     全链路从不调用 remove_dangling_tool_calls(唯一调用点在 trim 裁剪分支), 孤儿直达 provider 首帧 400
 #     (实测注入件 tool 1 条/有调用方 0 条);
 #   ②摘要来源标签归一 —— 落库带"[本次摘要]: ", 读回锚点再标"[往次摘要]: "成双层(实测), 且该串还作为
@@ -167,6 +167,9 @@ if TYPE_CHECKING:  # 2026-11-03 小欧 - 仅供注解解析: StartStep 实体在
 from app.logger import log_and_print, logger
 from app.services.agent.agent_utils import (
     compress_summary_threshold,  # 小欧-2026-10-31: 压缩摘要阈值唯一真源迁 agent_utils(agent 层公用函数收口)
+)
+from app.services.agent.compaction.assembler import (
+    strip_history_msgs,  # 2026-12-14 小欧: 剥离归一自本模块迁出, start/final 共用
 )
 from app.services.agent.compaction_constants import (
     KEEP_RECENT_ROUNDS,  # 2026-10-29 小欧: 尾部轮数解析失败兜底常量(魔法数字清账, 与 split_turn.resolve_protect_rounds 同源)
@@ -301,70 +304,6 @@ def _build_injected_msgs(agent) -> List[Dict[str, Any]]:
     return list(getattr(agent, "_memory_msgs", None) or []) + base
 
 
-def _strip_history_msgs(prev: List[Dict[str, Any]], drop_last_user: bool = True) -> List[Dict[str, Any]]:
-    """把持久化原始消息剥成可喂 LLM 的规范消息(校验+剔除畸形, 不改业务语义) — 小欧 2026-10-14
-
-    适用场景: ① 全量注入历史构建(drop_last_user=True, 原行为); ② 增量摘要的 delta 段
-      (锚点之后新增那部分, drop_last_user=False) —— 剥离规则必须同源, 故抽本函数共用(DRY)。
-    使用方法: 传 previous_messages 原始列表(+是否丢末条 user), 返回规范消息列表。
-    规则: tool_calls 逐元素 isinstance 校验(非 dict 剥离, 防 provider 400)。
-
-    drop_last_user 语义(2026-10-14 三堂会审 P0 修复, 否则增量链断链):
-      - True(全量路径): 丢末条 user。原设计意图=防与本轮 task 重复, 全量加载上界已排除本轮
-        提问, 故末条 user 实为"上一轮提问", 沿用丢弃以保持与改造前 100% 一致。
-      - False(delta 路径): **必须保留**。delta 段同样不含本轮提问(同一下一上界), 其末条 user
-        是链内真实发生的提问; 若照丢, delta 被整段掏空 → 上一轮对话凭空消失(实测 T6/T7 复现)。 — 小欧-2026-10-14
-    """
-    if not prev or not isinstance(prev, list):
-        return []
-    skip_idx = -1
-    if drop_last_user:
-        for i in range(len(prev) - 1, -1, -1):
-            if prev[i].get("role") == "user":
-                skip_idx = i
-                break
-    history_msgs = []
-    for i, msg in enumerate(prev):
-        if i == skip_idx:
-            continue
-        role = msg.get("role")
-        if role == "tool":
-            entry = {"role": "tool", "tool_call_id": msg.get("tool_call_id", ""), "content": msg.get("content", "")}
-            # FC协议需要name字段 — 小欧 2026-07-10
-            name = msg.get("name")
-            if name:
-                entry["name"] = name
-            history_msgs.append(entry)
-        elif role == "assistant":
-            tc_raw = msg.get("tool_calls")
-            # 历史重载边界校验 — 小欧 2026-07-18
-            # 病根: 持久化 assistant.tool_calls 若含非dict元素(截断/畸形LLM响应落库),
-            #       原样回传致 provider 400("Can only get item pairs from a mapping")并触发FC降级。
-            # 修复: 仅保留dict元素, 非dict一律剥离; 剥离后为空则回退content分支(无退化)。
-            if isinstance(tc_raw, list):
-                tc = [t for t in tc_raw if isinstance(t, dict)]
-            elif isinstance(tc_raw, dict):
-                tc = [tc_raw]
-            else:
-                tc = []
-            if tc:
-                history_msgs.append({
-                    "role": "assistant",
-                    "tool_calls": tc,
-                    "content": msg.get("content"),
-                })
-            elif msg.get("content"):
-                history_msgs.append({"role": "assistant", "content": msg["content"]})
-        elif role == "user" and msg.get("content"):
-            history_msgs.append({"role": "user", "content": msg["content"]})
-        elif role == "system" and msg.get("content"):
-            history_msgs.append({"role": "system", "content": msg["content"]})
-    # 2026-10-30 小欧 - 修复(三堂会审发现, 实测复现): 上方剥离畸形 tool_calls 后, 其 tool 结果失去调用方
-    #   成孤儿; 原实现原样返回, 而注入历史全链路(全量/增量 delta)从不调用 remove_dangling_tool_calls
-    #   (唯一调用点在 trim 裁剪分支) → 孤儿直达 provider(实测注入件 tool 1 条, 有调用方 0 条)。
-    #   收口在本函数末尾统一剪孤儿(全量/delta 两路径同源, DRY), 顺带剪掉"有调用无结果"的残缺决策。
-    from app.services.agent.compaction.assembler import remove_dangling_tool_calls
-    return remove_dangling_tool_calls(history_msgs)
 
 
 def _build_injected_history(agent, context: Optional[Dict[str, Any]]) -> None:
@@ -375,11 +314,11 @@ def _build_injected_history(agent, context: Optional[Dict[str, Any]]) -> None:
     输入: agent; context 含 previous_messages 历史消息列表。
     输出: 无(内部置 agent._injected_history_msgs)。
     前置条件: 无。
-    关联逻辑: 剥离规则抽到 _strip_history_msgs(增量摘要 delta 段共用同一份, 2026-10-14);
+    关联逻辑: 剥离规则走 strip_history_msgs(compaction.assembler, 增量摘要 delta 段共用同一份);
       合法输入输出与原实现 100% 一致。
     """
     prev = context.get("previous_messages") if isinstance(context, dict) else None
-    agent._injected_history_msgs = _strip_history_msgs(prev, drop_last_user=False)
+    agent._injected_history_msgs = strip_history_msgs(prev, drop_last_user=False)
 
 
 def _maybe_compact_injected_history(agent) -> None:
@@ -600,7 +539,7 @@ async def _assemble_anchor_delta(agent, context: Optional[Dict[str, Any]]) -> bo
     delta_raw = (context.get("chain_delta_messages") if isinstance(context, dict) else None) or []
     if not anchor_summary:
         return False   # 锚点无摘要(异常数据) → 老路
-    delta_msgs = _strip_history_msgs(delta_raw, drop_last_user=False)
+    delta_msgs = strip_history_msgs(delta_raw, drop_last_user=False)
     agent._injected_delta_msgs = delta_msgs
     agent._pending_chain_summary_cover = None   # 默认无处可落; 真产生新摘要时才填(react_loop 消费)
     # 2026-10-26 小欧: 事实状态初始化 —— 4 条路径各自覆写, telemetry 纯观察不推断
