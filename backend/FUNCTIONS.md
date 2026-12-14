@@ -1195,6 +1195,7 @@ def my_parse_json(json_str):
 | v5.72 | 2026-12-14 23:10:17 | **删非确定函数**: 删除解析链谓词正则表与 `shell_has_*` 三函数、`_has_delete_special` 正则路由、高危观测日志分支、删除管道继承与继承 flags 谓词绑定（北京老陈令：不能 100% 正确的函数全删，flags 只由严格式开关原文绑定）；`shell_path_check` 放行铁律不变（无控制流改动），`parse_delete` 只留五式直取与确定执行块下钻 | 小欧 |
 | v5.73 | 2026-12-14 23:12:41 | **留 verb 表删正则门**: `DELETE_VERBS_*` 三型表保留为 verb 作用域单一真源（北京老陈定案，就解析这些），严格式 verb 集由表派生（`_PS_FLAT_VERBS` 等），删除 `SHELL_DELETE_RE` 正则与 `parse_shell_action` 意图正则早退门，各段解析器自判、判不出即空清单；头部五式条目压缩 | 小欧 |
 | v5.74 | 2026-12-14 23:19:10 | **自审收口**: PS 目标参数重复指定或值位为开关时整条放过（防双收/错收）；含 `$(){ }@` 的表达式段在段分派层整条放过，不落入其它解析器形态扫描产错动作 | 小欧 |
+| v5.75 | 2026-12-14 23:20:06 | **减少功能**: 删除 robocopy/find 特例解析（`_special_delete_paths` 整函数与直调），删除解析只剩三型 verb 平铺（M1–M3）与确定执行块下钻，robocopy/find 语句整条放过 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

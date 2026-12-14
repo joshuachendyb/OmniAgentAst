@@ -36,7 +36,6 @@
 严格支持五式(入口 parse_shell_action 口径; 五式之外一律放过, 命中项内承诺路径与 flags 提取正确):
 - M1 PS平铺(动词+严格操作数+-Recurse/-Force+-Path/-LiteralPath单值) / M2 CMD平铺(动词+已知开关集) /
   M3 bash平铺(rm/rmdir/unlink/shred+已知短簇与--, shred仅无选项形态): 全 token 可归类才出, 任一不定整条放过;
-- M4 robocopy规范形(双操作数在开关前连取且/MIR|/PURGE时取目标端) / M5 find的GNU规范形(仅bash型, 引导选项后谓词前根路径, 无根缺省'.');
 - 块形态: PowerShell 大括号块中执行上下文确定的块(if/foreach/while/try/catch/finally/else/do/& 调用, 含嵌套,
   深度 ≤32)内的语句按同一五式递归解析; 赋值脚本块、函数定义体等执行不定的块不下钻(放行);
 - 路径形态: 操作数 token 须严格形态——盘符绝对(引号内带空格、通配符原文)、严格相对多段、cwd 已知时单文件名;
@@ -80,71 +79,7 @@ _MAX_BLOCK_DEPTH = 32
 # 谓词正则表与 shell_has_* 已删(北京老陈令删繁: flags 只由严格式开关原文绑定, 不做命令级正则扫描) — 小欧-2026-12-14
 
 
-def _special_delete_paths(statement: str, shell: str, cwd) -> List[str]:
-    """删除特例目标路径(确定性直取, 拿不定整条放行): robocopy 仅操作数在开关出现前连取两个时取目标端(dst,
-    源可否解析不影响目标确定性); find 仅 bash 型 GNU 语法(-H/-L/-P 引导选项后、首个谓词标记前的根操作数,
-    无根时缺省 '.'; PS/cmd 的 find 是另一工具不认), 其余一律空清单 — 小欧-2026-12-14 北京老陈确定性原则"""
-    toks = lexer.tokenize(statement)
-    if not toks:
-        return []
-    if any(c in statement for c in "`<>") or any(any(ch in t for ch in '$(){}|;&@"`,') for t in toks):
-        return []  # 严格口径: 任一 token 不定整条放过(与平铺式同守卫) — 小欧-2026-12-14
-
-    def _resolve(tok: str):
-        p = lexer.to_absolute(tok, cwd)
-        return p if p and lexer.pathish(p, cwd) else None
-
-    def _cmd_name(tok: str) -> str:
-        # 命令名按基名机械认(& 全路径调用下首词是全路径, 基名仍是确定性语法) — 小欧-2026-12-14
-        name = tok.rsplit("\\", 1)[-1].rsplit("/", 1)[-1].lower()
-        for ext in (".exe", ".cmd", ".bat"):
-            if name.endswith(ext):
-                return name[:-len(ext)]
-        return name
-
-    cmd = _cmd_name(toks[0])
-    if cmd == "robocopy":
-        ops = []
-        for tok in toks[1:]:
-            if tok.startswith(("/", "-")):
-                break  # 开关出现在双操作数齐备前 = 位置不确定, 已收集不按序猜语义, 整条放行
-            ops.append(tok)
-            if len(ops) == 2:
-                break  # src/dst 已确定即停, 后续文件规格不猜
-        if len(ops) < 2:
-            return []
-        dst = _resolve(ops[1])
-        return [dst] if dst else []
-    if cmd == "find" and shell == BASH:
-        idx = 1
-        while idx < len(toks):
-            tok = toks[idx]
-            if tok in ("-H", "-L", "-P"):
-                idx += 1  # GNU find 路径前全局选项(无参数, 位置确定)
-                continue
-            if tok == "-D":
-                idx += 2  # -D debugopts 带独立参数, 整对跳过
-                continue
-            if tok.startswith("-D") and len(tok) > 2:
-                idx += 1  # -Ddebugopts 附着形态
-                continue
-            break
-        out = []
-        saw_expr = False
-        while idx < len(toks):
-            tok = toks[idx]
-            if tok.startswith(("-", "!", "(")) or tok.startswith("\\("):
-                saw_expr = True  # 谓词起点(转义括号 \( 同): 操作数边界确定, 此后不取
-                break
-            resolved = _resolve(tok)
-            if resolved is not None:
-                out.append(resolved)
-            idx += 1
-        if not out and saw_expr:
-            dot = _resolve(".")  # GNU find 无根操作数时缺省根为 '.'(确定语法, cwd 未知则放行)
-            return [dot] if dot else []
-        return out
-    return []
+# _special_delete_paths(robocopy/find 特例)已删(北京老陈令减少功能: 只留三型 verb 平铺与确定块下钻) — 小欧-2026-12-14
 
 
 def _flat_operands(statement: str, shell: str, cwd):
@@ -257,11 +192,7 @@ def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> 
     if flat is not None:
         paths, flags = flat
         return [PathAction(DELETE_KIND, path, dict(flags), origin="delete") for path in paths]
-    actions: List[PathAction] = []
-    _special = _special_delete_paths(statement, shell, cwd)  # 直调严格提取(正则预筛已删, 提取器内部守卫定夺) — 小欧-2026-12-14
-    if _special:
-        return [PathAction(DELETE_KIND, path, {"recursive": False, "force": False}, origin="delete")
-                for path in _special]
+    actions: List[PathAction] = []  # 特例直调已删(减少功能: 只留平铺与块下钻) — 小欧-2026-12-14
     # 2026-12-14 小欧: 块内下钻 — 只下块前上下文确定执行的块(lexer.executable_block_inners), 赋值脚本块/
     #   函数定义体/注释内块等执行不定的块不下钻; 动作按各语句原文 flags 保留, 仅路径+flags 精确重复去重,
     #   不跨语句合并 flags 猜测严重度(北京老陈确定性原则: 搞不清楚的就放过; 下游 _normalize 合并系存量口径)。
