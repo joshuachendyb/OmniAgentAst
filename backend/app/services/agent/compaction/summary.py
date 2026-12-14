@@ -47,6 +47,7 @@
 # 2026-12-12 小欧 - loop 模板配置/打包已备但运行时未接入: 双入口仍共用 start 模板取数, loop 接入待后续指令 — 小欧-2026-12-12
 # 2026-12-14 小欧 - 公开化改名: generate_anchored_summary→generate_summary_from_entire_history, generate_chunked_summary→generate_merged_incremental_summary, estimate_feed_tokens→estimate_summary_fed_messages_tokens
 # 2026-12-14 小欧 - 公开化改名续: _valid_summary_or_empty→validate_summary_or_return_empty, _build_feed→_build_summary_request_messages, _sections_complete→_summary_has_all_sections, 变量改名 (逻辑不变, 调用方同步改)
+# 2026-12-14 小欧 - remove_leading_summary_source_labels 自 assembler 迁入 (摘要文本归一归本引擎域, 逻辑不变, 调用方同步改)
 """compaction.summary — 整段历史摘要生成 + 增量消息并入旧摘要生成 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「摘要生成与校验」(调 LLM, 产出摘要文本, 不破坏原库)。
@@ -63,6 +64,8 @@ from app.logger import (
 from app.services.agent.compaction.summary_prompt import load_summary_template_spec
 from app.services.agent.compaction_constants import (
     SUMMARY_MIN_CHARS,
+    SUMMARY_PREFIX_CURRENT,
+    SUMMARY_PREFIX_PREVIOUS,
     SUMMARY_TOOL_CONTENT_MAX_CHARS,
 )
 from app.services.agent.llm_call import (
@@ -89,6 +92,25 @@ def _summary_has_all_sections(text: str, template_spec) -> bool:  # 2026-12-12 �
         return True
     lowered_text = text.lower()
     return all(s.lower() in lowered_text for s in sections)
+
+
+def remove_leading_summary_source_labels(text: str) -> str:
+    """删掉摘要正文开头的来源标签(可多层), 返回纯正文 — 自 start_step 迁入, 2026-12-14 改名公开并迁入本模块
+
+    摘要落库时带来源标签("[本次摘要]: "), 读回锚点后再标"[往次摘要]: "就成了双层标签
+    (实测 "[往次摘要]: [本次摘要]: 正文"), 且该串还作为"已有摘要"喂给下一次压缩的 LLM。
+    标签是给人和日志看的装饰, 不属于正文, 故读写两侧统一过本函数归一。
+    """
+    if not text:
+        return text
+    changed = True
+    while changed:
+        changed = False
+        for prefix_text in (SUMMARY_PREFIX_PREVIOUS, SUMMARY_PREFIX_CURRENT):
+            if text.startswith(prefix_text):
+                text = text[len(prefix_text):]
+                changed = True
+    return text
 
 
 def validate_summary_or_return_empty(text: str, source_char_count: int = 0, template_spec=None) -> str:

@@ -38,6 +38,7 @@
 #   实测 361 字), 模型认不出自己刚写的文件; 改取最后一轮 FC 决策起点作当前轮(仅它按 4000), 其余仍按 500。— 小欧-2026-10-31
 # 2026-10-31 小欧 - 删 find_tail_start 循环尾空 continue; docstring 订正 FC 配对来源(align_turn + 调用方剪孤儿)。— 小欧-2026-10-31
 # 2026-12-14 小欧 - resolve_protect_rounds 改名 get_protected_rounds_from_config (名副其实: 从配置取保护轮数并夹取, 逻辑不变, 调用方同步改)
+# 2026-12-14 小欧 - get_protected_rounds_from_config 迁出至 agent_utils (配置取值非切分原语, 归阈值域; 本模块删函数与三常量导入, 调用方同步改)
 """compaction.split_turn — 保尾切分原语(tail_start + 半轮劈分) — 小健 2026-08-17
 
 职责(SRP): 仅承载「保尾 token 预算 + 半轮劈分」的切分原语, 供 assembler 装配线切分历史窗口。
@@ -55,9 +56,6 @@ from typing import Dict, List
 
 from app.logger import logger
 from app.services.agent.compaction_constants import (
-    KEEP_RECENT_ROUNDS,  # 2026-10-30 小欧: 保护区轮数默认值(原函数内重复 import, 上提模块顶)
-    PROTECT_ROUNDS_MAX,  # 2026-10-30 小欧: 保护区轮数夹取上限(同上)
-    PROTECT_ROUNDS_MIN,  # 2026-10-30 小欧: 保护区轮数夹取下限(同上)
     SPLIT_TURN_MAX_ASSISTANT_CHARS,
     TAIL_TOKEN_MAX,
     TAIL_TOKEN_MIN,
@@ -186,20 +184,6 @@ def find_recent_rounds_start(messages: List[Dict], n_rounds: int) -> int:
                 return i
     # 工具轮不足 N: 返回 prefix → 保护区=全部非 system → 队列=空 → 不裁
     return prefix
-
-
-def get_protected_rounds_from_config() -> int:
-    """保护区/注入件尾部轮数配置取值(单一真源): tuning.trim.keep_recent_rounds, 夹取 5~20 — 小欧-2026-10-29; 2026-12-14 改名(原 resolve_protect_rounds, 名副其实)
-
-    适用场景: 运行时裁剪保护区(message_builder._keep_recent_rounds)与启动摘要注入件尾部轮数
-      (start_step._extract_summary_tail)共用同一保真哲学("最近 N 个 FC 工具轮不许 degrade"),
-      必须同源同值——两处各自定 5 会在运维调参时语义分裂(调保护区 10 而注入件仍 5)。
-    使用方法: 直接调用, 返回轮数; 消费方(find_recent_rounds_start / 附件提取)持返回值走流程。
-    输出: int, clamp 到 [PROTECT_ROUNDS_MIN, PROTECT_ROUNDS_MAX], 默认 KEEP_RECENT_ROUNDS。
-    关联逻辑: 与 message_builder 旧夹取表达式同式(收敛后该处改调本函数, 全域只此一处算式)。
-    """
-    from app.config import get_config  # app.config 零业务依赖, 不入循环
-    return max(PROTECT_ROUNDS_MIN, min(PROTECT_ROUNDS_MAX, int(get_config().get('tuning.trim.keep_recent_rounds', KEEP_RECENT_ROUNDS))))
 
 
 def truncate_oversized_message(tool_msgs: List[Dict]) -> List[Dict]:

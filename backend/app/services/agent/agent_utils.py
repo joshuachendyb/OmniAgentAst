@@ -29,6 +29,7 @@
 #     并保持出口低于触发线防空转; 消费方 message_builder._trim_signal / trim_history — 小欧-2026-12-12
 #   2026-12-14 小欧 - 阈值函数改名: trim_conv_threshold→get_loop_trim_trigger_threshold, conv_threshold→get_summary_overwindow_threshold, 参数 ctx→context_window_tokens (名副其实, 逻辑不变, 调用方同步改)
 #   2026-12-14 小欧 - 参数 ctx 统一改名 context_window_tokens (compress_summary_threshold/trim_budget_base/trim_trigger_line/trim_exit_budget/trim_queue_budget, 全仓无 ctx= 关键字调用实测, 逻辑不变)
+#   2026-12-14 小欧 - get_protected_rounds_from_config 自 split_turn 迁入 (配置取值归阈值域, 逻辑不变, 调用方同步改)
 
 """services.agent.agent_utils — agent 域公用函数收口 — 小欧 2026-10-31
 
@@ -46,6 +47,9 @@
 from app.config import get_config
 from app.services.agent.compaction_constants import (
     COMPACTION_BUFFER,
+    KEEP_RECENT_ROUNDS,
+    PROTECT_ROUNDS_MAX,
+    PROTECT_ROUNDS_MIN,
     START_LIMIT_RATIO,
     TOOLS_TOKEN_RESERVE,
     TRIM_TRIGGER_MAX_TOKENS,  # 2026-12-12 小欧 - 触发线上限(与 TRIM_TRIGGER_RATIO 同域) — 小欧-2026-12-12
@@ -179,6 +183,19 @@ def trim_queue_budget(context_window_tokens: int) -> int:
     return int(trim_budget_base(context_window_tokens) * _ratio * _ratio)
 
 
+def get_protected_rounds_from_config() -> int:
+    """保护区/注入件尾部轮数配置取值(单一真源): tuning.trim.keep_recent_rounds, 夹取 5~20 — 小欧-2026-10-29; 2026-12-14 改名并迁入本模块(原 split_turn.resolve_protect_rounds)
+
+    适用场景: 运行时裁剪保护区(message_builder._keep_recent_rounds)与启动摘要注入件尾部轮数
+      (start_step._extract_summary_tail)共用同一保真哲学("最近 N 个 FC 工具轮不许 degrade"),
+      必须同源同值——两处各自定 5 会在运维调参时语义分裂(调保护区 10 而注入件仍 5)。
+    使用方法: 直接调用, 返回轮数; 消费方(find_recent_rounds_start / 附件提取)持返回值走流程。
+    输出: int, clamp 到 [PROTECT_ROUNDS_MIN, PROTECT_ROUNDS_MAX], 默认 KEEP_RECENT_ROUNDS。
+    关联逻辑: 与 message_builder 旧夹取表达式同式(收敛后该处改调本函数, 全域只此一处算式)。
+    """
+    return max(PROTECT_ROUNDS_MIN, min(PROTECT_ROUNDS_MAX, int(get_config().get('tuning.trim.keep_recent_rounds', KEEP_RECENT_ROUNDS))))
+
+
 def get_summary_overwindow_threshold(context_window_tokens: int) -> int:
     """start 压缩前 conv 超窗判定线: 窗口 × 调节系数 — 小欧 2026-10-31; 2026-12-14 改名(原 conv_threshold, 名副其实)
 
@@ -219,4 +236,4 @@ def fmt_tok(n: int) -> str:
 __all__ = ["estimate_tokens", "compress_summary_threshold",
            "trim_budget_base", "get_loop_trim_trigger_threshold", "trim_trigger_line", "trim_queue_budget",
            "trim_exit_budget",
-           "get_summary_overwindow_threshold", "fmt_tok"]
+           "get_summary_overwindow_threshold", "get_protected_rounds_from_config", "fmt_tok"]

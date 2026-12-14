@@ -28,6 +28,7 @@
 #   2026-12-14 小欧 - 新增 strip_history_msgs(自 start_step 迁入, start/final 两路共用同一归一实现), 逻辑原样。
 #   2026-12-14 小欧 - remove_dangling 空 id 收口: id/tool_call_id 判据由「is not None」改 bool 非空(None 与 "" 同判畸形剪除), 与 _calls_complete「id 非空」docstring 同口径; strip 以 "" 作缺省 id 的配对不再直达 provider(case 坐实后整改)。
 #   2026-12-14 小欧 - 公开化改名: strip_history_msgs→normalize_persisted_messages (参数 prev→persisted_messages), 自 start_step 迁入 remove_leading_summary_source_labels 并公开 (名副其实, 逻辑不变, 调用方同步改)
+#   2026-12-14 小欧 - remove_leading_summary_source_labels 迁出至 compaction.summary (摘要文本归一归摘要引擎域, 本模块只留消息归一与配对修剪, 调用方同步改)
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
 职责(SRP): 仅承载「装配」三步:
@@ -65,8 +66,6 @@ from app.services.agent.compaction.split_turn import (
     truncate_tool_call_args,
 )
 from app.services.agent.compaction_constants import (
-    SUMMARY_PREFIX_CURRENT,
-    SUMMARY_PREFIX_PREVIOUS,
     TOOL_SUMMARY_HEAD_CHARS,
 )
 
@@ -245,25 +244,6 @@ def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user:
     # 上方剥离畸形 tool_calls 后, 其 tool 结果失去调用方成孤儿; 全链路(全量/增量/final)
     #   统一在本函数末尾剪孤儿(全路径同源), 顺带剪掉"有调用无结果"的残缺决策。
     return remove_dangling_tool_calls(history_msgs)
-
-
-def remove_leading_summary_source_labels(text: str) -> str:
-    """删掉摘要正文开头的来源标签(可多层), 返回纯正文 — 自 start_step 迁入, 2026-12-14 改名公开
-
-    摘要落库时带来源标签("[本次摘要]: "), 读回锚点后再标"[往次摘要]: "就成了双层标签
-    (实测 "[往次摘要]: [本次摘要]: 正文"), 且该串还作为"已有摘要"喂给下一次压缩的 LLM。
-    标签是给人和日志看的装饰, 不属于正文, 故读写两侧统一过本函数归一。
-    """
-    if not text:
-        return text
-    changed = True
-    while changed:
-        changed = False
-        for _prefix in (SUMMARY_PREFIX_PREVIOUS, SUMMARY_PREFIX_CURRENT):
-            if text.startswith(_prefix):
-                text = text[len(_prefix):]
-                changed = True
-    return text
 
 
 def shrink_to_budget(messages: List[Dict], limit_tokens: int,

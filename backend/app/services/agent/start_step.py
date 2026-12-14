@@ -142,6 +142,7 @@
 # 2026-12-13 小欧 - _prefix_summary 标签后加\n: 来源标签贴标题行、正文首段(Earlier Tasks)换行顶格; lstrip防多轮累积; 前端同步标题与正文同行渲染
 # 2026-12-14 小欧 - strip_history_msgs 迁入 compaction.assembler 单源(本模块改 import 复用, 逻辑原样; 上方 2026-10-30 历史行中的迁入注记回滚还原, 本行补登)。
 # 2026-12-14 小欧 - 公开化改名同步: strip_history_msgs→normalize_persisted_messages, _strip_summary_labels→assembler.remove_leading_summary_source_labels (前缀常量迁 compaction_constants 并保留 re-export), 两个摘要生成函数/估算函数/阈值函数/保护轮数函数同步改名 (名副其实, 逻辑不变)
+# 2026-12-14 小欧 - remove_leading_summary_source_labels 调用改自 compaction.summary, get_protected_rounds_from_config 调用改自 agent_utils (函数迁域同步, 本行补登)
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -171,9 +172,9 @@ from app.services.agent.agent_utils import (
     compress_summary_threshold,  # 小欧-2026-10-31: 压缩摘要阈值唯一真源迁 agent_utils(agent 层公用函数收口)
 )
 from app.services.agent.compaction.assembler import (
-    normalize_persisted_messages,  # 2026-12-14 小欧: 剥离归一与标签剥离自本模块迁出, start/final 共用
-    remove_leading_summary_source_labels,
+    normalize_persisted_messages,  # 2026-12-14 小欧: 剥离归一自本模块迁出, start/final 共用
 )
+from app.services.agent.compaction.summary import remove_leading_summary_source_labels
 from app.services.agent.compaction_constants import (
     KEEP_RECENT_ROUNDS,  # 2026-10-29 小欧: 尾部轮数解析失败兜底常量(魔法数字清账, 与 split_turn.get_protected_rounds_from_config 同源)
     SUMMARY_PREFIX_CURRENT,
@@ -220,10 +221,8 @@ def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str,
             break
     _tail_n = KEEP_RECENT_ROUNDS   # 解析失败兜底(常量与解析函数缺省同源, 非内联数)
     try:
-        from app.services.agent.compaction.split_turn import (
-            find_recent_rounds_start,
-            get_protected_rounds_from_config,
-        )
+        from app.services.agent.agent_utils import get_protected_rounds_from_config
+        from app.services.agent.compaction.split_turn import find_recent_rounds_start
         _tail_n = get_protected_rounds_from_config()
         _start = find_recent_rounds_start(msgs, _tail_n)
     except Exception as e:  # noqa: BLE001 - 切分失败零退化: 附件只保留 user, 注入件= user+摘要
