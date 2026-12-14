@@ -51,6 +51,7 @@ r"""shell_parse.lexer — shell 命令词法/预处理层(零权限判定) — �
 2026-12-14 - 小欧 - _PATH_VERBS 核查保留原白名单: remove-itemproperty/rp 属注册表属性删除, 按 2026-12-12 定例只入删识别不抽文件路径(交沙箱侧), 与删套动词表分工不同, 不补入(北京老陈令范围核实)。
 2026-12-14 - 小欧 - 花括号扫描收口单源: 新增 _brace_events 块外花括号事件扫描口(引号/${} 跳过规则唯一实现), _split_respect_quotes 深度计数与 brace_block_inners 改共用该事件口, 删除 brace_block_inners 自带扫描循环(此前两份扫描器可静默漂移); 行为由 case 回归(嵌套块/变量花括号/引号内花括号/块内不切分)前后对照不变。
 2026-12-14 - 小欧 - 按北京老陈确定性原则收口: 引号扫描补注释态(# 边界起始整行跳过, 注释内撇号/花括号不再污染块边界); 新增 executable_block_inners 只出块前上下文确定执行的块(控制头/try-catch-finally-else-do/& 调用), 赋值与定义等执行不定块不下钻; is_path_command 认子表达式开括号前缀。拿不准一律不产出(交上层放过), 不猜。
+2026-12-14 - 小欧 - 三审P3-1收口: 壳识别线索注释订正(find 特例已删, shell 形参只作三型分派透传), 代码不变。
 """
 import os
 import re
@@ -89,8 +90,8 @@ _PATH_UNLIKELY_CHARS = (">", "<", "|")
 # 壳识别线索(动词识别取三壳并集, 识别偏差不影响取全)
 #   2026-10-18 小欧 订正: 原注释称"仅用于 flags 语义与 origin 标注"不实; origin 由各解析器硬编码
 #     (delete/pipe/read/write), flags 取自各自的开关判据, 二者均不读 shell; detect_shell 的返回值
-#     仅作 parse_shell_action 的 shell 形参透传; 解析器中仅删除特例 find 的工具语义判读消费该形参
-#     (2026-12-14 北京老陈确定性原则: find 在 PS/cmd 是另一工具, 特例只认 bash 型), 其余仍不消费(YAGNI)。
+#     仅作 parse_shell_action 的 shell 形参透传(各解析器据此选 ps/cmd/bash 三型 verb 集与开关集);
+#     原删除特例 find 的跨壳工具语义判读已随特例删除(2026-12-14 减少功能), 不再有此消费。
 _BASH_HINT_RE = re.compile(
     r"(?:^|[;&|]\s*)(?:rm|ls|cat|grep|chmod|chown|cp|mv|sed|awk|touch|mkdir|sudo|bash|sh)\b",
     re.IGNORECASE)
