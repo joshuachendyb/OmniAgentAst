@@ -27,6 +27,7 @@
 2026-12-14 - 小欧 - 三型 verb 表恢复为作用域单一真源(北京老陈定案: 就解析这些, 务必百分之百正确), 严格式 verb 集由表派生; 删 SHELL_DELETE_RE 正则与入口早退门, 各段自判。
 2026-12-14 - 小欧 - 自审收口: -Path/-LiteralPath 重复指定或值位为开关时整条放过(防双收/错收)。
 2026-12-14 - 小欧 - 减少功能: 删 robocopy/find 特例解析(_special_delete_paths 整函数与直调), 只留三型 verb 平铺与确定执行块下钻, 其余整条放过。
+2026-12-14 - 小欧 - 三审收口: 尾注剥离防伪路径、注册表动词不入平铺文件集、bash 动词大小写敏感、根相对操作数整条放过、token 守卫加 %(CMD 变量残留)。
 
 分层: 本文件只出 delete 动作, 不判权限。
 
@@ -71,7 +72,7 @@ DELETE_VERBS_PS = ("Remove-Item", "Remove-ItemProperty", "ri", "rp", "rm", "del"
 DELETE_VERBS_CMD = ("del", "erase", "rd", "rmdir")
 DELETE_VERBS_BASH = ("rm", "rmdir", "unlink", "shred")
 DELETE_VERBS_BY_SHELL: Dict[str, tuple] = {PS: DELETE_VERBS_PS, CMD: DELETE_VERBS_CMD, BASH: DELETE_VERBS_BASH}
-_PS_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_PS}
+_PS_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_PS} - {"remove-itemproperty", "rp"}  # 注册表动词无文件操作数(交沙箱侧, lexer 定例), 不入平铺文件路径集防伪路径 — 小欧-2026-12-14
 _CMD_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_CMD}
 _BASH_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_BASH}
 
@@ -88,16 +89,30 @@ _MAX_BLOCK_DEPTH = 32
 
 def _flat_operands(statement: str, shell: str, cwd):
     """严格平铺式(M1 PS/M2 CMD/M3 bash): 全 token 可归类才返回 (路径清单, flags), 任一不定返回 None 整条放过 — 小欧-2026-12-14 北京老陈确定性原则(删形态扫描后唯一平铺口)"""
+    _quote = None  # 尾注剥离: 引号外 # 起整行注释, 注释词非操作数(不剥则被 cwd 拼接成伪路径, 错误解析) — 小欧-2026-12-14
+    for _i, _ch in enumerate(statement):
+        if _quote:
+            if _ch == _quote:
+                _quote = None
+            continue
+        if _ch in ("'", '"'):
+            _quote = _ch
+            continue
+        if lexer._is_comment_start(statement, _i):
+            statement = statement[:_i]
+            break
     if any(c in statement for c in "`<>"):
         return None
     toks = lexer.tokenize(statement)
-    if not toks or any(any(ch in t for ch in '$(){}|;&@"`,') for t in toks):
+    if not toks or any(any(ch in t for ch in '$(){}|;&@"`,%') for t in toks):
         return None
     verb = toks[0].lower()
     if "\\" in toks[0] or "/" in toks[0]:
         return None
 
     def _operand(tok: str):
+        if tok.startswith(("/", "\\")):
+            return None  # 根相对/Unix 绝对形态无确定盘符归属, 不拼 cwd 伪造(整条放过) — 小欧-2026-12-14
         p = lexer.to_absolute(tok, cwd)
         return p if p is not None and lexer.pathish(p, cwd) else None
 
@@ -156,8 +171,8 @@ def _flat_operands(statement: str, shell: str, cwd):
                 return None
             paths.append(p)
     elif shell == "bash":
-        if verb not in _BASH_FLAT_VERBS:
-            return None
+        if toks[0] != verb or verb not in _BASH_FLAT_VERBS:
+            return None  # bash 命令名大小写敏感(RM 非命令), 小写化比对即错误解析 — 小欧-2026-12-14
         short = {"rm": set("rRfvdiI"), "rmdir": set("pv"), "unlink": set(), "shred": set()}[verb]  # shred 仅无选项形态(带 -n 等值选项整条放过)
         end_opts = False
         for tok in toks[1:]:

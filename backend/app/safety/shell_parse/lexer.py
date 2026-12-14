@@ -127,8 +127,8 @@ def prepare(command: str) -> str:
     2026-10-18 小欧: 换行归为语句边界(保留 \n), 不再压成空格(防两条命令合并漏判)。
     """
     normalized = (command or "").replace("\r\n", "\n")
-    # 文本内先有 $env: 赋值时按进程 env 展开会错径: 跳过展开, $ 残留由删除严格解析整条放过(北京老陈确定性原则) — 小欧-2026-12-14
-    if re.search(r"\$env:[A-Za-z_][A-Za-z0-9_]*\s*=", normalized):
+    # 文本内先有 env 赋值($env:/${env:}/Set-Item Env:/任意大小写 与 CMD set)时按进程 env 展开会错径: 跳过展开, 残留由严格解析整条放过(北京老陈确定性原则) — 小欧-2026-12-14
+    if re.search(r"(?i)\$env:[A-Za-z_]\w*\s*\+?=|\$\{env:[A-Za-z_]\w*\}\s*\+?=|\bSet-Item\b[^;|&\n]*\benv:|\bset\s+\"?[A-Za-z_]\w*=", normalized):
         return normalized
     return _resolve_env(normalized)
 
