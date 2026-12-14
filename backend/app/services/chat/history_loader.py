@@ -23,6 +23,7 @@
 #   pairs JOIN 到同一个 ai_message_id, 逐条装入会让同一 tool_call id 重复, provider 报 HTTP 400
 #   Duplicate function call; 去重键含 pair_task_id(同 ai_message_id 可挂多个 task),
 #   user 消息与逐行最终答复全部保留, 只对步骤去重。
+# 2026-12-14 小欧 - 公开化改名: _load_previous_messages→load_chain_messages_in_id_range (名副其实: 按消息编号区间加载链消息, 逻辑不变, 调用方同步改)
 """
 history_loader — 会话历史加载(多轮上下文DB读取)
 
@@ -206,7 +207,7 @@ def _collect_turns(msg_id: int, exec_steps_json: str) -> Dict[int, Dict[str, Lis
     return turns
 
 
-def _load_previous_messages(session_id: str, context_root_task_id: Optional[str] = None,
+def load_chain_messages_in_id_range(session_id: str, context_root_task_id: Optional[str] = None,
                              upper_message_id: Optional[int] = None,
                              lower_message_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """从DB加载会话历史消息 — 小健 2026-06-17 委托db层，消除SQLite越界

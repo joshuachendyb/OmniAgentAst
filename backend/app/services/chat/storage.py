@@ -157,6 +157,7 @@
 #   "非本进程 owner + 心跳过期", 旧行(两列均空)退回 start_time<boot_iso 原口径。
 # 2026-12-13 小欧 - 在跑任务轻量行补目标对象: list_running_tasks/get_task_status 改带 user_input
 #   并在服务端截断为首个非空行前80字 user_input_preview(不下发全文); updated_at 保留供前端后续优化
+# 2026-12-14 小欧 - docstring 调用方旧名同步 load_chain_messages_in_id_range (前次改名漏登本文件历史, 仅注释修正逻辑不变)
 """
 storage — 会话存储业务逻辑
 从 conversation_storage.py 移入
@@ -449,7 +450,7 @@ def derive_tool_paths_from_steps(steps: list) -> list:
 def load_execution_steps(conn: Connection, ai_message_id: int, task_id: Optional[str] = None) -> Optional[list]:
     """从 chat_task_steps 表组装步骤列表（v2.0: 不再回退读 chat_messages.execution_steps）
     返回结构与原签名完全一致：命中返回 list[step_dict]（按 step_index 升序），未命中返回 []，
-    调用方（_load_previous_messages / stream_reader 回放）行为不变 — 小欧 2026-08-19
+    调用方（load_chain_messages_in_id_range / stream_reader 回放）行为不变 — 小欧 2026-08-19
     2026-10-01 小欧: thought 收口与 load_steps_by_task 统一(解 [1] E11, 见 _strip_thought_content)"""
     if task_id is not None:
         rows = conn.execute(
@@ -1154,7 +1155,7 @@ def fetch_session_user_message_pairs(conn: Connection, session_id: str,
                            upper_id: Optional[int] = None) -> list:
     """ 2026-08-22 铁律: chat_messages 只写严禁读; 本函数从 chat_user_message
     LEFT JOIN chat_tasks 重建"用户+AI"有序消息对(彻底去 chat_messages 读)。
-    供 get_session_messages / _load_previous_messages / execution_stream 复用(10规范 DRY/复用优先)。
+    供 get_session_messages / load_chain_messages_in_id_range / execution_stream 复用(10规范 DRY/复用优先)。
     返回 list[dict]: 每行一条 user 消息及其配对 assistant(ai_message_id 为 None 表示暂无 AI 回答),
     字段: user_id, user_content, ai_reasoning, model, provider, task_id, created_at, ai_message_id,
     pair_task_id(行配对到的 chat_tasks.task_id — 渲染合并同任务判据; 注入行凭 cum.task_id、登记首条凭

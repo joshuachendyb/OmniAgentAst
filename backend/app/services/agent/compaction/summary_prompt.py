@@ -14,11 +14,12 @@
 # 2026-12-11 小欧 - 外置: 模板正文迁至 promptassets/compaction_summary_template.txt, 本模块保留 SUMMARY_TEMPLATE 兜底常量;
 #   新增 get_summary_spec() 行规则加载/校验/原子缓存(剥注释→%%TAIL%%切分→L1/L2解析→运行时正则), 校验失败回退内建 — 小欧-2026-12-11
 # 2026-12-11 小欧 - 三堂会审整改: %%TAIL%% 须独占一行; L2 子项可整体缺省, 且至多归属唯一 L1 段(结构判定) — 小欧-2026-12-11
-"""compaction.summary_prompt — C4 摘要模板 — 小欧 2026-08-16 / 小健 2026-08-17
+# 2026-12-14 小欧 - 模板加载公开化改名: get_summary_spec→load_summary_template_spec, SummaryPromptSpec→SummaryTemplateSpec, _load→_load_template_spec_from_file, _fallback_spec→_builtin_template_spec (名副其实, 逻辑不变)
+"""compaction.summary_prompt — 摘要模板 — 小欧 2026-08-16 / 小健 2026-08-17
 
-职责(单一职责): 承载「锚定摘要固定结构模板」的兜底常量与文件加载器。
+职责(单一职责): 承载「摘要固定结构模板」的兜底常量与文件加载器。
                 不包含任何压缩/裁剪业务逻辑。
-依据: [4] 14.9.4①(compaction.ts:43-78) —— 强制输出 Markdown 结构七段, 保留精确文件路径/命令/
+模板强制输出 Markdown 结构七段, 保留精确文件路径/命令/
       错误串/标识符, 用简短 bullet 不用长段落, 不提及压缩过程本身。
 2026-11-01 小欧: 六段→七段(段名/顺序/描述 北京老陈亲定)。
 2026-12-11 小欧: 模板正文外置到 promptassets/(txt 行规则), 代码常量降级为兜底源;
@@ -43,7 +44,7 @@ from app.logger import logger
 SUMMARY_TEMPLATE_FILENAME = "compaction_summary_template_start.txt"  # 本文件只管 start(任务开始前跨任务交接); loop 仅配置与打包就绪, 运行时未接入 — 小欧 2026-12-12
 SUMMARY_TAIL_MARKER = "%%TAIL%%"
 
-# start 兜底常量(锚定摘要原用途; 与 start.txt 同段名同顺序的精简版, 非逐字副本——txt 缺失/损坏时回退此版, 金样测试守段名与长度关系) — 小欧 2026-12-12
+# start 兜底常量(摘要生成原用途; 与 start.txt 同段名同顺序的精简版, 非逐字副本——txt 缺失/损坏时回退此版, 金样测试守段名与长度关系) — 小欧 2026-12-12
 SUMMARY_TAIL_USER = "以下是需要整理成跨任务交接摘要的历史对话数据与[往次摘要]。请按 system 指定格式输出七段:首段台账划清任务边界,第二段详述最近任务,未决事项全部列入 Open Threads。"
 SUMMARY_TEMPLATE = """你是跨任务历史整理助手。
 根据**历史对话数据**与[往次摘要](如有,可能包含多个往期任务),产出供后续任务接手使用的交接摘要。
@@ -78,7 +79,7 @@ _L1_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9 _-]*$')
 
 
 @dataclass(frozen=True)
-class SummaryPromptSpec:
+class SummaryTemplateSpec:
     """一次加载的模板快照(正文/尾句/段清单/段正则 同一对象原子替换) — 小欧 2026-12-11"""
     template: str
     tail_user: str
@@ -99,10 +100,10 @@ def _build_section_re(sections: Tuple[str, ...]) -> Pattern[str]:
     )
 
 
-def _fallback_spec() -> SummaryPromptSpec:
+def _builtin_template_spec() -> SummaryTemplateSpec:
     # 段清单由模板正文派生(单一真源), 不另维护手抄常量 — 小欧-2026-12-11
     sections = tuple(m.group(1).strip() for m in _L1_RE.finditer(SUMMARY_TEMPLATE))
-    return SummaryPromptSpec(
+    return SummaryTemplateSpec(
         template=SUMMARY_TEMPLATE,
         tail_user=SUMMARY_TAIL_USER,
         sections=sections,
@@ -135,7 +136,7 @@ def _strip_leading_comment(text: str) -> str:
     return s
 
 
-def _parse_template(text: str, path: str) -> Optional[SummaryPromptSpec]:
+def _parse_template(text: str, path: str) -> Optional[SummaryTemplateSpec]:
     """按 txt 行规则解析模板; 任一结构校验失败返回 None(调用方回退内建) — 小欧 2026-12-11"""
     body = _strip_leading_comment(text.replace("\r\n", "\n").replace("\r", "\n"))
     if not body.strip():
@@ -182,7 +183,7 @@ def _parse_template(text: str, path: str) -> Optional[SummaryPromptSpec]:
     if len(owners) > 1:
         logger.warning(f"[summary_prompt] 模板 L2 子项分散在 {len(owners)} 个段下(只许挂一个段), 宿主段: {[sections[[m.start() for m in l1].index(o)] for o in sorted(owners)]}, 回退内建: {path}")
         return None
-    return SummaryPromptSpec(
+    return SummaryTemplateSpec(
         template=template,
         tail_user=tail_user,
         sections=sections,
@@ -195,7 +196,7 @@ _CACHE: dict = {}  # 路径 -> ((mtime_ns, size), spec): 按路径分槽(配置�
 _WARNED_MISSING: set = set()  # 已报过缺失告警的路径(同一路径只报一次, 防配置 stale 时每次压缩刷屏) — 小欧 2026-12-12
 
 
-def _load(path: str) -> SummaryPromptSpec:
+def _load_template_spec_from_file(path: str) -> SummaryTemplateSpec:
     """按 (路径, mtime_ns, size) 缓存; 内容变更整体重建后原子替换 — 小欧 2026-12-11"""
     # 2026-12-12 小欧 - stat+读+解析+存全程锁内(原子读): 杜绝锁外 stat 与锁外 read 撕裂窗口(旧 key 配新内容); 缓存按路径字典分槽 — 小欧-2026-12-12
     with _CACHE_LOCK:
@@ -205,7 +206,7 @@ def _load(path: str) -> SummaryPromptSpec:
             if path not in _WARNED_MISSING:
                 _WARNED_MISSING.add(path)
                 logger.warning(f"[summary_prompt] 模板文件缺失, 回退内建: {path}")
-            return _fallback_spec()
+            return _builtin_template_spec()
         key = (st.st_mtime_ns, st.st_size)
         cached = _CACHE.get(path)
         if cached is not None and cached[0] == key:
@@ -215,17 +216,17 @@ def _load(path: str) -> SummaryPromptSpec:
             text = Path(path).read_text(encoding="utf-8-sig")  # 严格 UTF-8, 不做 GBK 猜测
         except (OSError, UnicodeDecodeError) as e:
             logger.warning(f"[summary_prompt] 模板读取/解码失败, 回退内建: {path}: {e}")
-            return _fallback_spec()
+            return _builtin_template_spec()
         spec = _parse_template(text, path)
         if spec is None:
             logger.warning(f"[summary_prompt] 模板校验未过, 已回退内建兜底模板(具体原因见上一条解析警告): {path}")
-            return _fallback_spec()
+            return _builtin_template_spec()
         logger.info(f"[summary_prompt] 模板已从文件加载: {path} sections={list(spec.sections)}")
         _CACHE[path] = (key, spec)
         return spec
 
 
-def get_summary_spec() -> SummaryPromptSpec:
+def load_summary_template_spec() -> SummaryTemplateSpec:
     """加载并校验压缩摘要模板(按 mtime 热更新, 校验失败回退内建常量) — 小欧 2026-12-11"""
     # 2026-12-12 小欧 - 只读 start 配置键(设置已备 loop 键但运行时未接入, 不得在此引用 loop 模板) — 小欧-2026-12-12
     filename = None
@@ -235,4 +236,4 @@ def get_summary_spec() -> SummaryPromptSpec:
         logger.warning(f"[summary_prompt] 读取模板配置失败, 用默认文件名: {e}")
     path = resolve_prompt_asset(filename, SUMMARY_TEMPLATE_FILENAME)
     logger.debug(f"[summary_prompt] 模板路径解析: 配置值={filename!r} -> {path}")
-    return _load(path)
+    return _load_template_spec_from_file(path)

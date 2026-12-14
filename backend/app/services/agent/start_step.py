@@ -141,6 +141,7 @@
 #   进入 system 固定前缀不被后续历史稀释/裁剪; 装配顺序 = 记忆块 + 历史/摘要 + 本轮任务。
 # 2026-12-13 小欧 - _prefix_summary 标签后加\n: 来源标签贴标题行、正文首段(Earlier Tasks)换行顶格; lstrip防多轮累积; 前端同步标题与正文同行渲染
 # 2026-12-14 小欧 - strip_history_msgs 迁入 compaction.assembler 单源(本模块改 import 复用, 逻辑原样; 上方 2026-10-30 历史行中的迁入注记回滚还原, 本行补登)。
+# 2026-12-14 小欧 - 公开化改名同步: strip_history_msgs→normalize_persisted_messages, _strip_summary_labels→assembler.remove_leading_summary_source_labels (前缀常量迁 compaction_constants 并保留 re-export), 两个摘要生成函数/估算函数/阈值函数/保护轮数函数同步改名 (名副其实, 逻辑不变)
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -157,7 +158,7 @@ linked 增量摘要总览(2026-10-14, 北京老陈定案): link 链不再每次�
   2026-10-29 北京老陈令: 本轮新摘要成功时注入件升级为「最后任务usermessage + 摘要 + 摘要源数组倒数5轮」,
   复用锚点摘要/失败回退维持 [摘要]+delta, 无摘要维持全量(决策单点 _build_injected_msgs)。
   契约: 摘要存"覆盖上界任务行"的 chat_tasks.task_summary 列(该行即下次锚点); 无锚点/失败一律走老路, 零退化。
-依据: [1] 10.1.1(功能逻辑) / 10.1.2(字段清单) / 10.1.6(C4 清洗) / 10.1.7④⑤(装配落点) / 10.1.8 S3/S4/S5。
+职责边界: 本模块只做 start 装配编排, 摘要生成与校验归 compaction.summary。
 """
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -170,35 +171,18 @@ from app.services.agent.agent_utils import (
     compress_summary_threshold,  # 小欧-2026-10-31: 压缩摘要阈值唯一真源迁 agent_utils(agent 层公用函数收口)
 )
 from app.services.agent.compaction.assembler import (
-    strip_history_msgs,  # 2026-12-14 小欧: 剥离归一自本模块迁出, start/final 共用
+    normalize_persisted_messages,  # 2026-12-14 小欧: 剥离归一与标签剥离自本模块迁出, start/final 共用
+    remove_leading_summary_source_labels,
 )
 from app.services.agent.compaction_constants import (
-    KEEP_RECENT_ROUNDS,  # 2026-10-29 小欧: 尾部轮数解析失败兜底常量(魔法数字清账, 与 split_turn.resolve_protect_rounds 同源)
+    KEEP_RECENT_ROUNDS,  # 2026-10-29 小欧: 尾部轮数解析失败兜底常量(魔法数字清账, 与 split_turn.get_protected_rounds_from_config 同源)
+    SUMMARY_PREFIX_CURRENT,
+    SUMMARY_PREFIX_PREVIOUS,
 )
 
 # 2026-10-26 小欧 - _start_summary 来源前缀: 让前端/日志一眼区分摘要来源
 #   往次摘要=复用锚点；本次摘要=本轮新压
-SUMMARY_PREFIX_PREVIOUS = "[往次摘要]: "
-SUMMARY_PREFIX_CURRENT = "[本次摘要]: "
-
-
-def _strip_summary_labels(text: str) -> str:
-    """剥掉摘要正文开头的来源标签(可多层), 返回纯正文 — 小欧 2026-10-30
-
-    摘要落库时带来源标签("[本次摘要]: "), 读回锚点后再标"[往次摘要]: "就成了双层标签
-    (实测 "[往次摘要]: [本次摘要]: 正文"), 且该串还作为"已有摘要"喂给下一次压缩的 LLM。
-    标签是给人和日志看的装饰, 不属于正文, 故读写两侧统一过本函数归一。
-    """
-    if not text:
-        return text
-    changed = True
-    while changed:
-        changed = False
-        for _p in (SUMMARY_PREFIX_PREVIOUS, SUMMARY_PREFIX_CURRENT):
-            if text.startswith(_p):
-                text = text[len(_p):]
-                changed = True
-    return text
+# 2026-12-14 小欧 - 前缀常量迁 compaction_constants 单一真源(上方导入同名, 本模块保留引用), 标签剥离函数迁 assembler.remove_leading_summary_source_labels
 
 
 def _prefix_summary(summary: str, prefix: str) -> str:
@@ -206,7 +190,7 @@ def _prefix_summary(summary: str, prefix: str) -> str:
     2026-12-13 小欧 - 标签后加换行: 前端把标签贴「已注入摘要」标题行后, 正文首段(Earlier Tasks)换行顶格; lstrip 防多轮复用累积换行"""
     if not summary:
         return summary
-    return prefix + "\n" + _strip_summary_labels(summary).lstrip("\n")
+    return prefix + "\n" + remove_leading_summary_source_labels(summary).lstrip("\n")
 
 
 def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
@@ -217,7 +201,7 @@ def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str,
     使用方法: 传摘要源数组(增量=delta_msgs, 老路=_injected_history_msgs), 返回 {last_user, tail_rounds}。
     输出: last_user=倒数第一条有内容的 user 消息(链式任务下即上一任务的任务输入);
           tail_rounds=源数组倒数第 _tail_n 个 assistant(tool_calls) 起至末尾(含 tool 结果与末条 final answer)。
-    关联逻辑: 轮数 _tail_n 调 split_turn.resolve_protect_rounds() 取值(与运行时裁剪保护区同源单一真源,
+    关联逻辑: 轮数 _tail_n 调 split_turn.get_protected_rounds_from_config() 取值(与运行时裁剪保护区同源单一真源,
       默认 5); 轮次切分复用 find_recent_rounds_start(split_turn, DRY)——FC 配对天然不拆散; 聚合工具轮
       不足 _tail_n 时返回起点=数组开头(整段即"最后几轮", 与需求一致); user 切片内重复照注不去重
       (北京老陈确认, 保持简单直线)。切分原语异常时附件为空, 注入件退化为纯摘要(零退化)。
@@ -238,9 +222,9 @@ def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str,
     try:
         from app.services.agent.compaction.split_turn import (
             find_recent_rounds_start,
-            resolve_protect_rounds,
+            get_protected_rounds_from_config,
         )
-        _tail_n = resolve_protect_rounds()
+        _tail_n = get_protected_rounds_from_config()
         _start = find_recent_rounds_start(msgs, _tail_n)
     except Exception as e:  # noqa: BLE001 - 切分失败零退化: 附件只保留 user, 注入件= user+摘要
         logger.warning(f"[start_step] 尾部{_tail_n}轮切分失败(注入退化为user+摘要): {type(e).__name__}: {e!r}")
@@ -250,7 +234,7 @@ def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str,
 
 def _build_summary_injection(summary: str, extras: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """新摘要注入件组装(顺序=北京老陈令): usermessage + 摘要 + 摘要源数组尾部 N 轮(_tail_n 由
-    split_turn.resolve_protect_rounds 解析, 缺省 5) — 小欧 2026-10-29
+    split_turn.get_protected_rounds_from_config 解析, 缺省 5) — 小欧 2026-10-29
 
     单一组装点(DRY): start_step 算 telemetry 事实数与 react_loop 装配注入共用同一份, 防两处口径分叉。
     extras 为空/缺失时自动退化为纯摘要(零退化)。
@@ -315,11 +299,11 @@ def _build_injected_history(agent, context: Optional[Dict[str, Any]]) -> None:
     输入: agent; context 含 previous_messages 历史消息列表。
     输出: 无(内部置 agent._injected_history_msgs)。
     前置条件: 无。
-    关联逻辑: 剥离规则走 strip_history_msgs(compaction.assembler, 增量摘要 delta 段共用同一份);
+    关联逻辑: 剥离规则走 normalize_persisted_messages(compaction.assembler, 增量摘要 delta 段共用同一份);
       合法输入输出与原实现 100% 一致。
     """
     prev = context.get("previous_messages") if isinstance(context, dict) else None
-    agent._injected_history_msgs = strip_history_msgs(prev, drop_last_user=False)
+    agent._injected_history_msgs = normalize_persisted_messages(prev, drop_last_user=False)
 
 
 def _maybe_compact_injected_history(agent) -> None:
@@ -405,25 +389,28 @@ def _shrink_before_summary(agent, messages: List[Dict[str, Any]],
     if not messages:
         return messages
     try:
-        from app.services.agent.agent_utils import conv_threshold, trim_conv_threshold
+        from app.services.agent.agent_utils import (
+            get_loop_trim_trigger_threshold,
+            get_summary_overwindow_threshold,
+        )
         from app.services.agent.compaction.assembler import shrink_to_budget
-        from app.services.agent.compaction.summary import estimate_feed_tokens
+        from app.services.agent.compaction.summary import estimate_summary_fed_messages_tokens
         from app.services.agent.compaction_constants import SUMMARY_PRUNE_TOOL_OUTPUT
 
-        _ctx = int(getattr(agent.message_builder, "MAX_CONTEXT_TOKENS", 0) or 0)
-        _ctx_threshold = conv_threshold(_ctx)       # 判定线: 窗口 × 调节系数
-        _cur = estimate_feed_tokens(messages)
+        context_window_tokens = int(getattr(agent.message_builder, "MAX_CONTEXT_TOKENS", 0) or 0)
+        _ctx_threshold = get_summary_overwindow_threshold(context_window_tokens)       # 判定线: 窗口 × 调节系数
+        _cur = estimate_summary_fed_messages_tokens(messages)
         if _cur <= _ctx_threshold:
             logger.debug(f"[start_step] {scope}未超判定线({_cur} <= {_ctx_threshold}), 不裁直接压缩")
             return messages
-        _target = trim_conv_threshold(_ctx)         # 目标线: trim 门限
+        _target = get_loop_trim_trigger_threshold(context_window_tokens)         # 目标线: trim 门限
         logger.info(f"[start_step] {scope}超判定线({_cur} > {_ctx_threshold}), 阶梯裁剪到 trim 门限 {_target}")
         out = shrink_to_budget(
             messages, _target,
             allow_prune=bool(get_config().get('tuning.compaction.summary_prune_tool_output',
                                               SUMMARY_PRUNE_TOOL_OUTPUT)),
-            estimator=estimate_feed_tokens)
-        _after = estimate_feed_tokens(out)
+            estimator=estimate_summary_fed_messages_tokens)
+        _after = estimate_summary_fed_messages_tokens(out)
         if _after > _target:
             logger.error(f"[start_step] {scope}阶梯裁剪后仍超 {_after} > {_target}, 放行并留证")
         else:
@@ -450,10 +437,10 @@ async def _compact_injected_history(agent) -> str:
       原 _injected_history_msgs 不受影响 —— 摘要取消时调用方仍按原历史装配。
       2026-10-31 小欧: 降本升级为「超判定线才阶梯裁剪到 trim 门限」, 摘要失败时直接注入已收缩副本
       (不再二次裁剪, 亦不再回退全量原历史)。— 小欧-2026-10-31
-      2026-10-31 小欧: 判定与裁剪的体积口径改用 estimate_feed_tokens(实际喂进去的体积), 与 chunked 增量路
+      2026-10-31 小欧: 判定与裁剪的体积口径改用 estimate_summary_fed_messages_tokens(实际喂进去的体积), 与增量路
       同源; 判与裁同传 estimator, 防"按 feed 判、按原文裁"过裁。— 小欧-2026-10-31
     """
-    from app.services.agent.compaction.summary import generate_anchored_summary
+    from app.services.agent.compaction.summary import generate_summary_from_entire_history
 
     # 摘要只归档注入的历史(不含 system/task): 原实现把含末尾 task 的整条历史喂LLM, 模型当待执行指令
     #   → 越权调工具(实测 glm-5.2 finish=tool_calls 并写文件)
@@ -486,7 +473,7 @@ async def _compact_injected_history(agent) -> str:
         _shrink_note = f",(裁剪前{len(_pre_hist)}条约{fmt_tok(MessageBuilder._estimate_tokens(_pre_hist))})" if _shrunk else ""
         log_and_print(f"[start_step] 开始调 LLM 生成锚定摘要: 历史{len(_hist_for_summary)}条约{fmt_tok(_tok)}{_shrink_note}", level="WARNING")
         await _emit_summarizing(agent, "全量", len(_hist_for_summary), _tok, _shrink_note)
-        summary_text = await generate_anchored_summary(agent, _hist_for_summary)
+        summary_text = await generate_summary_from_entire_history(agent, _hist_for_summary)
         if _task_id and await check_cancelled(_task_id):
             logger.info("[start_step] 摘要后检测到任务取消, 丢弃摘要结果(调用方零退化装配原历史)")
             summary_text = ""
@@ -527,20 +514,20 @@ async def _assemble_anchor_delta(agent, context: Optional[Dict[str, Any]]) -> bo
       2026-10-29 北京老陈令: 本轮产出新摘要时注入件=最后任务usermessage + 新摘要 + delta 段尾部 N 轮
       (delta 整体不注入); 复用/失败回退仍为 [摘要] + delta。
     关联逻辑: 压缩摘要 limit 与老路同尺(compress_summary_threshold(ctx), 北京老陈 2026-10-14 纠正: 不用
-      COMPACTION_BUFFER —— 它是"输出预留缓冲", 语义不符); 增量压缩复用 generate_chunked_summary;
+      COMPACTION_BUFFER —— 它是"输出预留缓冲", 语义不符); 增量压缩复用 generate_merged_incremental_summary;
       失败(取消/异常/校验拒收)回退"旧锚点摘要 + 全量 delta", 比老路的全量历史更省, 链不断。 — 小欧-2026-10-14
-      2026-10-31 小欧: 调 chunked 摘要前补窗口闸(与老路同一把尺: estimate_feed_tokens 判 conv_threshold,
-      超则 shrink_to_budget 裁到 trim_conv_threshold), 裁后 delta_msgs 同步回 _injected_delta_msgs —— 失败
-      回退注入收缩副本; chunked 摘要本身只截单条 tool 到 2000 字、不拆批, 无此闸超窗即 400。— 小欧-2026-10-31
+      2026-10-31 小欧: 调增量摘要前补窗口闸(与老路同一把尺: estimate_summary_fed_messages_tokens 判 get_summary_overwindow_threshold,
+      超则 shrink_to_budget 裁到 get_loop_trim_trigger_threshold), 裁后 delta_msgs 同步回 _injected_delta_msgs —— 失败
+      回退注入收缩副本; 增量摘要本身只截单条 tool 到 2000 字、不拆批, 无此闸超窗即 400。— 小欧-2026-10-31
     """
     anchor = (context.get("chain_summary_anchor") if isinstance(context, dict) else None) or {}
     # 2026-10-30 小欧: 锚点摘要先剥来源标签再当"纯正文"用(落库时带标签, 不清会层层叠加且污染
-    #   喂给 generate_chunked_summary 的"已有摘要"输入) — 小欧-2026-10-30
-    anchor_summary = _strip_summary_labels(anchor.get("summary") or "")
+    #   喂给 generate_merged_incremental_summary 的"已有摘要"输入) — 小欧-2026-10-30
+    anchor_summary = remove_leading_summary_source_labels(anchor.get("summary") or "")
     delta_raw = (context.get("chain_delta_messages") if isinstance(context, dict) else None) or []
     if not anchor_summary:
         return False   # 锚点无摘要(异常数据) → 老路
-    delta_msgs = strip_history_msgs(delta_raw, drop_last_user=False)
+    delta_msgs = normalize_persisted_messages(delta_raw, drop_last_user=False)
     agent._injected_delta_msgs = delta_msgs
     agent._pending_chain_summary_cover = None   # 默认无处可落; 真产生新摘要时才填(react_loop 消费)
     # 2026-10-26 小欧: 事实状态初始化 —— 4 条路径各自覆写, telemetry 纯观察不推断
@@ -598,7 +585,7 @@ async def _assemble_anchor_delta(agent, context: Optional[Dict[str, Any]]) -> bo
     agent._compact_attempted = True
     new_summary = ""
     try:
-        from app.services.agent.compaction.summary import generate_chunked_summary
+        from app.services.agent.compaction.summary import generate_merged_incremental_summary
         _task_id = getattr(agent, "task_id", None)
         _cancelled = bool(_task_id) and await check_cancelled(_task_id)
         if _cancelled:
@@ -612,7 +599,7 @@ async def _assemble_anchor_delta(agent, context: Optional[Dict[str, Any]]) -> bo
             _shrink_note = f",(裁剪前{len(_pre_shrink_delta)}条约{fmt_tok(MessageBuilder._estimate_tokens(_pre_shrink_delta))})" if _shrunk else ""
             log_and_print(f"[start_step] 开始调 LLM 生成增量摘要: delta {len(delta_msgs)}条约{fmt_tok(_tok)}{_shrink_note}", level="WARNING")
             await _emit_summarizing(agent, "增量", len(delta_msgs), _tok, _shrink_note)
-            new_summary = await generate_chunked_summary(agent, delta_msgs, anchor_summary)
+            new_summary = await generate_merged_incremental_summary(agent, delta_msgs, anchor_summary)
             if _task_id and await check_cancelled(_task_id):
                 logger.info("[start_step] 增量摘要后检测到取消, 丢弃结果(回退复用锚点摘要)")
                 new_summary = ""
@@ -658,7 +645,6 @@ def _build_start_contract(agent, previous_messages: Optional[List]) -> Optional[
     输出: StartStep(type="start", step=0) —— 任务输入契约: 任务头部 + system_prompt + user_message(顶层) + context_summary。
     前置条件: _start_meta 已注入(缺则返回 None 旁路兼容); step 固定 0(弃用 next_step, 不再依赖轮数)。
     依赖方向: 仅 agent 属性 + StartStep/MessageBuilder(俱 agent 层), 不 import chat 层(解耦)。
-    设计文档: start契约设计章节。
     """
     from app.services.agent.message_builder import MessageBuilder
     from app.services.agent.steps import StartStep  # 局部导入防包级环
@@ -692,14 +678,13 @@ async def assemble_start_step(agent, context: Optional[Dict]) -> Optional["Start
 
     适用场景: run_react_cycle 在 initialize_run_state 之后、while 之前调用一次, 完成 start 全部业务。
     使用方法: 传 agent + context, await 返回 StartStep(调用方 emit); 无 _start_meta 时返回 None。
-    业务顺序(不可乱): ① 构建注入历史 → ② 超窗判定(C4) → ③ 锚定摘要生成 → ④ 构造任务输入契约 StartStep
+    业务顺序(不可乱): ① 构建注入历史 → ② 超窗判定 → ③ 摘要生成 → ④ 构造任务输入契约 StartStep
     输入: agent 含 _sys_prompt(initialize_run_state 已取) / llm_client / _start_meta(orchestrator 注入的运行元数据);
           context 含 previous_messages(注入历史 + 快照 message_count/total_tokens)。
     输出: StartStep(type="start", step=0) 或 None(无 _start_meta 时保持旁路兼容);
           摘要文本挂 agent._start_summary(供调用方装配 conversation_history)。
     前置条件: initialize_run_state 已执行(agent.steps 已重置、_sys_prompt 已就绪; init_history 不在此阶段)。
     依赖方向: 只读 agent 属性 + context, 不 import chat 层(解耦); 运行元数据由 orchestrator 注入 _start_meta。
-    设计文档: start契约设计章节。
     2026-10-07 北京老陈: 判定与摘要下沉回本函数, 置于契约构造之前; 因摘要需 await LLM, 本函数改 async。
     """
     # ① 构建注入历史(只留存 agent._injected_history_msgs, 不写 conversation_history)

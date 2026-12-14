@@ -27,6 +27,7 @@
 #     半残对已有结果留成孤儿直达 provider(组装过程测试揪出, 北京老陈令)。
 #   2026-12-14 小欧 - 新增 strip_history_msgs(自 start_step 迁入, start/final 两路共用同一归一实现), 逻辑原样。
 #   2026-12-14 小欧 - remove_dangling 空 id 收口: id/tool_call_id 判据由「is not None」改 bool 非空(None 与 "" 同判畸形剪除), 与 _calls_complete「id 非空」docstring 同口径; strip 以 "" 作缺省 id 的配对不再直达 provider(case 坐实后整改)。
+#   2026-12-14 小欧 - 公开化改名: strip_history_msgs→normalize_persisted_messages (参数 prev→persisted_messages), 自 start_step 迁入 remove_leading_summary_source_labels 并公开 (名副其实, 逻辑不变, 调用方同步改)
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
 职责(SRP): 仅承载「装配」三步:
@@ -34,7 +35,7 @@
   - inject_compressed_summary: 用摘要 assistant 消息替换 old_head, 保 system + 摘要 + tail + 最新 task
   - remove_dangling_tool_calls: FC 配对前置修剪(K3, 设计文档 [4] 14.9.6 K3)
     + shrink_to_budget: 阶梯循环收缩到 token 预算(每级后复检, 达标即停, 全程零 LLM)
-设计文档: [4] 14.5 装配过滤(tail_start_id 之后原样保留、之前被摘要覆盖) + 14.9.6 K3 + 10.1.8 S5。
+装配语义: tail_start 之后原样保留、之前被摘要覆盖; FC 配对修剪保完整。
 
 装配只编排注入/保留, 摘要生成归 summary; K3 复用既有 _trim_fc_pairs 思路(不重造);
 old_head 原样保留(不破坏原库), 摘要仅运行时回填(list 组合新列表, 不改入参);
@@ -64,6 +65,8 @@ from app.services.agent.compaction.split_turn import (
     truncate_tool_call_args,
 )
 from app.services.agent.compaction_constants import (
+    SUMMARY_PREFIX_CURRENT,
+    SUMMARY_PREFIX_PREVIOUS,
     TOOL_SUMMARY_HEAD_CHARS,
 )
 
@@ -73,14 +76,14 @@ def split_history_window(messages: List[Dict], context_length: int,
                          reserve: int) -> Tuple[List[Dict], List[Dict], int]:
     """把历史切为 {old_head(待压缩), tail_part(保尾原样保留), absolute_tail_start} — 小健 2026-08-17
 
-    【备用件说明】用途：C4 锚定压缩前按保尾预算切分“待压缩旧段＋保尾原文段”。概要逻辑：budget＝preserve_recent_budget(窗口−预留) → find_tail_start 定尾起点 → 返回 (旧段, 尾段, 起点)。当前状态：无接线——现行 start 压缩走全量/增量取数、loop 裁剪直用 find_tail_start；启用须先把旧预算口径与现行 trim_budget_base 对齐，防双口径（2026-12-12 小欧补注，保留备用）。
+    【备用件说明】用途：摘要压缩前按保尾预算切分“待压缩旧段＋保尾原文段”。概要逻辑：budget＝preserve_recent_budget(窗口−预留) → find_tail_start 定尾起点 → 返回 (旧段, 尾段, 起点)。当前状态：无接线——现行 start 压缩走全量/增量取数、loop 裁剪直用 find_tail_start；启用须先把旧预算口径与现行 trim_budget_base 对齐，防双口径（2026-12-12 小欧补注，保留备用）。
 
-    适用场景: C4 锚定摘要压缩前, 把对话历史切成"待压缩旧段 + 保尾新区"。
+    适用场景: 摘要压缩前, 把对话历史切成"待压缩旧段 + 保尾新区"。
     使用方法: 对消息列表 + 模型上下文/预留调用, 返回三要素供后续注入摘要。
     输入: messages 消息列表; context_length 模型上下文上限; reserve 输出预留 buffer。
     输出: (old_head 待压缩段, tail_part 保尾段, absolute_tail_start 保尾起点下标)。
     前置条件: context_length > reserve; messages 非空。
-    设计文档: [4] 14.3.2 select() 返回 {head, tail_start_id} + 14.5 装配过滤。
+    切分语义: 返回旧段与保尾起点 (tail_start 之后原样保留)。
     2026-11-01 小欧 - 形参键名统一 context_limit → context_length — 小欧-2026-11-01
     """
     budget = preserve_recent_budget(max(1, context_length - reserve))
@@ -92,16 +95,16 @@ def split_history_window(messages: List[Dict], context_length: int,
 
 # 【备用函数】未接线（用途/概要逻辑见 docstring 首段）— 小欧-2026-12-12
 def get_new_messages_since(messages: List[Dict], last_tail_start: int) -> List[Dict]:
-    """提取 tail_start 之后的增量块(供 generate_chunked_summary) — 小健 2026-08-17
+    """提取 tail_start 之后的增量块(供 generate_merged_incremental_summary) — 小健 2026-08-17
 
-    【备用件说明】用途：C5 增量摘要取数，取上次保尾起点之后的新增对话段喂 LLM。概要逻辑：单行切片 messages[last_tail_start:]，无独立逻辑。当前状态：无接线——现行 delta 取数在 DB 层按 uid 下界（history_loader 双边界取数）比内存下标切片更准；仅内存列表场景备用（2026-12-12 小欧补注，保留备用）。
+    【备用件说明】用途：增量摘要取数，取上次保尾起点之后的新增对话段喂 LLM。概要逻辑：单行切片 messages[last_tail_start:]，无独立逻辑。当前状态：无接线——现行 delta 取数在 DB 层按 uid 下界（history_loader 双边界取数）比内存下标切片更准；仅内存列表场景备用（2026-12-12 小欧补注，保留备用）。
 
-    适用场景: C5 增量块式摘要时, 取上次压缩之后新增的对话段喂 LLM(降本)。
+    适用场景: 增量摘要合并生成时, 取上次压缩之后新增的对话段喂 LLM(降本)。
     使用方法: 传完整消息列表 + 上次保尾起点, 返回其后增量段。
     输入: messages 消息列表; last_tail_start 上次保尾起点下标。
     输出: messages[last_tail_start:] 增量块列表。
     前置条件: 0 <= last_tail_start <= len(messages)。
-    设计文档: [4] 14.9.6 C5「new_block 由 assembler 切分(tail_start 之后的增量)」。
+    增量切分: tail_start 之后的增量由 assembler 切分。
     """
     return messages[last_tail_start:]
 
@@ -118,8 +121,8 @@ def inject_compressed_summary(messages: List[Dict], summary_text: str,
     输入: messages 消息列表; summary_text 摘要文本; tail_start 保尾起点; keep_tail 保尾最新条数(默认1)。
     输出: 新列表 = system 段 + 摘要 assistant 消息 + 保尾最新 keep_tail 条。
     前置条件: summary_text 非空(为空则原样返回 messages, 零退化)。
-    设计文档: [4] 14.5「tail_start_id 之后原样保留, 之前被摘要覆盖」; 10.1.7 ⑤「保 system + 最新 task」。
-    不改动入参(messages)(不破坏原库, 对应 14.3 "压缩截断不破坏原库")。
+    装配语义: tail_start 之后原样保留, 之前被摘要覆盖; 保留 system 段与最新任务消息。
+    不改动入参(messages)(不破坏原库)。
     """
     if not summary_text:
         return messages
@@ -141,7 +144,7 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
           tool 的 tool_call_id 确有调用方(某 assistant 的 tool_calls 引用了它)才留; 其余角色原样透传。
     前置条件: 无; 双向剪除孤儿, 防 (a) assistant 带 tool_calls 无 tool 结果 (b) tool 无调用方,
               两者回传 provider 均 400。
-    设计文档: [4] 14.9.6 K3。
+    判据: 调用方集合只认全部拿到结果的 assistant 调用。
     2026-10-08 小欧 修判据空转: 原 seen_ids 由同一份 messages 的 tool 收集 → "该 id 在 seen_ids"恒真
       (自己也在集合里) → tool 侧从未真被剪过, 连缺 tool_call_id 的也因 None in seen_ids 留下, 与函数名不符;
       现 tool 侧改比对"调用方 id 集合"(assistant.tool_calls), 双向各剪一次。仅改判据不改结构与入参。 — 小欧-2026-10-08
@@ -182,12 +185,12 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
     return result
 
 
-def strip_history_msgs(prev: List[Dict], drop_last_user: bool = True) -> List[Dict]:
-    """把持久化原始消息剥成可喂 LLM 的规范消息(校验+剔除畸形+剪孤儿) — 小欧 2026-10-14; 2026-12-14 迁入本模块
+def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user: bool = True) -> List[Dict]:
+    """把持久化原始消息归一成可喂 LLM 的规范消息(校验+剔除畸形+剪孤儿) — 小欧 2026-10-14; 2026-12-14 改名(原 strip_history_msgs, 名副其实)
 
     适用场景: ① 全量注入历史构建; ② 增量摘要的 delta 段(drop_last_user=False);
               ③ final 压缩的增量拼装 —— start/final 共用同一实现(单一真源, 防两处漂移)。
-    使用方法: 传原始消息列表(+是否丢末条 user), 返回规范消息列表。
+    使用方法: 传持久化原始消息列表(+是否丢末条 user), 返回规范消息列表。
     规则: tool_calls 逐元素 isinstance 校验(非 dict 剥离, 防 provider 400); 末尾统一剪孤儿。
 
     drop_last_user 语义:
@@ -196,16 +199,16 @@ def strip_history_msgs(prev: List[Dict], drop_last_user: bool = True) -> List[Di
       - False(delta 路径): **必须保留**。delta 段同样不含本轮提问(同一下一上界), 其末条 user
         是链内真实发生的提问; 若照丢, delta 被整段掏空 → 上一轮对话凭空消失。 — 小欧-2026-10-14
     """
-    if not prev or not isinstance(prev, list):
+    if not persisted_messages or not isinstance(persisted_messages, list):
         return []
     skip_idx = -1
     if drop_last_user:
-        for i in range(len(prev) - 1, -1, -1):
-            if prev[i].get("role") == "user":
+        for i in range(len(persisted_messages) - 1, -1, -1):
+            if persisted_messages[i].get("role") == "user":
                 skip_idx = i
                 break
     history_msgs = []
-    for i, msg in enumerate(prev):
+    for i, msg in enumerate(persisted_messages):
         if i == skip_idx:
             continue
         role = msg.get("role")
@@ -244,6 +247,25 @@ def strip_history_msgs(prev: List[Dict], drop_last_user: bool = True) -> List[Di
     return remove_dangling_tool_calls(history_msgs)
 
 
+def remove_leading_summary_source_labels(text: str) -> str:
+    """删掉摘要正文开头的来源标签(可多层), 返回纯正文 — 自 start_step 迁入, 2026-12-14 改名公开
+
+    摘要落库时带来源标签("[本次摘要]: "), 读回锚点后再标"[往次摘要]: "就成了双层标签
+    (实测 "[往次摘要]: [本次摘要]: 正文"), 且该串还作为"已有摘要"喂给下一次压缩的 LLM。
+    标签是给人和日志看的装饰, 不属于正文, 故读写两侧统一过本函数归一。
+    """
+    if not text:
+        return text
+    changed = True
+    while changed:
+        changed = False
+        for _prefix in (SUMMARY_PREFIX_PREVIOUS, SUMMARY_PREFIX_CURRENT):
+            if text.startswith(_prefix):
+                text = text[len(_prefix):]
+                changed = True
+    return text
+
+
 def shrink_to_budget(messages: List[Dict], limit_tokens: int,
                      allow_prune: bool = True, estimator=None) -> List[Dict]:
     """阶梯循环收缩: 逐级收紧, 直到估算 <= limit_tokens — 小欧 2026-10-31
@@ -251,10 +273,10 @@ def shrink_to_budget(messages: List[Dict], limit_tokens: int,
     适用场景: 「要送进 LLM 的消息列表本身超窗」的入口(如 start 压缩前清洗)——先裁到预算内再调 LLM,
       否则压缩请求自己就会撞窗 400。
     使用方法: 传消息列表 + 目标 token 预算, 返回收缩后的列表; 已达标则原样返回同一对象(零拷贝)。
-    输入: messages 消息列表; limit_tokens 目标 token 上限(如 trim_conv_threshold(ctx));
+    输入: messages 消息列表; limit_tokens 目标 token 上限(如 get_loop_trim_trigger_threshold(context_window_tokens));
           allow_prune 是否允许第2级动远段 tool 输出(对应 tuning.compaction.summary_prune_tool_output);
           estimator 体积估算函数, 缺省 MessageBuilder._estimate_tokens(原文口径)。
-          摘要路径必须传 estimate_feed_tokens —— 判断与裁剪要用同一把尺, 否则"按 feed 判该裁、
+          摘要路径必须传 estimate_summary_fed_messages_tokens —— 判断与裁剪要用同一把尺, 否则"按喂入体积判该裁、
           按原文裁到 0.755ctx"会过裁; loop 裁剪不传即维持原行为。
     输出: List[Dict] —— 收缩后的消息列表(各级均为新列表, 不修改入参元素内容以外的结构)。
     前置条件: limit_tokens > 0; messages 元素为 dict。

@@ -11,12 +11,14 @@
 #     导出名/__all__ 不变, 消费方零改动 — 小欧-2026-10-31
 #   2026-12-12 小欧 删除 SUMMARY_TEMPLATE 再导出(无消费方, 模板真源在 summary_prompt)
 #   2026-12-12 小欧 三堂会审整改: 六个【备用函数】取消统一导出(本体保留在各子模块, 按子模块路径备用, 防误当公共 API 接线) — 小欧-2026-12-12
+#   2026-12-14 小欧 - 摘要函数公开化改名同步: generate_anchored_summary→generate_summary_from_entire_history, generate_chunked_summary→generate_merged_incremental_summary; 新增导出 validate_summary_or_return_empty/estimate_summary_fed_messages_tokens (名副其实, 逻辑不变)
+#   2026-12-14 小欧 - 撤销上行新增的 validate/estimate 统一导出 (全仓零包级消费者, 按子模块路径调用即可, 与六备用件取消统一导出收紧口径一致; 函数本体仍公开于 summary 子模块)
 """compaction 压缩/裁剪模块 — 统一导出 — 小欧 2026-08-16 / 小健 2026-08-17
 
 模块能力集(14.9.2 目录树 + 14.9.6 归并总览):
   - 触发判定: trigger.py      CompactionCooldown(should_compact_now 为【备用函数】, 不导出)
   - 剪枝压缩: prune.py        clear_tool_outputs / compress_long_tool_output / prune_tool_output_keeping_tail(摘要降本, 已接入)(use_tool_summary / keep_valuable_messages 为【备用函数】, 不导出)
-  - 语义摘要: summary.py      generate_anchored_summary(C4, 唯一接入主链路) / generate_chunked_summary(降本变体)
+  - 语义摘要: summary.py      generate_summary_from_entire_history(整段历史一次压缩, 唯一接入主链路) / generate_merged_incremental_summary(增量并入旧摘要, 降本变体)
   - 固定模板: summary_prompt  不再统一导出(模板真源在 summary_prompt 子模块, 2026-12-12 小欧订正) — 小欧-2026-12-12
   - 保尾切分: split_turn.py   preserve_recent_budget / find_tail_start / truncate_oversized_message
                               / truncate_tool_call_args(第3级: 截工具参数保首)
@@ -40,8 +42,8 @@ from app.services.agent.compaction.split_turn import (
     truncate_tool_call_args,
 )
 from app.services.agent.compaction.summary import (
-    generate_anchored_summary,
-    generate_chunked_summary,
+    generate_merged_incremental_summary,
+    generate_summary_from_entire_history,
 )
 from app.services.agent.compaction.trigger import (  # 2026-12-12 小欧 - 删除 SUMMARY_TEMPLATE 再导出(无消费方, 模板真源在 summary_prompt)
     CompactionCooldown,
@@ -55,8 +57,8 @@ __all__ = [
     "compress_long_tool_output",
     "prune_tool_output_keeping_tail",  # 2026-10-07 小欧 - 摘要降本策略(保尾保留+旧轮清零), 已接入 start_step — 小欧-2026-10-07
     # 语义摘要
-    "generate_anchored_summary",
-    "generate_chunked_summary",
+    "generate_summary_from_entire_history",
+    "generate_merged_incremental_summary",
     # 保尾切分
     "preserve_recent_budget",
     "find_tail_start",

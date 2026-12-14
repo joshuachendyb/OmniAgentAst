@@ -27,6 +27,8 @@
 #   2026-12-12 小欧 新增 trim_trigger_line(触发线封顶 = min(基准×系数, trigger_max_tokens)) 与
 #     trim_exit_budget(出口 = min(队列预算, 上限×系数²)): 大窗口模型(1M/4M)下防止触发线随窗口等比放大、
 #     并保持出口低于触发线防空转; 消费方 message_builder._trim_signal / trim_history — 小欧-2026-12-12
+#   2026-12-14 小欧 - 阈值函数改名: trim_conv_threshold→get_loop_trim_trigger_threshold, conv_threshold→get_summary_overwindow_threshold, 参数 ctx→context_window_tokens (名副其实, 逻辑不变, 调用方同步改)
+#   2026-12-14 小欧 - 参数 ctx 统一改名 context_window_tokens (compress_summary_threshold/trim_budget_base/trim_trigger_line/trim_exit_budget/trim_queue_budget, 全仓无 ctx= 关键字调用实测, 逻辑不变)
 
 """services.agent.agent_utils — agent 域公用函数收口 — 小欧 2026-10-31
 
@@ -70,84 +72,84 @@ def estimate_tokens(content) -> int:
     return int(len(str(content or "")) / CHARS_PER_TOKEN)
 
 
-def compress_summary_threshold(ctx: int) -> int:
+def compress_summary_threshold(context_window_tokens: int) -> int:
     """压缩摘要阈值: 超窗判定与锚点增量阈值的唯一真源 — 小欧 2026-10-31
 
     适用场景: ①超窗判定(start_step._maybe_compact_injected_history)
               ②锚点增量阈值(start_step._assemble_anchor_delta);
               ③其余按「窗口 × 限制系数」取压缩摘要 limit 的场景(与 start 阶段无关的调用方同样可用)。
     使用方法: 传运行时上下文窗口 token 数, 返回压缩摘要 limit token 数。
-    输入: ctx = agent.message_builder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(ctx × 限制系数)。
-    前置条件: ctx > 0。
-    公式: int(ctx × tuning.compaction.start_limit_ratio), 缺省 START_LIMIT_RATIO=0.5。
+    输入: context_window_tokens = agent.message_builder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: int(context_window_tokens × 限制系数)。
+    前置条件: context_window_tokens > 0。
+    公式: int(context_window_tokens × tuning.compaction.start_limit_ratio), 缺省 START_LIMIT_RATIO=0.5。
     关联逻辑: 原两处重复算式抽为一个函数(DRY)。术语: 本值是「压缩摘要 limit」—— 由「限制系数」
       (0.5)乘窗口得出; 不是 loop 裁剪的「调节系数」(tuning.trim.trigger_ratio), 两者不得混用。
       两处同源后, 超窗判定与增量复用同尺, 不会一处改了另一处不动。
     """
-    return int(ctx * float(get_config().get(
+    return int(context_window_tokens * float(get_config().get(
         'tuning.compaction.start_limit_ratio', START_LIMIT_RATIO)))
 
 
-def trim_budget_base(ctx: int) -> int:
+def trim_budget_base(context_window_tokens: int) -> int:
     """loop 裁剪预算基准: 触发判定与队列预算的共同分母 — 小欧 2026-10-31
 
     适用场景: ①_trim_signal 的信号三元组(供 trim_history 后续判定)
-              ②trim_conv_threshold 的乘数底数。
+              ②get_loop_trim_trigger_threshold 的乘数底数。
     使用方法: 传运行时上下文窗口 token 数, 返回可用内容预算 token 数。
-    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: ctx - 输出缓冲 - tools 预留。
-    前置条件: 无; ctx 过小时结果为负, 由调用方按既有语义处理(恒触发/让位)。
-    公式: ctx - tuning.trim.compaction_buffer - tuning.trim.tools_token_reserve;
+    输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: context_window_tokens - 输出缓冲 - tools 预留。
+    前置条件: 无; context_window_tokens 过小时结果为负, 由调用方按既有语义处理(恒触发/让位)。
+    公式: context_window_tokens - tuning.trim.compaction_buffer - tuning.trim.tools_token_reserve;
       缺省 COMPACTION_BUFFER=20000 / TOOLS_TOKEN_RESERVE=30000。
     关联逻辑: 引用域 refs.limits 的 budget_base 同用本函数(预算口径全仓一处), 不再各自写算式。
     """
     cfg = get_config()
-    return (int(ctx)
+    return (int(context_window_tokens)
             - int(cfg.get('tuning.trim.compaction_buffer', COMPACTION_BUFFER))
             - int(cfg.get('tuning.trim.tools_token_reserve', TOOLS_TOKEN_RESERVE)))
 
 
-def trim_conv_threshold(ctx: int) -> int:
-    """loop 裁剪触发阈值: 「绝对值触发」条件的唯一真源 — 小欧 2026-10-31
+def get_loop_trim_trigger_threshold(context_window_tokens: int) -> int:
+    """loop 裁剪触发阈值: 「绝对值触发」条件的唯一真源 — 小欧 2026-10-31; 2026-12-14 改名(原 trim_conv_threshold, 名副其实)
 
     适用场景: message_builder._trim_signal 的 abs_trigger 判定(粗估 > 本阈值即触发裁剪)。
     使用方法: 传运行时上下文窗口 token 数, 返回触发阈值 token 数。
-    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(trim_budget_base(ctx) × 调节系数)。
+    输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: int(trim_budget_base(context_window_tokens) × 调节系数)。
     前置条件: 无; 预算基准为负时本值亦为负, 即恒触发。
-    公式: trim_budget_base(ctx) × tuning.trim.trigger_ratio; 缺省 TRIM_TRIGGER_RATIO。
+    公式: trim_budget_base(context_window_tokens) × tuning.trim.trigger_ratio; 缺省 TRIM_TRIGGER_RATIO。
     关联逻辑: 预算基准由 trim_budget_base 单点给出(与 trim_history 溢窗判据/队列预算同源),
       本函数只负责「基准 × 调节系数」这一乘积口径。术语: 「调节系数」只服务 loop 裁剪,
       与压缩摘要的「限制系数」(compress_summary_threshold)不得混用。
     取整说明: 与 compress_summary_threshold 同款向下取整, 阈值最多低不到 1 token。
     """
-    return int(trim_budget_base(ctx) * float(get_config().get(
+    return int(trim_budget_base(context_window_tokens) * float(get_config().get(
         'tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO)))
 
 
-def trim_trigger_line(ctx: int) -> int:
+def trim_trigger_line(context_window_tokens: int) -> int:
     """loop 有效触发线: min(裁剪触发阈值, 触发线上限) — 小欧 2026-12-12
 
     适用场景: MessageBuilder._trim_signal 的绝对值触发判定(唯一消费方)。
     使用方法: 传运行时上下文窗口 token 数, 返回封顶后的触发线 token 数。
-    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: min(trim_conv_threshold(ctx), tuning.trim.trigger_max_tokens)。
+    输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: min(get_loop_trim_trigger_threshold(context_window_tokens), tuning.trim.trigger_max_tokens)。
     前置条件: 无。
     公式: 大窗口模型(1M/4M 级)下触发线封顶, 防触发线随窗口等比放大; 小窗口(阈值<上限)不封顶, 行为不变。
     关联逻辑: 出口见 trim_exit_budget(同一上限再乘系数², 保持出口低于本线); 两者若分叉会致裁完仍触发、每轮空转。
     """
-    return min(trim_conv_threshold(ctx),
+    return min(get_loop_trim_trigger_threshold(context_window_tokens),
                int(get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS)))
 
 
-def trim_exit_budget(ctx: int) -> int:
+def trim_exit_budget(context_window_tokens: int) -> int:
     """loop 裁剪出口预算: min(队列预算, 触发线上限 × 系数²) — 小欧 2026-12-12
 
     适用场景: MessageBuilder.trim_history 的出口(裁到多少以下才停)。
     使用方法: 传运行时上下文窗口 token 数, 返回出口预算 token 数。
-    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: min(trim_queue_budget(ctx), trigger_max_tokens × 调节系数²)。
+    输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: min(trim_queue_budget(context_window_tokens), trigger_max_tokens × 调节系数²)。
     前置条件: 无; 结果 ≤ 0 时调用方按既有语义处理(无可裁即早退)。
     公式: 大窗口下触发线封顶 100K, 出口按同一封顶再乘一次系数², 保持"出口低于触发线"不变式,
       否则裁完仍触发, 每轮空转。
@@ -155,43 +157,43 @@ def trim_exit_budget(ctx: int) -> int:
     """
     _ratio = float(get_config().get('tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO))
     _cap = int(get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS))
-    return min(trim_queue_budget(ctx), int(_cap * _ratio * _ratio))
+    return min(trim_queue_budget(context_window_tokens), int(_cap * _ratio * _ratio))
 
 
-def trim_queue_budget(ctx: int) -> int:
+def trim_queue_budget(context_window_tokens: int) -> int:
     """loop 裁剪队列预算: 「可裁队列」能占用的 token 上限 — 小欧 2026-10-31
 
     适用场景: loop 裁剪出口的组成项之一(出口见 trim_exit_budget = min(本值, 上限×系数²))。
     使用方法: 传运行时上下文窗口 token 数, 返回队列预算 token 数(尚未扣保护区占用)。
-    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(trim_budget_base(ctx) × 调节系数²)。
+    输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: int(trim_budget_base(context_window_tokens) × 调节系数²)。
     前置条件: 无; 结果为负时出口亦为负, trim_conv_history 按守卫/溢窗语义处理。
-    公式: trim_budget_base(ctx) × tuning.trim.trigger_ratio²; 缺省 TRIM_TRIGGER_RATIO。
-    关联逻辑: 与 trim_conv_threshold(基准 × 系数, 一次方 = 触发线)同基准、差一次幂;
+    公式: trim_budget_base(context_window_tokens) × tuning.trim.trigger_ratio²; 缺省 TRIM_TRIGGER_RATIO。
+    关联逻辑: 与 get_loop_trim_trigger_threshold(基准 × 系数, 一次方 = 触发线)同基准、差一次幂;
       大窗口下触发线被封顶(见 trim_trigger_line), 本值可能高于触发线, 故出口须再与
       "上限×系数²"取小(trim_exit_budget), 否则裁完仍触发即空转。
       基准由 trim_budget_base 单点给出, 本函数只负责这一乘积口径。
-    取整说明: 与 trim_conv_threshold 同款向下取整。
+    取整说明: 与 get_loop_trim_trigger_threshold 同款向下取整。
     """
     _ratio = float(get_config().get('tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO))
-    return int(trim_budget_base(ctx) * _ratio * _ratio)
+    return int(trim_budget_base(context_window_tokens) * _ratio * _ratio)
 
 
-def conv_threshold(ctx: int) -> int:
-    """start 压缩前 conv 超窗判定线: 窗口 × 调节系数 — 小欧 2026-10-31
+def get_summary_overwindow_threshold(context_window_tokens: int) -> int:
+    """start 压缩前 conv 超窗判定线: 窗口 × 调节系数 — 小欧 2026-10-31; 2026-12-14 改名(原 conv_threshold, 名副其实)
 
     适用场景: start_step._compact_injected_history 进入压缩前的唯一判定——注入历史估算
       超过本阈值才做阶梯裁剪, 未超则不裁直接压缩(零行为变化)。
     使用方法: 传运行时上下文窗口 token 数, 返回判定线 token 数。
-    输入: ctx = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(ctx × 调节系数), 缺省 TRIM_TRIGGER_RATIO=0.7（2026-12-12 小欧 - 缺省由 0.8→0.5→0.7）— 小欧-2026-12-12。
-    前置条件: ctx > 0。
-    关联逻辑: 与 trim_conv_threshold 分工——本函数=「要不要裁」(直接对窗口取比例, 不扣
-      buffer/tools 预留); trim_conv_threshold=「裁到哪」(对裁剪预算基准取比例)。
+    输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
+    输出: int(context_window_tokens × 调节系数), 缺省 TRIM_TRIGGER_RATIO=0.7（2026-12-12 小欧 - 缺省由 0.8→0.5→0.7）— 小欧-2026-12-12。
+    前置条件: context_window_tokens > 0。
+    关联逻辑: 与 get_loop_trim_trigger_threshold 分工——本函数=「要不要裁」(直接对窗口取比例, 不扣
+      buffer/tools 预留); get_loop_trim_trigger_threshold=「裁到哪」(对裁剪预算基准取比例)。
       因基准 = 窗口 - 50000, 故目标线恒低于判定线, 裁完必落在判定线之下。
-    取整说明: 与 trim_conv_threshold 同款向下取整。
+    取整说明: 与 get_loop_trim_trigger_threshold 同款向下取整。
     """
-    return int(int(ctx) * float(get_config().get(
+    return int(int(context_window_tokens) * float(get_config().get(
         'tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO)))
 
 
@@ -215,6 +217,6 @@ def fmt_tok(n: int) -> str:
 
 
 __all__ = ["estimate_tokens", "compress_summary_threshold",
-           "trim_budget_base", "trim_conv_threshold", "trim_trigger_line", "trim_queue_budget",
+           "trim_budget_base", "get_loop_trim_trigger_threshold", "trim_trigger_line", "trim_queue_budget",
            "trim_exit_budget",
-           "conv_threshold", "fmt_tok"]
+           "get_summary_overwindow_threshold", "fmt_tok"]

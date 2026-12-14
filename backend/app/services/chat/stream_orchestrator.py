@@ -280,6 +280,7 @@
 # 2026-12-04 小欧 - 续跑僵尸清理归位编排层: 活跃任务守卫用 is_task_stale 判僵尸, 终态即清理后续跑;
 #   与通知路由层共用单一口径 — 小欧-2026-12-04
 # 2026-12-08 小欧 - 两处 db_ops 注入 heartbeat_task(运行中心跳), 供启动收尾区分活/死实例。
+# 2026-12-14 小欧 - 历史加载改调 load_chain_messages_in_id_range (原 _load_previous_messages 改名公开, 逻辑不变, 两处闭包同步)
 """
 stream_orchestrator — 聊天流编排器(services 层)
 
@@ -334,7 +335,7 @@ from app.services.agent.workspace_block import (  # 2026-10-31 小欧: 目录块
     report_ws_block,
 )
 from app.services.chat.history_loader import (
-    _load_previous_messages,  # 历史加载下沉 storage旁(与 fetch_session_user_message_pairs 邻居) — 小健 2026-09-05
+    load_chain_messages_in_id_range,  # 历史加载下沉 storage旁(与 fetch_session_user_message_pairs 邻居) — 小健 2026-09-05
 )
 from app.services.chat.session_service import (
     create_session,  # 未带 session_id 时建会话(外键 chat_sessions 唯一出口) — 小欧 2026-10-02
@@ -941,7 +942,7 @@ async def chat_stream_orchestrator(
         import types as _types
         _db_ops = _types.SimpleNamespace(
             append_step=lambda c, mid, sid, idx, d, usage=None: append_execution_step(c, mid, sid, idx, d, task_id, usage=usage, user_message_id=_user_msg_id),  # _user_msg_id即chat_user_message.id（原生自增权威锚,  2026-08-23 锚迁移）— 小健 2026-08-19
-            load_previous=lambda sid, lower_message_id=None: _load_previous_messages(  # 任务上下文过滤，经闭包注入装历史用根+上界(_user_msg_id)
+            load_previous=lambda sid, lower_message_id=None: load_chain_messages_in_id_range(  # 任务上下文过滤，经闭包注入装历史用根+上界(_user_msg_id)
                 # 2026-10-14 小欧 - linked 增量摘要: 增可选 lower_message_id 透传(锚点后下界), 缺省 None=老行为 — 小欧-2026-10-14
                 sid, context_root_task_id=_history_root,
                 upper_message_id=_user_msg_id, lower_message_id=lower_message_id),
@@ -1255,7 +1256,7 @@ async def resume_session_with_notice(
         _db_ops = _types.SimpleNamespace(
             append_step=lambda c, mid, sid, idx, d, usage=None: append_execution_step(
                 c, mid, sid, idx, d, task_id, usage=usage, user_message_id=_user_msg_id),
-            load_previous=lambda sid, lower_message_id=None: _load_previous_messages(
+            load_previous=lambda sid, lower_message_id=None: load_chain_messages_in_id_range(
                 sid, context_root_task_id=_history_root,
                 upper_message_id=_user_msg_id, lower_message_id=lower_message_id),
             load_chain_summary=_load_chain_summary,

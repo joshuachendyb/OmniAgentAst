@@ -3,8 +3,7 @@
 
 职责(单一职责): 承载「消息压缩/裁剪」业务域全部常量——原全局压缩/裁剪常量(MAX_CONTEXT_TOKENS 等 5 个)
 2026-08-17 从 app/constants.py 迁入本文件(归属随用方集中到 agent/compaction 域), 不重复定义(DRY)。
-依据: doc-8月优化/[4]对话-HistoryMemory与历史裁剪设计方案 v5.10(14.9.2「压缩专属常量不堆进 app/constants.py」
-      + 常量表 + 14.9.3 trigger 代码 import 全局缓冲常量)。设计文档: 10.1.8 S5 C4+compaction 全模块。
+依据: 压缩专属常量不堆进 app/constants.py, 与常量表同域收口。
 
 与 app/constants.py 边界(DRY 不重复):
   压缩/裁剪核心阈值本文件权威定义(自 app/constants.py 迁入 2026-08-17):
@@ -71,6 +70,7 @@
   2026-12-12 小欧 COOLDOWN_ROUNDS 缺省 2→5(北京老陈裁定, 与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
   2026-12-12 小欧 TRIM_TRIGGER_RATIO 缺省 0.5→0.7(北京老陈裁定, 与 registry 默认同值; 对齐行业 60-80% 触发区间) — 小欧-2026-12-12
   2026-12-12 小欧 新增 TRIM_TRIGGER_MAX_TOKENS(=100000): 大窗口模型(1M/4M)触发线与出口封顶, 可由 tuning.trim.trigger_max_tokens 覆盖(范围 10000-1000000) — 小欧-2026-12-12
+  2026-12-14 小欧 SUMMARY_FEED_MAX_CHARS 改名 SUMMARY_TOOL_CONTENT_MAX_CHARS (值不变、配置键不变); 新增 SUMMARY_PREFIX_PREVIOUS/CURRENT 摘要来源前缀常量自 start_step 迁入单一真源 — 小欧-2026-12-14
 """
 # ============================================================
 # A. 压缩/裁剪核心阈值(自 app/constants.py 第4节迁入, 2026-08-17) — 小健
@@ -132,7 +132,7 @@ PRUNE_PROTECT_TOKENS = 40000   # prune 保护近期工具输出细节的 token �
 #       TOOL_SUMMARY_PREVIEW_CHARS/get_last_tool_summary 死循环纠偏注入预览截长;
 #       TRIM_MIN_MESSAGES/_trim_signal 对过短历史不评估裁剪的结构下限;
 #       TRIM_CEILING_ROUND_FACTOR+TRIM_CEILING_ROUNDS_MARGIN/裁剪兜底上限 = max_rounds×factor+margin;
-#       PROTECT_ROUNDS_MIN/PROTECT_ROUNDS_MAX/resolve_protect_rounds 对 tuning.trim.keep_recent_rounds 的夹取上下限。
+#       PROTECT_ROUNDS_MIN/PROTECT_ROUNDS_MAX/get_protected_rounds_from_config 对 tuning.trim.keep_recent_rounds 的夹取上下限。
 # 默认值依据: 权重大小序=历史记忆>system>tool_calls决策>assistant正文>其他兜底>tool纯输出(原 _value_weight 内联值直迁);
 #       截长 500(≈4000 的 1/8, 2026-10-31 实测定档)=远段 tool 保首可读长度、200≈纠偏预览够 LLM 判断末次工具行为; TRIM_MIN_MESSAGES=防小历史裁剪抖动的结构下限;
 #       factor=2/margin=5 为 max_rounds 二倍量级+安全余量(兜底上限, 非精细控制); PROTECT_ROUNDS 范围=KEEP_RECENT_ROUNDS
@@ -166,11 +166,15 @@ PROTECT_ROUNDS_MAX = 20                   # keep_recent_rounds 配置夹取上�
 PASS3_ARGS_THRESHOLD = 500   # tool_call 参数超过此长度才截断
 PASS3_ARG_MAX_CHARS = 200    # 截断后字符串字段最大长度
 
-# ---- 锚定摘要(C4/Anchored Summary) ——————————————————
-# 意义: SUMMARY_FEED_MAX_CHARS/喂 LLM 的单条 tool content 截断上限字符(防二次胀窗)。
+# ---- 摘要生成（整段历史与增量合并） ——————————————————
+# 意义: SUMMARY_TOOL_CONTENT_MAX_CHARS/喂 LLM 的单条 tool content 截断上限字符(防二次胀窗)。
 # 默认值依据: 2000 字符足以承载工具返回关键信息又不撑大上下文(14.9.4②「截断喂」)。
 # 可选范围: 越小越省 token 但可能丢细节, 越大越保真但增加 LLM 输入; 建议 1000~5000。
-SUMMARY_FEED_MAX_CHARS = 2000  # 喂 LLM 的单条 tool content 截断上限字符(防二次胀窗, 14.9.4②「截断喂」)
+SUMMARY_TOOL_CONTENT_MAX_CHARS = 2000  # 喂 LLM 的单条 tool content 截断上限字符(防二次胀窗, 14.9.4②「截断喂」)
+
+# 意义: 摘要来源前缀标签(落库/注入时标识摘要来源, 读回时由 remove_leading_summary_source_labels 剥净)
+SUMMARY_PREFIX_PREVIOUS = "[往次摘要]: "  # 复用锚点摘要时加
+SUMMARY_PREFIX_CURRENT = "[本次摘要]: "  # 本轮新生成摘要时加
 
 # 意义: SUMMARY_MIN_CHARS/摘要正文最小长度, 低于即判垃圾弃用(走零退化保留原历史)。
 # 默认值依据: 200 字, 段落结构摘要的极低下限; 可由 tuning.compaction.summary_min_chars 覆盖。
@@ -208,7 +212,7 @@ SPLIT_TURN_MAX_ASSISTANT_CHARS = 4000  # 半轮劈分: 单条消息内容超此�
 # 用途: shrink_to_budget 第2级「远段长 tool 输出保首」+ 第3级「旧轮 tool_call 参数保首」(同一把尺)。
 # 定档依据: 真实 prompt 日志 3 次 ~41 万 tok 调用(远段 106 条 tool, 均值 7140 字)实测——保首 1/8 后远段留
 #   26,139 tok(占裁剪目标 190,929 的 13.7%), 第2级落在约 3 万 tok, 不触发第4/5级「丢整轮」; 1/16 仅 3.6%
-#   (只够一行, 摘要 LLM 看不出这是什么); 1/4 与 1/2 分别占 25.4%/45.7%, 1/2 更等于 SUMMARY_FEED_MAX_CHARS
+#   (只够一行, 摘要 LLM 看不出这是什么); 1/4 与 1/2 分别占 25.4%/45.7%, 1/2 更等于 SUMMARY_TOOL_CONTENT_MAX_CHARS
 #   (摘要 feed 上限) → 压了等于没压。— 小欧-2026-10-31
 TOOL_SUMMARY_HEAD_CHARS = SPLIT_TURN_MAX_ASSISTANT_CHARS // 8  # 超长 tool 输出/参数保首段长度(=4000/8=500)
 

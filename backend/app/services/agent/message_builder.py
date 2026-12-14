@@ -134,6 +134,7 @@
 # 2026-12-10 小欧 推理闭环落历史: add_assistant_message/add_assistant_tool_call增reasoning_items参数, sidecar以内部键落对话历史(chat发送前剥除) — 小欧-2026-12-10
 # 2026-12-12 小欧 loop 裁剪重构: trim_history 纯列表手术抽至 compaction/trim_conv_history.trim_history(循环删最旧工具轮至出口, 保护区循环外定死; 任务(user)不参与删除, 工具轮删光后按有无最终答复保留或删除) — 小欧-2026-12-12
 # 2026-12-12 小欧 大窗口触发线与出口封顶: 入口 trim_trigger_line=min(基准×系数, trigger_max_tokens), 出口 trim_exit_budget=min(队列预算, 上限×系数²); keep_recent_rounds 缺省 10、trigger_ratio 缺省 0.7 — 小欧-2026-12-12
+# 2026-12-14 小欧 - 保护轮数改调 get_protected_rounds_from_config (原 resolve_protect_rounds 改名, 逻辑不变)
 """
 MessageBuilder — conversation_history 状态管理器
 
@@ -299,11 +300,11 @@ class MessageBuilder:
         self._compaction_buffer: int = int(get_config().get('tuning.trim.compaction_buffer', COMPACTION_BUFFER))  # 小欧 2026-09-23 trim配置化
         # 2026-10-31 小欧: _tools_token_reserve 属性删除 —— trim_budget_base 已单点持有该口径,
         #   生产侧零读取(仅测试读), 保留即成死属性; tools 预留改由 agent_utils 读配置
-        # 2026-10-29 小欧 保护区轮数改唯一解析(北京老陈令断案): 与 start_step 注入件尾部轮数同源单一真源(split_turn.resolve_protect_rounds), 原地夹取算式收敛
+        # 2026-10-29 小欧 保护区轮数改唯一解析(北京老陈令断案): 与 start_step 注入件尾部轮数同源单一真源(split_turn.get_protected_rounds_from_config), 原地夹取算式收敛
         from app.services.agent.compaction.split_turn import (
-            resolve_protect_rounds,  # 局部 import 防循环依赖(split_turn 顶层依赖本模块)
+            get_protected_rounds_from_config,  # 局部 import 防循环依赖(split_turn 顶层依赖本模块)
         )
-        self._keep_recent_rounds: int = resolve_protect_rounds()  # 最近N工具步硬保护(北京老陈令), 5-20 默认5
+        self._keep_recent_rounds: int = get_protected_rounds_from_config()  # 最近N工具步硬保护(北京老陈令), 5-20 默认5
         # 重复触发抑制: 触发后 rough≤budget_base 时 find_tail_start 无可裁, cooldown 抑制 N 轮内重复进入 — 小欧 2026-10-25
         from app.services.agent.compaction.trigger import (
             CompactionCooldown,  # 局部 import 防循环依赖(compaction 依赖 message_builder)
@@ -736,7 +737,7 @@ class MessageBuilder:
 
         裁剪预算(trim_budget_base) = MAX_CONTEXT_TOKENS - 输出缓冲 - tools预留 (三值均由 agent_utils 单点给出)
         阈值调节系数(tuning.trim.trigger_ratio) 用于两处:
-          ① 裁剪入口(触发阈值) = 裁剪预算基准 × ratio (一次方) — agent_utils.trim_conv_threshold
+          ① 裁剪入口(触发阈值) = 裁剪预算基准 × ratio (一次方) — agent_utils.get_loop_trim_trigger_threshold
           ② 裁剪出口 = min(队列预算=裁剪预算基准 × ratio², 触发线上限 × ratio²) — agent_utils.trim_exit_budget
         第1轮无 last_total_tokens → 增量条件不成立, 只走绝对值 + 消息数。
         结果存储到 _trim_signal_result, 供 trim_history() 读取。

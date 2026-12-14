@@ -435,7 +435,8 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `update_task_accumulation` | 任务级 token 实时累计(Db读-加-写, 影响0行显式告警) | conn, task_id, llm_call_count_token | None |
 | `update_session_accumulation` | 会话级 token 实时累计(Db读-加-写, 影响0行显式告警) | conn, session_id, llm_call_count_token | None |
 | `query_chain_accumulation` | 上下文链 token 累计(按context_root聚合, 排除当前任务, 计算派生不落库) | conn, context_root_task_id, current_task_id | dict |
-| `fetch_session_user_message_pairs` | 重建"用户消息+其配对AI回答"有序列表(北京老陈 2026-08-22 铁律: chat_messages 只写严禁读; 从 chat_user_message LEFT JOIN chat_tasks 读取; 每项为一条用户消息及可选配对的AI回答, ai_message_id=None表示AI未生成; 供 get_session_messages/_load_previous_messages/execution_stream 复用, DRY/复用优先; 不含 execution steps, 步骤经 load_execution_steps 另行读取; 2026-09-28 [76] 精确归属: JOIN 改 COALESCE(子查询 task_id=cum.task_id, 子查询 user_message_id=cum.id) 取 MAX(id), 注入行凭 cum.task_id 归任务、登记首条凭 cum.id 归任务, 删会话级模糊兜底防跨任务错配; 增返回 pair_task_id 供渲染层同任务判据) | conn, session_id, lower_id, upper_id | list |
+| `fetch_session_user_message_pairs` | 重建"用户消息+其配对AI回答"有序列表(北京老陈 2026-08-22 铁律: chat_messages 只写严禁读; 从 chat_user_message LEFT JOIN chat_tasks 读取; 每项为一条用户消息及可选配对的AI回答, ai_message_id=None表示AI未生成; 供 get_session_messages/load_chain_messages_in_id_range/execution_stream 复用, DRY/复用优先; 不含 execution steps, 步骤经 load_execution_steps 另行读取; 2026-09-28 [76] 精确归属: JOIN 改 COALESCE(子查询 task_id=cum.task_id, 子查询 user_message_id=cum.id) 取 MAX(id), 注入行凭 cum.task_id 归任务、登记首条凭 cum.id 归任务, 删会话级模糊兜底防跨任务错配; 增返回 pair_task_id 供渲染层同任务判据) | conn, session_id, lower_id, upper_id | list |
+| `load_chain_messages_in_id_range` | 按消息编号区间加载链内历史消息（`history_loader.py`，转公开 2026-12-14）：cum.id 落在 [lower_id, upper_id) 的用户消息与其配对步骤组装为 user/assistant/tool 序列；双边界缺一 fail-closed 返回空；供 start 增量/全量与 final 增量拼装共用同一加载口径 | session_id, context_root_task_id, upper_message_id, lower_message_id | List[Dict] |
 | `reconcile_orphaned_tasks` | 启动期僵尸任务收尾(2026-09-29 L0 新增, 零 DDL 零新状态值; 启动时把崩溃遗留的 status='executing' 残行改 failed + error_type=task_interrupted; 按 start_time<boot_iso 判归属以降低多 worker 误伤; 幂等, duration 不补算) | conn, boot_iso | int(受影响行数) |
 | `get_chain_summary_anchor` | linked 增量摘要锚点(2026-10-14 小欧新增): 取同链最近一条 task_summary 非空任务行(task_id/summary/uid+增量下界), 无则 None 走老路 | conn, context_root_task_id, current_task_id | dict 或 None |
 | `save_chain_cover_summary` | linked 增量摘要写回单一出口(2026-10-14 小欧新增): 摘要写链内上一个任务行(下次锚点); 空摘要/无覆盖行/影响行≠1 返 None 仅告警 | conn, context_root_task_id, current_task_id, summary | task_id 或 None |
@@ -471,26 +472,33 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 
 ### 3.5 上下文压缩（services/agent/compaction/）
 
-C4 锚定摘要与 C3 剪枝的公用原语（2026-10-08 摘要前降本接线时新增/修正）。降本原则：工具输出原文只对最近几轮有价值，故保尾区保留、更早的清零。
+摘要生成与剪枝的公用原语（2026-10-08 摘要前降本接线时新增/修正）。降本原则：工具输出原文只对最近几轮有价值，故保尾区保留、更早的清零。
 
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
 | `prune_tool_output_keeping_tail` | 摘要降本策略（已接入 `start_step._compact_injected_history`）：保尾区 tool 结果原样保留，只清零更早的。边界由调用方给（`split_turn.find_tail_start` 按保尾预算算），故本模块不 import split_turn（零新依赖、职责不混）；不改入参，越界下标由切片语义兜住 | messages: List[Dict], tail_start: int | (新列表, 释放 token 估算) |
 | `fc_atomic_units` | 把 assistant(tool_calls) 与其 tool 结果编成 FC 原子单元（整组取舍，永不拆散）。**唯一真源**：`fc_message_types.fc_atomic_units`（2026-10-20 小欧 由 compaction/prune 私有实现迁至协议层——prune 顶层 import message_builder，反向导入必成环；迁中立层后 message_builder 裁剪与 prune 价值保留共用一份）。调用方须按组整体取舍、组内升序展开，保证 assistant 恒在 tool 之前 | messages: List[Dict] | List[List[int]] |
 | `_msg_cost` | 单条消息的预算占用 token，复用 `MessageBuilder._estimate_tokens` 同一真源（原 `len(content)/CHARS_PER_TOKEN` 自算漏算 tool_calls 结构开销，实测决策消息 0 vs 41，致 budget 约束不准） | msg: Dict | int |
-| `_valid_summary_or_empty` | C4 摘要结构校验（单函数，两摘要函数共用）：空响应/长度下限/六段齐全/拒绝开头/压缩比，任一不过返空串走零退化；阈值优先读 `tuning.compaction.summary_min_chars`（缺省 200） | text: str, src_len: int = 0 | str（有效原文/空串） |
+| `validate_summary_or_return_empty` | 摘要结构校验（单函数，两摘要函数共用）：空响应/长度下限/六段齐全/拒绝开头/压缩比，任一不过返空串走零退化；阈值优先读 `tuning.compaction.summary_min_chars`（缺省 200） | text: str, source_char_count: int = 0, template_spec | str（有效原文/空串） |
 | `estimate_tokens` | **chars→token 估算唯一实现**（`services/agent/agent_utils.py`，与系数真源 `compaction_constants.CHARS_PER_TOKEN` 同域）：`int(len(str(content))/CHARS_PER_TOKEN)`。2026-10-30 收口 `prune._released_tokens` 与 `refs.budget._tokens_of` 两份同款单行（DRY）；2026-10-31 文件由 `token_estimate.py` 改名并入 `agent_utils.py`。口径只算文本，不算消息列表的 tool_calls 结构开销（那属 `MessageBuilder._estimate_tokens`） | content: Any（None/空 → 0） | int |
-| `compress_summary_threshold` | **压缩摘要 limit 唯一真源**：`int(ctx × tuning.compaction.start_limit_ratio)`（缺省 0.5）。消费方 `start_step._maybe_compact_injected_history`（超窗判定）与 `_assemble_anchor_delta`（增量阈值）。术语：「限制系数」只服务压缩摘要，勿与 loop 裁剪「调节系数」混用 | ctx: int | int |
-| `trim_budget_base` | **loop 裁剪预算基准唯一真源**：`ctx - tuning.trim.compaction_buffer - tuning.trim.tools_token_reserve`。消费方 `MessageBuilder._trim_signal`（信号三元组）、`trim_conv_threshold`、`trim_queue_budget`、`refs.limits.budget_base_of`（引用域同口径） | ctx: int | int |
-| `trim_conv_threshold` | **loop 裁剪触发阈值唯一真源**：`int(trim_budget_base(ctx) × tuning.trim.trigger_ratio)`。消费方 `trim_trigger_line`（封顶后供 `_trim_signal` abs_trigger 与 `trim_history` 出口取小）、`start_step`（start 阶段收缩目标线） | ctx: int | int |
-| `trim_trigger_line` | **loop 有效触发线唯一真源**（2026-12-12 小欧 登记）：`min(trim_conv_threshold(ctx), tuning.trim.trigger_max_tokens)`（缺省 100000）。大窗口模型(1M/4M)防触发线随窗口等比放大；消费方 `_trim_signal`（abs_trigger） | ctx: int | int |
-| `trim_exit_budget` | **loop 裁剪出口唯一真源**（2026-12-12 小欧 登记）：`min(trim_queue_budget(ctx), trigger_max_tokens × 调节系数²)`。保持"出口低于触发线"不变式，防大窗口下裁完仍触发、每轮空转；消费方 `trim_history` | ctx: int | int |
-| `trim_queue_budget` | **loop 裁剪队列预算唯一真源**：`int(trim_budget_base(ctx) × trigger_ratio²)`（触发线之上再乘一次系数，保证裁完必低于触发线，否则裁了仍触发即死循环）。消费方 `trim_history`（再扣保护区占用） | ctx: int | int |
+| `compress_summary_threshold` | **压缩摘要 limit 唯一真源**：`int(context_window_tokens × tuning.compaction.start_limit_ratio)`（缺省 0.5）。消费方 `start_step._maybe_compact_injected_history`（超窗判定）与 `_assemble_anchor_delta`（增量阈值）。术语：「限制系数」只服务压缩摘要，勿与 loop 裁剪「调节系数」混用 | context_window_tokens: int | int |
+| `trim_budget_base` | **loop 裁剪预算基准唯一真源**：`context_window_tokens - tuning.trim.compaction_buffer - tuning.trim.tools_token_reserve`。消费方 `MessageBuilder._trim_signal`（信号三元组）、`get_loop_trim_trigger_threshold`、`trim_queue_budget`、`refs.limits.budget_base_of`（引用域同口径） | context_window_tokens: int | int |
+| `get_loop_trim_trigger_threshold` | **loop 裁剪触发阈值唯一真源**：`int(trim_budget_base(context_window_tokens) × tuning.trim.trigger_ratio)`。消费方 `trim_trigger_line`（封顶后供 `_trim_signal` abs_trigger 与 `trim_history` 出口取小）、`start_step`（start 阶段收缩目标线） | context_window_tokens: int | int |
+| `trim_trigger_line` | **loop 有效触发线唯一真源**（2026-12-12 小欧 登记）：`min(get_loop_trim_trigger_threshold(ctx), tuning.trim.trigger_max_tokens)`（缺省 100000）。大窗口模型(1M/4M)防触发线随窗口等比放大；消费方 `_trim_signal`（abs_trigger） | context_window_tokens: int | int |
+| `trim_exit_budget` | **loop 裁剪出口唯一真源**（2026-12-12 小欧 登记）：`min(trim_queue_budget(context_window_tokens), trigger_max_tokens × 调节系数²)`。保持"出口低于触发线"不变式，防大窗口下裁完仍触发、每轮空转；消费方 `trim_history` | context_window_tokens: int | int |
+| `trim_queue_budget` | **loop 裁剪队列预算唯一真源**：`int(trim_budget_base(context_window_tokens) × trigger_ratio²)`（触发线之上再乘一次系数，保证裁完必低于触发线，否则裁了仍触发即死循环）。消费方 `trim_history`（再扣保护区占用） | context_window_tokens: int | int |
 | `trim_history`（纯函数，文件 `compaction/trim_conv_history.py`，2026-12-12 小欧 登记） | **loop 裁剪纯列表手术唯一真源**：循环删队列里最旧的工具轮（一次 loop=assistant(tool_calls)+其 tool 结果）直到粗估≤出口预算；保护区（最近 N 个工具轮）在循环外算一次定死；头+保护>出口且未溢窗时不裁；真溢窗时例外继续裁；被删轮是其任务轮最后一个轮时连 user 一起删。编排（信号/冷却/标志位/日志）仍在 `MessageBuilder.trim_history` | messages, exit_budget, keep_recent_rounds, trim_base_limit | (新列表, did_trim) |
 | `keep_valuable_messages`（`compaction/prune.py`，2026-12-14 小欧 改造判法登记，仍为未接线备用件） | **按价值保关键轮的 FC 整组装箱**：基线分（role 六档，`_value_weight`）+ 四路修正（tool 报错标记/正文裁定词/写类工具名、显著 token 后文引用、相对位置时序、token 成本惩罚，修正值归 `compaction_constants.VALUE_SIGNAL_*`）→ `_value_score`；结构锚（history_mem/system/摘要锚前缀）无条件保留；组分取组内最高、整组不拆、原序还原。纯文本扫描零 LLM | messages, budget_tokens | List[Dict] |
 | `distill_fc_rounds`（`compaction/prune.py`，2026-12-14 小欧 新建，未接线） | **FC 轮级蒸馏**：按 conv 列表的 FC 轮区间（1 基、自最前面数、两端可反、越界夹取）把每一整轮（assistant 决策 + 其全部 tool 结果）整组折叠成一条索引 assistant 消息（`[FCn] 意图、工具(关键参数)→成败、体积、首行、错误行`，多调用最多 3 行），插入原位置、不带 `tool_calls` → 两端同时移除，不产生 dangling FC 对；组内总字符 < `DISTILL_ROUND_MIN_CHARS` 或蒸后不省 token 的轮跳过；`keep_raw=True` 时整组原文存 `_round_raw`（接入时须把 `_distilled`/`_round_raw` 一并加入 `_COMPACTION_TEMP_KEYS` 剥离）；常量归 `compaction_constants.DISTILL_*` | messages: List[Dict], from_round: int, to_round: int = 1, *, keep_raw: bool = False | (新列表, 释放 token 估算, 蒸馏轮数) |
 | `use_tool_observation`（`compaction/prune.py`，2026-12-14 小欧 新建，未接线） | **观察段收敛**：tool 结果只保留 llm_data 渲染段（观察行、状态、参数、metrics），丢弃 data 详情段（`详情:`、`错误详情:` 之后）；assistant 与 FC 配对不动；原文存 `_raw`、标 `_compressed`；无标记/非 str/不省 token 则跳过（天然幂等） | messages: List[Dict] | (同一列表, 释放 token 估算) |
-| `get_summary_spec` / `SummaryPromptSpec` | 摘要模板加载单源（`summary_prompt.py`，2026-12-12 小欧补登）：读 promptassets txt→剥头注→分级校验→原子快照缓存（锁内 stat+读，mtime 热更，校验失败回退内建）；spec 必填贯穿 `_valid_summary_or_empty`，禁默认重载双快照；2026-12-12 小欧 配置准备：`summary_template_filename_start`（运行时读此键，任务前模板）与 `summary_template_filename_loop`（仅设置/打包就绪，运行时未接入）双键并存，代码仍只加载 start（主常量 `SUMMARY_TEMPLATE` 为 start 专属） | 无 | SummaryPromptSpec |
+| `load_summary_template_spec` / `SummaryTemplateSpec` | 摘要模板加载单源（`summary_prompt.py`，2026-12-12 小欧补登）：读 promptassets txt→剥头注→分级校验→原子快照缓存（锁内 stat+读，mtime 热更，校验失败回退内建）；template_spec 必填贯穿 `validate_summary_or_return_empty`，禁默认重载双快照；2026-12-12 小欧 配置准备：`summary_template_filename_start`（运行时读此键，任务前模板）与 `summary_template_filename_loop`（仅设置/打包就绪，运行时未接入）双键并存，代码仍只加载 start（主常量 `SUMMARY_TEMPLATE` 为 start 专属） | 无 | SummaryTemplateSpec |
+| `generate_summary_from_entire_history` | 整段历史一次压缩成摘要（唯一接入主链路，`compaction/summary.py`）：全量消息截断后喂 LLM，六段校验不过返空走零退化 | llm_agent, messages: List[Dict] | str |
+| `generate_merged_incremental_summary` | 增量消息并进旧摘要生成新摘要（降本变体，`compaction/summary.py`）：只喂增量消息＋旧摘要作底，合并为一份摘要文本 | llm_agent, delta_messages: List[Dict], previous_summary: Optional[str] = None | str |
+| `estimate_summary_fed_messages_tokens` | 按喂入截断口径估算摘要请求喂入消息部分的 token 数（单条 tool 内容截到 `SUMMARY_TOOL_CONTENT_MAX_CHARS` 后估；不含模板固定开销），与摘要构造同一截断口径 | messages: List[Dict], tool_content_max_chars: Optional[int] = None | int |
+| `normalize_persisted_messages` | 持久化原始消息归一（`compaction/assembler.py`，与 start 共用单源）：tool_calls 逐元素校验、畸形剥离、末尾剪孤儿；`drop_last_user=False` 保留末条 user（增量段防断链） | persisted_messages: List[Dict], drop_last_user: bool = True | List[Dict] |
+| `remove_leading_summary_source_labels` | 删摘要正文开头的来源标签（可多层，`compaction/assembler.py`）：落库带 `[本次摘要]: `、读回再标 `[往次摘要]: ` 的双层标签统一剥净 | text: str | str |
+| `get_summary_overwindow_threshold` | start 摘要前超窗判定线唯一真源（`agent_utils.py`）：`int(context_window_tokens × tuning.trim.trigger_ratio)`，与 `get_loop_trim_trigger_threshold` 分工（判定 vs 目标） | context_window_tokens: int | int |
+| `get_protected_rounds_from_config` | 保护轮数配置取值唯一真源（`compaction/split_turn.py`）：读 `tuning.trim.keep_recent_rounds` 并夹取 [5,20]，start 尾部轮与 loop 保护区同源 | 无 | int |
 | `fmt_tok` | **token 体积紧凑文案唯一真源**（`services/agent/agent_utils.py`）：`<1000` 原值、`≥1000` 折K一位、`≥1_000_000` 折M一位，带 `tok` 单位（如 `500tok`/`38.0Ktok`/`1.5Mtok`）。2026-11-07 小欧 新建收口：消费方 `start_step` 摘要提示（全量/增量两路 log_print+SSE notice）、`react_step` 裁剪 notice、`refs.notice._tokens_text`（引用回执文案）——原各处原始 int 内联或 `_tokens_text` 私有只到k档，DRY 收口为公有 K/M 两档 | n: int | str |
 
 > 落点说明(2026-10-08 小欧): 真实 205 条实测，未降本 feed 135362 tok；本策略降至 86472 tok（省 36%）且摘要保住可核对的具体数字/签名/时间戳（纯全清零版 83673 tok 但摘要仅 1521 字符且失掉证据）。开关见 `compaction_constants.SUMMARY_PRUNE_TOOL_OUTPUT`，置 False 即刻回退全量喂。
@@ -1092,7 +1100,7 @@ def my_parse_json(json_str):
 | `split_statements` / `split_pipeline` | 语句/管道切分（块感知：大括号块内不切 `;`/`&&`/`||`/换行/`|`） | text: str | List[str] |
 | `_brace_events` | 块外花括号事件唯一扫描口（内部，供深度计数与块内层提取共用） | text: str | Iterator[tuple] |
 
-> 2026-12-14 小欧 登记：`brace_block_inners` 随花括号块扫描收口首次入清单；深度计数与块提取此前为两份同口径扫描器，已收口为 `_brace_events` 单源。`strip_history_msgs` 已迁入 `compaction.assembler`（见 §3.5），本清单不再记其私有旧名。
+> 2026-12-14 小欧 登记：`brace_block_inners` 随花括号块扫描收口首次入清单；深度计数与块提取此前为两份同口径扫描器，已收口为 `_brace_events` 单源。`normalize_persisted_messages` 已迁入 `compaction.assembler` 并公开（见 §3.5），本清单不再记其私有旧名。
 
 ---
 
@@ -1177,6 +1185,7 @@ def my_parse_json(json_str):
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
 | v5.65 | 2026-12-14 | **Shell 词法登记补登**: §8.10 新增 `lexer.brace_block_inners`/`_brace_events`，花括号扫描收口单源（深度计数与块提取共用事件口）；strip_history_msgs 迁入 assembler 表述订正 | 小欧 |
+| v5.66 | 2026-12-14 | **公开化改名补登**: §3.5 摘要/阈值函数改名转公开（`generate_summary_from_entire_history`/`generate_merged_incremental_summary`/`validate_summary_or_return_empty`/`estimate_summary_fed_messages_tokens`/`load_summary_template_spec`/`get_loop_trim_trigger_threshold`/`get_summary_overwindow_threshold`/`get_protected_rounds_from_config`/`normalize_persisted_messages`/`remove_leading_summary_source_labels`），§3.2 历史加载函数改名 `load_chain_messages_in_id_range`，逻辑不变 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |
