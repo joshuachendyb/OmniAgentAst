@@ -23,6 +23,10 @@
 2026-12-14 - 小欧 - 按北京老陈确定性原则收口(定案重申: 只解析能够确定解析的, 搞不清楚的就放过; 宁可放过, 不能错误解析): 块下钻只下确定执行块(executable_block_inners), 跨语句 flags 并集合并废止(各语句原样保留, 精确重复才去重), 递归下钻深度封顶(超限放行不崩), 特例仅确定形态直取(robocopy 目标端独立确定、find 限 bash 型 GNU 语法且操作数边界确定)。
 2026-12-14 - 小欧 - 严格模式重构(北京老陈令: 能100%解析正确的才解析, 其余全部放过): 废止形态扫描抽路径, 改参数归属解析五式(PS平铺/CMD平铺/bash平铺/robocopy规范形/find的GNU规范形, 块下钻只下确定执行块且内层同口径); token/语句任一不定(表达式、重定向、逗号粘连、未知参数、$残留)整条放过。
 2026-12-14 - 小欧 - 按北京老陈令删繁就简: 删形态扫描主路径(全语句路径扫描+重定向剔除+闸门预筛), 只留五式直取(M1 PS平铺/M2 CMD平铺/M3 bash平铺/M4 robocopy规范形/M5 find的GNU规范形)与确定执行块下钻, 其余整条放过。
+2026-12-14 - 小欧 - 删谓词正则表与 shell_has_* 三函数、特例正则路由, 高危观测分支与删除管道继承同步删除(消费者 parse_shell_action/shell_path_check 断开谓词, 放行铁律不变)。
+2026-12-14 - 小欧 - 三型 verb 表恢复为作用域单一真源(北京老陈定案: 就解析这些, 务必百分之百正确), 严格式 verb 集由表派生; 删 SHELL_DELETE_RE 正则与入口早退门, 各段自判。
+2026-12-14 - 小欧 - 自审收口: -Path/-LiteralPath 重复指定或值位为开关时整条放过(防双收/错收)。
+2026-12-14 - 小欧 - 减少功能: 删 robocopy/find 特例解析(_special_delete_paths 整函数与直调), 只留三型 verb 平铺与确定执行块下钻, 其余整条放过。
 
 分层: 本文件只出 delete 动作, 不判权限。
 
@@ -33,22 +37,22 @@
 确定性原则: 只提取能确定归属的动作与路径; 似是而非、拿不定的构造(动态拼路径、表达式赋值、
 相对位置不定的操作数、引号怪例)一律跳过不猜测, 防假路径误拦正常命令。
 
-严格支持五式(入口 parse_shell_action 口径; 五式之外一律放过, 命中项内承诺路径与 flags 提取正确):
+严格支持三式平铺+确定块下钻(入口 parse_shell_action 口径; 之外一律放过, 命中项内承诺路径与 flags 提取正确):
 - M1 PS平铺(动词+严格操作数+-Recurse/-Force+-Path/-LiteralPath单值) / M2 CMD平铺(动词+已知开关集) /
   M3 bash平铺(rm/rmdir/unlink/shred+已知短簇与--, shred仅无选项形态): 全 token 可归类才出, 任一不定整条放过;
 - 块形态: PowerShell 大括号块中执行上下文确定的块(if/foreach/while/try/catch/finally/else/do/& 调用, 含嵌套,
-  深度 ≤32)内的语句按同一五式递归解析; 赋值脚本块、函数定义体等执行不定的块不下钻(放行);
+  深度 ≤32)内的语句按同一三式递归解析; 赋值脚本块、函数定义体等执行不定的块不下钻(放行);
 - 路径形态: 操作数 token 须严格形态——盘符绝对(引号内带空格、通配符原文)、严格相对多段、cwd 已知时单文件名;
   无 cwd 的相对操作数整条放过;
 - 变量形态: 上游字面量代入已完成者可解析(残留 $ 整条放过; 同文本 $env: 赋值在先时 prepare 不展开、残留 $ 放过);
   同文本以 function/Set-Alias/New-Alias 覆盖删动词名的跨语句情形不承诺(单语句口径);
 - 开关绑定: flags 只由本语句开关原文绑定(-Recurse:$false 字面形含 $ 整条放过), 不跨语句合并猜测。
-  单独直调 parse_delete_action 不含变量代入与管道继承, 不在本承诺内。
+  单独直调 parse_delete_action 不含上游变量代入, 无管道继承, 不在本承诺内。
 
 不支持(不承诺提取正确):
 - bash then/do 块、cmd (...) 块;
 - 含重定向(>、<)、反引号、逗号粘连、未知参数/选项的语句(整条放过, 不做部分解析);
-- 块内管道段(段首非删动词)及块内管道路径继承; 管道路径继承(白名单定例下读段放行, 继承不生效);
+- 管道承接删除(目标来自上游运行时输入, 静态不可确定, 整条放过);
 - Unix 绝对路径(/tmp/... 形态, 本机以盘符路径为准);
 - 动态拼路径(字符串拼接、Join-Path、子表达式、运行时变量值);
 - 动态执行(Invoke-Expression、EncodedCommand、网络拉取脚本);
@@ -71,7 +75,7 @@ _PS_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_PS}
 _CMD_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_CMD}
 _BASH_FLAT_VERBS = {v.lower() for v in DELETE_VERBS_BASH}
 
-# 特例正则路由 _DELETE_SPECIAL_RE/_has_delete_special 已删(北京老陈令删繁: 直调 _special_delete_paths 严格提取, 不做正则预筛) — 小欧-2026-12-14
+# 特例正则路由与 _special_delete_paths 已删(北京老陈令删繁: 只留三型 verb 平铺, 不做正则预筛) — 小欧-2026-12-14
 
 # 块下钻递归深度上限: 超限视为解析不了, 整条放行(北京老陈确定性原则: 搞不清楚就放过, 不猜不崩) — 小欧-2026-12-14
 _MAX_BLOCK_DEPTH = 32
@@ -103,7 +107,7 @@ def _flat_operands(statement: str, shell: str, cwd):
         if verb not in _PS_FLAT_VERBS:
             return None
         i = 1
-        seen_target = False  # -Path/-LiteralPath 重复指定运行时报错, 解析收双收即错 → 整条放过(见下收口) — 小欧-2026-12-14
+        seen_target = False  # -Path/-LiteralPath 重复指定运行时报错, 解析双收即错 → 整条放过(见下收口) — 小欧-2026-12-14
         while i < len(toks):
             tok, low = toks[i], toks[i].lower()
             if low == "-recurse":
@@ -181,7 +185,7 @@ def _flat_operands(statement: str, shell: str, cwd):
 def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> List[PathAction]:
     """解析一条语句中的删动作, 返回 delete 动作清单 — 小欧 2026-10-18
 
-    无删动词且无删除特例 → 空清单。递归/强制开关随每个 delete 动作绑定。
+    非严格式语句 → 空清单(块下钻除外)。递归/强制开关随每个 delete 动作绑定。
     支持与不支持的解析范围见模块头承诺边界 — 小欧-2026-12-14
     _depth 为块下钻递归深度(嵌套块套娃): 超过 _MAX_BLOCK_DEPTH 视为解析不了, 整条放行不崩不猜 — 小欧-2026-12-14 北京老陈确定性原则
     """
