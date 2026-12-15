@@ -71,6 +71,7 @@
   2026-12-12 小欧 TRIM_TRIGGER_RATIO 缺省 0.5→0.7(北京老陈裁定, 与 registry 默认同值; 对齐行业 60-80% 触发区间) — 小欧-2026-12-12
   2026-12-12 小欧 新增 TRIM_TRIGGER_MAX_TOKENS(=100000): 大窗口模型(1M/4M)触发线与出口封顶, 可由 tuning.trim.trigger_max_tokens 覆盖(范围 10000-1000000) — 小欧-2026-12-12
   2026-12-14 小欧 SUMMARY_FEED_MAX_CHARS 改名 SUMMARY_TOOL_CONTENT_MAX_CHARS (值不变、配置键不变); 新增 SUMMARY_PREFIX_PREVIOUS/CURRENT 摘要来源前缀常量自 start_step 迁入单一真源 — 小欧-2026-12-14
+  2026-12-15 小欧 摘要来源标签改独占一行收尾(北京老陈定): SUMMARY_PREFIX_PREVIOUS/CURRENT 改以冒号空格加换行收尾(标签一行、正文下一行顶格), 渲染形态与旧常量加换行一致
 """
 # ============================================================
 # A. 压缩/裁剪核心阈值(自 app/constants.py 第4节迁入, 2026-08-17) — 小健
@@ -173,8 +174,8 @@ PASS3_ARG_MAX_CHARS = 200    # 截断后字符串字段最大长度
 SUMMARY_TOOL_CONTENT_MAX_CHARS = 2000  # 喂 LLM 的单条 tool content 截断上限字符(防二次胀窗, 14.9.4②「截断喂」)
 
 # 意义: 摘要来源前缀标签(落库/注入时标识摘要来源, 读回时由 remove_leading_summary_source_labels 剥净)
-SUMMARY_PREFIX_PREVIOUS = "[往次摘要]: "  # 复用锚点摘要时加
-SUMMARY_PREFIX_CURRENT = "[本次摘要]: "  # 本轮新生成摘要时加
+SUMMARY_PREFIX_PREVIOUS = "[往次摘要]: \n"  # 复用锚点摘要时加(标签独占一行, 北京老陈定)
+SUMMARY_PREFIX_CURRENT = "[本次摘要]: \n"  # 本轮新生成摘要时加(标签独占一行, 北京老陈定)
 
 # 意义: SUMMARY_MIN_CHARS/摘要正文最小长度, 低于即判垃圾弃用(走零退化保留原历史)。
 # 默认值依据: 200 字, 段落结构摘要的极低下限; 可由 tuning.compaction.summary_min_chars 覆盖。

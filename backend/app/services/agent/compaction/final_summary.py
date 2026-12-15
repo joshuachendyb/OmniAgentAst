@@ -8,12 +8,17 @@
 #   2026-12-15 小欧 - 判定改转载后口径: 先加载锚点后下一任务步起至当前步的转载段, 再对整段 delta 同时判定 token 与 FC 轮数 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 口径订正: 新建条目写回紧邻前任务行系草案旧述, 现行以写回本任务行成锚为准 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 第二级前加参数截断级保轮次, should删has_final冗余形参(三态已在execute早门校验), 超窗线注释补预算恒低于判定线说明 (两级丢弃顺序与estimator口径不变)
+#   2026-12-15 小欧 - conv 组装环节补开始/完成两条链路留痕(旧摘要长/增量条数/增量token), 补齐真实后端定位组装阶段的盲区 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 终态压缩改用独立活客户端(从模型配置派生私有池快照, 不复用已 close 的任务快照, 治 UNKNOWN); 超窗 FC 处理按 26 号文档 §五定序(第一级 use_tool_observation 切详情→truncate_tool_call_args 截参数保轮→keep_valuable_messages 按价值丢轮, 每级后复算 ctx 口径 token 打 log, 末级预算恒低于 ctx 必然收敛), 不引 start 阶梯裁剪 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 超窗判定线改裸窗口 ctx(取消调节系数, 北京老陈定: ctx 就是窗口本身): 组装后与每级复算三处同对窗口一线, 100K 仍只作触发门槛; 第三级预算仍取 ctx 派生目标线恒低于窗口保收敛
+#   2026-12-15 小欧 - final 生成摘要写回前加往次标签(北京老陈定): 生成非空后剥旧标签再前置往次标签(常量自带换行收尾)后存库, 下次 start 读锚先剥净重加不双层
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
 下个任务 start 零调用复用。本模块只编排, 摘要生成/模板/校验全复用 compaction 既有口径。
 """
 import asyncio
+import types
 from typing import Dict, List, Optional, Set, Tuple
 
 from app.logger import (
@@ -22,7 +27,6 @@ from app.logger import (
 from app.services.agent.agent_utils import (
     get_loop_trim_trigger_threshold,
     get_protected_rounds_from_config,
-    get_summary_overwindow_threshold,
     get_trim_trigger_max_tokens,
 )
 from app.services.agent.compaction.assembler import normalize_persisted_messages
@@ -37,6 +41,7 @@ from app.services.agent.compaction.summary import (
     remove_leading_summary_source_labels,
 )
 from app.services.agent.compaction.summary_prompt import load_summary_template_spec
+from app.services.agent.compaction_constants import SUMMARY_PREFIX_PREVIOUS
 from app.services.agent.fc_message_types import fc_atomic_units
 from app.services.agent.message_builder import MessageBuilder
 from app.services.agent.steps import FinalStep
@@ -105,6 +110,7 @@ def assemble_final_delta(agent) -> Tuple[str, List[Dict]]:
         logger.warning(f"[final_summary] 拼装跳过(task={getattr(agent, 'task_id', '')}): "
                        f"mode={meta.get('context_link_mode')!r} root={root_id!r} session={session_id!r}(须 linked 且三者齐全)")
         return "", []
+    logger.info(f"[final_summary] 开始组装(task={agent.task_id}): session={session_id} root={root_id}(加载锚点后至本任务转载段)")
     from app.services.chat.history_loader import (
         load_anchor_delta,  # 局部导入防包级环(与 summary 局部 import MessageBuilder 同惯例)
     )
@@ -113,13 +119,16 @@ def assemble_final_delta(agent) -> Tuple[str, List[Dict]]:
         logger.warning(f"[final_summary] 拼装跳过(task={agent.task_id}): 锚点增量加载未 ok(session={session_id}, root={root_id})")
         return "", []
     _anchor = _res.get("anchor") or {}
-    return (remove_leading_summary_source_labels(_anchor.get("summary") or ""),
-            normalize_persisted_messages(_res.get("messages") or [], drop_last_user=False))
+    _old_summary = remove_leading_summary_source_labels(_anchor.get("summary") or "")
+    _delta = normalize_persisted_messages(_res.get("messages") or [], drop_last_user=False)
+    logger.info(f"[final_summary] 组装完成(task={agent.task_id}): 旧摘要长={len(_old_summary)} 增量条数={len(_delta)} 增量token={MessageBuilder._estimate_tokens(_delta)}")
+    return _old_summary, _delta
 
 
 async def execute_final_compaction(agent) -> bool:
-    """编排执行: 拼装(assemble) → 判定(参数全部取真实值) → feed 三步处理(截详情→截参数→丢轮) → loop 模板摘要 → 写回本任务行。失败恒 False 不重试, 全程留痕。终态已落定后登记, 不设执行期取消复查(outcome=cancelled 三态同等进入) — 小欧 2026-12-15"""
+    """编排执行: 拼装(assemble) → 判定(能压才继续, 100K 触发线) → 独立活客户端 → 超窗 FC 处理(26 号文档 §五定序: 第一级切详情→参数截断→第二级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口) → loop 模板摘要 → 写回本任务行。失败恒 False 不重试, 全程留痕。终态已落定后登记, 不设执行期取消复查(outcome=cancelled 三态同等进入) — 小欧 2026-12-15"""
     _tid = getattr(agent, "task_id", "") or ""
+    _fresh = None
     try:
         _outcome = _final_outcome(agent)
         if _outcome not in ("completed", "failed", "cancelled"):
@@ -135,6 +144,7 @@ async def execute_final_compaction(agent) -> bool:
         _keep = get_protected_rounds_from_config()
         _trigger = get_trim_trigger_max_tokens()
         _linked = meta.get("context_link_mode") == "linked"
+        # 判断组装后的conv 的token 是否属于压缩摘要的标准+link+轮数大于保护FC的轮数
         if not should_final_compact(
                 linked=_linked,
                 fc_rounds=_rounds, delta_tokens=_tokens,
@@ -144,33 +154,47 @@ async def execute_final_compaction(agent) -> bool:
             return False
         logger.info(f"[final_summary] 判定通过(task={_tid}, outcome={_outcome}): "
                     f"rounds={_rounds}(>{_keep}) tokens={_tokens}(>{_trigger}) delta条数={len(delta)} 旧摘要长={len(anchor_summary or '')}")
+        # 独立活客户端(B): 任务终态已 close 快照, 从其模型配置派生携带私有池的新快照, 不复用已关闭句柄 → 治 UNKNOWN
+        _fresh = agent.llm_client.snapshot()
+        _mdl = getattr(_fresh, "llm_model", None)
+        logger.info(f"[final_summary] 独立客户端就绪(task={_tid}): model={getattr(_mdl, 'model', '')} provider={getattr(_mdl, 'provider', '')}")
+        # 超窗 FC 处理(按 26 号文档 §五定序, 不引 start 阶梯裁剪): 
+        # 第一级 use_tool_observation 切详情段 → 
+        # 第二级参数截断级 truncate_tool_call_args 截巨型参数保轮次 → 
+        # 第三级 keep_valuable_messages 按价值丢轮;
+        #   每级后复算 token 对判定线打 log; 判定线恒用裸窗口 ctx(北京老陈定: ctx 就是窗口本身, 不乘调节系数, 也不用 100K——100K 只在上方触发判定出现); 第二级预算=trim 目标线恒低于窗口, 处理后必然收敛到窗口线下, 才调 LLM。
         summary_fed_messages = delta
-        context_window_tokens = int(agent.message_builder.MAX_CONTEXT_TOKENS)
-        _over = get_summary_overwindow_threshold(context_window_tokens)
-        _fed_tokens = estimate_summary_fed_messages_tokens(summary_fed_messages)
-        if _fed_tokens > _over:
-            logger.info(f"[final_summary] 超窗进第一级(task={_tid}): fed_tokens={_fed_tokens} 超窗线={_over} 窗口={context_window_tokens} 条数={len(summary_fed_messages)}")
-            summary_fed_messages, _released = use_tool_observation(summary_fed_messages)  # 第一级: 整段切详情段(不改入参)
-            logger.info(f"[final_summary] 第一级后(task={_tid}): 释放={_released} 条数={len(summary_fed_messages)} fed_tokens={estimate_summary_fed_messages_tokens(summary_fed_messages)}")
-            if estimate_summary_fed_messages_tokens(summary_fed_messages) > _over:
-                summary_fed_messages = truncate_tool_call_args(summary_fed_messages)  # 参数截断级: 巨型参数先截保轮次(不丢轮, 与 start 阶梯第3级同原语)
-                logger.info(f"[final_summary] 参数截断后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={estimate_summary_fed_messages_tokens(summary_fed_messages)}")
-            if estimate_summary_fed_messages_tokens(summary_fed_messages) > _over:
-                # 第二级: 兜底丢轮(预算=trim 目标线恒低于超窗线: (窗口-缓冲-预留)口径的 get_loop_trim_trigger_threshold 小于窗口口径的 _over, 装箱目标必在判定线之下; estimator 与判定同尺)
-                _budget2 = get_loop_trim_trigger_threshold(context_window_tokens)
-                logger.info(f"[final_summary] 仍超窗进第二级(task={_tid}): 预算={_budget2} 条数={len(summary_fed_messages)}")
-                summary_fed_messages = keep_valuable_messages(summary_fed_messages, _budget2, estimate_summary_fed_messages_tokens)
-                _after2 = estimate_summary_fed_messages_tokens(summary_fed_messages)
-                logger.info(f"[final_summary] 第二级后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_after2} 预算={_budget2}")
-                if _after2 > _budget2:
-                    logger.warning(f"[final_summary] 第二级后仍超目标线(task={_tid}): fed_tokens={_after2} 预算={_budget2}, 放行生成并留证")
-        logger.info(f"[final_summary] 开始生成(task={_tid}): fed条数={len(summary_fed_messages)} "
-                    f"fed_tokens={estimate_summary_fed_messages_tokens(summary_fed_messages)} 旧摘要长={len(anchor_summary or '')} loop模板")
+        _ctx = int(agent.message_builder.MAX_CONTEXT_TOKENS)
+        _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
+        logger.info(f"[final_summary] 组装后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} ctx线={_ctx}")
+        if _cur > _ctx:
+            summary_fed_messages, _released = use_tool_observation(summary_fed_messages)
+            _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
+            logger.info(f"[final_summary] 第1级:切详情段后(task={_tid}): 释放={_released} 条数={len(summary_fed_messages)} fed_tokens={_cur} ctx线={_ctx}")
+        if _cur > _ctx:
+            summary_fed_messages = truncate_tool_call_args(summary_fed_messages)
+            _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
+            logger.info(f"[final_summary] 第2级:参数截断后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} ctx线={_ctx}")
+        if _cur > _ctx:
+            _target = get_loop_trim_trigger_threshold(int(agent.message_builder.MAX_CONTEXT_TOKENS))
+            summary_fed_messages = keep_valuable_messages(summary_fed_messages, _target, estimate_summary_fed_messages_tokens)
+            _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
+            logger.info(f"[final_summary] 第3级:按价值丢轮后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} 目标线={_target}(<ctx线{_ctx})")
+            if _cur > _target:
+                logger.warning(f"[final_summary] 第二级后仍超目标线(task={_tid}), 放行并留证")
+        logger.info(f"[final_summary] 开始生成(task={_tid}): fed条数={len(summary_fed_messages)} fed_tokens={_cur} 旧摘要长={len(anchor_summary or '')} loop模板")
+        _llm_shim = types.SimpleNamespace(
+            llm_client=_fresh,
+            _task_llm_model=getattr(agent, "_task_llm_model", None),
+            _step_emitter=getattr(agent, "_step_emitter", None),
+        )
         new_summary = await generate_merged_incremental_summary(
-            agent, summary_fed_messages, anchor_summary or None, template_spec=load_summary_template_spec(loop=True))
+            _llm_shim, summary_fed_messages, anchor_summary or None, template_spec=load_summary_template_spec(loop=True))
         if not new_summary:
             logger.warning(f"[final_summary] 跳过写回(task={_tid}): 生成摘要为空(LLM/校验层已留痕见上), 锚点不动")
             return False
+        # 写回前加往次标签(北京老陈定): 本任务行存带标签文本, 下个任务 start 读锚先剥净再按来源重加, 不双层
+        new_summary = SUMMARY_PREFIX_PREVIOUS + remove_leading_summary_source_labels(new_summary).lstrip("\n")
         logger.info(f"[final_summary] 生成完成(task={_tid}): 新摘要长={len(new_summary)}, 准备写回本任务行")
         from app.db import db as _db
         from app.services.chat import storage as _storage
@@ -184,3 +208,10 @@ async def execute_final_compaction(agent) -> bool:
     except Exception as e:
         logger.error(f"[final_summary] 执行失败(task={_tid}, 锚点不动): {type(e).__name__}: {e!r}", exc_info=True)
         return False
+    finally:
+        if _fresh is not None:
+            try:
+                await _fresh.close()
+                logger.info(f"[final_summary] 独立客户端已关闭(task={_tid})")
+            except Exception as _ce:
+                logger.warning(f"[final_summary] 关闭独立客户端失败(task={_tid}): {_ce}")

@@ -147,6 +147,7 @@
 # 2026-12-14 小欧 - 三审整改: _assemble_anchor_delta docstring 阈值函数参数称 (ctx) 改现行 context_window_tokens, 逻辑不变
 # 2026-12-15 小欧 - 头部历史三段条目按日期挪位 (2026-10-07 修复条、2026-10-08 裁定条、2026-10-25 降级条各归其时序位置, 内容原样保留)
 # 2026-12-15 小欧 - 头部历史归位续: 2026-10-19 摘要进度播报条自 2026-10-08 与 2026-10-12 之间移至 2026-10-14 与 2026-10-24 之间 (内容原样保留)
+# 2026-12-15 小欧 - 摘要标签格式改常量自带换行收尾(北京老陈定): _prefix_summary 不再额外加换行, 两标签渲染形态不变(标签一行、正文下一行顶格)
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -193,10 +194,11 @@ from app.services.agent.compaction_constants import (
 
 def _prefix_summary(summary: str, prefix: str) -> str:
     """给摘要文本加来源前缀, 全文只留一个来源标签 — 小欧 2026-10-24 / 2026-10-30 归一
-    2026-12-13 小欧 - 标签后加换行: 前端把标签贴「已注入摘要」标题行后, 正文首段(Earlier Tasks)换行顶格; lstrip 防多轮复用累积换行"""
+    2026-12-13 小欧 - 标签后加换行: 前端把标签贴「已注入摘要」标题行后, 正文首段(Earlier Tasks)换行顶格; lstrip 防多轮复用累积换行
+    2026-12-15 小欧 - 常量收尾自带换行(标签独占一行, 北京老陈定): 本函数不再额外加换行, 渲染形态与旧式一致"""
     if not summary:
         return summary
-    return prefix + "\n" + remove_leading_summary_source_labels(summary).lstrip("\n")
+    return prefix + remove_leading_summary_source_labels(summary).lstrip("\n")
 
 
 def _extract_summary_tail(src_msgs: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
