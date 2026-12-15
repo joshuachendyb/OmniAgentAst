@@ -12,13 +12,13 @@
 #   2026-12-15 小欧 - 终态压缩改用独立活客户端(从模型配置派生私有池快照, 不复用已 close 的任务快照, 治 UNKNOWN); 超窗 FC 处理按 26 号文档 §五定序(第一级 use_tool_observation 切详情→truncate_tool_call_args 截参数保轮→keep_valuable_messages 按价值丢轮, 每级后复算 ctx 口径 token 打 log, 末级预算恒低于 ctx 必然收敛), 不引 start 阶梯裁剪 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 超窗判定线改裸窗口 ctx(取消调节系数, 北京老陈定: ctx 就是窗口本身): 组装后与每级复算三处同对窗口一线, 100K 仍只作触发门槛; 第三级预算仍取 ctx 派生目标线恒低于窗口保收敛
 #   2026-12-15 小欧 - final 生成摘要写回前加往次标签(北京老陈定): 生成非空后剥旧标签再前置往次标签(常量自带换行收尾)后存库, 下次 start 读锚先剥净重加不双层
+#   2026-12-15 小欧 - 修 3 字段 SimpleNamespace 冒充真实 agent 致 LLM 链路缺 llm_call_count 等字段 AttributeError(final 恒失败): 改 _ClientOverride 委托包装(仅覆盖 llm_client, 其余属性反射真实 agent); 超窗第三级后仍超线文案随编号订正 — 小欧-2026-12-15
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
 下个任务 start 零调用复用。本模块只编排, 摘要生成/模板/校验全复用 compaction 既有口径。
 """
 import asyncio
-import types
 from typing import Dict, List, Optional, Set, Tuple
 
 from app.logger import (
@@ -125,6 +125,21 @@ def assemble_final_delta(agent) -> Tuple[str, List[Dict]]:
     return _old_summary, _delta
 
 
+class _ClientOverride:
+    """轻量委托包装: 仅覆盖 llm_client, 其余属性透传真实 agent — 小欧 2026-12-15
+
+    替代仅 3 字段的 SimpleNamespace: LLM 成功/失败链路经 _log_llm_response 读 agent.llm_call_count
+    等真实 agent 字段, 缺字段即 AttributeError 致 final 恒失败; 委托包装反射真实 agent, 后续链路
+    增读字段不再静默崩。
+    """
+    def __init__(self, base, client):
+        self._base = base
+        self.llm_client = client
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "_base"), name)
+
+
 async def execute_final_compaction(agent) -> bool:
     """编排执行: 拼装(assemble) → 判定(能压才继续, 100K 触发线) → 独立活客户端 → 超窗 FC 处理(26 号文档 §五定序: 第一级切详情→参数截断→第二级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口) → loop 模板摘要 → 写回本任务行。失败恒 False 不重试, 全程留痕。终态已落定后登记, 不设执行期取消复查(outcome=cancelled 三态同等进入) — 小欧 2026-12-15"""
     _tid = getattr(agent, "task_id", "") or ""
@@ -158,9 +173,9 @@ async def execute_final_compaction(agent) -> bool:
         _fresh = agent.llm_client.snapshot()
         _mdl = getattr(_fresh, "llm_model", None)
         logger.info(f"[final_summary] 独立客户端就绪(task={_tid}): model={getattr(_mdl, 'model', '')} provider={getattr(_mdl, 'provider', '')}")
-        # 超窗 FC 处理(按 26 号文档 §五定序, 不引 start 阶梯裁剪): 
-        # 第一级 use_tool_observation 切详情段 → 
-        # 第二级参数截断级 truncate_tool_call_args 截巨型参数保轮次 → 
+        # 超窗 FC 处理(按 26 号文档 §五定序, 不引 start 阶梯裁剪):
+        # 第一级 use_tool_observation 切详情段 →
+        # 第二级参数截断级 truncate_tool_call_args 截巨型参数保轮次 →
         # 第三级 keep_valuable_messages 按价值丢轮;
         #   每级后复算 token 对判定线打 log; 判定线恒用裸窗口 ctx(北京老陈定: ctx 就是窗口本身, 不乘调节系数, 也不用 100K——100K 只在上方触发判定出现); 第二级预算=trim 目标线恒低于窗口, 处理后必然收敛到窗口线下, 才调 LLM。
         summary_fed_messages = delta
@@ -181,13 +196,9 @@ async def execute_final_compaction(agent) -> bool:
             _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
             logger.info(f"[final_summary] 第3级:按价值丢轮后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} 目标线={_target}(<ctx线{_ctx})")
             if _cur > _target:
-                logger.warning(f"[final_summary] 第二级后仍超目标线(task={_tid}), 放行并留证")
+                logger.warning(f"[final_summary] 第三级后仍超目标线(task={_tid}), 放行并留证")
         logger.info(f"[final_summary] 开始生成(task={_tid}): fed条数={len(summary_fed_messages)} fed_tokens={_cur} 旧摘要长={len(anchor_summary or '')} loop模板")
-        _llm_shim = types.SimpleNamespace(
-            llm_client=_fresh,
-            _task_llm_model=getattr(agent, "_task_llm_model", None),
-            _step_emitter=getattr(agent, "_step_emitter", None),
-        )
+        _llm_shim = _ClientOverride(agent, _fresh)
         new_summary = await generate_merged_incremental_summary(
             _llm_shim, summary_fed_messages, anchor_summary or None, template_spec=load_summary_template_spec(loop=True))
         if not new_summary:
