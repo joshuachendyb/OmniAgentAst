@@ -740,9 +740,10 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         _item("tuning.compaction.summary_template_filename_start", "text", "摘要模板文件名(任务前)",
               "compaction_summary_template_start.txt",
               notice="任务开始前压缩摘要的模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置 start 模板并告警"),
-        _item("tuning.compaction.summary_template_filename_loop", "text", "摘要模板文件名(任务中)",
+        # 2026-12-15 小欧 - 注释准确性整改: loop 键说明由「任务执行中增量」订正为现行语义「final 收尾总结」, 任务中标签改为任务收尾 — 小欧-2026-12-15
+        _item("tuning.compaction.summary_template_filename_loop", "text", "摘要模板文件名(任务收尾)",
               "compaction_summary_template_loop.txt",
-              notice="任务执行中增量压缩摘要的模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置 loop 模板并告警"),
+              notice="任务收尾(final)时对前期工作做收官总结的模板文件名，位于程序目录 promptassets/ 下；只填文件名（不填路径）。文件缺失或格式不正确时自动回退内置 loop 模板并告警"),
         # 子Agent边界文件名已迁入 system 组「工具」小节(键 tool_subagent_baseline_filename) — 小欧-2026-12-12
         # --- 流连接与缓存（保活/任务保留/结果缓存/会话显示名缓存/事件流水保留，5 键；原名 stream_task）---
         _item("tuning.live_front.heartbeat_interval", "float", "保活间隔(秒)", 25.0, range_=[5, 25],
