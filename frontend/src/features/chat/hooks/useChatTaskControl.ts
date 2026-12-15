@@ -19,6 +19,7 @@
 //   与 SubmitActions 置灰共用 hasPendingInteraction 单一真源, UI 绕过也拦得住 — 小欧-2026-11-19
 // 编辑历史: 2026-11-19 小欧 - 暂停即时提示改本地文案「正在暂停…当前步骤输出完成后生效」(轮边界挂起语义),
 //   不再用后端 result.message, 不接返回值 — 小欧-2026-11-19
+// 编辑历史: 2026-12-16 小欧 - 取消提示收口(北京老陈定案): 删点击瞬间「正在取消任务...」info 叠弹, 只保留 stop 结果提示(成功/失败各一条) — 小欧-2026-12-16
 
 /**
  * useChatTaskControl Hook - 任务取消与暂停控制
@@ -162,9 +163,7 @@ export const useChatTaskControl = (
     try {
       if (taskIdToCancel) {
         try {
-          showTaskControlInfo('正在取消任务...');
-
-          // ✅【方案1】立即更新UI状态，给用户即时反馈
+          // ✅【方案1】立即更新UI状态，给用户即时反馈（不再弹「正在取消」info，结果由 stop 返回后单条呈现）
           resetUiFlags();
 
           // [63] 5.14 v1.29：停止任务收口 chatStreamStore.stop——内部 taskControlApi.cancel 确认终态，
