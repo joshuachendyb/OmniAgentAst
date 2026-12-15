@@ -5,6 +5,8 @@
 #   2026-12-15 小欧 - 二次核查整改: assemble 改读 load_anchor_delta dict 口径; delta 空/生成空/写回失败三处静默返回补留痕(每次跳过/失败均写回留痕) — 小欧-2026-12-15
 #   2026-12-15 小欧 - 留痕统一改标准 logger(禁 log_print): 登记/拼装/判定/两级feed/生成/写回/异常全链路带 task_id 与判定值, 静默返回点全覆盖 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 判定改转载后口径: 先加载锚点后下一任务步起至当前步的转载段, 再对整段 delta 同时判定 token 与 FC 轮数 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 口径订正: 新建条目写回紧邻前任务行系草案旧述, 现行以写回本任务行成锚为准 — 小欧-2026-12-15
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
@@ -13,7 +15,7 @@ final 后异步增量压缩, 写回本任务行成锚点,
 import asyncio
 from typing import Dict, List, Optional, Set, Tuple
 
-from app.logger import logger  # 标准 logger 留痕(禁 log_print), 内容必带 task_id 与判定值
+from app.logger import logger  # 标准 logger 留痕(禁 log_print), 内容必带 task_id 与判定值 — 小欧-2026-12-15
 from app.services.agent.agent_utils import (
     get_loop_trim_trigger_threshold,
     get_protected_rounds_from_config,
@@ -84,22 +86,14 @@ def should_final_compact(*, linked: bool, has_final: bool, fc_rounds: int, delta
     return bool(linked and has_final and fc_rounds > keep_rounds and delta_tokens > trigger_max_tokens)
 
 
-def _task_fc_rounds(delta: List[Dict]) -> int:
-    """拼装增量中本任务段的 FC 轮数(fc_atomic_units 正规切分, 以末条 user 为界数其后 FC 组) — 小欧 2026-12-15"""
-    _last_user = -1
-    for i in range(len(delta) - 1, -1, -1):
-        if delta[i].get("role") == "user":
-            _last_user = i
-            break
-    if _last_user < 0:
-        return 0  # 无 user 消息无法定本任务段界, 保守计 0(现行加载下本任务 user 恒在增量内, 该分支为防御)
+def _delta_fc_rounds(delta: List[Dict]) -> int:
+    """转载后整段 delta 的 FC 轮数(fc_atomic_units 正规切分, 纯文本最终答复不计数) — 小欧 2026-12-15"""
     return sum(1 for _u in fc_atomic_units(delta)
-               if _u and _u[0] >= _last_user
-               and delta[_u[0]].get("role") == "assistant" and delta[_u[0]].get("tool_calls"))
+               if _u and delta[_u[0]].get("role") == "assistant" and delta[_u[0]].get("tool_calls"))
 
 
 def assemble_final_delta(agent) -> Tuple[str, List[Dict]]:
-    """输入拼装(与 start 同一 conv 组装函数链): load_anchor_delta 加载(内部锚点查询+按界加载与 start 现状逐字同源, 返回 raw), 再以 start 同参数走 strip 两函数归一 — 小欧 2026-12-15"""
+    """输入拼装(与 start 同一 conv 组装函数链): load_anchor_delta 加载(内部锚点查询+按界加载与 start 现状逐字同源, 返回 raw), 再以 start 同参数走 normalize_persisted_messages 与 remove_leading_summary_source_labels 归一 — 小欧 2026-12-15"""
     meta = getattr(agent, "_start_meta", None) or {}
     root_id = meta.get("context_root_task_id") or ""
     session_id = meta.get("session_id") or ""
@@ -130,7 +124,7 @@ async def execute_final_compaction(agent) -> bool:
             logger.warning(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): delta 为空(拼装无增量或被上游跳过, 见上行拼装日志), 锚点不动")
             return False
         meta = getattr(agent, "_start_meta", None) or {}
-        _rounds = _task_fc_rounds(delta)
+        _rounds = _delta_fc_rounds(delta)
         _tokens = MessageBuilder._estimate_tokens(delta)
         _keep = get_protected_rounds_from_config()
         _trigger = get_trim_trigger_max_tokens()

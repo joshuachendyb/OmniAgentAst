@@ -29,6 +29,7 @@
 # 2026-12-15 小欧 - load_anchor_delta 返回值改 dict 口径 {ok,anchor,messages}(原 tuple 形态与现行口径不一致, 两调用方同步改读键) — 小欧-2026-12-15
 # 2026-12-15 小欧 - load_anchor_delta 参数缺失/无任务行定界失败补 logger.warning, 成功补 debug(锚点任务/上下界/条数), 供 start/final 两调用方定位静默跳过 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 锚点与转载尾口径订正: 锚点为同链带摘要最近前序任务行, 下界为其后下一任务首条; 上界为转载时刻 DB 尾排他哨兵(start 尾在当前 pair 前, final 尾在末个已落库 step 后), 两路同一区间加载 — 小欧-2026-12-15
 """
 history_loader — 会话历史加载(多轮上下文DB读取)
 
@@ -225,8 +226,9 @@ def load_chain_messages_in_id_range(session_id: str, context_root_task_id: Optio
       2026-10-02 小欧 - 链模式形参废止，开关改由 context_root_task_id 承载——
         None(link 关): 直接返回[](从零,不带历史,防误灌,等价原 independent);
         非空(link 开): 沿"链根任务首条user消息id → 本任务用户消息id前"范围加载(BETWEEN 下界 AND 上界),链外消息不进LLM;
-      upper_message_id=本任务user消息id(上界,由 orchestrator _user_msg_id 闭包注入;设计1643 SQL语义要求,签名补充该参)
-      2026-10-14 小欧: 增 lower_message_id 可选下界(缺省 None=老行为; 增量传锚点 uid+1, 下界语义 cum.id>=该值)。 — 小欧-2026-10-14"""
+      upper_message_id=排他上界(start 传本任务 uid 不含本任务整轮; final 经 load_anchor_delta 定为下一链任务首条 uid 或本任务追加上界)
+      2026-10-14 小欧: 增 lower_message_id 可选下界(缺省 None=老行为; 增量传锚点 uid+1, 下界语义 cum.id>=该值)。 — 小欧-2026-10-14
+      现行口径订正: 增量下界为锚点之后下一任务首条 uid(get_chain_summary_anchor 的 delta_lower_message_id), 非锚点 uid+1; 上界为转载时刻 DB 尾排他哨兵, 区间内 pair 加载其已落库 steps 至尾 pair 最后一个 step。 — 小欧-2026-12-15"""
     # link 关闭(链根为空)即无链可沿: 不装任何历史 — 小欧 2026-10-02
     if not context_root_task_id:
         return []
@@ -311,13 +313,17 @@ def load_anchor_delta(session_id: str, context_root_task_id: str, current_task_i
     """锚点增量同源加载(与 start 现状逐字同源): 锚点查询定下界 + 按界加载返回 raw 消息 — 小欧 2026-12-15
 
     start(include_current=False, upper 传闭包 _user_msg_id) 与
-     final(True, upper=None 查行+1) 共用同一实现。
+     final(True, upper=None 查行定界) 共用同一实现与同一哨兵语义: 上界恒为转载时刻 DB 尾之后
+     第一条 cum.id, 区间内 pair 加载其已落库 steps, 尾 pair 的最后一个已落库 step 即段尾。
+     start 哨兵为当前 uid(尾在当前 pair 之前); final 哨兵为下一链任务首条 uid(已启动)或
+     本任务已绑定追加行最大 id+1(未启动), 故 final 尾在当前任务最后一个已落库 step 之后。
     返回 {"ok": bool, "anchor": Optional[dict], "messages": raw 列表}:
       ok=False 表示参数缺失或上界无法定界(查不到当前任务行), 调用方按各自兜底处理(start 走现行全量老路, final 整条跳过);
       anchor=None 且 ok=True 表示无锚(messages 为根起全量段), 由调用方分流, 不与失败混同。
     归一不在本函数: 调用方走 normalize_persisted_messages/remove_leading_summary_source_labels(与 start 同一函数、同一参数)。
-    upper_message_id 显式传入时以其为准且 include_current 失效; 缺省时查当前行 uid, upper = uid + (1 if include_current else 0)。
-    下界均取 anchor[delta_lower_message_id](锚点 uid+1), 无锚点为 None(根起全量)。
+    upper_message_id 显式传入时以其为准且 include_current 失效; 缺省时查当前行 uid,
+    start 上界 = uid(不含本任务整轮), final 上界见上(下一链任务首条 uid 或本任务追加最大 id+1)。
+    下界均取 anchor[delta_lower_message_id](锚点之后下一任务首条 uid), 无锚点为 None(根起全量)。
     """
     if not session_id or not context_root_task_id or not current_task_id:
         logger.warning(f"[load_anchor_delta] 参数缺失返未 ok: session={session_id!r} root={context_root_task_id!r} current={current_task_id!r}")
@@ -331,7 +337,26 @@ def load_anchor_delta(session_id: str, context_root_task_id: str, current_task_i
             if not _row or _row[0] is None:
                 logger.warning(f"[load_anchor_delta] 无当前任务行无法定界返未 ok: current={current_task_id} root={context_root_task_id}(final 整条跳过/start 老路兜底)")
                 return {"ok": False, "anchor": None, "messages": []}  # 无当前任务行无法定界, 整条跳过不猜
-            _upper = int(_row[0]) + (1 if include_current else 0)
+            _uid = int(_row[0])
+            if include_current:
+                # 2026-12-15 小欧 - final 上界: 下一链任务已启动取其首条 uid 为界(不含下任务),
+                #   未启动取本任务已绑定追加行最大 id+1(插话文本装入); 两者皆无回落 uid+1 — 小欧-2026-12-15
+                _next = conn.execute(
+                    "SELECT MIN(user_message_id) FROM chat_tasks "
+                    "WHERE context_root_task_id = ? AND user_message_id IS NOT NULL AND user_message_id > ?",
+                    (context_root_task_id, _uid),
+                ).fetchone()
+                if _next and _next[0] is not None:
+                    _upper = int(_next[0])
+                else:
+                    _app = conn.execute(
+                        "SELECT MAX(id) FROM chat_user_message WHERE session_id = ? AND task_id = ?",
+                        (session_id, current_task_id),
+                    ).fetchone()
+                    _upper = (int(_app[0]) + 1) if (_app and _app[0] is not None) else _uid + 1
+                    _upper = max(_upper, _uid + 1)
+            else:
+                _upper = _uid
         else:
             _upper = int(upper_message_id)
     _lower = _anchor["delta_lower_message_id"] if _anchor else None

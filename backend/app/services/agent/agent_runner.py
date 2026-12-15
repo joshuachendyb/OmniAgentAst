@@ -228,7 +228,7 @@
 # 2026-12-15 小欧 - 二次核查整改: load_anchor_delta 改 dict 口径同步读键; final 登记自 react_loop 收尾移回本层终态落库成功后单点(_finalize_cycle 时末步与最终答复未落库, 异步拼装查 DB 必缺尾) — 小欧-2026-12-15
 # 2026-12-15 小欧 - 整改: _build_history_context 恢复空参守卫(session/db_ops/兜底回调任缺返 {}), docstring 口径改为 load_anchor_delta/load_previous — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
-
+# 2026-12-15 小欧 - final 登记补回填门禁: 最终答复回填成功标志随终态落库置位, 终态成功且回填成功才登记 — 小欧-2026-12-15
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -1012,6 +1012,7 @@ async def run_agent_in_background(
                     _last = current_execution_steps[-1]  # 末条 final 取错误, 避免伪 _final_err_type/_final_err_msg
                     _err_type, _err_msg = str(_last.get("error_type") or ""), str(_last.get("error_message") or "")
                 # 落库 offload 出事件循环(后端卡死修复 小欧 2026-08-24): DB 部分(update_task+回填chat_user_message)进 atxn 子线程
+                _final_backfill_ok = {"ok": False}  # 2026-12-15 小欧 - 最终答复回填成功标志(atxn 子线程写, 登记门禁读; 回填失败不登记防缺尾写锚) — 小欧-2026-12-15
                 def _finalize_task_db(conn):
                     # 小欧 2026-11-17: 收尾从 steps 派生工具触达路径(后端权威,
                     #   与前端 roundHits 同源同口径), 经 update_task 写 tool_paths_json 列;
@@ -1060,7 +1061,9 @@ async def run_agent_in_background(
                                         if (_tf_p and _tf_m) else None,
                             accumulated_usage=safe_json_dumps(getattr(agent, "accumulated_usage", None)),
                         )
+                        _final_backfill_ok["ok"] = True
                     except Exception as _um_e:
+                        _final_backfill_ok["ok"] = False
                         logger.warning(f"[Runner] 回填chat_user_message final失败(task={task_id}): {_um_e}")
                 # 终态必达防二次cancel(_persist_final 小欧 2026-08-24)
                 # 2026-09-04 小欧 方案一: try/finally 保证无论 status 落库成败, 终态 SSE 必达——
@@ -1081,15 +1084,15 @@ async def run_agent_in_background(
                     _fs_outcome = getattr(agent, "status", None)
                     _fs_outcome = _fs_outcome.value if _fs_outcome is not None else "failed"
                     await _publish_final_stats(agent, _fs_outcome)
-                    # 2026-12-15 小欧 - final 压缩登记(唯一触发点): 终态步骤与最终答复已落库成功后才登记, 异步拼装查 DB 不缺尾; 落库失败不登记(下次 start 老路兜底), 登记失败只告警不影响终态 — 小欧-2026-12-15
-                    if _final_db_ok and agent is not None:
+                    # 2026-12-15 小欧 - final 压缩登记(唯一触发点): 终态步骤与最终答复均已落库成功后才登记, 异步拼装查 DB 不缺尾; 任一失败不登记(下次 start 老路兜底), 登记失败只告警不影响终态 — 小欧-2026-12-15
+                    if _final_db_ok and _final_backfill_ok.get("ok") and agent is not None:
                         try:
                             from app.services.agent.compaction.final_summary import register_final_compaction
                             register_final_compaction(agent)
                         except Exception as _reg_e:
                             logger.warning(f"[final_summary] 登记失败(终态不受影响): {type(_reg_e).__name__}: {_reg_e!r}", exc_info=True)
                     elif agent is not None:
-                        logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 终态未落库成功(_final_db_ok=False), 下次 start 老路兜底")
+                        logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 终态未落库成功(_final_db_ok={_final_db_ok})或最终答复回填未成功(ok={_final_backfill_ok.get('ok')}), 下次 start 老路兜底")
                 # 文件A/B footer(终态回填 end_time/status/record_count) — 小欧 2026-08-23
                 #   非DB文件写, 移出DB事务块(后端卡死修复 offload 小欧 2026-08-24):
                 #   成功路径等价; 失败路径更稳——旧代码 footer 写失败会连坐回滚整个 update_task 事务,

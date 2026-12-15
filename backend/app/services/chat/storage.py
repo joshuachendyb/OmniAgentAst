@@ -158,6 +158,7 @@
 # 2026-12-13 小欧 - 在跑任务轻量行补目标对象: list_running_tasks/get_task_status 改带 user_input
 #   并在服务端截断为首个非空行前80字 user_input_preview(不下发全文); updated_at 保留供前端后续优化
 # 2026-12-14 小欧 - docstring 调用方旧名同步 load_chain_messages_in_id_range (前次改名漏登本文件历史, 仅注释修正逻辑不变)
+# 2026-12-15 小欧 - 锚点下界改锚点后下一任务首条 uid 并订正锚点任务定义: 同链带摘要最近前序任务行, 下界排除锚点任务本身及其追加行 — 小欧-2026-12-15
 """
 storage — 会话存储业务逻辑
 从 conversation_storage.py 移入
@@ -773,14 +774,17 @@ def get_chain_summary_anchor(conn: Connection, *, context_root_task_id: str, cur
     """取同链内最近的**非空摘要锚点**(摘要实际覆盖上界所在的任务行) — 小欧 2026-10-14
 
     linked 增量摘要(锚点复用): 每次 link 启动不再全量重压, 而是找到上次压出来的那份摘要,
-    只把"锚点之后新长出来的对话"再压一次。故锚点 = 链内 task_summary 非空且 user_message_id
-    有效、且比当前任务早的最后一条任务行(user_message_id 即该任务在链里的位置序)。
+    只把"锚点之后新长出来的对话"再压一次。故锚点任务 = 同一 context_root_task_id 链内、
+    task_id != 当前任务、task_summary 非空、user_message_id 有效且早于当前任务的任务行中,
+    按 user_message_id 倒序第一行(带摘要的最近前序任务行, 非任意带摘要行); 其摘要覆盖锚点
+    任务本身至其最后一个已落库 step, 故转载下界从锚点之后下一任务首条起。
 
     返回 None 表示无锚点(首次 link / 旧库无摘要 / 锚点行已被删) —— 调用方按"无锚点老路"处理,
     即全量判定压缩, 行为与改造前完全一致(零退化, 不新增任何失败分支)。
 
-    返回 delta_lower_message_id = 锚点 uid+1 = 增量段的加载下界(cum.id 开区间下端), 调用方直传
-    history_loader 即可, 无需自己算偏移(下界开闭语义权威归本函数, 不外泄)。 — 小欧 2026-10-14
+    返回 delta_lower_message_id = 锚点之后下一任务的首条 uid(无下一任务行时防御回落锚点 uid+1) = 转载段加载下界
+    (cum.id>=该值, 闭下界; 同时排除锚点任务首条及其运行中追加行), 调用方直传 history_loader 即可,
+    无需自己算偏移(下界语义权威归本函数, 不外泄)。 — 小欧 2026-10-14; 2026-12-15 小欧 改转载起点口径
     """
     row = conn.execute(
         "SELECT task_id, task_summary, user_message_id FROM chat_tasks "
@@ -792,11 +796,20 @@ def get_chain_summary_anchor(conn: Connection, *, context_root_task_id: str, cur
     ).fetchone()
     if not row:
         return None
+    _anchor_uid = row["user_message_id"]
+    _next = conn.execute(
+        "SELECT MIN(user_message_id) FROM chat_tasks "
+        "WHERE context_root_task_id = ? AND user_message_id IS NOT NULL AND user_message_id > ?",
+        (context_root_task_id, _anchor_uid),
+    ).fetchone()
+    # 2026-12-15 小欧 - 转载起点为锚点之后下一任务首条 uid: 锚点任务运行中追加行 id 亦大于锚点 uid,
+    #   只用 uid+1 会把追加行及其逐行终答复重复装入 delta, 故下界抬至下一任务首条 — 小欧-2026-12-15
+    _lower = int(_next[0]) if (_next and _next[0] is not None) else _anchor_uid + 1
     return {
         "task_id": row["task_id"],
         "summary": row["task_summary"],
-        "user_message_id": row["user_message_id"],
-        "delta_lower_message_id": row["user_message_id"] + 1,
+        "user_message_id": _anchor_uid,
+        "delta_lower_message_id": _lower,
     }
 
 

@@ -51,6 +51,7 @@
 # 2026-12-14 小欧 - 三审整改: validate 的 template_spec 改必填关键字参(删 None 缺省陷阱, 与 _summary_has_all_sections 必填同源, 调用方同步改名参); 往次摘要注入改走 SUMMARY_PREFIX_PREVIOUS 常量(原硬编码字面量); 两生成函数 docstring 旧域 react_cycle 改现行 start_step — 小欧-2026-12-14
 # 2026-12-15 小欧 - spec链整改: template_spec 补类型注解, 两生成函数共用 feed 公共构造, 校验留痕改标准 logger, 空段清单判不齐全 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释准确性整改: 段标记收口注释改可变段数表述(原写死七段), 校验只按一级段名清单的口径在 _summary_has_all_sections docstring 写明 — 小欧-2026-12-15
+# 2026-12-15 小欧 - feed 出口剥离内部键: _build_summary_request_messages 剔除下划线前缀键后构造请求, 原消息不改 — 小欧-2026-12-15
 """compaction.summary — 整段历史摘要生成 + 增量消息并入旧摘要生成 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「摘要生成与校验」(调 LLM, 产出摘要文本, 不破坏原库)。
@@ -61,14 +62,14 @@ from typing import Dict, List, Optional
 from app.config import (
     get_config,  # 小欧 2026-09-23 compaction配置化读 tuning.compaction.summary_feed_max_chars
 )
-from app.logger import logger  # 标准 logger 留痕(与 final 全链路同一出口, 禁 log_print)
+from app.logger import logger  # 标准 logger 留痕(与 final 全链路同一出口, 禁 log_print) — 小欧-2026-12-15
 from app.services.agent.compaction_constants import (
     SUMMARY_MIN_CHARS,
     SUMMARY_PREFIX_CURRENT,
     SUMMARY_PREFIX_PREVIOUS,
     SUMMARY_TOOL_CONTENT_MAX_CHARS,
 )
-from app.services.agent.compaction.summary_prompt import SummaryTemplateSpec  # 类型单源(模板快照 dataclass)
+from app.services.agent.compaction.summary_prompt import SummaryTemplateSpec  # 类型单源(模板快照 dataclass) — 小欧-2026-12-15
 from app.services.agent.llm_call import (
     call_llm_text_task,  # 2026-10-20 16:2x 小欧 通用纯文本调用迁至 llm_call(SRP归位, 北京老陈裁定), 本模块改薄引用
 )
@@ -76,7 +77,7 @@ from app.services.agent.llm_call import (
 # 收尾指令单源: template_spec.tail_user(来自 summary_prompt 模板 %%TAIL%% 之下, 缺省为内建同值) — 小欧-2026-12-11
 
 
-# 七段(时代)标记已收口到 summary_prompt: 段清单/段正则由模板加载结果(template_spec)运行时提供(段数由模板定义, 本模块不写死), 本模块不持有副本。
+# 段标记已收口到 summary_prompt: 段清单/段正则由模板加载结果(template_spec)运行时提供(段数由模板定义, 本模块不写死), 本模块不持有副本 — 小欧-2026-12-15
 # 2026-10-12~2026-11-01 的段名演进史见 summary_prompt.py 头部; 2026-12-11 小欧 删本地 _SUMMARY_SECTIONS 死副本(单源) — 小欧-2026-12-11
 _REFUSAL_PREFIXES = ("抱歉", "对不起", "很抱歉")
 
@@ -89,7 +90,7 @@ def _summary_has_all_sections(text: str, template_spec: SummaryTemplateSpec) -> 
     任一方法找全段名清单即通过。"""
     sections = template_spec.sections
     if not sections:
-        return False  # 空段清单永不判齐全(防空清单的 all() 恒真放行任意文本)
+        return False  # 空段清单永不判齐全(防空清单的 all() 恒真放行任意文本) — 小欧-2026-12-15
     found = {m.group(1).lower() for m in template_spec.section_re.finditer(text)}
     if found == {s.lower() for s in sections}:
         return True
@@ -148,16 +149,18 @@ def _build_summary_request_messages(messages: List[Dict], tool_content_max_chars
     适用场景: 两个摘要函数构造请求消息 + estimate_summary_fed_messages_tokens 估请求体积, 三处同一截断口径。
     使用方法: 传消息列表 + 单条 tool 截断上限, 返回新列表(元素浅拷贝, 不改入参)。
     输入: messages 消息列表; tool_content_max_chars 单条 tool content 的字符上限。
-    输出: List[Dict] —— tool 的 content 截断, 其余角色 content 归一为 str(空值→空串)。
+    输出: List[Dict] —— tool 的 content 截断, 其余角色 content 归一为 str(空值→空串); 内部标记键(下划线前缀)一律剥离不进 feed, 原消息不改。
     关联逻辑: 原截断循环在两个摘要函数各写一份(同规则),
       现收口此处(DRY); 门限判定必须同口径, 否则原文估大→误判超窗→白裁早段轮次。
+      剥离口径与运行时 prepare_messages_for_llm 一致(_raw/_compressed 等只留内部列表, 不上 wire) — 小欧 2026-12-15
     """
     out: List[Dict] = []
     for msg in messages:
         content_text = str(msg.get("content", ""))
         if msg.get("role") == "tool":
             content_text = content_text[:tool_content_max_chars]
-        out.append({**msg, "content": content_text})
+        out.append({k: v for k, v in msg.items() if not k.startswith("_")})
+        out[-1]["content"] = content_text
     return out
 
 

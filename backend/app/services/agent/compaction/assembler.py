@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-#   2026-08-17 小健 新建: 14.9.2 目录树【待补代码】装配线 + 14.9.6 K3 trim_orphan_pairs_proactive
-#   2026-08-17 小健 补全: 各函数 docstring 补全适用场景/使用方法/前置条件/输入输出(043ed9c54)
+#   2026-08-17 小健 新建: 装配线 + 配对修剪 trim_orphan_pairs_proactive
+#   2026-08-17 小健 补全: 各函数 docstring 补全适用场景/使用方法/前置条件/输入输出
 #   2026-08-17 小健 改名: extract_new_block→get_new_messages_since, trim_orphan_pairs_proactive→remove_dangling_tool_calls;
 #                        模块职责/函数引用/与 prune 协同描述同步(编辑历史保留原名)
 #   2026-10-08 小欧 - remove_dangling_tool_calls 双向剪孤儿: 原 tool 侧判据恒真(seen_ids 由同一份 messages 的
@@ -29,15 +29,16 @@
 #   2026-12-14 小欧 - remove_dangling 空 id 收口: id/tool_call_id 判据由「is not None」改 bool 非空(None 与 "" 同判畸形剪除), 与 _calls_complete「id 非空」docstring 同口径; strip 以 "" 作缺省 id 的配对不再直达 provider(case 坐实后整改)。
 #   2026-12-14 小欧 - 公开化改名: strip_history_msgs→normalize_persisted_messages (参数 prev→persisted_messages), 自 start_step 迁入 remove_leading_summary_source_labels 并公开 (名副其实, 逻辑不变, 调用方同步改)
 #   2026-12-14 小欧 - remove_leading_summary_source_labels 迁出至 compaction.summary (摘要文本归一归摘要引擎域, 本模块只留消息归一与配对修剪, 调用方同步改)
-#   2026-12-14 小欧 - 三审整改: remove_dangling 畸形收口补齐(顶层非 dict 跳过、不可哈希 id 判畸形、合法调用中剥离畸形元素保 content 与完整调用, 半残同删不变); normalize 顶层非 dict 跳过; 头部职责与 docstring 补 normalize、final 共用改如实表述 — 小欧-2026-12-14
+#   2026-12-14 小欧 - 畸形收口补齐: remove_dangling 顶层非 dict 跳过、不可哈希 id 判畸形、合法调用中剥离畸形元素保 content 与完整调用, 半残同删不变; normalize 顶层非 dict 跳过; 头部职责与 docstring 补 normalize、final 共用改如实表述 — 小欧-2026-12-14
+#   2026-12-15 小欧 - drop_last_user 说明补 final 形态: final 段含本任务整轮, 本任务首条 user 同样必须保留, 与 start 同参数同理由 — 小欧-2026-12-15
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
 职责(SRP): 仅承载「装配」四步:
   - split_history_window: 按 tail_start 切出 {old_head, tail_part, absolute_tail_start}
   - inject_compressed_summary: 用摘要 assistant 消息替换 old_head, 保 system + 摘要 + tail + 最新 task
-  - remove_dangling_tool_calls: FC 配对前置修剪(K3, 设计文档 [4] 14.9.6 K3)
+  - remove_dangling_tool_calls: FC 配对前置修剪
     + shrink_to_budget: 阶梯循环收缩到 token 预算(每级后复检, 达标即停, 全程零 LLM)
-  - normalize_persisted_messages: 持久化消息归一(畸形 tool_calls 剥离 + 末尾剪孤儿, start 全量/增量共用) — 小欧-2026-12-14 三审整改补列
+  - normalize_persisted_messages: 持久化消息归一(畸形 tool_calls 剥离 + 末尾剪孤儿, start 全量/增量与 final 共用) — 小欧-2026-12-14
 装配语义: tail_start 之后原样保留、之前被摘要覆盖; FC 配对修剪保完整。
 
 装配只编排注入/保留, 摘要生成归 summary; K3 复用既有 _trim_fc_pairs 思路(不重造);
@@ -155,7 +156,7 @@ def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:
     # 2026-12-14 小欧: 畸形元素收口 — id/tool_call_id 为空(None 或 "") 不得在集合中互等放行(原畸形对直达
     #   provider); 非 dict 调用元素同判畸形(直接调用本函数时未经 strip 预过滤); 判据用 bool 与
     #   _calls_complete docstring「id 非空」同口径, strip 以 "" 作缺省 id 时在此一并被剪 — 小欧-2026-12-14
-    # 2026-12-14 小欧 三审整改: 顶层非 dict 元素跳过(原 .get 直崩)、不可哈希 id 判畸形(原入集合 TypeError);
+    # 2026-12-14 小欧 畸形收口: 顶层非 dict 元素跳过(原 .get 直崩)、不可哈希 id 判畸形(原入集合 TypeError);
     #   合法调用集内剥离畸形元素只删坏元素(保 content 与完整调用), 全部畸形则回退 content;
     #   半残(合法调用缺结果)整条同删不变。 — 小欧-2026-12-14
     if not isinstance(messages, list):
@@ -216,15 +217,16 @@ def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user:
     """把持久化原始消息归一成可喂 LLM 的规范消息(校验+剔除畸形+剪孤儿) — 小欧 2026-10-14; 2026-12-14 改名(原 strip_history_msgs, 名副其实)
 
     适用场景: ① 全量注入历史构建; ② 增量摘要的 delta 段(drop_last_user=False);
-              ③ final 压缩增量拼装的归一落点(final_summary 尚未落码, 落码时复用本实现, 防两处漂移) — 小欧-2026-12-14 三审整改如实表述。
+              ③ final 压缩增量拼装的归一落点(final_summary 已落码复用本实现, 防两处漂移)。
     使用方法: 传持久化原始消息列表(+是否丢末条 user), 返回规范消息列表。
     规则: tool_calls 逐元素 isinstance 校验(非 dict 剥离, 防 provider 400); 末尾统一剪孤儿。
 
     drop_last_user 语义:
       - True(全量路径): 丢末条 user。原设计意图=防与本轮 task 重复, 全量加载上界已排除本轮
         提问, 故末条 user 实为"上一轮提问", 沿用丢弃以保持与改造前 100% 一致。
-      - False(delta 路径): **必须保留**。delta 段同样不含本轮提问(同一下一上界), 其末条 user
-        是链内真实发生的提问; 若照丢, delta 被整段掏空 → 上一轮对话凭空消失。 — 小欧-2026-10-14
+      - False(delta 路径): **必须保留**。start 的 delta 不含本轮提问(上界在本任务 uid),
+        其末条 user 是链内真实提问; final 的 delta 含本任务整轮(上界已越过本任务首条),
+        本任务首条 user 同样必须保留, 两者同一参数同一理由。 — 小欧 2026-12-15 补 final 形态说明
     """
     if not persisted_messages or not isinstance(persisted_messages, list):
         return []
@@ -238,7 +240,7 @@ def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user:
     for i, msg in enumerate(persisted_messages):
         if i == skip_idx:
             continue
-        # 2026-12-14 小欧 三审整改: 顶层非 dict 元素跳过(原 .get 直崩, 与 remove_dangling 同口径) — 小欧-2026-12-14
+        # 2026-12-14 小欧 畸形收口: 顶层非 dict 元素跳过(原 .get 直崩, 与 remove_dangling 同口径) — 小欧-2026-12-14
         if not isinstance(msg, dict):
             continue
         role = msg.get("role")
