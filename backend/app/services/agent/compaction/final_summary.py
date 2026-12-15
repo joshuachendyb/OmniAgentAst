@@ -13,6 +13,9 @@
 #   2026-12-15 小欧 - 超窗判定线改裸窗口 ctx(取消调节系数, 北京老陈定: ctx 就是窗口本身): 组装后与每级复算三处同对窗口一线, 100K 仍只作触发门槛; 第三级预算仍取 ctx 派生目标线恒低于窗口保收敛
 #   2026-12-15 小欧 - final 生成摘要写回前加往次标签(北京老陈定): 生成非空后剥旧标签再前置往次标签(常量自带换行收尾)后存库, 下次 start 读锚先剥净重加不双层
 #   2026-12-15 小欧 - 修 3 字段 SimpleNamespace 冒充真实 agent 致 LLM 链路缺 llm_call_count 等字段 AttributeError(final 恒失败): 改 _ClientOverride 委托包装(仅覆盖 llm_client, 其余属性反射真实 agent); 超窗第三级后仍超线文案随编号订正 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 调用前工作改同步前置(北京老陈定: final 落库完成后、后台启用前完成): 新增 prepare_final_compaction 同步做三态门/组装/统计判定/超窗三级处理(不通过返 None 不建后台任务), execute_final_compaction 只剩独立客户端/生成校验/加标签/写回, 登记签名收 prepared 结果
+#   2026-12-15 小欧 - 前置异常自兜底: prepare 内部 try/except 归因"前置失败"返 None(与 execute 对称, 终态不受影响), 异常不再冒泡到收尾段外层被误称"登记失败" — 小欧-2026-12-15
+#   2026-12-15 小欧 - 判定注释订正: should 的三态证据门表述由 execute 早门改同步前置(前置拆分后旧述失效), 判定逻辑与形参不变 — 小欧-2026-12-15
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
@@ -50,8 +53,8 @@ _PENDING_TASKS: Set[asyncio.Task] = set()  # 强引用防 GC(connection_scope �
 _REGISTERED: Set[str] = set()  # 以 task_id 防重复登记
 
 
-def register_final_compaction(agent) -> Optional[asyncio.Task]:
-    """异步登记(强引用持任务防 GC, 以 task_id 防重, 无运行事件循环返回 None) — 小欧 2026-12-15"""
+def register_final_compaction(agent, prepared: Tuple[str, List[Dict], int]) -> Optional[asyncio.Task]:
+    """异步登记(强引用持任务防 GC, 以 task_id 防重, 无运行事件循环返回 None; prepared 为同步前置处理结果, 由调用方在落库后登记前同步算好传入) — 小欧 2026-12-15"""
     _tid = getattr(agent, "task_id", "") or ""
     if not _tid:
         logger.warning("[final_summary] 登记跳过: task_id 为空, 不登记")
@@ -66,7 +69,7 @@ def register_final_compaction(agent) -> Optional[asyncio.Task]:
         return None  # 无运行事件循环(同步路径)不登记, 下次 start 老路兜底
     _REGISTERED.add(_tid)
     logger.info(f"[final_summary] 已登记(task={_tid}): 后台压缩任务启动")
-    _task = _loop.create_task(execute_final_compaction(agent), name=f"final-compact:{_tid}")
+    _task = _loop.create_task(execute_final_compaction(agent, prepared), name=f"final-compact:{_tid}")
     _PENDING_TASKS.add(_task)
 
     def _done(t, _tid=_tid):
@@ -91,7 +94,7 @@ def _final_outcome(agent) -> str:
 
 def should_final_compact(*, linked: bool, fc_rounds: int, delta_tokens: int,
                          keep_rounds: int, trigger_max_tokens: int) -> bool:
-    """触发判定(纯函数, 双阈值合取): linked 且 FC轮数>保活轮 且 增量估算>触发线上限 — 小欧 2026-12-15; FinalStep 三态证据已在 execute 早门校验, 本函数不重复形参"""
+    """触发判定(纯函数, 双阈值合取): linked 且 FC轮数>保活轮 且 增量估算>触发线上限 — 小欧 2026-12-15; FinalStep 三态证据已在 prepare 同步前置校验, 本函数不重复形参"""
     return bool(linked and fc_rounds > keep_rounds and delta_tokens > trigger_max_tokens)
 
 
@@ -140,44 +143,39 @@ class _ClientOverride:
         return getattr(object.__getattribute__(self, "_base"), name)
 
 
-async def execute_final_compaction(agent) -> bool:
-    """编排执行: 拼装(assemble) → 判定(能压才继续, 100K 触发线) → 独立活客户端 → 超窗 FC 处理(26 号文档 §五定序: 第一级切详情→参数截断→第二级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口) → loop 模板摘要 → 写回本任务行。失败恒 False 不重试, 全程留痕。终态已落定后登记, 不设执行期取消复查(outcome=cancelled 三态同等进入) — 小欧 2026-12-15"""
+def prepare_final_compaction(agent) -> Optional[Tuple[str, List[Dict], int]]:
+    """调用 LLM 前同步前置(北京老陈定: final 落库完成后、后台启用前由收尾段同步执行): 三态门 → 组装 → 统计判定(能压才继续, 100K 触发线) → 超窗 FC 处理(第一级切详情→参数截断→第三级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口)。任一门不通过返 None(留痕跳过, 不建后台任务); 通过返回 (旧摘要, 处理后消息, 处理后 token) 供后台执行段消费; 自身异常自兜底返 None 并留痕, 不冒泡到收尾段被误称登记失败 — 小欧 2026-12-15"""
     _tid = getattr(agent, "task_id", "") or ""
-    _fresh = None
     try:
         _outcome = _final_outcome(agent)
         if _outcome not in ("completed", "failed", "cancelled"):
             logger.warning(f"[final_summary] 跳过(task={_tid}): 无 FinalStep 三态证据(outcome={_outcome!r}), 不执行")
-            return False
+            return None
         anchor_summary, delta = assemble_final_delta(agent)
         if not delta:
             logger.warning(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): delta 为空(拼装无增量或被上游跳过, 见上行拼装日志), 锚点不动")
-            return False
+            return None
         meta = getattr(agent, "_start_meta", None) or {}
         _rounds = _delta_fc_rounds(delta)
         _tokens = MessageBuilder._estimate_tokens(delta)
         _keep = get_protected_rounds_from_config()
         _trigger = get_trim_trigger_max_tokens()
         _linked = meta.get("context_link_mode") == "linked"
-        # 判断组装后的conv 的token 是否属于压缩摘要的标准+link+轮数大于保护FC的轮数
+        # 判断组装后的 conv 的 token 是否达到压缩标准: linked 且 FC 轮数大于保护轮数且 token 大于触发线
         if not should_final_compact(
                 linked=_linked,
                 fc_rounds=_rounds, delta_tokens=_tokens,
                 keep_rounds=_keep, trigger_max_tokens=_trigger):
             logger.info(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): 判定未达标 "
                         f"linked={_linked} rounds={_rounds}(须>{_keep}) tokens={_tokens}(须>{_trigger}) delta条数={len(delta)}")
-            return False
+            return None
         logger.info(f"[final_summary] 判定通过(task={_tid}, outcome={_outcome}): "
                     f"rounds={_rounds}(>{_keep}) tokens={_tokens}(>{_trigger}) delta条数={len(delta)} 旧摘要长={len(anchor_summary or '')}")
-        # 独立活客户端(B): 任务终态已 close 快照, 从其模型配置派生携带私有池的新快照, 不复用已关闭句柄 → 治 UNKNOWN
-        _fresh = agent.llm_client.snapshot()
-        _mdl = getattr(_fresh, "llm_model", None)
-        logger.info(f"[final_summary] 独立客户端就绪(task={_tid}): model={getattr(_mdl, 'model', '')} provider={getattr(_mdl, 'provider', '')}")
-        # 超窗 FC 处理(按 26 号文档 §五定序, 不引 start 阶梯裁剪):
+        # 超窗 FC 处理(三级定序, 不引 start 阶梯裁剪):
         # 第一级 use_tool_observation 切详情段 →
         # 第二级参数截断级 truncate_tool_call_args 截巨型参数保轮次 →
         # 第三级 keep_valuable_messages 按价值丢轮;
-        #   每级后复算 token 对判定线打 log; 判定线恒用裸窗口 ctx(北京老陈定: ctx 就是窗口本身, 不乘调节系数, 也不用 100K——100K 只在上方触发判定出现); 第二级预算=trim 目标线恒低于窗口, 处理后必然收敛到窗口线下, 才调 LLM。
+        #   每级后复算 token 对判定线打 log; 判定线恒用裸窗口 ctx(北京老陈定: ctx 就是窗口本身, 不乘调节系数, 也不用 100K——100K 只在上方触发判定出现); 第三级预算=trim 目标线恒低于窗口, 处理后必然收敛到窗口线下, 才交后台调 LLM。
         summary_fed_messages = delta
         _ctx = int(agent.message_builder.MAX_CONTEXT_TOKENS)
         _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
@@ -197,6 +195,22 @@ async def execute_final_compaction(agent) -> bool:
             logger.info(f"[final_summary] 第3级:按价值丢轮后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} 目标线={_target}(<ctx线{_ctx})")
             if _cur > _target:
                 logger.warning(f"[final_summary] 第三级后仍超目标线(task={_tid}), 放行并留证")
+        return anchor_summary, summary_fed_messages, _cur
+    except Exception as e:
+        logger.error(f"[final_summary] 前置失败(task={_tid}, 锚点不动): {type(e).__name__}: {e!r}", exc_info=True)
+        return None
+
+
+async def execute_final_compaction(agent, prepared: Tuple[str, List[Dict], int]) -> bool:
+    """后台执行(仅剩调用 LLM 与写回): 独立活客户端 → loop 模板增量生成(内部校验) → 加往次标签 → 写回本任务行。失败恒 False 不重试, 全程留痕。不设执行期取消复查(outcome=cancelled 三态同等进入已在同步前置校验) — 小欧 2026-12-15"""
+    _tid = getattr(agent, "task_id", "") or ""
+    _fresh = None
+    try:
+        anchor_summary, summary_fed_messages, _cur = prepared
+        # 独立活客户端(B): 任务终态已 close 快照, 从其模型配置派生携带私有池的新快照, 不复用已关闭句柄 → 治 UNKNOWN
+        _fresh = agent.llm_client.snapshot()
+        _mdl = getattr(_fresh, "llm_model", None)
+        logger.info(f"[final_summary] 独立客户端就绪(task={_tid}): model={getattr(_mdl, 'model', '')} provider={getattr(_mdl, 'provider', '')}")
         logger.info(f"[final_summary] 开始生成(task={_tid}): fed条数={len(summary_fed_messages)} fed_tokens={_cur} 旧摘要长={len(anchor_summary or '')} loop模板")
         _llm_shim = _ClientOverride(agent, _fresh)
         new_summary = await generate_merged_incremental_summary(

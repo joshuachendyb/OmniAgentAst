@@ -229,6 +229,7 @@
 # 2026-12-15 小欧 - 整改: _build_history_context 恢复空参守卫(session/db_ops/兜底回调任缺返 {}), docstring 口径改为 load_anchor_delta/load_previous — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 # 2026-12-15 小欧 - final 登记补回填门禁: 最终答复回填成功标志随终态落库置位, 终态成功且回填成功才登记 — 小欧-2026-12-15
+# 2026-12-15 小欧 - final 调用前工作改同步前置(北京老陈定): 落库成功后登记前同步跑 prepare_final_compaction(组装/判定/超窗处理), 返回结果才登记后台生成, 后台任务只剩调 LLM 与写回
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -1084,13 +1085,20 @@ async def run_agent_in_background(
                     _fs_outcome = getattr(agent, "status", None)
                     _fs_outcome = _fs_outcome.value if _fs_outcome is not None else "failed"
                     await _publish_final_stats(agent, _fs_outcome)
-                    # 2026-12-15 小欧 - final 压缩登记(唯一触发点): 终态步骤与最终答复均已落库成功后才登记, 异步拼装查 DB 不缺尾; 任一失败不登记(下次 start 老路兜底), 登记失败只告警不影响终态 — 小欧-2026-12-15
+                    # 2026-12-15 小欧 - final 压缩登记(唯一触发点): 终态步骤与最终答复均已落库成功后, 先同步前置(组装/判定/超窗处理, 北京老陈定: 调用前工作都在后台启用前完成)再登记后台生成, 拼装查 DB 不缺尾; 前置未通过不建后台任务, 任一失败不登记(下次 start 老路兜底), 失败只告警不影响终态 — 小欧-2026-12-15
                     if _final_db_ok and _final_backfill_ok.get("ok") and agent is not None:
                         try:
-                            from app.services.agent.compaction.final_summary import register_final_compaction
-                            register_final_compaction(agent)
+                            from app.services.agent.compaction.final_summary import (
+                                prepare_final_compaction,
+                                register_final_compaction,
+                            )
+                            _prepared = prepare_final_compaction(agent)
+                            if _prepared is None:
+                                logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 同步前置未通过(判定未达标或前置异常, 详见前置留痕), 下次 start 老路兜底")
+                            else:
+                                register_final_compaction(agent, _prepared)
                         except Exception as _reg_e:
-                            logger.warning(f"[final_summary] 登记失败(终态不受影响): {type(_reg_e).__name__}: {_reg_e!r}", exc_info=True)
+                            logger.warning(f"[final_summary] 登记环节失败(终态不受影响): {type(_reg_e).__name__}: {_reg_e!r}", exc_info=True)
                     elif agent is not None:
                         logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 终态未落库成功(_final_db_ok={_final_db_ok})或最终答复回填未成功(ok={_final_backfill_ok.get('ok')}), 下次 start 老路兜底")
                 # 文件A/B footer(终态回填 end_time/status/record_count) — 小欧 2026-08-23

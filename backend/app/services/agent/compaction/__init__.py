@@ -21,13 +21,14 @@
 #   2026-12-15 小欧 - 二次核查: 登记调用方改回 agent_runner 终态落库成功后单点(收尾登记异步拼装缺末步与最终答复); prune 两函数已接 final 两级 feed 不再是备用 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 整改: __all__ 内 register_final_compaction 注释订正为终态落库成功后单点(原误指 react_loop 收尾) — 小欧-2026-12-15
 #   2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 新增同步前置 prepare_final_compaction(按子模块路径调用不统一导出, 调用方唯一为 agent_runner 落库后登记前); 登记签名收前置结果, execute 只剩生成与写回
 """compaction 压缩/裁剪模块 — 统一导出 — 小欧 2026-08-16 / 小健 2026-08-17
 
 模块能力集(目录树 + 归并总览):
   - 触发判定: trigger.py      CompactionCooldown(should_compact_now 为【备用函数】, 不导出)
   - 剪枝压缩: prune.py        clear_tool_outputs / compress_long_tool_output / prune_tool_output_keeping_tail(摘要降本, 已接入)(use_tool_observation / keep_valuable_messages 已接 final 三步 feed 经 final_summary 子模块路径调用, 不统一导出; use_tool_summary 为【备用函数】, 不导出)
   - 语义摘要: summary.py      generate_summary_from_entire_history(整段历史一次压缩, 唯一接入主链路) / generate_merged_incremental_summary(增量并入旧摘要, 降本变体) / validate_summary_or_return_empty / estimate_summary_fed_messages_tokens / remove_leading_summary_source_labels(后三者子模块路径调用, 不统一导出)
-  - Final压缩: final_summary.py register_final_compaction / execute_final_compaction(final 后异步压增量写回本任务行成锚点, 已接入 agent_runner 终态落库成功后登记; should_final_compact / assemble_final_delta 按子模块路径调用不统一导出) — 小欧-2026-12-15
+  - Final压缩: final_summary.py register_final_compaction / execute_final_compaction(final 后异步压增量写回本任务行成锚点, 已接入 agent_runner 终态落库成功后登记; prepare_final_compaction / should_final_compact / assemble_final_delta 按子模块路径调用不统一导出) — 小欧-2026-12-15
   - 固定模板: summary_prompt  不再统一导出(模板真源在 summary_prompt 子模块, 2026-12-12 小欧订正) — 小欧-2026-12-12
   - 保尾切分: split_turn.py   preserve_recent_budget / find_tail_start / truncate_oversized_message
                               / truncate_tool_call_args(第3级: 截工具参数保首)
