@@ -442,6 +442,8 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `get_chain_summary_anchor` | linked 增量摘要锚点(2026-10-14 小欧新增): 取同链根内早于当前任务、task_summary 非空的最近前序任务行(带摘要锚点任务, 排除当前行与任意带摘要行; task_id/summary/uid+增量下界=锚点后下一任务首条 uid, 排除锚点任务追加行), 无则 None 走老路 | conn, context_root_task_id, current_task_id | dict 或 None |
 | `save_chain_cover_summary` | linked 增量摘要写回单一出口(2026-10-14 小欧新增): 摘要写链内上一个任务行(下次锚点); 空摘要/无覆盖行/影响行≠1 返 None 仅告警 | conn, context_root_task_id, current_task_id, summary | task_id 或 None |
 | `save_final_cover_summary` | final 压缩新摘要写口（2026-12-15 小欧按设计§10.3整改，`storage.py`）：条件直写本任务行 `task_summary`（下次 link 锚点；仅当本行摘要为空才写，已有非空锚点让位返 False）；空/纯空白、空 task_id 返 False，只改一列 | conn, *, current_task_id, summary | bool |
+| `set_final_summary_status` | 终步摘要状态落库（`storage.py`，2026-12-15 小欧新增）：写 `chat_tasks.final_summary_status/error` 真源，状态词表只认 `task_constant.FINAL_SUMMARY_STATUSES`，行不存在返 False | conn, *, task_id, status, error="" | bool |
+| `reconcile_pending_final_summary` | 启动收尾清扫（`storage.py`，2026-12-15 小欧新增）：残留 `pending` 统一置 `skipped`（不渲染徽标），幂等返行数 | conn | int |
 | `get_task_detail` | C1 任务详情读口: `SELECT *` 后统一把内部快照列解析为契约字段(artifacts/process_events/`ref_ledger`/`tool_paths`), 内部 `*_json` 列不对外漏出; sessionModel 经 `parse_session_model` 派生 model/provider | conn, task_id | Optional[dict] |
 
 ### 3.2.1 事件 Journal（stream_event_journal.py，P3 新增 — [63] 3.6.3）
@@ -504,9 +506,10 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `get_trim_trigger_max_tokens` | 触发线上限配置取值唯一真源（`agent_utils.py`，2026-12-15 小欧新增）：读 `tuning.trim.trigger_max_tokens`（缺省 `TRIM_TRIGGER_MAX_TOKENS`），非法值（非数值/bool/≤0）兜底常量；`trim_trigger_line`/`trim_exit_budget` 与 final 判定共用 | 无 | int |
 | `should_final_compact` | final 触发纯判定（`compaction/final_summary.py`，2026-12-15 小欧新增；FinalStep 三态已在 prepare 同步前置早门校验）：linked 且整段 delta FC 轮数 > 保活轮 且拼装增量全量估算 > 触发线上限（均严格大于） | *, linked, fc_rounds, delta_tokens, keep_rounds, trigger_max_tokens | bool |
 | `assemble_final_delta` | final 输入拼装（`compaction/final_summary.py`，2026-12-15 小欧新增）：`load_anchor_delta(include_current=True)` 取锚点后至本任务 final 增量，旧摘要剥标签 + `normalize_persisted_messages(drop_last_user=False)` 归一，返回 (旧摘要纯正文, 增量) | agent | Tuple[str, List[Dict]] |
-| `prepare_final_compaction` | final 调用 LLM 前同步前置（`compaction/final_summary.py`，2026-12-15 小欧新增；子模块路径调用）：落库完成后、后台启用前由收尾段同步执行三态门→拼装→双阈值全量判定→超窗三步 feed（判定线=裸窗口 ctx、不乘系数不用 100K，逐级复算打 log），不通过返 None 不建后台任务，通过返 (旧摘要, 处理后消息, 处理后 token)；自身异常自兜底返 None 留痕（不冒泡为登记失败） | agent | Optional[Tuple[str, List[Dict], int]] |
+| `prepare_final_compaction_outcome` | final 调用 LLM 前同步前置（`compaction/final_summary.py`，2026-12-15 小欧新增；子模块路径调用）：落库完成后、后台启用前由收尾段同步执行三态门→拼装→双阈值全量判定→超窗三步 feed（判定线=裸窗口 ctx、不乘系数不用 100K，逐级复算打 log），不通过返 (None, "") 不建后台任务，异常返 (None, 归因)，通过返 ((旧摘要, 处理后消息, 处理后 token), "") | agent | Tuple[Optional[Tuple[str, List[Dict], int]], str] |
 | `register_final_compaction` | final 压缩登记入口（`compaction/final_summary.py`，2026-12-15 小欧新增；包级统一导出）：收同步前置结果登记后台协程并强引用防 GC、task_id 防重，无运行事件循环返 None；全仓唯一调用点 `agent_runner` 终态落库成功后单点（先同步前置再登记：react_loop 收尾时末步与最终答复未落库，异步拼装查 DB 必缺尾） | agent, prepared | Optional[asyncio.Task] |
 | `execute_final_compaction` | final 后台执行（`compaction/final_summary.py`，2026-12-15 小欧新增；包级统一导出）：仅独立活客户端→loop 模板增量生成（内部校验）→加往次标签写回本任务行；失败 False 不重试、全程留痕 | agent, prepared | bool |
+| `mark_final_summary_status` | 终步摘要状态落库并播报（`compaction/final_summary.py`，2026-12-15 小欧新增；子模块路径调用）：先写 `chat_tasks` 状态真源再播报 `task_final_summary` 唤醒事件（事件不落库），落库失败只告警返 False 不抛 | agent, status, error="" | bool |
 | `fmt_tok` | **token 体积紧凑文案唯一真源**（`services/agent/agent_utils.py`）：`<1000` 原值、`≥1000` 折K一位、`≥1_000_000` 折M一位，带 `tok` 单位（如 `500tok`/`38.0Ktok`/`1.5Mtok`）。2026-11-07 小欧 新建收口：消费方 `start_step` 摘要提示（全量/增量两路 log_print+SSE notice）、`react_step` 裁剪 notice、`refs.notice._tokens_text`（引用回执文案）——原各处原始 int 内联或 `_tokens_text` 私有只到k档，DRY 收口为公有 K/M 两档 | n: int | str |
 
 > 落点说明(2026-10-08 小欧): 真实 205 条实测，未降本 feed 135362 tok；本策略降至 86472 tok（省 36%）且摘要保住可核对的具体数字/签名/时间戳（纯全清零版 83673 tok 但摘要仅 1521 字符且失掉证据）。开关见 `compaction_constants.SUMMARY_PRUNE_TOOL_OUTPUT`，置 False 即刻回退全量喂。
@@ -1216,6 +1219,7 @@ def my_parse_json(json_str):
 | v5.83 | 2026-12-15 | **摘要标签独占一行+final写回加往次标签**: `SUMMARY_PREFIX_PREVIOUS/CURRENT` 改冒号空格加换行收尾、`_prefix_summary` 不再额外加换行（渲染不变）、`remove_leading_summary_source_labels` 只认新形态（禁 backward），存量旧形态 644 条已数据处理归一；`execute_final_compaction` 生成非空后前置往次标签再存库 | 小欧 |
 | v5.84 | 2026-12-15 | **final 调用前工作同步前置**: 新增 `prepare_final_compaction`（落库后、后台启用前同步组装/判定/超窗三级，不通过不建任务），`register_final_compaction`/`execute_final_compaction` 签名收 prepared 结果，后台只剩独立客户端/生成校验/加标签/写回 | 小欧 |
 | v5.85 | 2026-12-15 | **前置异常自兜底**: `prepare_final_compaction` 内部 try/except 归因“前置失败”返 None 并留痕（与 `execute_final_compaction` 对称，终态不受影响），收尾段外层不再把前置异常误称“登记失败”；`should_final_compact` 注释订正为三态门在同步前置校验（前置拆分后旧述失效） | 小欧 |
+| v5.86 | 2026-12-15 | **终步摘要状态三审清理**: 新增 `mark_final_summary_status`/`set_final_summary_status`/`reconcile_pending_final_summary` 登记；删零生产调用的 `prepare_final_compaction` 包装只留 outcome 版；登记返 None 改回 skipped、清扫 pending 改 skipped、状态列默认空串、唤醒事件不落库防回放误弹、写回让位标 done；前端失败提示收口本会话+可见判定 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

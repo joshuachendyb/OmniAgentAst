@@ -23,6 +23,7 @@
  * 编辑历史: 2026-12-11 小欧 - 水位源头去重: event_id<=已送达水位且非心跳的帧不再 emit(回放/实时重叠帧在源头拦掉, 下游消费者去重保留为二道防线); 活帧越过丢弃界时顺手清界并落盘 — 小欧 2026-12-11
  * 编辑历史: 2026-12-11 小欧 - epoch 纪元往返整套删除: 持久化连续 id 后 epoch 不参与任何判断(库重置归零由游标越界负责), 删存储字段/连接参数/ready 读取, 存储旧值多余 epoch 字段读时自然忽略 — 小欧 2026-12-11
  * 编辑历史: 2026-12-12 小欧 - 活帧水位落盘改至 emit 分发之后(与"送达后推进"承诺一致, 分发抛错时水位不落盘可重放) — 小欧-2026-12-12
+ * 编辑历史: 2026-12-15 小欧 - 生命周期事件类型增 task_final_summary(终步摘要状态变更唤醒, 真源 chat_tasks.final_summary_status) — 小欧-2026-12-15
  */
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
@@ -35,6 +36,7 @@ export type LifecycleEventType =
   | 'task_ended'
   | 'task_status_changed'
   | 'task_heartbeat'
+  | 'task_final_summary'
   | 'hitl_pending'
   | 'hitl_settled';
 

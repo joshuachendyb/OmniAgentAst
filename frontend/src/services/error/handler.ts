@@ -24,6 +24,7 @@
 // 编辑历史: 2026-10-30 小欧 - RequestDiagnostics 诊断上下文与 handleApiError 的 message/diag 透传，补 URL/耗时/请求ID 日志
 // 编辑历史: 2026-11-06 小欧 - 三堂会审(DRY): 新增 errorCodeOf 业务错误码唯一提取(信封 data.error.code),
 //   供 localImport 复用(原手动三层解构且读错信封路径 data.code) — 小欧-2026-11-06
+// 编辑历史: 2026-12-15 小欧 - 新增 ErrorType.FINAL_SUMMARY_FAILED(critical, 终步摘要生成失败固定文案) — 小欧-2026-12-15
 /**
  * 统一错误处理中心：分类、提示风格、重试、错误去重。
  *
@@ -116,6 +117,8 @@ export enum ErrorType {
   TASK_CONTROL_FAILED = 'task_control_failed',
   TASK_INTERRUPT = 'task_interrupt',
   IDLE_STATE = 'idle_state',
+  // 终步摘要后台生成失败(下次对话使用原有摘要兜底; 全局轻提示) — 小欧-2026-12-15
+  FINAL_SUMMARY_FAILED = 'final_summary_failed',
 
   // 会话相关
   CREATE_SESSION_FAILED = 'create_session_failed',
@@ -724,6 +727,13 @@ export const ERROR_CONFIG_MAP: Record<ErrorType, ErrorConfig> = {
     retryDelay: 0,
     message: '复制失败',
     severity: 'warning',
+  },
+  [ErrorType.FINAL_SUMMARY_FAILED]: {
+    retryable: false,
+    maxRetries: 0,
+    retryDelay: 0,
+    message: '终步摘要生成失败，下次对话将使用原有摘要',
+    severity: 'critical',
   },
 };
 

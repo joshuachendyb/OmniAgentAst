@@ -160,6 +160,9 @@
 # 2026-12-14 小欧 - docstring 调用方旧名同步 load_chain_messages_in_id_range (前次改名漏登本文件历史, 仅注释修正逻辑不变)
 # 2026-12-15 小欧 - save_final_cover_summary 改条件写(仅当本行摘要为空才写, 已有非空锚点让位返False, 防覆盖后起start已写锚点)
 # 2026-12-15 小欧 - 锚点下界改锚点后下一任务首条 uid 并订正锚点任务定义: 同链带摘要最近前序任务行, 下界排除锚点任务本身及其追加行 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 新增终步摘要状态真源读写: set_final_summary_status(状态落库) / reconcile_pending_final_summary(启动收尾残 pending)
+# 2026-12-15 小欧 - 终步摘要状态词表导入改函数内惰性导入, 断开 storage→task包__init__→task_registry→storage 循环导入 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 终步摘要清扫口径对齐定案: reconcile pending 改置 skipped(重启中断不渲染徽标, 非 failed)
 """
 storage — 会话存储业务逻辑
 从 conversation_storage.py 移入
@@ -196,12 +199,12 @@ from app.logger import logger
 from app.safety.trust_db import (
     trust_scope_path,  # 小欧 2026-10-06 撤销侧与落库侧同走登记范围归一(同一口径, DRY) — 小欧 2026-10-06
 )
-from app.utils.json_utils import parse_json, safe_json_dumps
 from app.utils.artifacts import (  # 产物契约唯一实现 — 小欧 2026-11-21
     artifact_dedup_key,
     artifact_exists,
     normalize_artifact,
 )
+from app.utils.json_utils import parse_json, safe_json_dumps
 from app.utils.secret_utils import (
     redact_step_params,  # 落库出口脱敏(step 参数敏感键) — 小欧 2026-10-19
 )
@@ -666,6 +669,36 @@ def reconcile_orphaned_tasks(conn: Connection, boot_iso: str) -> int:
         (ChatTaskStatus.FAILED.value, now, now,
          ChatTaskStatus.EXECUTING.value, boot_iso,
          _PROCESS_BOOT_ID, stale_cutoff),
+    )
+    return cur.rowcount
+
+
+def set_final_summary_status(
+    conn: Connection, *, task_id: str, status: str, error: str = ""
+) -> bool:
+    """写 chat_tasks 终步摘要状态(前端徽标与失败提示的数据真源) — 小欧 2026-12-15
+    状态词表只认 task_constant.FINAL_SUMMARY_STATUSES; task_id 不存在返回 False。"""
+    from app.services.task.task_constant import FINAL_SUMMARY_STATUSES
+    if status not in FINAL_SUMMARY_STATUSES:
+        logger.error(f"[final_summary] 非法状态拒写: task={task_id} status={status!r}")
+        return False
+    cur = conn.execute(
+        "UPDATE chat_tasks SET final_summary_status = ?, final_summary_error = ? WHERE task_id = ?",
+        (status, error, task_id),
+    )
+    return cur.rowcount > 0
+
+
+def reconcile_pending_final_summary(conn: Connection) -> int:
+    """启动期收尾: 上次进程退出遗留的 pending 摘要任务不可能再被本进程完成, 统一置 skipped(定案口径, 不渲染徽标) — 小欧 2026-12-15
+    仅改 pending 行, 不碰 done/skipped/failed; 幂等, 返回受影响行数。"""
+    from app.services.task.task_constant import (
+        FINAL_SUMMARY_STATUS_PENDING,
+        FINAL_SUMMARY_STATUS_SKIPPED,
+    )
+    cur = conn.execute(
+        "UPDATE chat_tasks SET final_summary_status = ?, final_summary_error = '' WHERE final_summary_status = ?",
+        (FINAL_SUMMARY_STATUS_SKIPPED, FINAL_SUMMARY_STATUS_PENDING),
     )
     return cur.rowcount
 
@@ -1328,6 +1361,7 @@ def list_session_tasks(conn: Connection, session_id: str) -> Tuple[list, int, Op
         """SELECT task_id, user_input, response, status, duration, sessionModel,
                   total_steps, llm_call_count, context_link_mode, context_root_task_id, user_message_id,
                   creation_source, created_at, updated_at,
+                  final_summary_status, final_summary_error,
                   -- [46b] P2b 小欧 2026-11-17: 带出渲染要素快照两列(任务接口一次携带, 前端零拼凑)
                   ref_ledger_json, tool_paths_json
            FROM chat_tasks WHERE session_id=? ORDER BY id ASC""",

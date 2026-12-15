@@ -139,6 +139,8 @@
 #   永久跳过。
 # 2026-12-08 小欧 - chat_tasks 增执行归属与心跳三列(owner_boot_id/owner_pid/heartbeat_at): 新建 DDL 与存量库
 #   _ensure_column 同源幂等补列; 供启动收尾区分"本进程 / 他活实例 / 已死实例", 防多实例共享库时误标对方运行中任务。
+# 2026-12-15 小欧 - chat_tasks 增终步摘要状态两列(final_summary_status/final_summary_error): 新建 DDL 与存量库幂等补列
+# 2026-12-15 小欧 - 终步摘要状态列默认空串对齐定案: 新建与补列均 NOT NULL DEFAULT '', 存量 NULL 行补列后回填空串(未发生语义)
 """
 db_initializer — 数据库初始化
 
@@ -217,6 +219,8 @@ def init_chat_db(get_conn):
                 -- 2026-12-08 小欧 - 执行归属 + 心跳: 多实例共享库时, 启动收尾只处理"owner 已死且无心跳"的行,
                 --   防把另一实例正在执行的任务误标 failed/task_interrupted
                 owner_boot_id TEXT, owner_pid INTEGER, heartbeat_at TEXT,
+                -- 终步摘要后台生成进度与失败原因(前端徽标/失败提示数据真源) — 小欧 2026-12-15
+                final_summary_status TEXT NOT NULL DEFAULT '', final_summary_error TEXT,
                 created_at TEXT, updated_at TEXT,
                 FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
             );
@@ -486,6 +490,10 @@ def init_chat_db(get_conn):
         _ensure_column(conn, "chat_tasks", "owner_boot_id", "TEXT")
         _ensure_column(conn, "chat_tasks", "owner_pid", "INTEGER")
         _ensure_column(conn, "chat_tasks", "heartbeat_at", "TEXT")
+        # 终步摘要后台状态列(定案默认空串=未发生, 不显徽标; 新任务由 runner 建行后写入)
+        _ensure_column(conn, "chat_tasks", "final_summary_status", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "chat_tasks", "final_summary_error", "TEXT")
+        conn.execute("UPDATE chat_tasks SET final_summary_status='' WHERE final_summary_status IS NULL")
         # 2026-10-15 小欧 - 会话信任 TTL 落列(存量库幂等补)。无 DEFAULT,
         #   历史行读出 NULL = 不过期, 语义与改动前一致(存量信任不被误杀)。— 小欧-2026-10-15
         _ensure_column(conn, "chat_session_trust", "expires_at", "TEXT")

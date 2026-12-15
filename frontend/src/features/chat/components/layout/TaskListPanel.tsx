@@ -66,6 +66,7 @@
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: 后台任务数徽标去硬编码(#f0f7ff/6/3/1px 5px)改令牌, 归零改真淡出(opacity 160ms) - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); 状态色/选中底/面板底硬编码收敛 Colors 令牌(值不变) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 残留 5 处字面色收敛令牌(#fafafa→BG.SECONDARY / #d9d9d9→BORDER.DEFAULT, 同值零视觉变更) — 小欧-2026-12-12
+// 编辑历史: 2026-12-15 小欧 - 任务项元信息行末尾(轮次标签后)接入 FinalSummaryBadge(位置一, 只显图标+Tooltip), 数据取任务行 final_summary_status/final_summary_error — 小欧-2026-12-15
 
 /**
  * TaskListPanel - 左侧任务清单面板
@@ -123,6 +124,7 @@ import { CollapsibleText } from '../pipeline/CollapsibleText';
 // 2026-10-05 小欧 左列 task 卡 response 接 Markdown: 展开态渲染器, 恒开不受设置开关控制
 //   (用户明示"task 下的 mark 显示不受设置的开关的控制") —— 直接传 markdown={true} 绕过 MD_IMPL 之外的开关
 import { MarkdownSlot } from '@/components/markdown/MarkdownSlot';
+import { FinalSummaryBadge } from './FinalSummaryBadge';
 
 // 2026-09-30 小欧 - 左列任务状态标签——按后端 status 枚举正确显示。
 //   DB 合法值: completing→completed/executing/paused/failed/cancelled（db_initializer 默认 'executing'）
@@ -375,6 +377,12 @@ const TaskItem: React.FC<TaskItemProps> = ({
             {t.llm_call_count}轮
           </span>
         )}
+
+        {/* 终步摘要状态徽标(位置一: 图标+Tooltip, 真源 chat_tasks.final_summary_status) — 小欧-2026-12-15 */}
+        <FinalSummaryBadge
+          status={t.final_summary_status}
+          errorMessage={t.final_summary_error}
+        />
       </div>
 
       {/* 用户问题区域 */}

@@ -10,6 +10,8 @@
 # 2026-12-13 小欧 - 增 REPLAY_FIELD_RENAMES(存量旧帧→新契约字段改名单源)/NESTED_RUNTIME_KEYS(采样嵌套子形状白名单), 供回放归一与递归采样执法派生 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 增 RUNTIME_PAYLOAD_TYPES(采样字段类型表单一真源, 类别串与 models 子模型逐字段同源), 供 Hub 类型执法与 models 断言守恒 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 注明 REPLAY_FIELD_RENAMES 日落: 旧帧仅存量兼容, 2026-12-20 后按保留期清完旧行须连同回放归一旧帧分支一并删除 — 小欧-2026-12-13
+# 2026-12-15 小欧 - 新增终步摘要状态事件 task_final_summary 与状态词表 FINAL_SUMMARY_STATUS_*: 仅唤醒前端刷新 chat_tasks.final_summary_status 真源
+# 2026-12-15 小欧 - task_final_summary 移出落库集合: 事件仅唤醒、状态真源在 DB, 落库回放会误弹历史失败提示(与心跳同类只广播不入库)
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -32,6 +34,19 @@ EVENT_TASK_STATUS_CHANGED = "task_status_changed"
 EVENT_TASK_HEARTBEAT = "task_heartbeat"
 EVENT_HITL_PENDING = "hitl_pending"
 EVENT_HITL_SETTLED = "hitl_settled"
+EVENT_TASK_FINAL_SUMMARY = "task_final_summary"
+
+#: 终步摘要状态词表(chat_tasks.final_summary_status 唯一合法取值)
+FINAL_SUMMARY_STATUS_PENDING = "pending"
+FINAL_SUMMARY_STATUS_DONE = "done"
+FINAL_SUMMARY_STATUS_SKIPPED = "skipped"
+FINAL_SUMMARY_STATUS_FAILED = "failed"
+FINAL_SUMMARY_STATUSES = (
+    FINAL_SUMMARY_STATUS_PENDING,
+    FINAL_SUMMARY_STATUS_DONE,
+    FINAL_SUMMARY_STATUS_SKIPPED,
+    FINAL_SUMMARY_STATUS_FAILED,
+)
 
 #: 各业务事件 data 事实键精确白名单(多一键少一键都拒发) —— 平铺旧字段(如 rc/label)出现于此即违约;
 #: payload 为唯一内容子槽。回放归一(lifecycle_journal)共用本单源分流事实键与内容键
@@ -49,10 +64,11 @@ EVENT_FACT_KEYS: Dict[str, FrozenSet[str]] = {
         "elapsed_s", "payload", "heartbeat_interval_s", "hb_seq"}),
     EVENT_HITL_PENDING: frozenset({"task_id", "payload"}),
     EVENT_HITL_SETTLED: frozenset({"task_id", "payload"}),
+    EVENT_TASK_FINAL_SUMMARY: frozenset({"task_id", "status", "payload"}),
 }
 
-#: 必落库的不可再生事件(由键集派生: 全集减心跳; 心跳可再生只广播不入库)
-PERSISTED_EVENT_TYPES = frozenset(EVENT_FACT_KEYS) - {EVENT_TASK_HEARTBEAT}
+#: 必落库的不可再生事件(由键集派生: 全集减心跳与终步摘要唤醒事件; 二者可再生/仅唤醒只广播不入库, 状态真源在 chat_tasks)
+PERSISTED_EVENT_TYPES = frozenset(EVENT_FACT_KEYS) - {EVENT_TASK_HEARTBEAT, EVENT_TASK_FINAL_SUMMARY}
 
 #: 任务终态/原因词表(与前端状态词同源; stream_event_journal 的 TERMINAL 与此同值同源)
 TERMINAL = ("completed", "failed", "cancelled")
@@ -139,6 +155,10 @@ __all__ = [
     "KIND_CHAT", "KIND_SHELL", "KIND_DELEGATE", "KINDS",
     "EVENT_TASK_STARTED", "EVENT_TASK_ENDED", "EVENT_TASK_STATUS_CHANGED",
     "EVENT_TASK_HEARTBEAT", "EVENT_HITL_PENDING", "EVENT_HITL_SETTLED",
+    "EVENT_TASK_FINAL_SUMMARY",
+    "FINAL_SUMMARY_STATUS_PENDING", "FINAL_SUMMARY_STATUS_DONE",
+    "FINAL_SUMMARY_STATUS_SKIPPED", "FINAL_SUMMARY_STATUS_FAILED",
+    "FINAL_SUMMARY_STATUSES",
     "EVENT_FACT_KEYS", "PERSISTED_EVENT_TYPES",
     "TERMINAL", "REASONS", "RUNTIME_PAYLOAD_KEYS",
     "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",

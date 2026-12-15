@@ -17,6 +17,8 @@
 // 编辑历史: 2026-08-27 小欧 - 修复B8: handleSaveErrorWithCache去重字段改用data存储键(content/title), 避免字符串data展开后无assistant键导致去重失效
 // 编辑历史: 2026-08-28 小沈 - 修复: 去重改String比较, 存储不展开data对象防缓存污染 - 小沈-2026-08-28
 // 编辑历史: 2026-08-28 小欧 - 删除未使用的handleSaveErrorWithCache死代码(三堂会审核查) - 小欧-2026-08-28
+// 编辑历史: 2026-12-15 小欧 - 新增 showFinalSummaryFailed: 终步摘要生成失败全局提示唯一包装(走统一错误处理中心) - 小欧-2026-12-15
+// 编辑历史: 2026-12-15 小欧 - showFinalSummaryFailed 改只传错误类型(文案单源 ERROR_CONFIG_MAP, 本文件不再重抄字面量)
 
 import {
   ErrorType,
@@ -84,6 +86,12 @@ export const showSessionConflict = () => {
   handleError({
     message: '会话已被其他用户修改，请刷新页面',
     error_type: ErrorType.SESSION_CONFLICT,
+  });
+};
+
+export const showFinalSummaryFailed = () => {
+  handleError({
+    error_type: ErrorType.FINAL_SUMMARY_FAILED,
   });
 };
 

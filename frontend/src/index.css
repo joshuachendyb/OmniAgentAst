@@ -1079,3 +1079,24 @@
     padding-right: 8px;
   }
 }
+
+/* 终步摘要状态徽标(任务列表元信息行): pending 加载环匀速旋转; 系统减少动态效果时静止 — 小欧-2026-12-15 */
+.final-summary-badge__ring {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: final-summary-badge-spin 1s linear infinite;
+}
+@keyframes final-summary-badge-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .final-summary-badge__ring {
+    animation: none;
+    transform: rotate(-45deg);
+  }
+}

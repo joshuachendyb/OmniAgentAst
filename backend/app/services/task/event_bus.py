@@ -53,7 +53,9 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名�
     _WORKER_ENV_VARS,
     EVENT_FACT_KEYS,
     EVENT_TASK_ENDED,
+    EVENT_TASK_FINAL_SUMMARY,
     EVENT_TASK_HEARTBEAT,
+    FINAL_SUMMARY_STATUSES,
     PERSISTED_EVENT_TYPES,
 )
 
@@ -93,6 +95,9 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
     payload = data["payload"]
     if payload is not None and not isinstance(payload, dict):
         return False
+    if event_type == EVENT_TASK_FINAL_SUMMARY:
+        if data.get("status") not in FINAL_SUMMARY_STATUSES:
+            return False
     if event_type == EVENT_TASK_ENDED:
         if not isinstance(payload, dict):
             return False

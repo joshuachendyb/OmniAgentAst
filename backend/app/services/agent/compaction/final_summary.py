@@ -16,6 +16,8 @@
 #   2026-12-15 小欧 - 调用前工作改同步前置(北京老陈定: final 落库完成后、后台启用前完成): 新增 prepare_final_compaction 同步做三态门/组装/统计判定/超窗三级处理(不通过返 None 不建后台任务), execute_final_compaction 只剩独立客户端/生成校验/加标签/写回, 登记签名收 prepared 结果
 #   2026-12-15 小欧 - 前置异常自兜底: prepare 内部 try/except 归因"前置失败"返 None(与 execute 对称, 终态不受影响), 异常不再冒泡到收尾段外层被误称"登记失败" — 小欧-2026-12-15
 #   2026-12-15 小欧 - 判定注释订正: should 的三态证据门表述由 execute 早门改同步前置(前置拆分后旧述失效), 判定逻辑与形参不变 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 终步摘要状态落库 mark_final_summary_status(skipped/pending/done/failed 写 chat_tasks 真源并播报 task_final_summary 唤醒); prepare 增结果版 prepare_final_compaction_outcome 区分跳过与异常失败
+#   2026-12-15 小欧 - 三审清理: 删零生产调用的 prepare_final_compaction 包装(只保留 outcome 版单入口, 禁 backward); 写回让位(已有锚点)改标 done 不误报失败, 行不存在才标 failed
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
@@ -48,6 +50,13 @@ from app.services.agent.compaction_constants import SUMMARY_PREFIX_PREVIOUS
 from app.services.agent.fc_message_types import fc_atomic_units
 from app.services.agent.message_builder import MessageBuilder
 from app.services.agent.steps import FinalStep
+from app.services.task.event_bus import publish_event, publish_for_task
+from app.services.task.task_constant import (
+    EVENT_TASK_FINAL_SUMMARY,
+    FINAL_SUMMARY_STATUS_DONE,
+    FINAL_SUMMARY_STATUS_FAILED,
+    FINAL_SUMMARY_STATUSES,
+)
 
 _PENDING_TASKS: Set[asyncio.Task] = set()  # 强引用防 GC(connection_scope 同口径), done 回调释放
 _REGISTERED: Set[str] = set()  # 以 task_id 防重复登记
@@ -82,6 +91,39 @@ def register_final_compaction(agent, prepared: Tuple[str, List[Dict], int]) -> O
 
     _task.add_done_callback(_done)
     return _task
+
+
+async def mark_final_summary_status(agent, status: str, error: str = "") -> bool:
+    """落库终步摘要状态并播报唤醒事件(task_final_summary); 状态词表只认 task_constant 单源 — 小欧 2026-12-15
+    真源为 chat_tasks.final_summary_status, 事件仅作前端即时刷新唤醒; 落库失败只告警返回 False, 不抛异常。"""
+    _tid = getattr(agent, "task_id", "") or ""
+    if not _tid or status not in FINAL_SUMMARY_STATUSES:
+        logger.warning(f"[final_summary] 状态落库跳过(task={_tid!r}, status={status!r}): 参数非法")
+        return False
+    _err = (error or "").strip()[:200]
+    try:
+        from app.db import db as _db
+        from app.services.chat import storage as _storage
+        _ok = await _db.atxn("chat", lambda c: _storage.set_final_summary_status(
+            c, task_id=_tid, status=status, error=_err))
+        if not _ok:
+            logger.warning(f"[final_summary] 状态落库未命中(task={_tid}, status={status}): 任务行不存在或写库失败")
+            return False
+        _payload = {"error": _err} if _err else {}
+        _meta = getattr(agent, "_start_meta", None) or {}
+        _session_id = _meta.get("session_id") or ""
+        if _session_id:
+            publish_event(EVENT_TASK_FINAL_SUMMARY,
+                          {"task_id": _tid, "status": status, "payload": _payload},
+                          session_id=_session_id)
+        else:
+            publish_for_task(EVENT_TASK_FINAL_SUMMARY, _tid,
+                             extra={"status": status, "payload": _payload})
+        logger.info(f"[final_summary] 状态已落库并播报(task={_tid}): status={status}" + (f" error={_err}" if _err else ""))
+        return True
+    except Exception as e:
+        logger.warning(f"[final_summary] 状态落库异常(task={_tid}, status={status}, 不影响主流程): {type(e).__name__}: {e!r}")
+        return False
 
 
 def _final_outcome(agent) -> str:
@@ -143,18 +185,18 @@ class _ClientOverride:
         return getattr(object.__getattribute__(self, "_base"), name)
 
 
-def prepare_final_compaction(agent) -> Optional[Tuple[str, List[Dict], int]]:
-    """调用 LLM 前同步前置(北京老陈定: final 落库完成后、后台启用前由收尾段同步执行): 三态门 → 组装 → 统计判定(能压才继续, 100K 触发线) → 超窗 FC 处理(第一级切详情→参数截断→第三级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口)。任一门不通过返 None(留痕跳过, 不建后台任务); 通过返回 (旧摘要, 处理后消息, 处理后 token) 供后台执行段消费; 自身异常自兜底返 None 并留痕, 不冒泡到收尾段被误称登记失败 — 小欧 2026-12-15"""
+def prepare_final_compaction_outcome(agent) -> Tuple[Optional[Tuple[str, List[Dict], int]], str]:
+    """调用 LLM 前同步前置(北京老陈定: final 落库完成后、后台启用前由收尾段同步执行): 三态门 → 组装 → 统计判定(能压才继续, 100K 触发线) → 超窗 FC 处理(第一级切详情→参数截断→第三级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口)。任一门不通过返 (None, "")(留痕跳过, 不建后台任务); 通过返回 ((旧摘要, 处理后消息, 处理后 token), "") 供后台执行段消费; 自身异常自兜底返 (None, 归因) 并留痕 — 小欧-2026-12-15"""
     _tid = getattr(agent, "task_id", "") or ""
     try:
         _outcome = _final_outcome(agent)
         if _outcome not in ("completed", "failed", "cancelled"):
             logger.warning(f"[final_summary] 跳过(task={_tid}): 无 FinalStep 三态证据(outcome={_outcome!r}), 不执行")
-            return None
+            return None, ""
         anchor_summary, delta = assemble_final_delta(agent)
         if not delta:
             logger.warning(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): delta 为空(拼装无增量或被上游跳过, 见上行拼装日志), 锚点不动")
-            return None
+            return None, ""
         meta = getattr(agent, "_start_meta", None) or {}
         _rounds = _delta_fc_rounds(delta)
         _tokens = MessageBuilder._estimate_tokens(delta)
@@ -168,7 +210,7 @@ def prepare_final_compaction(agent) -> Optional[Tuple[str, List[Dict], int]]:
                 keep_rounds=_keep, trigger_max_tokens=_trigger):
             logger.info(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): 判定未达标 "
                         f"linked={_linked} rounds={_rounds}(须>{_keep}) tokens={_tokens}(须>{_trigger}) delta条数={len(delta)}")
-            return None
+            return None, ""
         logger.info(f"[final_summary] 判定通过(task={_tid}, outcome={_outcome}): "
                     f"rounds={_rounds}(>{_keep}) tokens={_tokens}(>{_trigger}) delta条数={len(delta)} 旧摘要长={len(anchor_summary or '')}")
         # 超窗 FC 处理(三级定序, 不引 start 阶梯裁剪):
@@ -195,10 +237,10 @@ def prepare_final_compaction(agent) -> Optional[Tuple[str, List[Dict], int]]:
             logger.info(f"[final_summary] 第3级:按价值丢轮后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} 目标线={_target}(<ctx线{_ctx})")
             if _cur > _target:
                 logger.warning(f"[final_summary] 第三级后仍超目标线(task={_tid}), 放行并留证")
-        return anchor_summary, summary_fed_messages, _cur
+        return (anchor_summary, summary_fed_messages, _cur), ""
     except Exception as e:
         logger.error(f"[final_summary] 前置失败(task={_tid}, 锚点不动): {type(e).__name__}: {e!r}", exc_info=True)
-        return None
+        return None, f"前置处理异常：{type(e).__name__}: {e}"
 
 
 async def execute_final_compaction(agent, prepared: Tuple[str, List[Dict], int]) -> bool:
@@ -217,6 +259,7 @@ async def execute_final_compaction(agent, prepared: Tuple[str, List[Dict], int])
             _llm_shim, summary_fed_messages, anchor_summary or None, template_spec=load_summary_template_spec(loop=True))
         if not new_summary:
             logger.warning(f"[final_summary] 跳过写回(task={_tid}): 生成摘要为空(LLM/校验层已留痕见上), 锚点不动")
+            await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_FAILED, "生成摘要为空")
             return False
         # 写回前加往次标签(北京老陈定): 本任务行存带标签文本, 下个任务 start 读锚先剥净再按来源重加, 不双层
         new_summary = SUMMARY_PREFIX_PREVIOUS + remove_leading_summary_source_labels(new_summary).lstrip("\n")
@@ -227,11 +270,19 @@ async def execute_final_compaction(agent, prepared: Tuple[str, List[Dict], int])
             c, current_task_id=_tid, summary=new_summary))
         if _ok:
             logger.info(f"[final_summary] 已写锚(task={_tid}): 本任务行 task_summary 已更新 len={len(new_summary)}, 下个 linked 任务 start 将复用为锚点")
+            await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_DONE)
         else:
             logger.info(f"[final_summary] 未写回本任务行(task={_tid}): 已有锚点让位或行不存在(详见 storage 层日志), 锚点以先写者为准")
+            _exist = await _db.atxn("chat", lambda c: c.execute(
+                "SELECT task_summary FROM chat_tasks WHERE task_id=?", (_tid,)).fetchone())
+            if _exist and (_exist[0] or "").strip():
+                await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_DONE)
+            else:
+                await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_FAILED, "摘要写回失败（任务行不存在）")
         return bool(_ok)
     except Exception as e:
         logger.error(f"[final_summary] 执行失败(task={_tid}, 锚点不动): {type(e).__name__}: {e!r}", exc_info=True)
+        await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_FAILED, f"生成异常：{type(e).__name__}: {e}")
         return False
     finally:
         if _fresh is not None:

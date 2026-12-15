@@ -230,6 +230,8 @@
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 # 2026-12-15 小欧 - final 登记补回填门禁: 最终答复回填成功标志随终态落库置位, 终态成功且回填成功才登记 — 小欧-2026-12-15
 # 2026-12-15 小欧 - final 调用前工作改同步前置(北京老陈定): 落库成功后登记前同步跑 prepare_final_compaction(组装/判定/超窗处理), 返回结果才登记后台生成, 后台任务只剩调 LLM 与写回
+# 2026-12-15 小欧 - 终步摘要状态全路径落库: 跳过→skipped, 登记前→pending, 执行完由后台任务写 done/failed; 前置异常/登记失败/终态未落库均写 failed 供前端徽标与提示
+# 2026-12-15 小欧 - 登记返 None 改回 skipped 并收口失败字面量为常量单源(与状态方案口径一致)
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -1089,18 +1091,52 @@ async def run_agent_in_background(
                     if _final_db_ok and _final_backfill_ok.get("ok") and agent is not None:
                         try:
                             from app.services.agent.compaction.final_summary import (
-                                prepare_final_compaction,
+                                mark_final_summary_status,
+                                prepare_final_compaction_outcome,
                                 register_final_compaction,
                             )
-                            _prepared = prepare_final_compaction(agent)
+                            from app.services.task.task_constant import (
+                                FINAL_SUMMARY_STATUS_FAILED,
+                                FINAL_SUMMARY_STATUS_PENDING,
+                                FINAL_SUMMARY_STATUS_SKIPPED,
+                            )
+                            _prepared, _prep_err = prepare_final_compaction_outcome(agent)
                             if _prepared is None:
-                                logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 同步前置未通过(判定未达标或前置异常, 详见前置留痕), 下次 start 老路兜底")
+                                if _prep_err:
+                                    logger.warning(f"[final_summary] 前置失败(task={getattr(agent, 'task_id', '')}): {_prep_err}, 下次 start 老路兜底")
+                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_FAILED, _prep_err)
+                                else:
+                                    logger.info(f"[final_summary] 跳过(task={getattr(agent, 'task_id', '')}): 判定未达标或无需压缩")
+                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_SKIPPED)
                             else:
-                                register_final_compaction(agent, _prepared)
+                                await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_PENDING)
+                                _reg_task = register_final_compaction(agent, _prepared)
+                                if _reg_task is None:
+                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_SKIPPED)
                         except Exception as _reg_e:
                             logger.warning(f"[final_summary] 登记环节失败(终态不受影响): {type(_reg_e).__name__}: {_reg_e!r}", exc_info=True)
+                            try:
+                                from app.services.agent.compaction.final_summary import (
+                                    mark_final_summary_status as _mark_failed,
+                                )
+                                from app.services.task.task_constant import (
+                                    FINAL_SUMMARY_STATUS_FAILED,
+                                )
+                                await _mark_failed(agent, FINAL_SUMMARY_STATUS_FAILED, f"登记环节异常：{type(_reg_e).__name__}: {_reg_e}")
+                            except Exception as _mark_e:
+                                logger.warning(f"[final_summary] 失败状态落库异常(忽略): {type(_mark_e).__name__}: {_mark_e!r}")
                     elif agent is not None:
                         logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 终态未落库成功(_final_db_ok={_final_db_ok})或最终答复回填未成功(ok={_final_backfill_ok.get('ok')}), 下次 start 老路兜底")
+                        try:
+                            from app.services.agent.compaction.final_summary import (
+                                mark_final_summary_status as _mark_failed,
+                            )
+                            from app.services.task.task_constant import (
+                                FINAL_SUMMARY_STATUS_FAILED,
+                            )
+                            await _mark_failed(agent, FINAL_SUMMARY_STATUS_FAILED, "任务终态落库或最终答复回填未成功")
+                        except Exception as _mark_e:
+                            logger.warning(f"[final_summary] 失败状态落库异常(忽略): {type(_mark_e).__name__}: {_mark_e!r}")
                 # 文件A/B footer(终态回填 end_time/status/record_count) — 小欧 2026-08-23
                 #   非DB文件写, 移出DB事务块(后端卡死修复 offload 小欧 2026-08-24):
                 #   成功路径等价; 失败路径更稳——旧代码 footer 写失败会连坐回滚整个 update_task 事务,

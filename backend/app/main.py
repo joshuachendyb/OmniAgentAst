@@ -111,6 +111,7 @@
 # 2026-12-06 13:58 小欧 - 命名整改: notify_bg_shell_done→handle_shell_completion(shell完成编排,名副实), startup 注入同步
 # 2026-12-12 小欧 - 生命周期持久通道播种前移至 sink/定时器拉起之前(startup 最前段): 杜绝播种窗口内 publish 占号不落库、播种回绕复用 id
 # 2026-12-13 小欧 - shell kind 常量收口至 task_constant 单源, startup 注入改导入该常量(注入路径不变)
+# 2026-12-15 小欧 - startup 补调和遗留 pending 终步摘要(reconcile_pending_final_summary → failed), 与僵尸任务收尾同段
 
 import asyncio
 import sys
@@ -193,6 +194,7 @@ from app.proc.spawn_gate import (  # 2026-11-04 小欧: 进程×线程创建闸�
 from app.safety.trust_db import cleanup_expired_trust  # 2026-10-15 小欧: 过期会话信任回收(TTL)
 from app.services.chat.storage import (
     reconcile_orphaned_tasks,  # L0 启动期僵尸任务收尾(chat_tasks 状态单一 owner) — 小欧 2026-09-29
+    reconcile_pending_final_summary,  # 终步摘要残 pending 收尾(重启中断) — 小欧 2026-12-15
 )
 
 # 2026-11-08 小欧 - 启动一次性迁移老 capabilities 到 input/output 双维度(幂等)
@@ -751,6 +753,9 @@ async def startup_event():
     if _recon_n:
         logger.warning(f"[启动] 收尾僵尸任务 {_recon_n} 个（上次进程中断残留，已标 failed/task_interrupted）")
     logger.info(f"[启动耗时] reconcile_orphaned_tasks({_recon_n} 行): {time.time()-_t_recon:.3f}s")
+    _fs_pending_n = await db.atxn("chat", lambda c: reconcile_pending_final_summary(c))
+    if _fs_pending_n:
+        logger.warning(f"[启动] 收尾遗留终步摘要 {_fs_pending_n} 个（重启中断，已标 failed，下次对话用原摘要兜底）")
     _t1 = time.time()
     ensure_tools_registered()
     logger.info(f"[启动耗时] ensure_tools_registered: {time.time()-_t1:.3f}s")

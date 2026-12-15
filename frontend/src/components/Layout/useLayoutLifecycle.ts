@@ -1,5 +1,6 @@
 // 编辑历史: 2026-12-13 小欧 - SRP拆分新建: 壳层生命周期订阅两段effect自AppLayout原样迁入(逻辑零改动, 仅改导入路径); AppLayout改调用本hook — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 删 chat 心跳显式丢弃分支: 后端 _heartbeat_once 已跳过 chat(无采样不发帧), 心跳直调 store(无视图自然落空) — 小欧-2026-12-13
+// 编辑历史: 2026-12-15 小欧 - 全局订阅对 task_final_summary 仅放行不弹: 失败提示移 ChatPage 本会话分支按会话+可见判定(全局弹会跨会话/后台标签误弹), 本层只保证不落入 HITL 分支 — 小欧-2026-12-15
 import { useEffect } from 'react';
 import { refreshRunningTasks } from '@/features/chat/streams/runningTasksStore';
 import { bgTasksStore } from '@/features/chat/streams/bgTasksStore';
@@ -50,6 +51,10 @@ export function useLayoutLifecycle(): void {
       // 回调的 kind 发心跳(chat 不发), store 内按视图存在性落空, 不再在此设 chat 丢弃分支 — 小欧-2026-12-13
       if (ev.type === 'task_heartbeat') {
         bgTasksStore.applyHeartbeat(ev);
+        return;
+      }
+      if (ev.type === 'task_final_summary') {
+        // 失败提示在本会话页(ChatPage)按会话+可见判定后弹, 全局层不弹(防跨会话/后台标签误弹; 事件不落库无回放面)
         return;
       }
       if (
