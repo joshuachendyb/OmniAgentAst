@@ -441,7 +441,7 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `reconcile_orphaned_tasks` | 启动期僵尸任务收尾(2026-09-29 L0 新增, 零 DDL 零新状态值; 启动时把崩溃遗留的 status='executing' 残行改 failed + error_type=task_interrupted; 按 start_time<boot_iso 判归属以降低多 worker 误伤; 幂等, duration 不补算) | conn, boot_iso | int(受影响行数) |
 | `get_chain_summary_anchor` | linked 增量摘要锚点(2026-10-14 小欧新增): 取同链根内早于当前任务、task_summary 非空的最近前序任务行(带摘要锚点任务, 排除当前行与任意带摘要行; task_id/summary/uid+增量下界=锚点后下一任务首条 uid, 排除锚点任务追加行), 无则 None 走老路 | conn, context_root_task_id, current_task_id | dict 或 None |
 | `save_chain_cover_summary` | linked 增量摘要写回单一出口(2026-10-14 小欧新增): 摘要写链内上一个任务行(下次锚点); 空摘要/无覆盖行/影响行≠1 返 None 仅告警 | conn, context_root_task_id, current_task_id, summary | task_id 或 None |
-| `save_final_cover_summary` | final 压缩新摘要写口（2026-12-15 小欧按设计§10.3整改，`storage.py`）：直写本任务行 `task_summary`（下次 link 锚点）；空/纯空白、空 task_id、影响行≠1 返 False，只改一列 | conn, *, current_task_id, summary | bool |
+| `save_final_cover_summary` | final 压缩新摘要写口（2026-12-15 小欧按设计§10.3整改，`storage.py`）：条件直写本任务行 `task_summary`（下次 link 锚点；仅当本行摘要为空才写，已有非空锚点让位返 False）；空/纯空白、空 task_id 返 False，只改一列 | conn, *, current_task_id, summary | bool |
 | `get_task_detail` | C1 任务详情读口: `SELECT *` 后统一把内部快照列解析为契约字段(artifacts/process_events/`ref_ledger`/`tool_paths`), 内部 `*_json` 列不对外漏出; sessionModel 经 `parse_session_model` 派生 model/provider | conn, task_id | Optional[dict] |
 
 ### 3.2.1 事件 Journal（stream_event_journal.py，P3 新增 — [63] 3.6.3）
@@ -502,7 +502,7 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `get_summary_overwindow_threshold` | start 摘要前超窗判定线唯一真源（`agent_utils.py`）：`int(context_window_tokens × tuning.trim.trigger_ratio)`，与 `get_loop_trim_trigger_threshold` 分工（判定 vs 目标） | context_window_tokens: int | int |
 | `get_protected_rounds_from_config` | 保护轮数配置取值唯一真源（`agent_utils.py`）：读 `tuning.trim.keep_recent_rounds` 并夹取 [5,20]，start 尾部轮与 loop 保护区同源 | 无 | int |
 | `get_trim_trigger_max_tokens` | 触发线上限配置取值唯一真源（`agent_utils.py`，2026-12-15 小欧新增）：读 `tuning.trim.trigger_max_tokens`（缺省 `TRIM_TRIGGER_MAX_TOKENS`），非法值（非数值/bool/≤0）兜底常量；`trim_trigger_line`/`trim_exit_budget` 与 final 判定共用 | 无 | int |
-| `should_final_compact` | final 触发四条件合取纯判定（`compaction/final_summary.py`，2026-12-15 小欧新增）：linked 且有 FinalStep 且本任务段 FC 轮数 > 保活轮 且拼装增量全量估算 > 触发线上限（均严格大于） | *, linked, has_final, fc_rounds, delta_tokens, keep_rounds, trigger_max_tokens | bool |
+| `should_final_compact` | final 触发纯判定（`compaction/final_summary.py`，2026-12-15 小欧新增；FinalStep 三态已在 execute 早门校验）：linked 且整段 delta FC 轮数 > 保活轮 且拼装增量全量估算 > 触发线上限（均严格大于） | *, linked, fc_rounds, delta_tokens, keep_rounds, trigger_max_tokens | bool |
 | `assemble_final_delta` | final 输入拼装（`compaction/final_summary.py`，2026-12-15 小欧新增）：`load_anchor_delta(include_current=True)` 取锚点后至本任务 final 增量，旧摘要剥标签 + `normalize_persisted_messages(drop_last_user=False)` 归一，返回 (旧摘要纯正文, 增量) | agent | Tuple[str, List[Dict]] |
 | `register_final_compaction` | final 压缩登记入口（`compaction/final_summary.py`，2026-12-15 小欧新增；包级统一导出）：同步登记后台协程并强引用防 GC、task_id 防重，无运行事件循环返 None；全仓唯一调用点 `agent_runner` 终态落库成功后单点（2026-12-15 小欧二次核查改回：react_loop 收尾时末步与最终答复未落库，异步拼装查 DB 必缺尾） | agent | Optional[asyncio.Task] |
 | `execute_final_compaction` | final 编排执行（`compaction/final_summary.py`，2026-12-15 小欧新增；包级统一导出）：三态证据→拼装→双阈值全量判定→超窗两级 feed→loop 模板增量生成→写回本任务行；失败 False 不重试、全程留痕 | agent | bool |
@@ -1198,6 +1198,7 @@ def my_parse_json(json_str):
 | v5.68 | 2026-12-14 | **函数迁域补登**: `remove_leading_summary_source_labels` 自 assembler 迁入 summary（摘要文本归一归摘要引擎域）、`get_protected_rounds_from_config` 自 split_turn 迁入 agent_utils（配置取值归阈值域），调用方同步改导入，逻辑不变 | 小欧 |
 | v5.69 | 2026-12-14 | **剪枝函数整改补登**: `truncate_tool_results_to_observation_segment` 改名并改末标记截断/不改入参，`keep_valuable_messages` 增 estimator 必填同尺并返回浅拷贝，删 `_msg_cost` 登记行（私有内部改名 `_message_token_cost` 保留供蒸馏），配对/结构锚/时序逻辑不变 | 小欧 |
 | v5.70 | 2026-12-14 | **函数改回原名补登**: `truncate_tool_results_to_observation_segment` 改回 `use_tool_observation`（北京老陈定，末标记截断/不改入参行为不变），§3.5 登记行同步 | 小欧 |
+| v5.71 | 2026-12-15 | **final 九项整改补登**: _salient_tokens 线性化、参数截断级、段落行首校验、content 空值归一、normalize 保留 reasoning、source_char_count 含参数长度、save_final 条件写、should 删 has_final 形参，逻辑不变项见各条 | 小欧 |
 | v5.70 | 2026-12-14 22:41:14 | **登记订正**: §3.5 `estimate_tokens` 系数真源改 `agent_utils.CHARS_PER_TOKEN`（原误记 `compaction_constants`，定义在 `agent_utils.py:63`）；`validate_summary_or_return_empty` 的 `template_spec` 改必填关键字参，登记参数列同步补 `*` | 小欧 |
 | v5.71 | 2026-12-14 22:50:57 | **删形态扫描留五式与确定性收口**: 删除解析废止全语句形态扫描主路径，只留 M1 PS 平铺/M2 CMD 平铺/M3 bash 平铺（`_flat_operands` 全 token 可归类才出操作数）与 M4 robocopy 规范形/M5 find 的 GNU 规范形及确定执行块下钻（M4/M5 后于 v5.75 删除），其余整条放过；`lexer.prepare` 同文本 `$env:` 赋值在先时跳过展开防错径；`_brace_events` 口径补注释态（`_is_comment_start` 同一判据）；§8.10 新增 `executable_block_inners`（只出块前上下文确定执行的块，执行不定不下钻）；`is_path_command` 认子表达式开括号前缀 | 小欧 |
 | v5.72 | 2026-12-14 23:10:17 | **删非确定函数**: 删除解析链谓词正则表与 `shell_has_*` 三函数、`_has_delete_special` 正则路由、高危观测日志分支、删除管道继承与继承 flags 谓词绑定（北京老陈令：不能 100% 正确的函数全删，flags 只由严格式开关原文绑定）；`shell_path_check` 放行铁律不变（无控制流改动），`parse_delete` 只留五式直取与确定执行块下钻 | 小欧 |

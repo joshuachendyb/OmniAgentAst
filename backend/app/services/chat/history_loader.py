@@ -24,6 +24,7 @@
 #   Duplicate function call; 去重键含 pair_task_id(同 ai_message_id 可挂多个 task),
 #   user 消息与逐行最终答复全部保留, 只对步骤去重。
 # 2026-12-14 小欧 - 公开化改名: _load_previous_messages→load_chain_messages_in_id_range (名副其实: 按消息编号区间加载链消息, 逻辑不变, 调用方同步改)
+# 2026-12-15 小欧 - _collect_turns 损坏JSON补warning留痕, legacy多余observation合并入同step首条防孤儿被剪 (信息不丢, 现代形态不变)
 # 2026-12-15 小欧 - 新增 load_anchor_delta(锚点增量/全量老路二选一共享加载, 自 agent_runner._build_history_context 逐字迁入): start 与 final 共用同一取数口径, 降级语义不变
 # 2026-12-15 小欧 - load_anchor_delta 改直连DB签名(session/root/current/include_current/upper), start 经闭包注入调用, final 直调; 锚点查询与区间加载与 start 现状同源
 # 2026-12-15 小欧 - load_anchor_delta 返回值改 dict 口径 {ok,anchor,messages}(原 tuple 形态与现行口径不一致, 两调用方同步改读键) — 小欧-2026-12-15
@@ -60,12 +61,12 @@ def _collect_turns(msg_id: int, exec_steps_json: str) -> Dict[int, Dict[str, Lis
     分四步: ①预扫 observation 建 _obs_ids(丢弃无配对的孤儿 tool_call, 防 OpenAI 400)
             ②预扫 action 建 _action_ids(丢弃无配对的孤儿 truncated_output observation)
             ③遍历 action 按 step 分桶收 tool_calls  ④遍历 observation 按 step 分桶收 tool 消息
-    兼容: 新 action(tools数组) + 老 action_tool(单工具); 老 observation content 回退同 step 用
-          _legacy_seq 补序号保证 tool_call_id 唯一。
+    兼容: 新 action(tools数组) + 老 action_tool(单工具); 老 observation content 同 step 多条时合并入首条内容防孤儿, 首条用 _legacy_seq 序号保证 tool_call_id 唯一。
     """
     try:
         exec_steps = json.loads(exec_steps_json)
-    except Exception:
+    except Exception as e:
+        logger.warning(f"[_collect_turns] steps JSON 解析失败(msg_id={msg_id}), 该轮 FC 不入历史: {e!r}")
         return {}
     if not isinstance(exec_steps, list):
         logger.warning(f"[_collect_turns] exec_steps非list, 跳过: {type(exec_steps)}")
@@ -171,6 +172,7 @@ def _collect_turns(msg_id: int, exec_steps_json: str) -> Dict[int, Dict[str, Lis
 
     # ④ 遍历 observation — 按 step 分桶收集 tool 消息
     _legacy_seq: Dict[int, int] = {}  # 老格式 content 回退分支同 step 多 observation 时 tool_call_id 唯一
+    _orphan_merged = 0  # legacy 同 step 多余 observation 合并计数(留痕用)
     for step in exec_steps:
         if not isinstance(step, dict) or step.get("type") != "observation":
             continue
@@ -197,11 +199,16 @@ def _collect_turns(msg_id: int, exec_steps_json: str) -> Dict[int, Dict[str, Lis
             if content:
                 _seq = _legacy_seq.get(_s, 0)
                 _legacy_seq[_s] = _seq + 1
-                _bucket(_s)["observations"].append({
-                    "role": "tool",
-                    "content": content,
-                    "tool_call_id": f"call_{msg_id}_{_s}_{_seq}",
-                })
+                if _seq > 0 and _bucket(_s)["observations"]:
+                    _first_obs = _bucket(_s)["observations"][0]
+                    _first_obs["content"] = f"{_first_obs['content']}\n{content}"
+                    _orphan_merged += 1
+                else:
+                    _bucket(_s)["observations"].append({
+                        "role": "tool",
+                        "content": content,
+                        "tool_call_id": f"call_{msg_id}_{_s}_{_seq}",
+                    })
 
     # 只保留有 action tool_calls 的轮次。
     #   运行时 conversation_history 只在 _append_observation(有 action) 时 append assistant,
@@ -211,6 +218,8 @@ def _collect_turns(msg_id: int, exec_steps_json: str) -> Dict[int, Dict[str, Lis
         turns.pop(_k, None)
     if _orphan_skipped > 0:
         logger.debug(f"[_collect_turns] 跳过{_orphan_skipped}个无配对observation的孤儿tool_call(msg_id={msg_id})")
+    if _orphan_merged > 0:
+        logger.warning(f"[_collect_turns] legacy多余observation已合并入同step首条(msg_id={msg_id}, 合并{_orphan_merged}条)")
     return turns
 
 

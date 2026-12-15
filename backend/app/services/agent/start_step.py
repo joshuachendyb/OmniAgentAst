@@ -1,9 +1,5 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-10-07 小欧 修复: 摘要输入只取"注入的历史" agent._injected_history_msgs, 不再从 conversation_history
-#   反推(猜首条system/末条task)。① 原实现把含末尾本轮task的历史喂给摘要LLM, 模型当成待执行指令→
-#   越权调工具(实测glm-5.2: finish=tool_calls并写文件); ② summary.py:69 是"追加"system而非替换,
-#   带上原system会让feed出现两条system→模型困惑。
 # 2026-08-17 小健 新建: start 任务输入装配完整过程独立模块(北京老陈驱动, 痛斥 start 业务割裂散落多处)——把
 #   start 全部业务收拢一个文件: 注入会话历史 / 超窗判定 / C4 锚定摘要 / 装配入口; 自 initialize_run_state.py 与
 #   react_cycle.py 迁入, 单一归属; react_cycle 只保留薄调用(不 import chat 层, 解耦)
@@ -35,6 +31,10 @@
 #   provider=/model= 分离入参(设计要求2: display_name 不再落库, 前端派生)
 # 2026-08-29 - 小沈 - 修复: _compact_injected_history 摘要回填后加末条 tool 孤儿守卫, 丢弃尾随无配对 assistant 的 tool 消息(中段已被丢→孤儿→LLM 400)
 # 2026-09-23 - 小欧 - compaction配置化: _maybe 读 tuning.compaction.start_enabled/start_trigger_ratio
+# 2026-10-07 小欧 修复: 摘要输入只取"注入的历史" agent._injected_history_msgs, 不再从 conversation_history
+#   反推(猜首条system/末条task)。① 原实现把含末尾本轮task的历史喂给摘要LLM, 模型当成待执行指令→
+#   越权调工具(实测glm-5.2: finish=tool_calls并写文件); ② summary.py:69 是"追加"system而非替换,
+#   带上原system会让feed出现两条system→模型困惑。
 # 2026-10-07 北京老陈 _build_injected_history: 原名 _inject_conversation_history(会调 inject_history 写
 #   conversation_history)→ 改名并只构建+留存 _injected_history_msgs; 同批历史原被写两次(本阶段写205条,
 #   随后 react_loop init_history 清空再写), 现 conversation_history 唯一写入点在 react_loop 装配段。
@@ -49,16 +49,16 @@
 # 2026-10-08 小欧 摘要前降本(开关 tuning.compaction.summary_prune_tool_output): 保尾区 tool 原样、只清零更早的,
 #   编排为 preserve_recent_budget/find_tail_start(split_turn) 算边界 + prune_tool_output_keeping_tail(prune) 执行,
 #   本模块零算法; 逐条浅拷贝隔离防清零原地改污染 _injected_history_msgs(摘要失败时零退化要用)。 — 小欧-2026-10-08
-# 2026-10-19 小欧 摘要进度播报: 摘要 await LLM 动辄数十秒(本文件头注释自记 30~60s), 期间 SSE 无任何帧,
-#   用户只见转圈、与卡死无异; 且发生在 start 阶段(用户刚发出消息, 期待最强), 此处静默比装包更让人不安。
-#   新增 _emit_summarizing, 在两条 LLM 路径(增量 generate_chunked_summary / 全量 generate_anchored_summary)
-#   调 LLM 前各播一条 MetaStep(type=summarizing), 与 tool_executor 的 installing 同构。文案带 scope 与条数,
-#   区分两条路径并让用户判断耗时量级; 只报事实不承诺成败(成败由随后的 history_context 帧交代)。
 # 2026-10-08 小欧 北京老陈裁定"不能误导用户" — set_injected_context 增传 last_user_text: 遥测原从 conversation_history
 #   末条取 summary, 首帧时那正是用户刚发的本轮提问, 标签"最近"等于把自己的提问回显一遍(实测四条帧全是用户原话);
 #   改由注入源取最近一条历史提问, 语义才成立。 — 小欧-2026-10-08
 # 2026-10-12 小欧 - 摘要调 LLM 前补 log-print（北京老陈令）: 入口无日志则长等待无据可查 — 小欧-2026-10-12
 # 2026-10-14 小欧 - linked 增量摘要: 抽 _strip_history_msgs(全量/delta 共用, delta 保留末条 user 防断链) + _assemble_anchor_delta(锚点命中只压新增段: 小则复用零 LLM, 超限调 generate_chunked_summary 增量压缩, 失败回退旧摘要+delta) — 小欧-2026-10-14
+# 2026-10-19 小欧 摘要进度播报: 摘要 await LLM 动辄数十秒(本文件头注释自记 30~60s), 期间 SSE 无任何帧,
+#   用户只见转圈、与卡死无异; 且发生在 start 阶段(用户刚发出消息, 期待最强), 此处静默比装包更让人不安。
+#   新增 _emit_summarizing, 在两条 LLM 路径(增量 generate_chunked_summary / 全量 generate_anchored_summary)
+#   调 LLM 前各播一条 MetaStep(type=summarizing), 与 tool_executor 的 installing 同构。文案带 scope 与条数,
+#   区分两条路径并让用户判断耗时量级; 只报事实不承诺成败(成败由随后的 history_context 帧交代)。
 # 2026-10-24 小欧 - 修复: _build_injected_history 调用 _strip_history_msgs 传 drop_last_user=False, 防丢弃链1 user_input。_load_previous_messages 已用 upper_message_id 排除本轮 user 消息, drop_last_user=True 会错误丢弃上一轮(链1)的 user_input, 致 LLM 不知"继续"指何事(实测链1 秒挂 HTTP 401, 注入历史仅 55 tokens "任务执行失败", LLM 探索共享目录执行旧任务)。— 小欧-2026-10-24
 # 2026-10-25 小欧 - 增量摘要冗余消除(北京老陈令): delta 超阈值压缩产出 new_summary 时, delta 内容已含在 summary 中; 原代码仍注入原始 delta(冗余+顺序错), 改为 _injected_delta_msgs=None 阻止注入 — 小欧-2026-10-25
 # 2026-10-25 小欧 - 通知信封收敛(三堂会审 DRY): 删除模块级 _emit_notice 重复实现, 改调 agent._step_emitter.emit_notice();
@@ -67,14 +67,14 @@
 # 2026-10-25 小欧 - notice 调用点 log-print 补齐(三堂会审): 全量摘要成功路径 logger.debug→info(可观测);
 #   失败(else)路径补 logger.info(与增量路径 373 行同模式, 互补不冗余) — 小欧-2026-10-25
 
+# 2026-10-25 小欧 - 摘要失败降级(北京老陈令): 摘要校验失败不再直接回退全量原历史(超窗必400), 按"离得远价值低、
+#   离得近价值大"时间衰减序 split_history_window 切 old_head(远)+tail(近), prune_tool_output_keeping_tail
+#   清零 old_head 旧 tool 输出释放大头 token, 保尾原样; 接起闲置的 split_history_window — 小欧-2026-10-25
+
 # 2026-10-26 小欧 三堂会审修复: ① YAGNI删 _start_summary_anchor_task_id(全库0消费);
 #   ② 路径①补 emit_notice(与②③④一致); ③ DRY: telemetry _inj_count/_inj_tokens 抽取为 _get_injected_facts
 #   ④ 路径③ count 改实际注入条数(1条新摘要), 原显示原始条数(1+len(delta))但实际只注入1条, 前端误导
 #   ⑤ 老路压缩成功路径补 _injected_effective_count=1(与 linked 路径③同口径), 防 telemetry fallback 成 len(previous_messages)
-
-# 2026-10-25 小欧 - 摘要失败降级(北京老陈令): 摘要校验失败不再直接回退全量原历史(超窗必400), 按"离得远价值低、
-#   离得近价值大"时间衰减序 split_history_window 切 old_head(远)+tail(近), prune_tool_output_keeping_tail
-#   清零 old_head 旧 tool 输出释放大头 token, 保尾原样; 接起闲置的 split_history_window — 小欧-2026-10-25
 
 # 2026-10-29 小欧 - 新摘要注入件升级(北京老陈令): 本轮新产生摘要时, 注入件由"纯摘要"升级为
 #   「最后任务usermessage + 摘要 + 产生摘要的那份 conv 历史数组倒数5轮」(摘要从谁压出来就取谁:
@@ -145,6 +145,8 @@
 # 2026-12-14 小欧 - remove_leading_summary_source_labels 调用改自 compaction.summary, get_protected_rounds_from_config 调用改自 agent_utils (函数迁域同步, 本行补登)
 # 2026-12-14 小欧 - P3-4/P3-1/P2-1 整改: get_protected 惰性导入提顶层(agent_utils 叶子无环); 现行注释旧域 split_turn/assembler 改现行落点 agent_utils/summary; normalize「start/final 共用」订正为现行唯一消费者=start(final 压缩未落码, 设计见[26]), 逻辑不变
 # 2026-12-14 小欧 - 三审整改: _assemble_anchor_delta docstring 阈值函数参数称 (ctx) 改现行 context_window_tokens, 逻辑不变
+# 2026-12-15 小欧 - 头部历史三段条目按日期挪位 (2026-10-07 修复条、2026-10-08 裁定条、2026-10-25 降级条各归其时序位置, 内容原样保留)
+# 2026-12-15 小欧 - 头部历史归位续: 2026-10-19 摘要进度播报条自 2026-10-08 与 2026-10-12 之间移至 2026-10-14 与 2026-10-24 之间 (内容原样保留)
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 

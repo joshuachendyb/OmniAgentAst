@@ -46,6 +46,7 @@
 #     同一通道), 不再保留已下线的 JSON 补丁段标记 — 小欧-2026-12-14
 #   2026-12-14 小欧 - 两函数整改: use_tool_observation 改名 truncate_tool_results_to_observation_segment 并改末标记截断与不改入参浅拷贝, keep_valuable_messages 增 estimator 必填改同一把尺并返回浅拷贝, _msg_cost 改名 _message_token_cost 保留供蒸馏用 (配对/结构锚/时序逻辑不变, 调用方同步改)
 #   2026-12-14 小欧 - 函数名改回 use_tool_observation (截断长名不够顺口, 北京老陈定; 末标记截断与不改入参浅拷贝逻辑保留不变)
+#   2026-12-15 小欧 - _salient_tokens 改线性切分替代灾难回溯正则 (无空白无点号长串挂死根治, 命中语义同旧正则, 引用判定不变)
 """compaction.prune — C3 剪枝压缩 + use_tool_summary + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
@@ -308,8 +309,7 @@ _ERROR_MARKERS = ("error", "failed", "failure", "traceback", "exception", "timeo
 _CONSTRAINT_MARKERS = ("禁止", "必须", "不要", "定为", "改为", "裁定", "结论", "决定", "约束")
 # 写类工具名子串: 命中即状态已变更(结果是现态依据) — 小欧-2026-12-14
 _STATE_CHANGE_TOOL_HINTS = ("write", "edit", "delete", "patch", "shell", "exec", "bash", "move", "rename", "create")
-# 显著 token: 路径式串(供后文引用扫描), 长度下限防 "a.py" 级短串满屏误命中 — 小欧-2026-12-14
-_PATH_TOKEN_RE = re.compile(r"[^\s'\"`<>|]+(?:/[^\s'\"`<>|]+)+\.[A-Za-z0-9]{1,8}|[^\s'\"`<>|]*[A-Za-z][^\s'\"`<>|]*\.[A-Za-z]{1,8}")
+# 显著 token: 路径式串(供后文引用扫描), 长度下限防 "a.py" 级短串满屏误命中 — 小欧-2026-12-14; 2026-12-15 改线性切分(见 _salient_tokens, 不再用回溯正则)
 # 结构锚前缀: start 摘要/loop 锚常驻豁免; 摘要来源前缀走常量真源(本模块已 import compaction_constants 叶子模块, 无环) — 小欧-2026-12-14
 _ANCHOR_PREFIXES = ("[loop摘要锚] ", SUMMARY_PREFIX_CURRENT, SUMMARY_PREFIX_PREVIOUS)
 
@@ -328,15 +328,28 @@ def _is_structural_anchor(msg: Dict) -> bool:
 
 
 def _salient_tokens(text: str) -> Set[str]:
-    """提取显著 token(路径/含路径片段), 供后文引用扫描; 单条上限 20 防病态长文爆量 — 小欧-2026-12-14"""
-    out = [t.strip(".,;:()[]{}") for t in dict.fromkeys(_PATH_TOKEN_RE.findall(text))]
-    return {t for t in out[:20] if len(t) >= 4}
+    """提取显著 token(路径/含路径片段), 供后文引用扫描; 单条上限 20 防病态长文爆量 — 小欧-2026-12-14; 2026-12-15 改线性切分(无空白无点号长串单遍过滤, 与旧正则命中语义同源)"""
+    candidates: List[str] = []
+    for _seg in re.split(r"[\s'\"`<>|]+", text):
+        _seg = _seg.strip(".,;:()[]{}")
+        if "." not in _seg:
+            continue
+        _head, _, _ext = _seg.rpartition(".")
+        if not _head or not _ext:
+            continue
+        if "/" in _seg:
+            _valid = 1 <= len(_ext) <= 8 and _ext.isascii() and _ext.isalnum()
+        else:
+            _valid = 1 <= len(_ext) <= 8 and _ext.isascii() and _ext.isalpha() and any(c.isalpha() for c in _head)
+        if _valid:
+            candidates.append(_seg)
+    return {t for t in list(dict.fromkeys(candidates))[:20] if len(t) >= 4}
 
 
 def _referenced_flags(messages: List[Dict]) -> List[bool]:
     """后文引用标志: 本条显著 token 出现在任一后文 content 中即 True(承重墙信号) — 小欧-2026-12-14
 
-    复杂度: 每条文本只抽一次显著 token 并记 token→最后出现位, 逐条比下标, O(n·L) 不全扫 — 小欧-2026-12-14
+    复杂度: 每条文本单遍切分提取显著 token 并记 token→最后出现位, 逐条比下标, 全程线性不回溯 — 小欧-2026-12-15
     """
     def _scan_text(m: Dict) -> str:
         _text = _msg_text(m)

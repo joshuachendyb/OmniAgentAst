@@ -52,24 +52,30 @@
 # 2026-12-15 小欧 - spec链整改: template_spec 补类型注解, 两生成函数共用 feed 公共构造, 校验留痕改标准 logger, 空段清单判不齐全 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释准确性整改: 段标记收口注释改可变段数表述(原写死七段), 校验只按一级段名清单的口径在 _summary_has_all_sections docstring 写明 — 小欧-2026-12-15
 # 2026-12-15 小欧 - feed 出口剥离内部键: _build_summary_request_messages 剔除下划线前缀键后构造请求, 原消息不改 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 段落回退改行首约束、content 空值归一空串、source_char_count 计入工具参数长度 (三处单点修正, 两生成路共用同受益)
 """compaction.summary — 整段历史摘要生成 + 增量消息并入旧摘要生成 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 本文件仅承载「摘要生成与校验」(调 LLM, 产出摘要文本, 不破坏原库)。
          触发/剪枝/装配/切分分别在 trigger.py / prune.py / assembler.py / split_turn.py。
 """
+import re
 from typing import Dict, List, Optional
 
 from app.config import (
     get_config,  # 小欧 2026-09-23 compaction配置化读 tuning.compaction.summary_feed_max_chars
 )
-from app.logger import logger  # 标准 logger 留痕(与 final 全链路同一出口, 禁 log_print) — 小欧-2026-12-15
+from app.logger import (
+    logger,  # 标准 logger 留痕(与 final 全链路同一出口, 禁 log_print) — 小欧-2026-12-15
+)
+from app.services.agent.compaction.summary_prompt import (
+    SummaryTemplateSpec,  # 类型单源(模板快照 dataclass) — 小欧-2026-12-15
+)
 from app.services.agent.compaction_constants import (
     SUMMARY_MIN_CHARS,
     SUMMARY_PREFIX_CURRENT,
     SUMMARY_PREFIX_PREVIOUS,
     SUMMARY_TOOL_CONTENT_MAX_CHARS,
 )
-from app.services.agent.compaction.summary_prompt import SummaryTemplateSpec  # 类型单源(模板快照 dataclass) — 小欧-2026-12-15
 from app.services.agent.llm_call import (
     call_llm_text_task,  # 2026-10-20 16:2x 小欧 通用纯文本调用迁至 llm_call(SRP归位, 北京老陈裁定), 本模块改薄引用
 )
@@ -86,7 +92,7 @@ def _summary_has_all_sections(text: str, template_spec: SummaryTemplateSpec) -> 
     """摘要一级段标记是否齐全(段清单/正则来自模板加载结果) — 2026-10-25 小欧 双重校验; 只核一级段名, 二级子项不参与校验
 
     方法1(正则): 精确匹配段名, 容忍 ## 段名 / 段名: / **段名:** 三种形式;
-    方法2(子串): 正则未全中时, 退化为段名子串查(最宽松, 段名本身出现即算);
+    方法2(行首): 正则未全中时退化为段名行首出现校验(可带 #/-/行首前缀), 段名须在行首齐全才算过; 正文散文内罗列段名不算齐全。
     任一方法找全段名清单即通过。"""
     sections = template_spec.sections
     if not sections:
@@ -94,8 +100,7 @@ def _summary_has_all_sections(text: str, template_spec: SummaryTemplateSpec) -> 
     found = {m.group(1).lower() for m in template_spec.section_re.finditer(text)}
     if found == {s.lower() for s in sections}:
         return True
-    lowered_text = text.lower()
-    return all(s.lower() in lowered_text for s in sections)
+    return all(re.search(rf"(?m)^[\s#*>\-]*{re.escape(s)}\b", text, re.I) for s in sections)
 
 
 def remove_leading_summary_source_labels(text: str) -> str:
@@ -121,7 +126,7 @@ def validate_summary_or_return_empty(text: str, source_char_count: int = 0, *, t
     """摘要结构校验（单函数，两摘要函数共用）— 小欧 2026-10-12; 2026-12-14 公开化改名(原 _valid_summary_or_empty)
 
     任一不过返空串，调用方走现有零退化路径（装配原历史），不改流程：
-    ①长度下限（太短必是垃圾）；②段标记齐全（正则+子串双重, 容忍 ##/段名:/**段名:** 变体）；
+    ①长度下限（太短必是垃圾）；②段标记齐全（正则+行首双重, 容忍 ##/段名:/**段名:** 变体）；
     ③拒绝话术开头（只认开头，避正文误伤）；④不比原文长（没压反而胀）。
     """
     stripped_text = (text or "").strip()
@@ -156,7 +161,8 @@ def _build_summary_request_messages(messages: List[Dict], tool_content_max_chars
     """
     out: List[Dict] = []
     for msg in messages:
-        content_text = str(msg.get("content", ""))
+        _raw_content = msg.get("content", "")
+        content_text = "" if _raw_content is None else str(_raw_content)
         if msg.get("role") == "tool":
             content_text = content_text[:tool_content_max_chars]
         out.append({k: v for k, v in msg.items() if not k.startswith("_")})
@@ -188,7 +194,11 @@ def _build_summary_feed(messages: List[Dict], previous_summary: Optional[str], *
     """摘要请求公共构造(两生成函数共用): system 模板 + 往次摘要(有才加) + 截断后消息 + user 尾句, 返回 (feed, 源文本总长)"""
     tool_content_max_chars = int(get_config().get('tuning.compaction.summary_feed_max_chars', SUMMARY_TOOL_CONTENT_MAX_CHARS))
     feed: List[Dict] = [{"role": "system", "content": template_spec.template}]
-    source_char_count = sum(len(str(m.get("content") or "")) for m in messages)
+    source_char_count = sum(
+        len(str(m.get("content") or ""))
+        + sum(len(str((tc.get("function") or {}).get("arguments") or "")) for tc in (m.get("tool_calls") or []) if isinstance(tc, dict))
+        for m in messages
+    )
     if previous_summary:
         feed.append({"role": "assistant", "content": f"{SUMMARY_PREFIX_PREVIOUS}{previous_summary}"})
         source_char_count += len(previous_summary)

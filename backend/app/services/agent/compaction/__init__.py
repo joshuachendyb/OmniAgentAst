@@ -25,7 +25,7 @@
 
 模块能力集(目录树 + 归并总览):
   - 触发判定: trigger.py      CompactionCooldown(should_compact_now 为【备用函数】, 不导出)
-  - 剪枝压缩: prune.py        clear_tool_outputs / compress_long_tool_output / prune_tool_output_keeping_tail(摘要降本, 已接入)(use_tool_observation / keep_valuable_messages 已接 final 两级 feed 经 final_summary 子模块路径调用, 不统一导出; use_tool_summary 为【备用函数】, 不导出)
+  - 剪枝压缩: prune.py        clear_tool_outputs / compress_long_tool_output / prune_tool_output_keeping_tail(摘要降本, 已接入)(use_tool_observation / keep_valuable_messages 已接 final 三步 feed 经 final_summary 子模块路径调用, 不统一导出; use_tool_summary 为【备用函数】, 不导出)
   - 语义摘要: summary.py      generate_summary_from_entire_history(整段历史一次压缩, 唯一接入主链路) / generate_merged_incremental_summary(增量并入旧摘要, 降本变体) / validate_summary_or_return_empty / estimate_summary_fed_messages_tokens / remove_leading_summary_source_labels(后三者子模块路径调用, 不统一导出)
   - Final压缩: final_summary.py register_final_compaction / execute_final_compaction(final 后异步压增量写回本任务行成锚点, 已接入 agent_runner 终态落库成功后登记; should_final_compact / assemble_final_delta 按子模块路径调用不统一导出) — 小欧-2026-12-15
   - 固定模板: summary_prompt  不再统一导出(模板真源在 summary_prompt 子模块, 2026-12-12 小欧订正) — 小欧-2026-12-12

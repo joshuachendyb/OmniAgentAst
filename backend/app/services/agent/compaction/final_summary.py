@@ -7,6 +7,7 @@
 #   2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 判定改转载后口径: 先加载锚点后下一任务步起至当前步的转载段, 再对整段 delta 同时判定 token 与 FC 轮数 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 口径订正: 新建条目写回紧邻前任务行系草案旧述, 现行以写回本任务行成锚为准 — 小欧-2026-12-15
+#   2026-12-15 小欧 - 第二级前加参数截断级保轮次, should删has_final冗余形参(三态已在execute早门校验), 超窗线注释补预算恒低于判定线说明 (两级丢弃顺序与estimator口径不变)
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
@@ -15,7 +16,9 @@ final 后异步增量压缩, 写回本任务行成锚点,
 import asyncio
 from typing import Dict, List, Optional, Set, Tuple
 
-from app.logger import logger  # 标准 logger 留痕(禁 log_print), 内容必带 task_id 与判定值 — 小欧-2026-12-15
+from app.logger import (
+    logger,  # 标准 logger 留痕(禁 log_print), 内容必带 task_id 与判定值 — 小欧-2026-12-15
+)
 from app.services.agent.agent_utils import (
     get_loop_trim_trigger_threshold,
     get_protected_rounds_from_config,
@@ -27,6 +30,7 @@ from app.services.agent.compaction.prune import (
     keep_valuable_messages,
     use_tool_observation,
 )
+from app.services.agent.compaction.split_turn import truncate_tool_call_args
 from app.services.agent.compaction.summary import (
     estimate_summary_fed_messages_tokens,
     generate_merged_incremental_summary,
@@ -80,10 +84,10 @@ def _final_outcome(agent) -> str:
     return ""
 
 
-def should_final_compact(*, linked: bool, has_final: bool, fc_rounds: int, delta_tokens: int,
+def should_final_compact(*, linked: bool, fc_rounds: int, delta_tokens: int,
                          keep_rounds: int, trigger_max_tokens: int) -> bool:
-    """触发判定(纯函数, 双阈值合取): linked 且有 final 且 FC轮数>保活轮 且 增量估算>触发线上限 — 小欧 2026-12-15"""
-    return bool(linked and has_final and fc_rounds > keep_rounds and delta_tokens > trigger_max_tokens)
+    """触发判定(纯函数, 双阈值合取): linked 且 FC轮数>保活轮 且 增量估算>触发线上限 — 小欧 2026-12-15; FinalStep 三态证据已在 execute 早门校验, 本函数不重复形参"""
+    return bool(linked and fc_rounds > keep_rounds and delta_tokens > trigger_max_tokens)
 
 
 def _delta_fc_rounds(delta: List[Dict]) -> int:
@@ -101,7 +105,9 @@ def assemble_final_delta(agent) -> Tuple[str, List[Dict]]:
         logger.warning(f"[final_summary] 拼装跳过(task={getattr(agent, 'task_id', '')}): "
                        f"mode={meta.get('context_link_mode')!r} root={root_id!r} session={session_id!r}(须 linked 且三者齐全)")
         return "", []
-    from app.services.chat.history_loader import load_anchor_delta  # 局部导入防包级环(与 summary 局部 import MessageBuilder 同惯例)
+    from app.services.chat.history_loader import (
+        load_anchor_delta,  # 局部导入防包级环(与 summary 局部 import MessageBuilder 同惯例)
+    )
     _res = load_anchor_delta(session_id, root_id, agent.task_id, include_current=True)
     if not _res.get("ok"):
         logger.warning(f"[final_summary] 拼装跳过(task={agent.task_id}): 锚点增量加载未 ok(session={session_id}, root={root_id})")
@@ -112,7 +118,7 @@ def assemble_final_delta(agent) -> Tuple[str, List[Dict]]:
 
 
 async def execute_final_compaction(agent) -> bool:
-    """编排执行: 拼装(assemble) → 判定(参数全部取真实值) → feed 两级处理 → loop 模板摘要 → 写回本任务行。失败恒 False 不重试, 全程留痕。终态已落定后登记, 不设执行期取消复查(outcome=cancelled 三态同等进入) — 小欧 2026-12-15"""
+    """编排执行: 拼装(assemble) → 判定(参数全部取真实值) → feed 三步处理(截详情→截参数→丢轮) → loop 模板摘要 → 写回本任务行。失败恒 False 不重试, 全程留痕。终态已落定后登记, 不设执行期取消复查(outcome=cancelled 三态同等进入) — 小欧 2026-12-15"""
     _tid = getattr(agent, "task_id", "") or ""
     try:
         _outcome = _final_outcome(agent)
@@ -131,7 +137,6 @@ async def execute_final_compaction(agent) -> bool:
         _linked = meta.get("context_link_mode") == "linked"
         if not should_final_compact(
                 linked=_linked,
-                has_final=bool(_outcome),  # FinalStep 已发三态任一(completed/failed/cancelled)即真, 无 FinalStep 为空串假
                 fc_rounds=_rounds, delta_tokens=_tokens,
                 keep_rounds=_keep, trigger_max_tokens=_trigger):
             logger.info(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): 判定未达标 "
@@ -148,7 +153,10 @@ async def execute_final_compaction(agent) -> bool:
             summary_fed_messages, _released = use_tool_observation(summary_fed_messages)  # 第一级: 整段切详情段(不改入参)
             logger.info(f"[final_summary] 第一级后(task={_tid}): 释放={_released} 条数={len(summary_fed_messages)} fed_tokens={estimate_summary_fed_messages_tokens(summary_fed_messages)}")
             if estimate_summary_fed_messages_tokens(summary_fed_messages) > _over:
-                # 第二级: 兜底丢轮(预算=trim 目标线, estimator 与判定同尺)
+                summary_fed_messages = truncate_tool_call_args(summary_fed_messages)  # 参数截断级: 巨型参数先截保轮次(不丢轮, 与 start 阶梯第3级同原语)
+                logger.info(f"[final_summary] 参数截断后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={estimate_summary_fed_messages_tokens(summary_fed_messages)}")
+            if estimate_summary_fed_messages_tokens(summary_fed_messages) > _over:
+                # 第二级: 兜底丢轮(预算=trim 目标线恒低于超窗线: (窗口-缓冲-预留)口径的 get_loop_trim_trigger_threshold 小于窗口口径的 _over, 装箱目标必在判定线之下; estimator 与判定同尺)
                 _budget2 = get_loop_trim_trigger_threshold(context_window_tokens)
                 logger.info(f"[final_summary] 仍超窗进第二级(task={_tid}): 预算={_budget2} 条数={len(summary_fed_messages)}")
                 summary_fed_messages = keep_valuable_messages(summary_fed_messages, _budget2, estimate_summary_fed_messages_tokens)
@@ -171,7 +179,7 @@ async def execute_final_compaction(agent) -> bool:
         if _ok:
             logger.info(f"[final_summary] 已写锚(task={_tid}): 本任务行 task_summary 已更新 len={len(new_summary)}, 下个 linked 任务 start 将复用为锚点")
         else:
-            logger.error(f"[final_summary] 写回失败(task={_tid}): save_final_cover_summary 返回 False(详见 storage 层日志), 锚点不动")
+            logger.info(f"[final_summary] 未写回本任务行(task={_tid}): 已有锚点让位或行不存在(详见 storage 层日志), 锚点以先写者为准")
         return bool(_ok)
     except Exception as e:
         logger.error(f"[final_summary] 执行失败(task={_tid}, 锚点不动): {type(e).__name__}: {e!r}", exc_info=True)

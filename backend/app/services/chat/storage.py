@@ -158,6 +158,7 @@
 # 2026-12-13 小欧 - 在跑任务轻量行补目标对象: list_running_tasks/get_task_status 改带 user_input
 #   并在服务端截断为首个非空行前80字 user_input_preview(不下发全文); updated_at 保留供前端后续优化
 # 2026-12-14 小欧 - docstring 调用方旧名同步 load_chain_messages_in_id_range (前次改名漏登本文件历史, 仅注释修正逻辑不变)
+# 2026-12-15 小欧 - save_final_cover_summary 改条件写(仅当本行摘要为空才写, 已有非空锚点让位返False, 防覆盖后起start已写锚点)
 # 2026-12-15 小欧 - 锚点下界改锚点后下一任务首条 uid 并订正锚点任务定义: 同链带摘要最近前序任务行, 下界排除锚点任务本身及其追加行 — 小欧-2026-12-15
 """
 storage — 会话存储业务逻辑
@@ -846,6 +847,7 @@ def save_final_cover_summary(conn: Connection, *, current_task_id: str, summary:
     语义与 save_chain_cover_summary 的 Optional[task_id] 不同: 本函数写任务自身行,
     不存在覆盖行定位, 故不存在"无上界行"分支; 只 UPDATE task_summary 一列,
     不触碰定位键(user_message_id/context_root_task_id/total_steps)。
+    幂等: 仅当本行摘要为空才写; 已有非空摘要(后起 start 先写)时让位返 False 不覆盖。
     """
     if not current_task_id:
         logger.warning("[save_final_cover_summary] 未写: current_task_id 为空")
@@ -854,11 +856,16 @@ def save_final_cover_summary(conn: Connection, *, current_task_id: str, summary:
         logger.warning(f"[save_final_cover_summary] 未写(task={current_task_id}): summary 空/纯空白, 防把有效锚点洗成无效锚点")
         return False   # 空/纯空白不写, 防把有效锚点洗成无效锚点
     _n = conn.execute(
-        "UPDATE chat_tasks SET task_summary=? WHERE task_id=?",
+        "UPDATE chat_tasks SET task_summary=? WHERE task_id=? AND (task_summary IS NULL OR task_summary='')",
         (summary, current_task_id),
     ).rowcount
     if _n != 1:
-        logger.warning(f"[save_final_cover_summary] 未写(task={current_task_id}): 影响行数={_n}(本任务行不存在), 锚点不动")
+        _exist = conn.execute(
+            "SELECT task_summary FROM chat_tasks WHERE task_id=?", (current_task_id,)).fetchone()
+        if _exist is None:
+            logger.warning(f"[save_final_cover_summary] 未写(task={current_task_id}): 本任务行不存在, 锚点不动")
+        else:
+            logger.info(f"[save_final_cover_summary] 未写(task={current_task_id}): 已有非空锚点(后起start先写), final让位不覆盖")
     return _n == 1
 
 

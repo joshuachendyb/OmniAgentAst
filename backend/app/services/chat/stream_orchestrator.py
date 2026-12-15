@@ -215,10 +215,6 @@
 #   清 </会话工作目录> 前多余空行。测试同步(本仓库 tests/ 被 gitignore 不入库):
 #   test_injection_uses_both_tags → test_injection_uses_session_workspace_tag,
 #   断言改为不含 <system-reminder>; 23 passed。
-# 2026-11-03 小欧 - log_and_print 增 level 参数: 任务启动(user_input)与客户端断开两处显式传 level="WARNING"
-#   (任务起止必须可见), 均在大段日志拼装末行 — 小欧-2026-11-03
-#   同轮任务启动时间戳(INFO: 时间)与 [SSE] 心跳两行一并传 level="WARNING"(控制台默认档即可见) — 小欧-2026-11-03
-
 # 2026-10-29 小欧 - 输入框引用读取权收归后端: 建 agent 后调 resolver.resolve_refs 读齐全部引用正文
 #   (并发4/超时5s/同path合并, 失败分类标记), 结果经 _start_meta["refs"] 注入 assemble_start_step;
 #   首发合计超拒绝线时发 refs_blocked 错误帧(不落库, 不启动后台任务) — 小欧-2026-10-29
@@ -256,6 +252,9 @@
 #   init_history 装配 —— 注入/日志/回执不再各算一遍 — 小欧-2026-10-31
 # 2026-11-02 - 小欧 - validate_chat_config 三级分级: 第5步凭证校验(api_key/api_base空白黄牌, 漏配key不再谎绿)+status/errors/warnings实装(顶栏胶囊承接) - 小欧-2026-11-02
 # 2026-11-03 - 小欧 - 输入校验失败两条(消息列表/内容为空) WARNING→DEBUG(请求体不合法) — 小欧-2026-11-03
+# 2026-11-03 小欧 - log_and_print 增 level 参数: 任务启动(user_input)与客户端断开两处显式传 level="WARNING"
+#   (任务起止必须可见), 均在大段日志拼装末行 — 小欧-2026-11-03
+#   同轮任务启动时间戳(INFO: 时间)与 [SSE] 心跳两行一并传 level="WARNING"(控制台默认档即可见) — 小欧-2026-11-03
 # 2026-11-04 - 小欧 - get_task_field 改从 task_state 直连真源(registry 不再再导出) — 小欧-2026-11-04
 # 2026-11-04 - 小欧 - bind_message_to_task 的 atxn 补 retry_locked=3: 每消息高频写, 5 会话并发实测撞锁
 #   (database.py:293 ×4), atxn 已有退避仅显式开启不扩面 — 小欧-2026-11-04
@@ -283,6 +282,7 @@
 # 2026-12-14 小欧 - 历史加载改调 load_chain_messages_in_id_range (原 _load_previous_messages 改名公开, 逻辑不变, 两处闭包同步)
 # 2026-12-15 小欧 - 整改: 两处 db_ops 构造收口为模块级工厂 build_db_ops(消死登记与闭包重复); resume 路径 logger 误用改 log_and_print — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 头部历史归位: 2026-11-03 log level 条自 2026-10-26 与 2026-10-29 之间移至 2026-11-03 输入校验条之后、2026-11-04 条之前 (内容原样保留)
 """
 stream_orchestrator — 聊天流编排器(services 层)
 

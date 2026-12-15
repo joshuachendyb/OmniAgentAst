@@ -14,7 +14,6 @@
 # 2026-12-11 小欧 - 外置: 模板正文迁至 promptassets/compaction_summary_template.txt, 本模块保留 SUMMARY_TEMPLATE 兜底常量;
 #   新增 get_summary_spec() 行规则加载/校验/原子缓存(剥注释→%%TAIL%%切分→L1/L2解析→运行时正则), 校验失败回退内建 — 小欧-2026-12-11
 # 2026-12-11 小欧 - 整改: %%TAIL%% 须独占一行; L2 子项可整体缺省, 且至多归属唯一 L1 段(结构判定) — 小欧-2026-12-11
-# 2026-12-14 小欧 - 模板加载公开化改名: get_summary_spec→load_summary_template_spec, SummaryPromptSpec→SummaryTemplateSpec, _load→_load_template_spec_from_file, _fallback_spec→_builtin_template_spec (名副其实, 逻辑不变)
 """compaction.summary_prompt — 摘要模板 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 承载「摘要结构模板」的兜底常量与文件加载器。
@@ -33,6 +32,7 @@
 # 2026-12-12 小欧 - 整改: 历史记录行移出 docstring 归位为文件头注释; 模板缺失告警改同一路径只报一次(防配置 stale 时每次压缩刷屏, 回退行为不变) — 小欧-2026-12-12
 # 2026-12-12 小欧 - 缺省模板精简: SUMMARY_TEMPLATE 改同段名的精简兜底版(不照抄 txt, 全局规则并入五条原则、段说明只留字段), 金样改守段名全等+常量短于 txt — 小欧-2026-12-12
 # 2026-12-12 小欧 - 诊断日志补齐: 解析失败警告带具体原因(标记处数/重名段名/无一级段行), 成功加载打 info(路径+段清单), 回退内建点明原因, 路径解析与缓存命中打 debug — 小欧-2026-12-12
+# 2026-12-14 小欧 - 模板加载公开化改名: get_summary_spec→load_summary_template_spec, SummaryPromptSpec→SummaryTemplateSpec, _load→_load_template_spec_from_file, _fallback_spec→_builtin_template_spec (名副其实, 逻辑不变)
 # 2026-12-15 小欧 - load_summary_template_spec 以 loop 布尔必填参分派场景: True 读 loop 模板, False 读 start 模板(final 压缩接线)
 # 2026-12-15 小欧 - 整改: 新增 loop 精简兜底常量(与 loop.txt 同段同序), _builtin_template_spec 按场景分派 start/loop, 禁 loop 回退串 start 模板 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
@@ -40,6 +40,7 @@
 # 2026-12-15 小欧 - loop 内建同步新五段(全部任务目标台账 + 最新任务详述), 与 loop.txt 同段同序同尾句 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释准确性整改: L1 规则注释与历史条目写明字符集精确口径(英文字母开头, 后续仅字母/数字/空格/下划线/连字符, 中文/数字开头/方括号/斜杠/点号均不识别), docstring 改可变段数表述, 诊断日志旧口径订正 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释审查整改: 本段历史条目按日期归位(12-11、12-12 在前, 12-15 在后, 最新置底), loop 未接入旧述以现行分派口径为准 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 头部历史归位续: 头部第一段的 2026-12-14 模板加载改名条移入本段 2026-12-12 与 2026-12-15 之间, 全文件历史自上而下日期连续递增 (内容原样保留)
 import re
 import threading
 from dataclasses import dataclass

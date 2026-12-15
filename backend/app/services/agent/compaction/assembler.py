@@ -31,6 +31,7 @@
 #   2026-12-14 小欧 - remove_leading_summary_source_labels 迁出至 compaction.summary (摘要文本归一归摘要引擎域, 本模块只留消息归一与配对修剪, 调用方同步改)
 #   2026-12-14 小欧 - 畸形收口补齐: remove_dangling 顶层非 dict 跳过、不可哈希 id 判畸形、合法调用中剥离畸形元素保 content 与完整调用, 半残同删不变; normalize 顶层非 dict 跳过; 头部职责与 docstring 补 normalize、final 共用改如实表述 — 小欧-2026-12-14
 #   2026-12-15 小欧 - drop_last_user 说明补 final 形态: final 段含本任务整轮, 本任务首条 user 同样必须保留, 与 start 同参数同理由 — 小欧-2026-12-15
+#   2026-12-15 小欧 - normalize 保留 assistant reasoning 字段 (loader 还原的决策轨迹不再被归一丢弃, 两分支同口径, 校验与剪孤儿不变)
 """compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
 
 职责(SRP): 仅承载「装配」四步:
@@ -219,7 +220,7 @@ def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user:
     适用场景: ① 全量注入历史构建; ② 增量摘要的 delta 段(drop_last_user=False);
               ③ final 压缩增量拼装的归一落点(final_summary 已落码复用本实现, 防两处漂移)。
     使用方法: 传持久化原始消息列表(+是否丢末条 user), 返回规范消息列表。
-    规则: tool_calls 逐元素 isinstance 校验(非 dict 剥离, 防 provider 400); 末尾统一剪孤儿。
+    规则: tool_calls 逐元素 isinstance 校验(非 dict 剥离, 防 provider 400); assistant 的 reasoning 字段原样保留; 末尾统一剪孤儿。
 
     drop_last_user 语义:
       - True(全量路径): 丢末条 user。原设计意图=防与本轮 task 重复, 全量加载上界已排除本轮
@@ -263,13 +264,19 @@ def normalize_persisted_messages(persisted_messages: List[Dict], drop_last_user:
             else:
                 tc = []
             if tc:
-                history_msgs.append({
+                _entry = {
                     "role": "assistant",
                     "tool_calls": tc,
                     "content": msg.get("content"),
-                })
+                }
+                if msg.get("reasoning"):
+                    _entry["reasoning"] = msg["reasoning"]
+                history_msgs.append(_entry)
             elif msg.get("content"):
-                history_msgs.append({"role": "assistant", "content": msg["content"]})
+                _entry = {"role": "assistant", "content": msg["content"]}
+                if msg.get("reasoning"):
+                    _entry["reasoning"] = msg["reasoning"]
+                history_msgs.append(_entry)
         elif role == "user" and msg.get("content"):
             history_msgs.append({"role": "user", "content": msg["content"]})
         elif role == "system" and msg.get("content"):
