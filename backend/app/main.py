@@ -112,6 +112,7 @@
 # 2026-12-12 小欧 - 生命周期持久通道播种前移至 sink/定时器拉起之前(startup 最前段): 杜绝播种窗口内 publish 占号不落库、播种回绕复用 id
 # 2026-12-13 小欧 - shell kind 常量收口至 task_constant 单源, startup 注入改导入该常量(注入路径不变)
 # 2026-12-15 小欧 - startup 补调和遗留 pending 终步摘要(reconcile_pending_final_summary → failed), 与僵尸任务收尾同段
+# 2026-12-16 小欧 - 上条口径订正: reconcile_pending_final_summary 实际置 skipped(storage 定案口径), failed 为误述; 本条订正注释与启动日志文案, 行为不变 — 小欧-2026-12-16
 
 import asyncio
 import sys
@@ -755,7 +756,7 @@ async def startup_event():
     logger.info(f"[启动耗时] reconcile_orphaned_tasks({_recon_n} 行): {time.time()-_t_recon:.3f}s")
     _fs_pending_n = await db.atxn("chat", lambda c: reconcile_pending_final_summary(c))
     if _fs_pending_n:
-        logger.warning(f"[启动] 收尾遗留终步摘要 {_fs_pending_n} 个（重启中断，已标 failed，下次对话用原摘要兜底）")
+        logger.warning(f"[启动] 收尾遗留终步摘要 {_fs_pending_n} 个（重启中断，已标 skipped，不渲染徽标）")
     _t1 = time.time()
     ensure_tools_registered()
     logger.info(f"[启动耗时] ensure_tools_registered: {time.time()-_t1:.3f}s")

@@ -71,6 +71,7 @@
 //   经 Provider 下发打开回调, 常驻挂载 aria-live 节点, 与图标/浮层生命周期解耦
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 浮层「定位」找不到目标行时给可见提示(不再静默), 走 chatMessages 统一提示入口 — 小欧-2026-12-12
 // 编辑历史: 2026-12-15 小欧 - 生命周期订阅补 task_final_summary: 本会话事件刷新左列任务(徽标状态真源), 失败提示在本会话分支按会话+可见判定后弹(全局壳层不弹) — 小欧-2026-12-15
+// 编辑历史: 2026-12-16 小欧 - task_final_summary 分支变量改语义名(原 _fs* 前缀), 本文件 utils 导入收口 @/ 别名(与同块 Colors 一致) — 小欧-2026-12-16
 
 import React, {
   useState,
@@ -113,8 +114,8 @@ import { BgTaskAriaLive } from '../../features/chat/components/layout/BgTaskAria
 import type { BgFloatSignal } from '../../features/chat/components/ChatToolbar';
 import AuthorizationModal from '../../components/AuthorizationModal';
 import { Colors } from '@/utils/stepStyles';
-import { showFinalSummaryFailed, showWarning } from '../../utils/chatMessages'; // 2026-12-12 小欧 - 定位失败可见提示, 走统一提示入口
-import { shouldShowFinalSummaryFailed } from '../../utils/finalSummaryNotify';
+import { showFinalSummaryFailed, showWarning } from '@/utils/chatMessages'; // 2026-12-12 小欧 - 定位失败可见提示, 走统一提示入口
+import { shouldShowFinalSummaryFailed } from '@/utils/finalSummaryNotify';
 
 const ChatPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -281,11 +282,11 @@ const ChatPage: React.FC = () => {
       // 非本会话的新任务/完成由壳层 Layout 刷新顶栏, 本页只对账自己会话
       if (isTaskEv && ev.session_id !== sessionId) return;
       if (ev.type === 'task_final_summary') {
-        const _fsMatches = ev.session_id === sessionId;
-        if (_fsMatches) void refreshTasksRef.current();
-        const _fsStatus = (ev.data as { status?: unknown }).status;
+        const isCurrentSession = ev.session_id === sessionId;
+        if (isCurrentSession) void refreshTasksRef.current();
+        const eventStatus = (ev.data as { status?: unknown }).status;
         if (
-          _fsStatus === 'failed' &&
+          eventStatus === 'failed' &&
           shouldShowFinalSummaryFailed(ev.session_id, sessionId, document.visibilityState === 'visible')
         ) {
           showFinalSummaryFailed();

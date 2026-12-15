@@ -89,6 +89,8 @@ def _build_schema(conn) -> None:
             ai_message_id INTEGER, creation_source TEXT NOT NULL DEFAULT 'user',
             -- 2026-12-13 小欧 - 同步生产 DDL 执行归属三列(2026-12-08 新增, insert_task 必写, 缺列即 OperationalError) — 小欧-2026-12-13
             owner_boot_id TEXT, owner_pid INTEGER, heartbeat_at TEXT,
+            -- 2026-12-16 小欧 - 同步生产 DDL 摘要锚点列与终步摘要状态两列(锚点写回/状态落库必写, 缺列 OperationalError 被吞没假绿) — 小欧-2026-12-16
+            task_summary TEXT, final_summary_status TEXT NOT NULL DEFAULT '', final_summary_error TEXT,
             created_at TEXT, updated_at TEXT
         );
         CREATE TABLE chat_user_message (

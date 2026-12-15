@@ -32,6 +32,7 @@
 // 编辑历史: 2026-12-13 小欧 - 恢复 getBgTaskCurrent(GET /chat/bg-tasks/{taskKey}/current): 浮层打开瞬间拉一次补新鲜帧, 与 getBgTaskResult 同 _silent 口径 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 抽 ChatTaskRowBase 共享基座(task_id/status/created_at/updated_at 四字段单源, 可空时间列只此一定义): SessionTaskItem 与 RunningTask 是同表两端点两投影(全量行/轻量行), 仅基座同形, 禁整型合并(必有一方字段说谎), 也禁两处重抄基座 — 小欧-2026-12-13
 // 编辑历史: 2026-12-15 小欧 - SessionTaskItem/TaskDetail 补终步摘要状态两字段(final_summary_status/final_summary_error); adaptTaskDetail 归一状态词表 — 小欧-2026-12-15
+// 编辑历史: 2026-12-16 小欧 - 终步摘要状态空值由 null 收口为空串(与后端默认 '' 单源, 禁 backward): SessionTaskItem/TaskDetail/adaptTaskDetail 三处同改, 徽标 prop 同步收 '' — 小欧-2026-12-16
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -174,8 +175,8 @@ export interface SessionTaskItem extends ChatTaskRowBase {
   context_root_task_id?: string;
   // 任务创建来源(后端 chat_tasks.creation_source): user=用户, system_resume=后台命令完成续跑 — 商量-2026-11-13
   creation_source?: 'user' | 'system_resume' | 'system_triggered';
-  // 终步摘要后台生成状态(真源 chat_tasks.final_summary_status; NULL 为历史任务不渲染徽标)
-  final_summary_status?: FinalSummaryStatus | null;
+  // 终步摘要后台生成状态(真源 chat_tasks.final_summary_status; 历史/旧数据可能为空串，徽标仅渲染 pending/done/failed)
+  final_summary_status?: FinalSummaryStatus | '';
   final_summary_error?: string | null;
   /** [46b] P2b 小欧 2026-11-17: 本任务引用台账快照(后端持久化, 冷启动不缺失; 上线前存量为 []) */
   ref_ledger?: RefLedgerWireEntry[];
@@ -234,7 +235,7 @@ export interface TaskDetail {
   process_events?:
     | import('@/features/chat/hooks/useTaskInfo').ProcessEvent[]
     | null;
-  final_summary_status?: FinalSummaryStatus | null;
+  final_summary_status?: FinalSummaryStatus | '';
   final_summary_error?: string | null;
 }
 
@@ -273,10 +274,10 @@ export function adaptTaskDetail(raw: {
   }
   if (!usage && taskAcc) usage = taskAcc;
   const fsRaw = t.final_summary_status;
-  const finalSummaryStatus: FinalSummaryStatus | null =
+  const finalSummaryStatus: FinalSummaryStatus | '' =
     fsRaw === 'pending' || fsRaw === 'done' || fsRaw === 'skipped' || fsRaw === 'failed'
       ? fsRaw
-      : null;
+      : '';
   const toolStats: Record<string, number> = {};
   for (const it of raw.tool_stats ?? []) {
     if (it.tool_name && it.tool_name !== 'null')

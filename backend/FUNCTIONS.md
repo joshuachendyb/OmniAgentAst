@@ -1220,6 +1220,7 @@ def my_parse_json(json_str):
 | v5.84 | 2026-12-15 | **final 调用前工作同步前置**: 新增 `prepare_final_compaction`（落库后、后台启用前同步组装/判定/超窗三级，不通过不建任务），`register_final_compaction`/`execute_final_compaction` 签名收 prepared 结果，后台只剩独立客户端/生成校验/加标签/写回 | 小欧 |
 | v5.85 | 2026-12-15 | **前置异常自兜底**: `prepare_final_compaction` 内部 try/except 归因“前置失败”返 None 并留痕（与 `execute_final_compaction` 对称，终态不受影响），收尾段外层不再把前置异常误称“登记失败”；`should_final_compact` 注释订正为三态门在同步前置校验（前置拆分后旧述失效） | 小欧 |
 | v5.86 | 2026-12-15 | **终步摘要状态三审清理**: 新增 `mark_final_summary_status`/`set_final_summary_status`/`reconcile_pending_final_summary` 登记；删零生产调用的 `prepare_final_compaction` 包装只留 outcome 版；登记返 None 改回 skipped、清扫 pending 改 skipped、状态列默认空串、唤醒事件不落库防回放误弹、写回让位标 done；前端失败提示收口本会话+可见判定 | 小欧 |
+| v5.87 | 2026-12-16 | **终步摘要状态空值单源+loop 模板段名同步**: 前端状态空值 `null`→`''` 与后端默认单源（Badge prop 同步）；loop 模板段名 `Task Goals`→`Expired Task Goals`（txt 可按需修改）同步模板内交叉引用与本地测试夹具；兜底常量冻结不许改（与 txt 脱钩、定义处注释注明），金样守卫改只守兜底自身完整性 | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

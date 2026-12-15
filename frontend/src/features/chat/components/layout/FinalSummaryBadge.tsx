@@ -1,11 +1,12 @@
 // 编辑历史: 2026-12-15 小欧 - 新建位置一终步摘要状态徽标: 纯内联 SVG 图标 + Tooltip, 宽窄屏统一只显图标; pending 旋转/系统减少动态时静态, done/failed 无动效 — 小欧-2026-12-15
+// 编辑历史: 2026-12-16 小欧 - status prop 空值由 null 收口为空串(与后端默认 '' 单源, 修 task.api 类型变更后的 TS2322) — 小欧-2026-12-16
 import React from 'react';
 import { Tooltip } from 'antd';
 import { Colors } from '@/utils/stepStyles';
 import type { FinalSummaryStatus } from '@/services/api/task.api';
 
 interface FinalSummaryBadgeProps {
-  status?: FinalSummaryStatus | null;
+  status?: FinalSummaryStatus | '';
   /** 失败归因(可选, 来自 chat_tasks.final_summary_error, Tooltip 内展示) */
   errorMessage?: string | null;
 }
