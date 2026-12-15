@@ -19,7 +19,7 @@
 #     tool_calls.arguments(旧轮 TOOL_SUMMARY_HEAD_CHARS=500 字 / 当前轮 SPLIT_TURN_MAX_ASSISTANT_CHARS=4000 字,
 #     全部复用既有门限, 不新增常量), 原文存 _raw, id/name/tool 结果不动保 FC 配对; 该级排在"丢远轮"之前
 #     (截参数保全部轮次, 丢轮丢整段对话, 前者破坏性小得多; 且早/中轮巨参数若不先截, 丢轮会把那一整轮丢掉)。— 小欧-2026-10-31
-#   2026-10-31 小欧 - 三堂会审整改(北京老陈令): ①truncate_tool_call_args 迁出至 split_turn(与 truncate_oversized
+#   2026-10-31 小欧 - 整改(北京老陈令): ①truncate_tool_call_args 迁出至 split_turn(与 truncate_oversized
 #     _message 同为单条超长截断原语), 本模块只做装配编排; ②第2/4/5级 find_tail_start 一律传 estimator —— 保尾边界
 #     与超预算判定必须同一把尺(feed 口径下预算 8000 可保 14 条/6981 tok, 原文口径只保 6 条/2648 tok, 白丢 8 条)。— 小欧-2026-10-31
 #   2026-10-31 小欧 - 补 _args_raw 字段口径注记; 第2级日志分列压缩/清零释放; 第4/5级判据改 start>prefix。— 小欧-2026-10-31
@@ -49,7 +49,7 @@ remove_dangling_tool_calls 与 keep_valuable_messages(C3 prune 删 tool)协同�
   「长 tool 输出保首段 + 短条清零」, 并支持自定义体积估算函数(摘要路径按实际 feed 口径估)。— 小欧-2026-10-31
 2026-10-31 小欧 增 truncate_tool_call_args: 第3级, 截 assistant tool_calls.arguments 保首段(旧轮 500 /
   当前轮 4000), 专治单轮巨型参数对第1/2级免疫的场景 — 小欧-2026-10-31
-2026-10-31 小欧 三堂会审整改: truncate_tool_call_args 迁至 split_turn(单条超长截断原语与 content 截断同域),
+2026-10-31 小欧 整改: truncate_tool_call_args 迁至 split_turn(单条超长截断原语与 content 截断同域),
   本模块只留装配编排; 保尾边界统一按调用方 estimator 计(见 shrink_to_budget)。— 小欧-2026-10-31
 
 字段名口径(以代码为准): tool_calls 参数原文存 `_args_raw`(编辑历史早期写作 `_raw`, 系迁移前旧名)。
@@ -310,7 +310,7 @@ def shrink_to_budget(messages: List[Dict], limit_tokens: int,
       全抹成空串, 摘要 LLM 只看得到空白; 改为超长条留可读首段、短条仍清零(短条保首几乎零释放反撑大)。— 小欧-2026-10-31
     2026-10-31 小欧 补参数截断层(北京老陈令): 实测 write 90 万字参数(484,992 tok)旧四级跑完一点未减,
       日志"四级后仍超 ... 放行并留证"——参数全链路无截断路径, 该场景必 400; 复用 500/4000 两个既有门限。— 小欧-2026-10-31
-    2026-10-31 小欧 第3级为何不受 allow_prune 支配(三堂会审整改): allow_prune 是"摘要质量 vs 成本"的偏好开关
+    2026-10-31 小欧 第3级为何不受 allow_prune 支配(整改): allow_prune 是"摘要质量 vs 成本"的偏好开关
       (用户可关掉远段 tool 清零, 宁可多花 token), 而第3级是"不截就 400"的硬防线 —— 走到这一级说明前面几级
       已全部空转, 再尊重偏好就是拿整个请求换开关, 故无视 allow_prune 无条件执行。 — 小欧-2026-10-31
     """
@@ -355,7 +355,7 @@ def shrink_to_budget(messages: List[Dict], limit_tokens: int,
         elif level == 3:
             # 2026-10-31 小欧 排在"丢轮"之前(北京老陈令): 截参数保留全部轮次, 丢轮丢整段对话, 前者破坏性小得多;
             #   且早/中轮的巨参数若不先截, 第4/5级会把那一整轮直接丢掉 — 小欧-2026-10-31
-            # 2026-10-31 小欧 本级不受 allow_prune 支配(三堂会审整改): allow_prune 只是"摘要质量 vs 成本"的偏好,
+            # 2026-10-31 小欧 本级不受 allow_prune 支配(整改): allow_prune 只是"摘要质量 vs 成本"的偏好,
             #   本级是"不截就 400"的硬防线, 走到这里说明前面各级已空转, 再尊重偏好等于拿整个请求换开关。— 小欧-2026-10-31
             messages = truncate_tool_call_args(messages)
         else:

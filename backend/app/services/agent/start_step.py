@@ -442,6 +442,9 @@ async def _compact_injected_history(agent) -> str:
       同源; 判与裁同传 estimator, 防"按 feed 判、按原文裁"过裁。— 小欧-2026-10-31
     """
     from app.services.agent.compaction.summary import generate_summary_from_entire_history
+    from app.services.agent.compaction.summary_prompt import (
+        load_summary_template_spec,  # 2026-12-15 小欧 start 场景模板由本调用方显式加载注入 — 小欧-2026-12-15
+    )
 
     # 摘要只归档注入的历史(不含 system/task): 原实现把含末尾 task 的整条历史喂LLM, 模型当待执行指令
     #   → 越权调工具(实测 glm-5.2 finish=tool_calls 并写文件)
@@ -474,7 +477,8 @@ async def _compact_injected_history(agent) -> str:
         _shrink_note = f",(裁剪前{len(_pre_hist)}条约{fmt_tok(MessageBuilder._estimate_tokens(_pre_hist))})" if _shrunk else ""
         log_and_print(f"[start_step] 开始调 LLM 生成锚定摘要: 历史{len(_hist_for_summary)}条约{fmt_tok(_tok)}{_shrink_note}", level="WARNING")
         await _emit_summarizing(agent, "全量", len(_hist_for_summary), _tok, _shrink_note)
-        summary_text = await generate_summary_from_entire_history(agent, _hist_for_summary)
+        summary_text = await generate_summary_from_entire_history(
+            agent, _hist_for_summary, template_spec=load_summary_template_spec(loop=False))
         if _task_id and await check_cancelled(_task_id):
             logger.info("[start_step] 摘要后检测到任务取消, 丢弃摘要结果(调用方零退化装配原历史)")
             summary_text = ""
@@ -587,6 +591,9 @@ async def _assemble_anchor_delta(agent, context: Optional[Dict[str, Any]]) -> bo
     new_summary = ""
     try:
         from app.services.agent.compaction.summary import generate_merged_incremental_summary
+        from app.services.agent.compaction.summary_prompt import (
+            load_summary_template_spec,  # 2026-12-15 小欧 start 场景模板由本调用方显式加载注入 — 小欧-2026-12-15
+        )
         _task_id = getattr(agent, "task_id", None)
         _cancelled = bool(_task_id) and await check_cancelled(_task_id)
         if _cancelled:
@@ -600,7 +607,8 @@ async def _assemble_anchor_delta(agent, context: Optional[Dict[str, Any]]) -> bo
             _shrink_note = f",(裁剪前{len(_pre_shrink_delta)}条约{fmt_tok(MessageBuilder._estimate_tokens(_pre_shrink_delta))})" if _shrunk else ""
             log_and_print(f"[start_step] 开始调 LLM 生成增量摘要: delta {len(delta_msgs)}条约{fmt_tok(_tok)}{_shrink_note}", level="WARNING")
             await _emit_summarizing(agent, "增量", len(delta_msgs), _tok, _shrink_note)
-            new_summary = await generate_merged_incremental_summary(agent, delta_msgs, anchor_summary)
+            new_summary = await generate_merged_incremental_summary(
+                agent, delta_msgs, anchor_summary, template_spec=load_summary_template_spec(loop=False))
             if _task_id and await check_cancelled(_task_id):
                 logger.info("[start_step] 增量摘要后检测到取消, 丢弃结果(回退复用锚点摘要)")
                 new_summary = ""

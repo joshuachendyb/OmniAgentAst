@@ -756,8 +756,8 @@ def count_chain_siblings(conn: Connection, *, context_root_task_id: str, current
     """统计同链内**已存在的 link 任务**数(不含当前任务) — link 序号 N 的数据源()
 
     2026-10-09 小欧: 新增。history_context 首帧 compressed 需要"第N个link任务"前缀,
-      而全仓无 link 序号字段([20] §3.1.1.7 代码缺口)。N = 本函数返回值 + 1。
-    2026-10-10 小欧[20] 修正: 必须限定 context_link_mode='linked'。
+      而全仓无 link 序号字段(代码缺口)。N = 本函数返回值 + 1。
+    2026-10-10 小欧 修正: 必须限定 context_link_mode='linked'。
       病根: 链根自身就在 chat_tasks 里(实测 root=自身/mode=independent, 且是链内最早一行),
       原 SQL 只排除 task_id != 当前, 链根被计入兄弟 → 第1个 link 任务显示"第16个link任务"。
       限定 linked 后 N 恰为 link 任务序; 独立任务(root=自身)恒 0 → N=1。
@@ -825,6 +825,28 @@ def save_chain_cover_summary(conn: Connection, *, context_root_task_id: str,
         (summary, row["task_id"]),
     ).rowcount
     return row["task_id"] if _n == 1 else None
+
+
+def save_final_cover_summary(conn: Connection, *, current_task_id: str, summary: str) -> bool:
+    """final 摘要直写本任务行(同事务): 恒真返回(True 已落库 / False 条件不满足未写) — 小欧 2026-12-15
+
+    语义与 save_chain_cover_summary 的 Optional[task_id] 不同: 本函数写任务自身行,
+    不存在覆盖行定位, 故不存在"无上界行"分支; 只 UPDATE task_summary 一列,
+    不触碰定位键(user_message_id/context_root_task_id/total_steps)。
+    """
+    if not current_task_id:
+        logger.warning("[save_final_cover_summary] 未写: current_task_id 为空")
+        return False
+    if not (summary or "").strip():
+        logger.warning(f"[save_final_cover_summary] 未写(task={current_task_id}): summary 空/纯空白, 防把有效锚点洗成无效锚点")
+        return False   # 空/纯空白不写, 防把有效锚点洗成无效锚点
+    _n = conn.execute(
+        "UPDATE chat_tasks SET task_summary=? WHERE task_id=?",
+        (summary, current_task_id),
+    ).rowcount
+    if _n != 1:
+        logger.warning(f"[save_final_cover_summary] 未写(task={current_task_id}): 影响行数={_n}(本任务行不存在), 锚点不动")
+    return _n == 1
 
 
 def query_chain_accumulation(conn: Connection, *, context_root_task_id: str, current_task_id: str) -> dict:

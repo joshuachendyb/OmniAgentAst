@@ -10,7 +10,7 @@
 # 2026-10-25 小欧 - 新增 find_recent_rounds_start(北京老陈令): 触发/预算计算不变, 仅裁剪发生时最近 N 个
 #   FC 工具轮(assistant(tool_calls)+其 tool 结果)硬保护, 第 N+1 步起才按预算整轮裁; N 由
 #   tuning.trim.keep_recent_rounds 配置(5-20, 默认 5), 不足 N 轮返回 prefix=不裁 — 小欧-2026-10-25
-# 2026-10-26 小欧 - 三堂会审修复(北京老陈令): find_recent_rounds_start 不足N轮返回 prefix 修复(原 len(messages)
+# 2026-10-26 小欧 - 修复(北京老陈令): find_recent_rounds_start 不足N轮返回 prefix 修复(原 len(messages)
 #   致保护区为空照裁); 新增 count_system_prefix 消除 prefix 计算三处重复(DRY) — 小欧-2026-10-26
 # 2026-10-26 小欧 - 队列预算公式改(北京老陈令): budget_for_queue = budget_base × trigger_ratio² - 保护区token,
 #   docstring 保护区/预算链说明同步更新 — 小欧-2026-10-26
@@ -20,11 +20,11 @@
 # 2026-10-29 小欧 - 魔法数字清账(北京老陈令): resolve_protect_rounds 夹取字面量 5/20 迁 PROTECT_ROUNDS_MIN/MAX
 #   常量; preserve_recent_budget docstring 公式漂移订正为 TAIL_TOKEN_* 常量名(代码 2026-08-17 已用常量, 仅文档滞后)
 #   — 小欧-2026-10-29
-# 2026-10-30 小欧 - 三堂会审收尾(北京老陈令): ①truncate_oversized_message 的 _raw 写入改调
+# 2026-10-30 小欧 - 收尾(北京老陈令): ①truncate_oversized_message 的 _raw 写入改调
 #   MessageBuilder.keep_full_raw —— 原裸写使二次截断把已存全文覆盖成本次截断头(实测 6000→4013), 与其
 #   docstring"_raw 原内容"承诺相违; ②PROTECT_ROUNDS_MIN/MAX/KEEP_RECENT_ROUNDS 三常量 import 上提模块顶,
 #   删 resolve_protect_rounds 函数内重复 import(每次调用重解析) — 小欧-2026-10-30
-# 2026-10-31 小欧 - 三堂会审整改(北京老陈令): ①find_tail_start 增 estimator 形参(缺省原文口径) —— 摘要路径
+# 2026-10-31 小欧 - 整改(北京老陈令): ①find_tail_start 增 estimator 形参(缺省原文口径) —— 摘要路径
 #   按 feed 口径判"该裁", 保尾边界也必须按 feed 算, 否则判与裁两把尺(实测预算 8000 时现役保尾 6 条/2648 tok,
 #   按 feed 应为 14 条/6981 tok, 即白丢 8 条本可容纳的尾部上下文); ②truncate_tool_call_args 由 assembler 迁入
 #   —— 与 truncate_oversized_message 同为"单条消息超长就截"的切分原语, 装配线只编排不持原语;

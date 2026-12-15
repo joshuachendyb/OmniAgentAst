@@ -202,9 +202,9 @@
 #   落值放在本块原位(读 link 处, 已在活跃任务注入判定之后)而非建会话处 —— 注入/占位合并两条早退路径
 #   不生成任务, 在建会话处落值会让它们改写会话真源。链根计算与历史装入逻辑一行未动。
 # 2026-10-03 - 小欧 - 落值加命中判定: set_session_link_conn 返回 rowcount, 0 行即会话不存在, warning 留痕但本条仍按携带值处理(fail-open 用携带值, 不掐断流)。
-# 2026-10-05 - 小欧 - 报告 P3: 两处 loop_watchdog.activate() 移入 try, 激活期异常带 task_id/session_id/stream_id 链根 warning, 杜绝静默失败。
-# 2026-10-08 - 小欧 - 文档[11] 3.4.5.2: 插话开关取/落值收敛为 storage.resolve_session_interject(与 save_message 共用单一真源)
-# 2026-10-10 - 小欧 - [20]  取链内序号注入 _start_meta.context_link_index
+# 2026-10-05 - 小欧 - 报告核查: 两处 loop_watchdog.activate() 移入 try, 激活期异常带 task_id/session_id/stream_id 链根 warning, 杜绝静默失败。
+# 2026-10-08 - 小欧 - 插话开关取/落值收敛为 storage.resolve_session_interject(与 save_message 共用单一真源)
+# 2026-10-10 - 小欧 - 取链内序号注入 _start_meta.context_link_index
 #   (第几个 link 任务, telemetry 只读不算); 查询失败降级为 0 不拖死任务(序号仅供前缀文案)。
 # 2026-10-14 小欧 - linked 增量摘要: db_ops 增 load_chain_summary 闭包 + load_previous 透传下界(缺省 None=老行为) — 小欧-2026-10-14
 # 2026-10-26 - 北京老陈 - 会话工作目录注入块定案(单层标签+文案重写):
@@ -231,14 +231,14 @@
 # 2026-10-30 小欧 - 批2/批3 补齐: ①sanitize_refs 双返回, 越界/无 path 条目进回执;
 #   ②首发 resolve→budget→refs_notice→阻断/放行 全链接入; ③插话同口径(预算 5%), 回执与拒绝帧
 #   经目标任务 buffer publish 下发(新 POST 流前端只 readToEnd 不解析); ④_start_meta["refs"] 取裁决后结果。 — 小欧-2026-10-30
-# 2026-10-30 小欧 - 三堂会审收口: 首发/插话共用 refs.pipeline.prepare_refs(插话此前漏 resolver dropped,
+# 2026-10-30 小欧 - 收口: 首发/插话共用 refs.pipeline.prepare_refs(插话此前漏 resolver dropped,
 #   读不出的文件不进回执也不进点名); 点名文案统一 notice.describe_items; 插话带引用时调
 #   message_builder.ensure_file_ref_rules() 幂等补注格式约定; refs 相关 import 全上提模块级。 — 小欧-2026-10-30
 # 2026-10-30 小欧 - 引用进 loop 前可观测: 首发/插话各在 prepare_refs 之后 summarize_refs → report_refs
 #   (1 行汇总 log_and_print + ≤5 行明细 logger.info) → refs_ready notice(事件列表可见, 数字同源);
 #   删除原两处只在有回执时打点的 "[refs] first/interject resolved=..." info(成功路径零痕迹)。 — 小欧-2026-10-30
 
-# 2026-10-30 小欧 - [54]全链路重构: _load_ws_snapshot 解包四元组(path, prop, memo, is_default);
+# 2026-10-30 小欧 - 全链路重构: _load_ws_snapshot 解包四元组(path, prop, memo, is_default);
 #   _append_ws_suffix 拼标注(属性Tag+memo+默认标注+写工作区尾句), 首行明确"引导参考不改变可写性判定"。 — 小欧-2026-10-30
 
 # 2026-10-31 小欧 - 注入块文案定稿(用户确认): 删属性/memo/默认标注, 目录行纯路径;
@@ -281,10 +281,12 @@
 #   与通知路由层共用单一口径 — 小欧-2026-12-04
 # 2026-12-08 小欧 - 两处 db_ops 注入 heartbeat_task(运行中心跳), 供启动收尾区分活/死实例。
 # 2026-12-14 小欧 - 历史加载改调 load_chain_messages_in_id_range (原 _load_previous_messages 改名公开, 逻辑不变, 两处闭包同步)
+# 2026-12-15 小欧 - 整改: 两处 db_ops 构造收口为模块级工厂 build_db_ops(消死登记与闭包重复); resume 路径 logger 误用改 log_and_print — 小欧-2026-12-15
+# 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 """
 stream_orchestrator — 聊天流编排器(services 层)
 
-职责(方案4.7.3, 小欧 2026-08-13): 负责任务生命周期、Agent 后台启动、SSE 消费编排。
+职责(小欧 2026-08-13): 负责任务生命周期、Agent 后台启动、SSE 消费编排。
 API 层只保留路由薄壳, 编排逻辑单一归属本模块(SRP/SLAP)。
 """
 import asyncio
@@ -313,7 +315,7 @@ from app.file_browse import (
 from app.logger import log_and_print, logger
 from app.logger.shared_handler import set_session_id
 from app.monitoring import (
-    loop_watchdog,  # 治理观测§4.4: 心跳看门狗挂点(activate/beat/deactivate) — 小欧 2026-10-04
+    loop_watchdog,  # 心跳看门狗挂点(activate/beat/deactivate) — 小欧 2026-10-04
 )
 from app.monitoring.agent_telemetry import (
     _log_task_end,  # 收尾日志归遥测(统计同类) — 小健 2026-09-05
@@ -335,6 +337,7 @@ from app.services.agent.workspace_block import (  # 2026-10-31 小欧: 目录块
     report_ws_block,
 )
 from app.services.chat.history_loader import (
+    load_anchor_delta,  # 2026-12-15 小欧 - start/final 共享锚点增量取数 — 小欧-2026-12-15
     load_chain_messages_in_id_range,  # 历史加载下沉 storage旁(与 fetch_session_user_message_pairs 邻居) — 小健 2026-09-05
 )
 from app.services.chat.session_service import (
@@ -344,18 +347,17 @@ from app.services.chat.sse_events import create_error_response
 from app.services.chat.storage import (  # 追加权威累计查询 — 小欧 2026-08-21  # 任务级读写; get_session_model 已随外迁 resolver 侧 — 小健 2026-09-05  # token 四层同构累计 — 小欧 2026-08-20
     allocate_and_insert_message,
     append_execution_step,
-    count_chain_siblings,  # 2026-10-09 小欧 - [20] link 序号 N 取数(第几个 link 任务)
+    count_chain_siblings,  # 2026-10-09 小欧 - link 序号 N 取数(第几个 link 任务)
     delete_user_message,  # 2026-11-14 商量 - 续跑失败补偿删除未投递的 system_notice 消息
-    get_chain_summary_anchor,  # 2026-10-14 小欧 - linked 增量摘要: 锚点取数(只读, 经闭包注入 agent) — 小欧-2026-10-14
     get_previous_task_chain,
     heartbeat_task,  # 2026-12-08 小欧 - 运行中心跳, 供启动收尾区分活/死实例
-    get_session_link,  # 2026-10-03 小欧 - 文档[4] 5.10.1: link 开关真值 conn 级读(与 get_previous_task_chain 同族同出口), 经 db.atxn offload 出事件循环
+    get_session_link,  # 2026-10-03 小欧 - link 开关真值 conn 级读(与 get_previous_task_chain 同族同出口), 经 db.atxn offload 出事件循环
     get_user_message_id,
     insert_task,
     insert_user_message,  # 2026-11-13 商量: 续跑系统通知消息落库(msg_kind=system_notice)
     query_task_accumulation,
-    resolve_session_interject,  # 2026-10-08 小欧 - 文档[11] 3.4.5.2 单一真源(取+落同函数)
-    set_session_link_conn,  # 2026-10-03 小欧 - 文档[4] 5.7.14: link 开关真值 conn 级写, 随消息落库
+    resolve_session_interject,  # 2026-10-08 小欧 - 单一真源(取+落同函数)
+    set_session_link_conn,  # 2026-10-03 小欧 - link 开关真值 conn 级写, 随消息落库
     token_usage_insert,
     update_session_accumulation,
     update_task,
@@ -368,7 +370,7 @@ from app.services.chat.stream_event_journal import (
     is_task_stale,
     read_after,
 )
-from app.services.chat.stream_event_journal import (  # [63] 3.6.4 Journal 四口
+from app.services.chat.stream_event_journal import (  # Journal 追加口
     append as journal_append,
 )
 from app.services.model.resolver import (
@@ -401,7 +403,7 @@ from app.services.task.task_runtime import (
     task_cancel_check_and_yield,
     task_pause_check_and_yield,
 )
-from app.services.task.task_state import (  # [63] 3.6.4 生产唯一入口 + 3.8 改名（回收语义不变）
+from app.services.task.task_state import (  # 生产唯一入口(回收语义不变)
     create_task_stream_buffer,
     get_stream_buffer,
     get_task_field,  # 2026-11-04 小欧: 直连真源(registry 不再再导出) — 小欧-2026-11-04
@@ -444,10 +446,10 @@ def build_merged_meta(task_id: str):
 
 
 async def _bind_task_id(task_id: str, user_message_id: Optional[int]) -> None:
-    """注入即绑执行期归属(设计文档[76] 6.6/5.2.2) 小欧 2026-09-28
+    """注入即绑执行期归属 — 小欧 2026-09-28
     task_id 原仅终态回填, 执行期注入消息 task_id 恒 NULL → 列表/历史执行期查不到。
     任务已结束时 UPDATE 影响 0 行, 记 warning 不报错(消息仍在会话可见, 不丢数据)。
-    2026-09-28 20:15:00 小欧  F8: bind 失败时增强日志, 记录消息内容摘要便于排查。"""
+    2026-09-28 20:15:00 小欧: bind 失败时增强日志, 记录消息内容摘要便于排查。"""
     if not user_message_id:
         logger.warning(f"[注入] uid 缺失, 跳过 bind(task={task_id})")
         return
@@ -480,6 +482,42 @@ async def _delete_user_message_quietly(user_message_id: Optional[int], *, scene:
 def generate_task_id() -> str:
     """生成统一格式 task-{hex}，全链路唯一贯通 — 小欧 2026-07-16(自 openai.py 迁入)"""
     return f"task-{uuid.uuid4().hex}"
+
+
+def build_db_ops(*, agent, task_id, session_id, user_message_id, history_root,
+                 user_input, context_link_mode, context_root_task_id,
+                 creation_source):
+    """构造 db_ops 命名空间(首发/resume 共用唯一构造点, 绑定任务级身份与历史取数上界) — 小欧 2026-12-15"""
+    import types as _types
+
+    def _load_anchor_delta():
+        return load_anchor_delta(session_id, history_root, task_id,
+                                 upper_message_id=user_message_id)
+
+    return _types.SimpleNamespace(
+        append_step=lambda c, mid, sid, idx, d, usage=None: append_execution_step(c, mid, sid, idx, d, task_id, usage=usage, user_message_id=user_message_id),
+        load_previous=lambda sid, lower_message_id=None: load_chain_messages_in_id_range(
+            sid, context_root_task_id=history_root,
+            upper_message_id=user_message_id, lower_message_id=lower_message_id),
+        load_anchor_delta=_load_anchor_delta,
+        log_task_end=_log_task_end,
+        insert_task=lambda c, creation_source=creation_source: insert_task(
+            c, task_id=task_id, session_id=session_id, user_message_id=user_message_id,
+            ai_message_id=None,
+            user_input=user_input, context_link_mode=context_link_mode,
+            context_root_task_id=context_root_task_id,
+            task_model=agent.llm_client.llm_model,
+            creation_source=creation_source),
+        update_task=lambda c, **kw: update_task(c, task_id=task_id, **kw),
+        heartbeat_task=lambda c: heartbeat_task(c, task_id=task_id),
+        insert_token=lambda c, **kw: token_usage_insert(
+            c, task_id=task_id, session_id=session_id,
+            task_model=agent.llm_client.llm_model, **kw),
+        update_task_accumulation=lambda c, **kw: update_task_accumulation(c, **kw),
+        update_session_accumulation=lambda c, **kw: update_session_accumulation(c, **kw),
+        query_task_acc=lambda c, **kw: query_task_accumulation(c, **kw),
+        user_msg_id=user_message_id,
+    )
 
 
 async def validate_chat_config():
@@ -622,7 +660,7 @@ async def chat_stream_orchestrator(
     # ── 编排取全局服务(LLM单例/model警告/task_id) ———————————————————————— 小健 2026-08-17
     scope = get_scope()            # 原子取本代唯一所有者(防换代窗口双代) — 小欧-2026-09-25
     ai_service = scope.ai_service  # 同代单例(UniversalAgent 兜底/注入应答用) — 小欧-2026-09-25
-    journal_sink = journal_append                                  # [63] 3.6.4：与 3.6.3 append 同签名，生命周期与 scope 一致
+    journal_sink = journal_append                                  # 与 append 同签名，生命周期与 scope 一致
     session_id = session_id or create_session(None).session_id
     _model_warning = get_ai_config_resolver().pop_model_warning()
 
@@ -790,7 +828,7 @@ async def chat_stream_orchestrator(
                 _active_tid, _inject_text, _user_msg_id)
             if _injected_ok:
                 logger.info(f"[chat] 同会话运行中注入(session={session_id}, 目标task={_active_tid}, 新task={task_id}作废)")
-                await _bind_task_id(_active_tid, _user_msg_id)  # 执行期归属 — 小欧 2026-09-28(设计文档[76] 6.6)
+                await _bind_task_id(_active_tid, _user_msg_id)  # 执行期归属 — 小欧 2026-09-28
                 # 注入应答先落 Journal 再发 SSE：直 yield 绕过 publish 会让该帧不入库、
                 # 回放侧拿不到"消息已并入"。直发副本无 seq，不与目标任务流抢序号
                 _ack = build_merged_meta(_active_tid).to_dict()
@@ -928,43 +966,11 @@ async def chat_stream_orchestrator(
             f"user_input={user_input}",
             level="WARNING",
         )
-        # ── 编排组装 db_ops 持久化回调命名空间(经闭包注入后台, 依赖  agent) —— 小健 2026-08-17
-        # 构造 db_ops 命名空间注入 agent_runner, 消除 agent→chat 反向依赖 — 小沈 2026-08-13
-        #   9属性(任务级读写扩展) — 小欧 2026-08-16
-        # 锚点查询经闭包注入 agent(不 import chat 层, 依赖 chat→agent 单向); 写回走 react_loop 单一出口。— 小欧 2026-10-14
-        async def _load_chain_summary():
-            """同链最近非空摘要锚点; 链根为空(link 关)或无摘要时返 None(调用方走老路)"""
-            if not _context_root_task_id:
-                return None
-            return await db.atxn("chat", lambda c: get_chain_summary_anchor(
-                c, context_root_task_id=_context_root_task_id, current_task_id=task_id))
-
-        import types as _types
-        _db_ops = _types.SimpleNamespace(
-            append_step=lambda c, mid, sid, idx, d, usage=None: append_execution_step(c, mid, sid, idx, d, task_id, usage=usage, user_message_id=_user_msg_id),  # _user_msg_id即chat_user_message.id（原生自增权威锚,  2026-08-23 锚迁移）— 小健 2026-08-19
-            load_previous=lambda sid, lower_message_id=None: load_chain_messages_in_id_range(  # 任务上下文过滤，经闭包注入装历史用根+上界(_user_msg_id)
-                # 2026-10-14 小欧 - linked 增量摘要: 增可选 lower_message_id 透传(锚点后下界), 缺省 None=老行为 — 小欧-2026-10-14
-                sid, context_root_task_id=_history_root,
-                upper_message_id=_user_msg_id, lower_message_id=lower_message_id),
-            load_chain_summary=_load_chain_summary,  # 取同链最近非空摘要锚点(增量摘要起点), 无锚点返 None — 小欧-2026-10-14
-            log_task_end=_log_task_end,
-            insert_task=lambda c, creation_source="user": insert_task(  # -1 chat_tasks 创建 归一: task_model 传 ModelRef, display_name 不再拼装落库(设计要求2) 小欧 2026-08-22
-                c, task_id=task_id, session_id=session_id, user_message_id=_user_msg_id,
-                ai_message_id=None,  # agent_runner 分配后回填 — 小欧 2026-08-19
-                user_input=user_input, context_link_mode=_context_link_mode,
-                context_root_task_id=_context_root_task_id,
-                task_model=agent.llm_client.llm_model,
-                creation_source=creation_source),
-            update_task=lambda c, **kw: update_task(c, task_id=task_id, **kw),  # -1 chat_tasks 终态
-            heartbeat_task=lambda c: heartbeat_task(c, task_id=task_id),  # 2026-12-08 小欧 - 运行中心跳
-            insert_token=lambda c, **kw: token_usage_insert(  # -3 共用 归一: task_model 传 ModelRef 小欧 2026-08-22
-                c, task_id=task_id, session_id=session_id,
-                task_model=agent.llm_client.llm_model, **kw),
-            update_task_accumulation=lambda c, **kw: update_task_accumulation(c, **kw),  # 任务级token累计(去闭包双重绑定, 由调用方经**kw传task_id)
-            update_session_accumulation=lambda c, **kw: update_session_accumulation(c, **kw),  # 会话级token累计(去闭包双重绑定, 由调用方经**kw传session_id)
-            query_task_acc=lambda c, **kw: query_task_accumulation(c, **kw),  # 终态快照从权威累计列派生 — 小欧 2026-08-21
-            user_msg_id=_user_msg_id,  # v2.0 改动2: 供agent_runner回填chat_user_message — 小欧 2026-08-19
-        )
+        _db_ops = build_db_ops(
+            agent=agent, task_id=task_id, session_id=session_id,
+            user_message_id=_user_msg_id, history_root=_history_root,
+            user_input=user_input, context_link_mode=_context_link_mode,
+            context_root_task_id=_context_root_task_id, creation_source="user")
         # ── 编排注入 start 运行元数据(_start_meta, start_step 装配用) ——————— 小健 2026-08-17
         # start 运行元数据注入 agent — 取消 orchestrator 旁路(step_start),
         #   start 业务完整归 start_step 模块(chat 层仅捕获运行数据注入 agent._start_meta),
@@ -972,7 +978,7 @@ async def chat_stream_orchestrator(
         #   只注入 agent 拿不到的 chat 运行数据: task_id(agent.task_id 已持有)、provider/model(agent.llm_client
         #   已持有)、user_input? 见下——next_step/session_id/链字段/warning 为必需 (react_cycle 无权威源)
         #   2026-08-17 小健 收敛真冗余: task_id 由 agent.task_id 权威持有(base_agent:59), 不重复注入; 余键保留
-        # 2026-10-09  取链内序号(第几个 link 任务)供 _start_meta 注入([20] §5.2)。
+        # 2026-10-09  取链内序号(第几个 link 任务)供 _start_meta 注入。
         #   口径与 query_chain_accumulation 同源; 闭包形态与相邻 db_ops 一致, 不用 partial(省 import)
         # 2026-10-10 小欧: 查询失败不拖死任务(序号只影响前缀文案) —— 默认 0
         _chain_sibling_count = 0
@@ -1246,45 +1252,19 @@ async def resume_session_with_notice(
             "ws_block": _ws_block.text,
         }
 
-        async def _load_chain_summary():
-            if not _context_root_task_id:
-                return None
-            return await db.atxn("chat", lambda c: get_chain_summary_anchor(
-                c, context_root_task_id=_context_root_task_id, current_task_id=task_id))
-
-        import types as _types
-        _db_ops = _types.SimpleNamespace(
-            append_step=lambda c, mid, sid, idx, d, usage=None: append_execution_step(
-                c, mid, sid, idx, d, task_id, usage=usage, user_message_id=_user_msg_id),
-            load_previous=lambda sid, lower_message_id=None: load_chain_messages_in_id_range(
-                sid, context_root_task_id=_history_root,
-                upper_message_id=_user_msg_id, lower_message_id=lower_message_id),
-            load_chain_summary=_load_chain_summary,
-            log_task_end=_log_task_end,
-            insert_task=lambda c, creation_source="system_resume": insert_task(
-                c, task_id=task_id, session_id=session_id, user_message_id=_user_msg_id,
-                ai_message_id=None,
-                user_input=notice_text, context_link_mode=_context_link_mode,
-                context_root_task_id=_context_root_task_id,
-                task_model=agent.llm_client.llm_model,
-                creation_source=creation_source),
-            update_task=lambda c, **kw: update_task(c, task_id=task_id, **kw),
-            heartbeat_task=lambda c: heartbeat_task(c, task_id=task_id),  # 2026-12-08 小欧 - 运行中心跳
-            insert_token=lambda c, **kw: token_usage_insert(
-                c, task_id=task_id, session_id=session_id,
-                task_model=agent.llm_client.llm_model, **kw),
-            update_task_accumulation=lambda c, **kw: update_task_accumulation(c, **kw),
-            update_session_accumulation=lambda c, **kw: update_session_accumulation(c, **kw),
-            query_task_acc=lambda c, **kw: query_task_accumulation(c, **kw),
-            user_msg_id=_user_msg_id,
-        )
+        _db_ops = build_db_ops(
+            agent=agent, task_id=task_id, session_id=session_id,
+            user_message_id=_user_msg_id, history_root=_history_root,
+            user_input=notice_text, context_link_mode=_context_link_mode,
+            context_root_task_id=_context_root_task_id,
+            creation_source="system_resume")
         state = StreamState()
         await _create_and_launch_task(
             task_id=task_id, session_id=session_id, user_input=notice_text,
             agent=agent, state=state, task_start_time=time.time(), db_ops=_db_ops)
         _handed = True
-        logger.info(f"[chat] 后台命令续跑已起跑: task={task_id}, session={session_id}, "
-                    f"notice={notice_id}, source={source_task_id}")
+        log_and_print(f"[chat] 后台命令续跑已起跑: task={task_id}, session={session_id}, "
+                      f"notice={notice_id}, source={source_task_id}")
         return True
     except asyncio.CancelledError:
         # 取消(服务关闭/等待方被取消)落在起跑前: 补偿删通知消息并回收注册, 不留死任务/脏消息
@@ -1334,9 +1314,9 @@ async def stream_reader(buffer, task_id: str, after_seq: int = 0):
     offset = after_seq
     heartbeat_seq = 0  # 2026-09-08 小欧: 心跳计数器(指令心跳双写+计数, 见编辑历史) 小欧-2026-09-08
     try:
-        loop_watchdog.activate()  # 治理观测§4.4(2026-10-04 小欧): 活跃reader注册, 心跳监管起点(首次调用启动看门狗线程)
+        loop_watchdog.activate()  # 心跳看门狗(2026-10-04 小欧): 活跃reader注册, 心跳监管起点(首次调用启动看门狗线程)
         while True:
-            loop_watchdog.beat()  # 治理观测§4.4(2026-10-04 小欧): 本轮可调度=事件循环活着; 停止调用即循环停摆, 看门狗自动dump留证
+            loop_watchdog.beat()  # 心跳看门狗(2026-10-04 小欧): 本轮可调度=事件循环活着; 停止调用即循环停摆, 看门狗自动dump留证
             # 锁内阶段: 只取"待转发事件/心跳动作", 绝不 yield —— 2026-09-20 小欧 E-1修复:
             #   原 549/574 行在 buffer.cond 锁内 yield, 挂起期间 producer(agent 侧) acquire 不到锁无法 publish,
             #   事件被阻塞在写缓冲, 前端帧间断流/终态滞留; 现改为锁内扫描+推进 offset, 锁外统一 yield(单一出口, DRY)
@@ -1384,7 +1364,7 @@ async def stream_reader(buffer, task_id: str, after_seq: int = 0):
             if _pending is not None:
                 yield _pending
     finally:
-        loop_watchdog.deactivate()  # 治理观测§4.4(2026-10-04 小欧): 含断连GeneratorExit路径, reader计数必须归零
+        loop_watchdog.deactivate()  # 心跳看门狗(2026-10-04 小欧): 含断连GeneratorExit路径, reader计数必须归零
 
 
 async def _stream_with_control(buffer, task_id: str, session_id: str,
@@ -1429,7 +1409,7 @@ async def journal_reader(task_id: str, session_id: str, after_seq: int) -> Async
     避免"预算 < 活窗"自相矛盾而误杀健康慢任务（如 HITL 人工确认默认 120s 静默）。
     """
     try:
-        loop_watchdog.activate()  # 治理观测§4.4(2026-10-04 小欧): 重连reader同样纳管心跳监管
+        loop_watchdog.activate()  # 心跳看门狗(2026-10-04 小欧): 重连reader同样纳管心跳监管
         cursor = max(after_seq, 0)      # 负数钳到 0：否则 expected 初值为 -1，首帧 seq=0 被误报缺口
         status = await get_persisted_task_status(task_id)          # 3.7 第 6 步：chat_tasks 权威，前置判存在性
         if status is None:
@@ -1441,7 +1421,7 @@ async def journal_reader(task_id: str, session_id: str, after_seq: int) -> Async
             logger.warning(f"[Journal] 重连未带 session_id，归属无法校验(task={task_id})")
         owner_checked = False
         while True:
-            loop_watchdog.beat()  # 治理观测§4.4(2026-10-04 小欧): 本轮可调度=事件循环活着; 停止调用即循环停摆, 看门狗自动dump留证
+            loop_watchdog.beat()  # 心跳看门狗(2026-10-04 小欧): 本轮可调度=事件循环活着; 停止调用即循环停摆, 看门狗自动dump留证
             events, has_terminal, owner = await read_after(task_id, cursor, PAGE_SIZE)   # 显式传，与下方页满判定同一旋钮
             if not owner_checked and owner and session_id and owner != session_id:
                 # 归属校验：事件行自带 session_id，与请求不符即拒（防知道 task_id 就能读他人会话流）
@@ -1487,7 +1467,7 @@ async def journal_reader(task_id: str, session_id: str, after_seq: int) -> Async
                                         error_message="任务未完成且后端已重启，请从历史继续")
             return
     finally:
-        loop_watchdog.deactivate()  # 治理观测§4.4(2026-10-04 小欧): 含断连GeneratorExit路径, reader计数必须归零
+        loop_watchdog.deactivate()  # 心跳看门狗(2026-10-04 小欧): 含断连GeneratorExit路径, reader计数必须归零
 
 
 async def chat_stream_reconnect_orchestrator(

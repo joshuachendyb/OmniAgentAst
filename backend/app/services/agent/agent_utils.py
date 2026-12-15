@@ -30,6 +30,7 @@
 #   2026-12-14 小欧 - 阈值函数改名: trim_conv_threshold→get_loop_trim_trigger_threshold, conv_threshold→get_summary_overwindow_threshold, 参数 ctx→context_window_tokens (名副其实, 逻辑不变, 调用方同步改)
 #   2026-12-14 小欧 - 参数 ctx 统一改名 context_window_tokens (compress_summary_threshold/trim_budget_base/trim_trigger_line/trim_exit_budget/trim_queue_budget, 全仓无 ctx= 关键字调用实测, 逻辑不变)
 #   2026-12-14 小欧 - get_protected_rounds_from_config 自 split_turn 迁入 (配置取值归阈值域, 逻辑不变, 调用方同步改)
+#   2026-12-15 小欧 - 新增 get_trim_trigger_max_tokens(触发线上限单源读数): trim_trigger_line/trim_exit_budget 两处内联读数收口改调本函数, final 压缩判定共用同一门槛值
 
 """services.agent.agent_utils — agent 域公用函数收口 — 小欧 2026-10-31
 
@@ -132,6 +133,23 @@ def get_loop_trim_trigger_threshold(context_window_tokens: int) -> int:
         'tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO)))
 
 
+def get_trim_trigger_max_tokens() -> int:
+    """触发线上限读数(配置单源): tuning.trim.trigger_max_tokens, 缺省 TRIM_TRIGGER_MAX_TOKENS — 小欧 2026-12-15
+
+    使用方法: 直接调用取当前有效上限值。
+    输出: int, 运行时配置值(缺省 100000)。
+    关联逻辑: trim_trigger_line/trim_exit_budget 与 final 压缩判定共用本函数, 同一门槛单源防漂移。 — 小欧 2026-12-15
+    """
+    _raw = get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS)  # 小欧 2026-12-15 - 非法值兜底常量(防配置写错毒死触发判定)
+    try:
+        if isinstance(_raw, bool):
+            raise ValueError("bool 非法触发线上限")
+        _val = int(_raw)
+    except (TypeError, ValueError):
+        return TRIM_TRIGGER_MAX_TOKENS
+    return _val if _val > 0 else TRIM_TRIGGER_MAX_TOKENS
+
+
 def trim_trigger_line(context_window_tokens: int) -> int:
     """loop 有效触发线: min(裁剪触发阈值, 触发线上限) — 小欧 2026-12-12
 
@@ -144,7 +162,7 @@ def trim_trigger_line(context_window_tokens: int) -> int:
     关联逻辑: 出口见 trim_exit_budget(同一上限再乘系数², 保持出口低于本线); 两者若分叉会致裁完仍触发、每轮空转。
     """
     return min(get_loop_trim_trigger_threshold(context_window_tokens),
-               int(get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS)))
+               get_trim_trigger_max_tokens())
 
 
 def trim_exit_budget(context_window_tokens: int) -> int:
@@ -160,7 +178,7 @@ def trim_exit_budget(context_window_tokens: int) -> int:
     关联逻辑: 触发线见 trim_trigger_line; 队列预算见 trim_queue_budget。
     """
     _ratio = float(get_config().get('tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO))
-    _cap = int(get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS))
+    _cap = get_trim_trigger_max_tokens()
     return min(trim_queue_budget(context_window_tokens), int(_cap * _ratio * _ratio))
 
 

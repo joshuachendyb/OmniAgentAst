@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 # 编辑历史:
-# 2026-09-05 小健 - 新建: 8.6 一拆三——stream_reader.py 历史加载下沉。整份搬入
+# 2026-09-05 小健 - 新建: 一拆三——stream_reader.py 历史加载下沉。整份搬入
 #   _parse_tool_calls/_parse_observations/_load_previous_messages 三函数(逐字复制零改动),
 #   与 storage.py 的 fetch_session_user_message_pairs 做邻居(复用优先)。仅改导入归属, 业务逻辑一字不改,
 #   删 stream_reader.py 空壳时不留垫片(禁 backward)。
-# 2026-10-01 小欧 - 解 [1] E3: load_execution_steps 调用补传 task_id(p["pair_task_id"]), 与 message_service/execution_stream 同源。本函数是"喂 LLM 的历史", 安全性依赖 fetch 的 upper_id 严格上界(排除本任务自身已实时落库的步骤, 防自我回灌), 补 task_id 只收窄不放开, 不改变该边界语义
-# 2026-10-03 - 小欧 - 文档[4] 5.7 项9: _load_previous_messages 删 context_link_mode 形参与二次白名单;
-#   三堂会审 S1/S2: 两种兜底退化(仅下界=自我回灌 / 仅上界=越链灌入)均不安全, 塌缩为双边界齐全才装历史。
-# 2026-10-04 - 小欧 - 字段精简(文档[8]第六章第0步): :53/:139 删 llm_data_text 兜底——前端零引用,
+# 2026-10-01 小欧 - load_execution_steps 调用补传 task_id(p["pair_task_id"]), 与 message_service/execution_stream 同源。本函数是"喂 LLM 的历史", 安全性依赖 fetch 的 upper_id 严格上界(排除本任务自身已实时落库的步骤, 防自我回灌), 补 task_id 只收窄不放开, 不改变该边界语义
+# 2026-10-03 - 小欧 - _load_previous_messages 删 context_link_mode 形参与二次白名单;
+#   两种兜底退化(仅下界=自我回灌 / 仅上界=越链灌入)均不安全, 塌缩为双边界齐全才装历史。
+# 2026-10-04 - 小欧 - 字段精简: 删 llm_data_text 兜底——前端零引用,
 #   实测 2306 条 tool_result 的 data_text 空值数为 0(兜底从未触发), 删后回放零退化 — 小欧-2026-10-04
 # 2026-10-07 - 小欧 - 修复: FC对按step(轮次)分桶还原。原实现把整个任务(可含49轮)的全部action step
 #   的tool_calls平铺进一条assistant, 再把全部observation extend到其后, 产出
@@ -24,6 +24,11 @@
 #   Duplicate function call; 去重键含 pair_task_id(同 ai_message_id 可挂多个 task),
 #   user 消息与逐行最终答复全部保留, 只对步骤去重。
 # 2026-12-14 小欧 - 公开化改名: _load_previous_messages→load_chain_messages_in_id_range (名副其实: 按消息编号区间加载链消息, 逻辑不变, 调用方同步改)
+# 2026-12-15 小欧 - 新增 load_anchor_delta(锚点增量/全量老路二选一共享加载, 自 agent_runner._build_history_context 逐字迁入): start 与 final 共用同一取数口径, 降级语义不变
+# 2026-12-15 小欧 - load_anchor_delta 改直连DB签名(session/root/current/include_current/upper), start 经闭包注入调用, final 直调; 锚点查询与区间加载与 start 现状同源
+# 2026-12-15 小欧 - load_anchor_delta 返回值改 dict 口径 {ok,anchor,messages}(原 tuple 形态与现行口径不一致, 两调用方同步改读键) — 小欧-2026-12-15
+# 2026-12-15 小欧 - load_anchor_delta 参数缺失/无任务行定界失败补 logger.warning, 成功补 debug(锚点任务/上下界/条数), 供 start/final 两调用方定位静默跳过 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 """
 history_loader — 会话历史加载(多轮上下文DB读取)
 
@@ -39,6 +44,7 @@ from app.db import db
 from app.logger import logger
 from app.services.chat.storage import (
     fetch_session_user_message_pairs,  # 北京老陈 2026-08-22: 替代 chat_messages 读取(只写铁律)
+    get_chain_summary_anchor,  # 2026-12-15 小欧 - load_anchor_delta 查锚点与 start 同源 — 小欧-2026-12-15
     load_execution_steps,  # 从chat_message_steps组装 — 小欧 2026-07-14
 )
 from app.utils.json_utils import (
@@ -216,7 +222,7 @@ def load_chain_messages_in_id_range(session_id: str, context_root_task_id: Optio
     2026-10-07 小欧: FC 对还原改按 step(轮次)分桶(见 _collect_turns), 每轮 assistant+该轮 tool 交错,
       最终答复独立成条 — 替代原"全任务塌成一条 assistant"
     2026-08-16 - 小欧 - S1(10.1.4⑤): 按任务链范围过滤——
-      2026-10-02 小欧 - 文档[4] 5.7 项9: 链模式形参废止，开关改由 context_root_task_id 承载——
+      2026-10-02 小欧 - 链模式形参废止，开关改由 context_root_task_id 承载——
         None(link 关): 直接返回[](从零,不带历史,防误灌,等价原 independent);
         非空(link 开): 沿"链根任务首条user消息id → 本任务用户消息id前"范围加载(BETWEEN 下界 AND 上界),链外消息不进LLM;
       upper_message_id=本任务user消息id(上界,由 orchestrator _user_msg_id 闭包注入;设计1643 SQL语义要求,签名补充该参)
@@ -236,7 +242,7 @@ def load_chain_messages_in_id_range(session_id: str, context_root_task_id: Optio
                     (context_root_task_id,),
                 ).fetchone()
                 _lower_id = _r["user_message_id"] if (_r and _r["user_message_id"]) else None
-            # 2026-10-03 小欧 三堂会审 S1/S2: 链范围须双边界齐全才装历史, 否则 fail-closed。
+            # 2026-10-03 小欧: 链范围须双边界齐全才装历史, 否则 fail-closed。
             #   原两种兜底都不安全(仅下界=自我回灌; 仅上界=越链灌入), 故全部删除。
             if _lower_id is None or upper_message_id is None:
                 logger.warning(
@@ -244,7 +250,7 @@ def load_chain_messages_in_id_range(session_id: str, context_root_task_id: Optio
                     f"按不装历史处理(session={session_id}, root={context_root_task_id})"
                 )
                 return []
-            # 2026-08-17 - 小健 - 三堂会审-E1: 改 id<upper(不含本任务 user 消息), 语义对齐"本任务前"
+            # 2026-08-17 - 小健: 改 id<upper(不含本任务 user 消息), 语义对齐"本任务前"
             # 北京老陈 2026-08-22 铁律: chat_messages 只写严禁读; 改读 chat_user_message+chat_tasks
             pairs = fetch_session_user_message_pairs(conn, session_id, lower_id=_lower_id, upper_id=upper_message_id)
             messages = []
@@ -262,7 +268,7 @@ def load_chain_messages_in_id_range(session_id: str, context_root_task_id: Optio
                 if ai_id is None:
                     continue
 
-                # 2026-10-01 小欧: 补传 task_id(解 [1] E3), 与 message_service/execution_stream 同源。
+                # 2026-10-01 小欧: 补传 task_id, 与 message_service/execution_stream 同源。
                 #   本函数是"喂 LLM 的历史", 安全性依赖 fetch 的 upper_id < 严格上界(排除本任务自身
                 #   已实时落库的步骤, 防自我回灌); 补 task_id 只收窄不放开, 不改变该边界语义。
                 steps = load_execution_steps(conn, ai_id, p.get("pair_task_id"))
@@ -297,3 +303,41 @@ def load_chain_messages_in_id_range(session_id: str, context_root_task_id: Optio
         # 【修复】DB异常加日志而非静默吞掉 — chendyg 2026-06-26
         logger.warning(f"[SSE] 加载会话历史失败(session={session_id}): {e}")
         return []
+
+
+def load_anchor_delta(session_id: str, context_root_task_id: str, current_task_id: str,
+                      *, include_current: bool = False,
+                      upper_message_id: Optional[int] = None) -> Dict[str, Any]:
+    """锚点增量同源加载(与 start 现状逐字同源): 锚点查询定下界 + 按界加载返回 raw 消息 — 小欧 2026-12-15
+
+    start(include_current=False, upper 传闭包 _user_msg_id) 与
+     final(True, upper=None 查行+1) 共用同一实现。
+    返回 {"ok": bool, "anchor": Optional[dict], "messages": raw 列表}:
+      ok=False 表示参数缺失或上界无法定界(查不到当前任务行), 调用方按各自兜底处理(start 走现行全量老路, final 整条跳过);
+      anchor=None 且 ok=True 表示无锚(messages 为根起全量段), 由调用方分流, 不与失败混同。
+    归一不在本函数: 调用方走 normalize_persisted_messages/remove_leading_summary_source_labels(与 start 同一函数、同一参数)。
+    upper_message_id 显式传入时以其为准且 include_current 失效; 缺省时查当前行 uid, upper = uid + (1 if include_current else 0)。
+    下界均取 anchor[delta_lower_message_id](锚点 uid+1), 无锚点为 None(根起全量)。
+    """
+    if not session_id or not context_root_task_id or not current_task_id:
+        logger.warning(f"[load_anchor_delta] 参数缺失返未 ok: session={session_id!r} root={context_root_task_id!r} current={current_task_id!r}")
+        return {"ok": False, "anchor": None, "messages": []}
+    with db.get_conn("chat") as conn:
+        _anchor = get_chain_summary_anchor(conn, context_root_task_id=context_root_task_id,
+                                           current_task_id=current_task_id)
+        if upper_message_id is None:
+            _row = conn.execute(
+                "SELECT user_message_id FROM chat_tasks WHERE task_id=?", (current_task_id,)).fetchone()
+            if not _row or _row[0] is None:
+                logger.warning(f"[load_anchor_delta] 无当前任务行无法定界返未 ok: current={current_task_id} root={context_root_task_id}(final 整条跳过/start 老路兜底)")
+                return {"ok": False, "anchor": None, "messages": []}  # 无当前任务行无法定界, 整条跳过不猜
+            _upper = int(_row[0]) + (1 if include_current else 0)
+        else:
+            _upper = int(upper_message_id)
+    _lower = _anchor["delta_lower_message_id"] if _anchor else None
+    _raw = load_chain_messages_in_id_range(
+        session_id, context_root_task_id=context_root_task_id,
+        upper_message_id=_upper, lower_message_id=_lower)
+    logger.debug(f"[load_anchor_delta] ok: current={current_task_id} anchor={(_anchor or {}).get('task_id')} "
+                 f"lower={_lower} upper={_upper} include_current={include_current} 条数={len(_raw or [])}")
+    return {"ok": True, "anchor": _anchor, "messages": _raw or []}

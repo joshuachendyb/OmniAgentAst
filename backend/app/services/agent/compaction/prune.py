@@ -6,7 +6,7 @@
 #                        t1_compress_observations 实现为通用字符串级摘要兜底(去 per-tool 模板过度设计,
 #                        14.9.6 明示 t1_reuse_summary 强推荐替代逐工具模板; 本版为无 _summary 时的兜底)
 #   2026-08-17 小健 补全: 各函数 docstring 补全适用场景/使用方法/前置条件/输入输出, 常量注释补意义/依据/可选范围
-#                        (043ed9c54, 对齐老陈函数名符其实要求), 并清除模块头"三堂会审"残留措辞
+#                        (043ed9c54, 对齐老陈函数名符其实要求), 并清除模块头残留措辞
 #   2026-08-17 小健 改名: 8 函数名符其实——prune_tool_outputs→clear_tool_outputs, t1_reuse_summary→use_tool_summary,
 #                        t1_compress_observations→compress_long_tool_output, value_first_prune→keep_valuable_messages;
 #                        模块级注释/函数关系/设计文档引用同步, 编辑历史保留原名(历史事实)
@@ -21,12 +21,12 @@
 #   2026-10-20 小欧 FC 单元划分迁协议层: 删除本地 _fc_atomic_units, 复用 fc_message_types.fc_atomic_units
 #     (message_builder 裁剪也需同一划分, 而 prune 顶层 import message_builder, 反向导入必成环;
 #      迁至零依赖协议模块即解环, 两边共用一份真源)。行为不变。 — 小欧-2026-10-20
-#   2026-10-29 小欧 三堂会审两修(北京老陈令, 未提交先修): ①use_tool_summary 增 _raw 保长守卫(truncate 已存的全量
+#   2026-10-29 小欧 两修(北京老陈令, 未提交先修): ①use_tool_summary 增 _raw 保长守卫(truncate 已存的全量
 #     原文不得被截断头覆盖, 保住原文尾部); ②增最小长度门槛 USE_SUMMARY_MIN_CHARS=300——短小观察(文件清单/命中数/
 #     行数, 40~80字)信息密集, 换一行模板摘要在 token 收益趋零下灭失信息, 仅长文本才值得整条换取真摘要 — 小欧-2026-10-29
 #   2026-10-29 小欧 魔法数字清账(北京老陈令): _value_weight 六权重值与 clear_tool_outputs 头部截长 [:120] 迁
 #     compaction_constants.VALUE_WEIGHT_*/TOOL_SUMMARY_HEAD_CHARS 常量域, 代码零行为变化 — 小欧-2026-10-29
-#   2026-10-30 小欧 三堂会审收尾(北京老陈令): ①use_tool_summary/compress_long_tool_output 两处 _raw 写入改调
+#   2026-10-30 小欧 收尾(北京老陈令): ①use_tool_summary/compress_long_tool_output 两处 _raw 写入改调
 #     MessageBuilder.keep_full_raw 单点(原 use_tool_summary 内联"已有更长不覆盖"守卫, 与其他两处同构重复, DRY);
 #     ②use_tool_summary docstring 补"当前无生产调用点"警示(trim 语义替换已实测撤销, 接线前须坐实 summary 含正文) — 小欧-2026-10-30
 #   2026-10-30 小欧 观测/DRY 收口: 删除私有 _released_tokens, clear_tool_outputs/compress_long_tool_output
@@ -85,7 +85,7 @@ from app.services.agent.compaction_constants import (
     SUMMARY_PREFIX_CURRENT,  # 2026-12-14 小欧 三审收口: 结构锚前缀走常量真源(原独立副本) — 小欧-2026-12-14
     SUMMARY_PREFIX_PREVIOUS,
     TOOL_SUMMARY_HEAD_CHARS,  # 2026-10-29 小欧: 原文摘要头部截长(魔法数字清账)
-    USE_SUMMARY_MIN_CHARS,  # 2026-10-29 小欧: use_tool_summary 最小参与长度门槛(三堂会审修复)
+    USE_SUMMARY_MIN_CHARS,  # 2026-10-29 小欧: use_tool_summary 最小参与长度门槛(修复)
     VALUE_SIGNAL_CONSTRAINT_BONUS,  # 2026-12-14 小欧 - 四路信号修正值 — 小欧-2026-12-14
     VALUE_SIGNAL_COST_PENALTY_CAP,
     VALUE_SIGNAL_ERROR_BONUS,
@@ -150,7 +150,7 @@ def use_tool_summary(messages: List[Dict]) -> List[Dict]:
     使用方法: 对消息列表调用, 原地替换 content 为 `[tool-summary] {_summary}`, 返回同一列表。
     输入: messages 消息列表。
     输出: 处理后的同一列表; 被替换的 tool 消息带 `_raw`(原 content) 与 `_compressed=True` 标记。
-    门槛(2026-10-29 三堂会审修复): content 长度 ≥ USE_SUMMARY_MIN_CHARS 才参与替换——短小观察
+    门槛(2026-10-29 修复): content 长度 ≥ USE_SUMMARY_MIN_CHARS 才参与替换——短小观察
                    信息密度高(文件清单/命中数/行数), 换模板摘要得不偿失; 未达标原样跳过。
     前置条件(必做): tool 消息构造时必须先 stash `_summary`(见 message_builder.add_tool_result 的 summary 形参);
                    否则无 _summary 时函数空转安全(仅跳过不报错)。
@@ -165,7 +165,7 @@ def use_tool_summary(messages: List[Dict]) -> List[Dict]:
         if msg.get("role") == "tool" and not msg.get("_compressed"):
             summ = msg.get("_summary")
             raw = msg.get("content", "")
-            # 2026-10-29 小欧 - 三堂会审修复: 增最小长度门槛——短小观察(文件清单/命中数/行数)信息密集,
+            # 2026-10-29 小欧 - 修复: 增最小长度门槛——短小观察(文件清单/命中数/行数)信息密集,
             #   换一行模板摘要 token 收益趋零而信息全失, 仅达门槛的长文本才参与; 门槛值归
             #   compaction_constants.USE_SUMMARY_MIN_CHARS(权威常量域, 与其他压缩阈值同源) — 小欧-2026-10-29
             if summ and raw and len(str(raw)) >= USE_SUMMARY_MIN_CHARS and len(str(raw)) > len(str(summ)):
@@ -396,11 +396,11 @@ def _message_token_cost(msg: Dict) -> int:
     return MessageBuilder._estimate_tokens([msg])
 
 
-# 【备用函数·有独特价值】未接线（用途/概要逻辑见 docstring 首段；后续按价值保关键轮时可接线）— 小欧-2026-12-12
+# 已接线经 compaction.final_summary final 两级 feed 第二级调用（用途/概要逻辑见 docstring 首段）— 小欧-2026-12-15
 def keep_valuable_messages(messages: List[Dict], budget_tokens: int, estimator: Callable[[List[Dict]], int]) -> List[Dict]:
     """按四路信号价值分保留, 预算内先丢低价值 FC 轮 — 小欧 2026-08-16; 2026-12-14 小欧 改造价值判定 — 小欧-2026-12-14
 
-    【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 每条按 _value_score 四路合成（基线分 + 内容信号：报错/裁定词/写类工具名 + 后文引用 + 时序位置 − 成本惩罚）→ 组分取组内最高 → 高分整组优先装箱、整组不拆 → 按原始时序还原；结构锚（history_mem/system/摘要锚）无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：仍未接线（原为紧急裁剪保真增强件，本次仅升级判法）；后续做“按价值保关键轮”时为现成可接实现，保留备用（2026-12-12 小欧补注；2026-12-14 小欧更新判法说明）。
+    【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 每条按 _value_score 四路合成（基线分 + 内容信号：报错/裁定词/写类工具名 + 后文引用 + 时序位置 − 成本惩罚）→ 组分取组内最高 → 高分整组优先装箱、整组不拆 → 按原始时序还原；结构锚（history_mem/system/摘要锚）无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：已接 final 两级 feed 第二级（经 compaction.final_summary 子模块路径调用，不统一导出）（2026-12-15 小欧订正接线状态）。
 
     适用场景: 关键决策发生在早期轮时, 替代"保最近 N 轮"; 与 T1 组合增强保真。
     使用方法: 对消息列表 + 预算 token 调用, 返回按原始时序还原的保留列表。

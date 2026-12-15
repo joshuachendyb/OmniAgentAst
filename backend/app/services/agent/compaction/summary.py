@@ -22,7 +22,7 @@
 #   任何 provider/model 通用; 两摘要函数调用点同步更名, 零行为变化
 # 2026-10-20 16:2x 小欧 北京老陈裁定: 通用纯文本调用寄宿压缩摘要引擎不合SRP, call_llm_text_task 函数体
 #   原样迁至 app/services/agent/llm_call.py(全系统"发起LLM调用"唯一入口层), 本模块改顶部薄引用,
-#   两摘要函数调用点代码零变化(名字同名直用); 文档: FUNCTIONS.md §3.5→§3.7 登记同步迁移
+#   两摘要函数调用点代码零变化(名字同名直用); 文档: FUNCTIONS.md 登记同步迁移
 # 2026-10-25 小欧 段标记校验放宽(北京老陈令): Agents-A1 用 ## 段名 格式(无冒号), 原 "段名:" 子串匹配
 #   失败致摘要被误弃→零退化回退原历史超窗→上游400; 改双重校验: ①段名去冒号子串匹配 ②正则容忍 ##/段名:/**段名:**
 #   三种形式; 六段全中即过 — 小欧-2026-10-25
@@ -40,9 +40,9 @@
 # 2026-12-01 opencode - 两摘要函数调用 call_llm_text_task 显式传 notice_kind="summarizing": 重试通知解耦后仅摘要需可见重试
 # 2026-12-11 小欧 - 模板外置接入: 尾句/段清单/段正则改由 summary_prompt 加载结果驱动(_SUMMARY_SECTIONS 降为兜底),
 #   加尾条角色断言; 旧摘要不重校验, 只管新生成摘要 — 小欧-2026-12-11
-# 2026-12-11 小欧 - 三堂会审整改: 收尾指令改用 summary_prompt.SUMMARY_TAIL_USER 单源, 删除本模块重复常量
+# 2026-12-11 小欧 - 整改: 收尾指令改用 summary_prompt.SUMMARY_TAIL_USER 单源, 删除本模块重复常量
 #   与死 fallback(spec.tail_user 恒非空) — 小欧-2026-12-11
-# 2026-12-11 小欧 - 三堂会审整改: 删除恒真 _assert_tail_role; 同次生成校验透传同一 spec 快照(防中途改文件新旧清单错位) — 小欧-2026-12-11
+# 2026-12-11 小欧 - 整改: 删除恒真 _assert_tail_role; 同次生成校验透传同一 spec 快照(防中途改文件新旧清单错位) — 小欧-2026-12-11
 # 2026-12-12 小欧 - _sections_complete 的 spec 改必填(删默认重载分支): 类型层锁死与模板同一快照比较, 禁双快照漂移 — 小欧-2026-12-12
 # 2026-12-12 小欧 - loop 模板配置/打包已备但运行时未接入: 双入口仍共用 start 模板取数, loop 接入待后续指令 — 小欧-2026-12-12
 # 2026-12-14 小欧 - 公开化改名: generate_anchored_summary→generate_summary_from_entire_history, generate_chunked_summary→generate_merged_incremental_summary, estimate_feed_tokens→estimate_summary_fed_messages_tokens
@@ -62,7 +62,6 @@ from app.config import (
 from app.logger import (
     log_and_print,  # 2026-10-12 小欧 - 校验拒绝改 log-print（北京老陈令）: 只写日志文件则控制台无据可查 — 小欧-2026-10-12
 )
-from app.services.agent.compaction.summary_prompt import load_summary_template_spec
 from app.services.agent.compaction_constants import (
     SUMMARY_MIN_CHARS,
     SUMMARY_PREFIX_CURRENT,
@@ -179,7 +178,7 @@ def estimate_summary_fed_messages_tokens(messages: List[Dict],
     return MessageBuilder._estimate_tokens(_build_summary_request_messages(messages, tool_content_max_chars))
 
 
-async def generate_summary_from_entire_history(llm_agent, messages: List[Dict]) -> str:
+async def generate_summary_from_entire_history(llm_agent, messages: List[Dict], *, template_spec) -> str:  # 2026-12-15 小欧 template_spec 改必填关键字参(删内部加载, 场景由调用方注入) — 小欧-2026-12-15
     """一次 LLM 调用产出整段历史摘要 — 小欧 2026-08-16
 
     适用场景: 整段历史一次压缩成摘要(当前唯一接入主链路); 长任务跨多轮/续聊需保决策链, 且已放开 R4 零 LLM 原则。
@@ -189,7 +188,6 @@ async def generate_summary_from_entire_history(llm_agent, messages: List[Dict]) 
     前置条件: 由 start_step._compact_injected_history await 调用(仅在 start 超窗判定后), 不放宽安全门; — 小欧-2026-12-14 三审整改订正旧域称
               tools=None 走 Text 模式不触发工具; 首参必须是 agent 对象而非 llm_client
     """
-    template_spec = load_summary_template_spec()
     tail = template_spec.tail_user
     tool_content_max_chars = int(get_config().get('tuning.compaction.summary_feed_max_chars', SUMMARY_TOOL_CONTENT_MAX_CHARS))  # 小欧 2026-09-23 compaction配置化
     # 2026-10-31 小欧: 截断循环收口 _build_summary_request_messages(与增量函数/门限估算同一口径) — 小欧-2026-10-31
@@ -200,7 +198,7 @@ async def generate_summary_from_entire_history(llm_agent, messages: List[Dict]) 
 
 
 async def generate_merged_incremental_summary(llm_agent, delta_messages: List[Dict],
-                                              previous_summary: Optional[str] = None) -> str:
+                                              previous_summary: Optional[str] = None, *, template_spec) -> str:  # 2026-12-15 小欧 template_spec 改必填关键字参(删内部加载, 场景由调用方注入) — 小欧-2026-12-15
     """只把增量消息喂 LLM, 与 [往次摘要] 合并成新摘要 — 小欧 2026-08-16; 2026-12-14 改名(原 generate_chunked_summary, 实际不分块)
 
     适用场景: 降本变体(备选); 长任务且会多次压缩时, 只摘要"增量消息"避免全量重算, 成本随压缩次数线性。
@@ -211,7 +209,6 @@ async def generate_merged_incremental_summary(llm_agent, delta_messages: List[Di
     前置条件: 同 generate_summary_from_entire_history(须放开 R4、首参 agent 对象); 与全量摘要区别仅在不重喂全量历史,
           只喂 delta_messages(tool 输出截断 2000) + [往次摘要]。
     """
-    template_spec = load_summary_template_spec()
     tail = template_spec.tail_user
     summary_request_messages: List[Dict] = [{"role": "system", "content": template_spec.template}]
     if previous_summary:

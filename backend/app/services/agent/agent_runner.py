@@ -71,12 +71,12 @@
 #   (finalize / update_task+回填chat_user_message)——finally 期间再收 cancel 时内层事务脱离外层继续执行,
 #   重试 await 保终态落库必达(等待有界: 锁退避上限~3.5s); insert_token明细/对账告警非关键写不包(YAGNI)
 # 2026-08-24 - 小欧 - 问题报告复核修复: ①过时注释修正(save_execution_steps_to_db→DB落库finalize/update_task, 重构后函数已删除); ②孤儿task日志噪声抑制(_persist_final双重cancel下try/except捕获二次CancelledError, return None降级, logger.debug记知悉级, 不re-raise防重入)
-# 2026-08-24 - 小沈 - ISS-001 根治: 原修复仅catch二次CancelledError但未retrieve孤儿task异常(注释自承认"异常由loop兜底记WARNING"即日志噪声仍在);
+# 2026-08-24 - 小沈 - 孤儿任务异常根治: 原修复仅catch二次CancelledError但未retrieve孤儿task异常(注释自承认"异常由loop兜底记WARNING"即日志噪声仍在);
 #   改用 add_done_callback 无条件调 t.exception() 确保异常必达retrieve, 从源头杜绝 "Task exception never retrieved" 日志噪声(复核: CancelledError继承BaseException非Exception, 原报告建议except Exception有缺陷不采用)
 # 2026-08-27 - 小欧 - 阶段2(chat_messages表退役): 整删finalize_message回调及其调用——删除stream_orchestrator.db_ops.finalize=传参与agent_runner行446-461的finalize调用块(原写chat_messages终态); 终态content/status/thought由append_execution_step(step_json)与_finalize_task_db(update_task+回填chat_user_message)承载, 系统对该表零写依赖
 # 2026-08-30 - 小欧 - 落库收口(设计文档, 北京老陈 2026-08-30 批准): _persist 内对 thought 步骤仅规约 content/thought/reasoning 三字段文本(调公用 normalize_blank_lines, 新数据入库即净), 其它类型/其它字段绝不触碰(防 tool_result/命令输出代码块多空行语义被误伤); import 补 normalize_blank_lines
 # 2026-08-30 - 小欧 - _finalize_task_db accumulated_usage双重编码修复: 去掉外层safe_json_dumps(根因: query_task_acc已返回dict, update_task内已调safe_json_dumps, 外层再包一次致双重编码前端解析失败显null)
-# 2026-09-06 小欧 4C(与同批commit齐发): run_react_cycle 收敛普通 async后, 本层由
+# 2026-09-06 小欧: run_react_cycle 收敛普通 async后, 本层由
 #   "async-for yield 逐条处理"改"订阅消费"——run_react_cycle 内事件已由 react_step/react_loop publish 直写
 #   event_log(带 seq), 完成后取缓冲快照(list)逐条走既有的通道路由(_persist 落库/SSE 标记/current_content)不变;
 #   SSE 实时性不受影响(stream_reader 独立协程按 seq 实时读), DB 落库由本层扫描完成(崩溃前已 publish 事件含
@@ -84,7 +84,7 @@
 #   违反 event_log 单一 seq), _append 仅保留自产事件(startinfo/异常final/守卫补发); 订阅体补 prompt-log
 #   log_step_yield(原 _append 内记录, publish 不记, 订阅侧补齐); buffer 缺省 create_task_stream_buffer ensure
 #   (react_loop/react_step 需缓冲 publish) — 小欧-2026-09-06
-# 2026-09-06 小欧 4C: 终态 SSE 单发根治——publish 终态(final/final_stats)实时已被 stream_reader
+# 2026-09-06 小欧: 终态 SSE 单发根治——publish 终态(final/final_stats)实时已被 stream_reader
 #   按 seq 读走(完整条), finally 统一补发的剥离(短信号)/统计条改为"覆写 publish 原位(保 seq)", 不再 _append
 #   新增 seq: 原实现 event_log 内 final 双条(publish 完整 + 补发短/完整)致 SSE final 双发(bug, 专项测试捕获);
 #   覆写后 event_log 每种终态单条: 短信号场景前端仅见剥离条, 完整场景原位即完整, 守卫补发(无 publish 原条)仍 _append;
@@ -147,13 +147,13 @@
 #   finally 覆写机制已删除", 明确缓冲 ensure 保留在役
 # 2026-09-17 小欧 - 统一拒绝事件 type="rejected": 行433 SSE集合新增 "rejected"(原 "user_rejected") - 小欧-2026-09-17
 # 2026-09-17 小欧 复核(#13): SSE仅转发集合注释更新(user_rejected 表述更正为已统一 rejected, 原注释过时) - 小欧-2026-09-17
-# 2026-09-20 - 小欧 - 锚回填修复(B组, 配合 message_builder 锚演进): 终态 update_user_message_final 的
+# 2026-09-20 - 小欧 - 锚回填修复(配合 message_builder 锚演进): 终态 update_user_message_final 的
 #   user_message_id 由 db_ops.user_msg_id 改为优先取 agent.message_builder.current_user_msg_id(B机制注入消息经
 #   _absorb_inbox 落库取真实 uid 演进锚), DB 层 db_ops.user_msg_id 仅兜底 —— B机制注入的 user 消息回填不再落空。
 #   compliance: SRP/DRY(锚单点在 message_builder)/禁止backward
 # 2026-09-20 - 小欧 - 修复(共享池快照免误关): close 分支由 base_service.close 判据兜底——共享池快照
 #   仅"独占才真关", 快照 close 不再误杀同池其他会话(工作区代码 L527-528)。
-# 2026-09-20 - 小欧 - D-1修复(B机制注入消息DB幽灵): 终态 update_user_message_final 增传 session_id,
+# 2026-09-20 - 小欧 - 修复(B机制注入消息DB幽灵): 终态 update_user_message_final 增传 session_id,
 #   由 storage 侧对该注入 user_message_id 补 chat_tasks 配对(注入消息答复归属任务), 消除 fetch 重建"user+AI"对时的
 #   NULL 幽灵(前端双栖渲染/linked 误判未回答)。compliance: KISS-DIRECT/禁止backward
 # 2026-09-25 小欧 - finally 关客户端判据改无条件: resolver 恒返回任务私有快照(_is_snapshot 死判据消亡),
@@ -167,12 +167,12 @@
 #   NOT NULL 抛穿成 ERROR/Traceback 风暴); ②_persist/异常终态/守卫兜底终态/终态 UPDATE 四处
 #   append_step+_finalize_task_db 启用 atxn(retry_locked=3) 有限重试(终态 UPDATE 撞锁失败会致任务永久
 #   executing, 严重性最高) — 小欧-2026-09-29
-# 2026-10-01 小欧 - 解 [1] A 组(运行期逐步落库, 步骤落库前移到运行期, 见 doc-10月优化/[1]刷新后显示其他任务结果):
+# 2026-10-01 小欧 - 运行期逐步落库(步骤落库前移到运行期):
 #   ①退役"末尾扫描 event_log 批量落库"机制(该机制致步骤只在终态可见, 中途崩溃/被重启打断即全丢), 改由
 #      StreamBuffer.persist_sink 回调在 publish 收口实时投递本模块的 _route_step_to_db; 新增 _enqueue_step/
 #      _write_step/_drain_steps/_flush_steps/_persist_sink/_step_usage_json/_write_token/_enqueue_user_final/
 #      _write_user_message_final 八函数: 队列单消费者 FIFO 顺序落库、_enqueue 只做 O(1) 投递不阻塞事件产生、
-#      _flush_steps 在终态写前必调保证 DB 与内存统计同源; _write_step 有限重试且失败只记不抛(A4/A9/A12);
+#      _flush_steps 在终态写前必调保证 DB 与内存统计同源; _write_step 有限重试且失败只记不抛;
 #   ②token_usage 明细实时落库, finally 不再批量插; chat_user_message 正文运行期回填;
 #   ③total_steps 改走 agent_telemetry.count_business_steps(口径单一真源);
 #   ④落库消费者收尾: 哨兵移至 done.set 之前(实测原顺序致消费者提前退出后 join 永久挂起 → finally 永不完成
@@ -182,7 +182,7 @@
 #   chat_task_steps 0 行而 Journal 事件齐全)。每轮 join 一次, 被打断最多丢本轮(无工具副作用)。
 # 2026-10-03 - 小欧 - refactor: SSE 不落库集合去重(删本地 _SSE_ONLY_TYPES 硬编码, 改 import agent_telemetry.SSE_ONLY_TYPES 唯一真源; 转发表改由 ALL_STEP_TYPES 推导。
 # 2026-10-05 小欧 - _flush_steps: 消费者死亡即时止损(原只等 join 120s 超时); file_persist 落库队列入队改工厂化(杜绝 ne
-# 2026-10-06 小欧 - 报告核查修 P0-01/P3-08: ①update_ai_message_id 移到 start_request 之后(原序写入上一请求
+# 2026-10-06 小欧 - 报告核查修: ①update_ai_message_id 移到 start_request 之后(原序写入上一请求
 #   残留 log 且新 log 该字段恒 None, 实测 79.13% 落盘为 null); ②log_step_yield 的 round_number 改取
 #   agent.llm_call_count(原取 ed["step"], 致「轮次」恒等于步骤, 实测 100%)
 # 2026-10-07 北京老陈 thought-start 第1发前移至历史加载判断前(覆盖 DB还原+压缩等待);
@@ -199,7 +199,7 @@
 #   start_time 为 epoch 秒, 转 ISO 需 ×1000(格式化函数按毫秒) — 商量-2026-11-13
 # 2026-11-14 商量 - 协程句柄自登记: 首行 set_agent_task(task_id, current_task()), 取消可直达;
 #   编排层不再在 create_task 后 await 注册, 消除该窗口内断连导致快照被提前关闭 — 商量-2026-11-14
-# 2026-11-17 小欧 - [46b] P2b 任务列表数据契约对齐: 收尾 _finalize_task_db 从 current_execution_steps
+# 2026-11-17 小欧 - 任务列表数据契约对齐: 收尾 _finalize_task_db 从 current_execution_steps
 #   派生工具触达路径(tool_paths, 后端权威, 与前端 roundHits 同源同口径)经 update_task 落
 #   tool_paths_json 列; ref_ledger 权威源在前端 store, 不经此 finally 汇合(前端经扩展
 #   process-events 端点直写该列, 消"前端 POST 晚于 finally"时序竞态)
@@ -220,9 +220,14 @@
 #   不再让看护等满窗口误标 killed/进僵尸集。
 # 2026-12-08 小欧 - 运行中心跳: 任务执行期间每 15s 经 db_ops.heartbeat_task 刷新 chat_tasks.heartbeat_at,
 #   供启动收尾识别本任务仍活着; 协程随任务创建, finally 首步取消, 异常只告警不阻断。
-# 2026-12-11 小欧 - 三堂会审整改: 并发闸门阀值唯一真源改述为 hub.capacity(chat)(即 tuning.concurrency.task_hub_kind_max.chat),
+# 2026-12-11 小欧 - 整改: 并发闸门阀值唯一真源改述为 hub.capacity(chat)(即 tuning.concurrency.task_hub_kind_max.chat),
 #   get_max_concurrent_tasks/agent.max_concurrent_tasks 旧键已删(禁 backward), 历史行原文保留不删 — 小欧-2026-12-11
 # 2026-12-13 小欧 - chat kind 常量收口至 task_constant 单源, 本模块改导入复用(登记逻辑不变)
+# 2026-12-15 小欧 - _build_history_context 改委托 history_loader.load_anchor_delta(start/final 共用取数口径); 终态落库后登记 final 压缩(register_final_compaction, 唯一触发点)
+# 2026-12-15 小欧 - 按共享取数口径整改: _build_history_context 改调 db_ops.load_anchor_delta 闭包(start 上界权威 uid, 不直依赖 chat 取数); final 登记移回 react_loop._finalize_cycle 单点, 本层不再登记 — 小欧-2026-12-15
+# 2026-12-15 小欧 - 二次核查整改: load_anchor_delta 改 dict 口径同步读键; final 登记自 react_loop 收尾移回本层终态落库成功后单点(_finalize_cycle 时末步与最终答复未落库, 异步拼装查 DB 必缺尾) — 小欧-2026-12-15
+# 2026-12-15 小欧 - 整改: _build_history_context 恢复空参守卫(session/db_ops/兜底回调任缺返 {}), docstring 口径改为 load_anchor_delta/load_previous — 小欧-2026-12-15
+# 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
@@ -251,7 +256,7 @@ from app.logger import (  # 2026-09-08 小欧: log_and_print 双写(console可�
     logger,
 )
 from app.logger.prompt_logger import get_prompt_logger
-from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源(解 [1] E1/E2/4-1); SSE_ONLY_TYPES 落库侧过滤集(文档[5] 5.2 D4 去重) — 小欧 2026-10-01 / 2026-10-03
+from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源; SSE_ONLY_TYPES 落库侧过滤集(去重) — 小欧 2026-10-01 / 2026-10-03
     SSE_ONLY_TYPES,
     count_business_steps,
 )
@@ -260,10 +265,10 @@ from app.services.agent.steps import FinalStep  # 小欧 2026-07-18: 加 FinalSt
 from app.services.chat.storage import (
     TASK_HEARTBEAT_INTERVAL_SEC,  # 2026-12-08 小欧 - 运行中心跳间隔
     derive_tool_paths_from_steps,
-    update_user_message_final,  # v2.0 改动2 — 小欧 2026-08-19; [46b] P2b 收尾派生 tool_paths — 小欧 2026-11-17
+    update_user_message_final,  # — 小欧 2026-08-19; 收尾派生 tool_paths — 小欧 2026-11-17
 )
 from app.services.chat.stream_event_journal import (
-    append as journal_append,  # [63] 3.6.5 直连兜底注入 Journal sink
+    append as journal_append,  # 直连兜底注入 Journal sink
 )
 from app.services.task.task_constant import KIND_CHAT  # 2026-12-13 小欧 - 收口至 task_constant 单源
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 治理台账/终态/取消看护
@@ -368,27 +373,29 @@ async def _build_history_context(db_ops, session_id) -> dict:
         老历史不再拉, 也不再全量重压; 由 start_step 在 delta 超阈值时才调 LLM 增量压缩, 平时零调用);
       - 无锚点 → 返回 {previous_messages: 全量}(改造前老路, 行为一字不变);
       - 锚点查询/增量加载抛异常 → 告警后一律退回全量老路(零退化, 不让锚点机制反噬主链)。
-    输入: db_ops(持久化回调命名空间, load_chain_summary/load_previous)、session_id。
+    输入: db_ops(持久化回调命名空间, load_anchor_delta/load_previous)、session_id。
     输出: dict —— 供 run_context 使用的上下文片段(可能为空 dict)。
     关联逻辑: 依赖注入 db_ops, 不 import chat 层(依赖方向 chat→agent 单向); 降级分支收敛于本函数一处(DRY)。
     """
     if not (session_id and db_ops and getattr(db_ops, "load_previous", None)):
         return {}
-    _anchor = None
+    # 2026-12-15 小欧 - 取数经 db_ops.load_anchor_delta 闭包(start 权威上界 uid): ok+锚点走增量, ok 无锚走全量; 未 ok/异常退回现行全量兜底(load_previous) — 小欧-2026-12-15
     try:
-        if getattr(db_ops, "load_chain_summary", None) is not None:
-            _anchor = await db_ops.load_chain_summary()
-        if _anchor:
-            _delta = db_ops.load_previous(session_id, lower_message_id=_anchor["delta_lower_message_id"])
-            log_and_print(
-                f"[Runner] 增量摘要锚点命中(锚点task={_anchor.get('task_id')}, "
-                f"delta原始{len(_delta or [])}条) — 只压新增段",
-                level="WARNING",
-            )
-            return {"chain_summary_anchor": _anchor, "chain_delta_messages": _delta or []}
+        _loader = getattr(db_ops, "load_anchor_delta", None)
+        if _loader is not None:
+            _res = _loader()
+            _anchor, _msgs = _res.get("anchor"), _res.get("messages")
+            if _res.get("ok") and _anchor:
+                log_and_print(
+                    f"[Runner] 增量摘要锚点命中(锚点task={_anchor.get('task_id')}, "
+                    f"delta原始{len(_msgs or [])}条) — 只压新增段",
+                    level="WARNING",
+                )
+                return {"chain_summary_anchor": _anchor, "chain_delta_messages": _msgs or []}
+            if _res.get("ok"):
+                return {"previous_messages": _msgs} if _msgs else {}
     except Exception as _e:
         logger.warning(f"[Runner] 摘要锚点/增量加载失败(降级为全量老路): {type(_e).__name__}: {_e!r}")
-        _anchor = None   # 明确置空 → 下方走全量老路
     _prev = db_ops.load_previous(session_id)
     return {"previous_messages": _prev} if _prev else {}
 
@@ -499,14 +506,14 @@ async def run_agent_in_background(
 
     # [新] 生产者全权拥有 prompt-log 生命周期(创建) — 小欧 2026-07-18
     get_prompt_logger().start_request(last_message, session_id)
-    # 2026-10-06 小欧 修 P0-01 时序倒置: 必须 AFTER start_request(建新 log) 再填 ID;
-    #   原在本行之前(12.2-C4 eager 注入), 写入的是上一请求的残留 log, 而 start_request 新建的
+    # 2026-10-06 小欧 时序倒置修复: 必须在 start_request(建新 log) 后再填 ID;
+    #   原在本行之前(eager 注入), 写入的是上一请求的残留 log, 而 start_request 新建的
     #   log 里 AI消息ID=None 且无后续补写 → 实测 2426/3066 落盘文件(79.13%)该字段为 null
     if ai_message_id is not None:
         get_prompt_logger().update_ai_message_id(str(ai_message_id))
 
     async def _publish(event_dict: Dict) -> int:
-        # 4C 收尾(2026-09-06 小欧): 自产/边缘事件统一改经 StreamBuffer.publish 发射,
+        # 收尾(2026-09-06 小欧): 自产/边缘事件统一改经 StreamBuffer.publish 发射,
         #   seq 分配+append+notify_all 持锁原子权威在 publish(task_state.StreamBuffer),
         #   私有 _append 写 event_log 入口退役("删事件转发入口"单一写入口收口) — 小欧-2026-09-06
         # Prompt 日志与落库路由均由 buffer.publish 的 persist_sink 承担(小欧 2026-10-01):
@@ -514,15 +521,15 @@ async def run_agent_in_background(
         #   本函数覆盖不到, 故不在此记账——避免同事件双记且不留漏记缺口。
         return await buffer.publish(event_dict)
 
-    # ── step 实时落库(运行期逐步落库, 解 [1] A 组) ── 小欧 2026-10-01
+    # ── step 实时落库(运行期逐步落库) ── 小欧 2026-10-01
     # 设计: _publish 单点投递(投递顺序=event_log 顺序) → 单消费者 FIFO 队列顺序落库。
-    #   投递 O(1) 不 await 事务, 事件产生零阻塞; 崩溃前 finally flush 即 storage.py:3 承诺的"渐进耐久"。
-    #   DB 读取一律 ORDER BY step_index, 故落库先后不影响回放顺序(解 R5)。
+    #   投递 O(1) 不 await 事务, 事件产生零阻塞; 崩溃前 finally flush 即 storage 承诺的"渐进耐久"。
+    #   DB 读取一律 ORDER BY step_index, 故落库先后不影响回放顺序。
     _step_queue: asyncio.Queue = asyncio.Queue()
-    _step_seq = itertools.count()   # 独立步序号, 不依赖 current_execution_steps 长度(解 A2/A5/A6)
+    _step_seq = itertools.count()   # 独立步序号, 不依赖 current_execution_steps 长度
 
     # usage 按 step 号索引缓存 — 小欧 2026-10-01
-    #   原逐条扫 _usage_events(解 A15 O(n²)): 实时落库后每事件都调, 长任务浪费显著。
+    #   原逐条扫 _usage_events 为 O(n²): 实时落库后每事件都调, 长任务浪费显著。
     #   只在命中时缓存, 未命中不写 — 允许"该步落库时 usage 尚未到达"的情形后续补取。
     _usage_by_step: Dict[int, Dict] = {}
 
@@ -650,10 +657,10 @@ async def run_agent_in_background(
     async def _persist_sink(ed: Dict) -> None:
         """StreamBuffer.publish 落库回调(persist_sink) — 小欧 2026-10-01
         挂 buffer 而非本模块调用点: 事件有三条发布路径(_emit_publish / handle_action 直连
-        _buf.publish / _events 批量), 挂调用点必漏(解 [1] A1)。仅 O(1) 投递, 不 await 事务。"""
+        _buf.publish / _events 批量), 挂调用点必漏。仅 O(1) 投递, 不 await 事务。"""
         _t = ed.get("type", "")
         if not ed.get("_live_only"):
-            # 2026-10-06 小欧 修 P3-08: round_number 语义是 LLM 调用轮次, 原取 ed["step"](事件序号),
+            # 2026-10-06 小欧: round_number 语义是 LLM 调用轮次, 原取 ed["step"](事件序号),
             #   致落盘「轮次」恒等于步骤(实测 3609560/3609560 = 100%); 改取 agent.llm_call_count,
             #   与 llm_response_builder._log_llm_response 同源, 消除两处口径分叉
             get_prompt_logger().log_step_yield(ed, round_number=getattr(agent, "llm_call_count", 0) or 0)
@@ -661,13 +668,13 @@ async def run_agent_in_background(
 
     def _route_step_to_db(ed: Dict) -> None:
         """通道路由 → 落库投递 — 小欧 2026-10-01
-        逐条等价搬迁自末尾扫描循环, 扫描机制退役后本函数为唯一真源(解 R1/R2/R3/R4 双份漂移)。
+        逐条等价搬迁自末尾扫描循环, 扫描机制退役后本函数为唯一真源(消除双份漂移)。
         落库的步(含 preview 过滤与 final 长短分流决策)即"业务步"权威集合 —— 统计口径亦取自此,
         保证 chat_tasks.total_steps 与 final_stats.step_count 同源等值(见 _business_step_count)。"""
         _t = ed.get("type", "")
         if _t in SSE_ONLY_TYPES:
             if _t == "usage":
-                _step_queue.put_nowait(("token", int(ed.get("step") or 0), ed))   # 明细实时落库(解 A10)
+                _step_queue.put_nowait(("token", int(ed.get("step") or 0), ed))   # 明细实时落库
             return                                    # 仅 SSE 不落 chat_task_steps
         if _t == "action" and ed.get("_live_only"):
             return                                    # 预览 action 不落库(齿轮先行, DB/Prompt 对账 2x 误报防线)
@@ -676,7 +683,7 @@ async def run_agent_in_background(
             agent._pending_final_db = None                          # 消费即清(防重复落库)
             # final 到达即回填 chat_user_message 正文, 不待 finally(收尾链含 update_task 事务、
             #   token 对账、文件 footer, 耗时可观)。缩的是"任务已结束但刷新仍看不到回答"的窗口,
-            #   非"执行中可见部分正文"—— 后者由 C 组(前端按 task_id 读实时已落库步骤)解决, 不属本项。
+            #   非"执行中可见部分正文"—— 后者由前端按 task_id 读实时已落库步骤解决, 不属本项。
             # 走队列而非直接 await: 保持 publish 路径 O(1) 不阻塞(与 step 落库同一串行消费者)。
             _enqueue_user_final(str(ed.get("response") or ""), str(ed.get("reasoning") or ""))
         if _t == "thought":                           # 落库收口: 仅规约三字段, 其它类型/字段绝不触碰
@@ -686,7 +693,7 @@ async def run_agent_in_background(
                     ed[_k] = normalize_blank_lines(_v)
         current_execution_steps.append(ed)           # 与落库同源(下游 total_steps/error/末条final 取数)
         # 挂落库权威给遥测统计: final_stats.step_count 据此与 chat_tasks.total_steps 同源等值
-        # (解 [1] 4-1)。两者共用本列表, preview action 已在上面 return 处剔除, 故天然一致。
+        # 两者共用本列表, preview action 已在上面 return 处剔除, 故天然一致。
         agent._persisted_steps = current_execution_steps
         if not _can_persist:
             return                                    # 落库能力缺失, 已在上方一次性留痕
@@ -1006,7 +1013,7 @@ async def run_agent_in_background(
                     _err_type, _err_msg = str(_last.get("error_type") or ""), str(_last.get("error_message") or "")
                 # 落库 offload 出事件循环(后端卡死修复 小欧 2026-08-24): DB 部分(update_task+回填chat_user_message)进 atxn 子线程
                 def _finalize_task_db(conn):
-                    # [46b] P2b 小欧 2026-11-17: 收尾从 steps 派生工具触达路径(后端权威,
+                    # 小欧 2026-11-17: 收尾从 steps 派生工具触达路径(后端权威,
                     #   与前端 roundHits 同源同口径), 经 update_task 写 tool_paths_json 列;
                     #   ref_ledger 不经此处(前端 final 帧经扩展 process-events 端点直写, 消时序竞态)
                     _tool_paths = derive_tool_paths_from_steps(current_execution_steps)
@@ -1059,12 +1066,14 @@ async def run_agent_in_background(
                 # 2026-09-04 小欧 方案一: try/finally 保证无论 status 落库成败, 终态 SSE 必达——
                 #   DB chat_tasks.status 落库(成功则已 terminal)后统一补发 final/final_stats,
                 #   根治"SSE final 先到、DB status 后到"致前端 StaticStatsBlock 读 detail.status 卡 executing 的竞态
+                _final_db_ok = False
                 try:
                     # retry_locked=3(小欧 2026-09-29): 终态 UPDATE 撞锁失败仅被下方外层
                     #   `except Exception as _task_e` 记 warning,
                     #   chat_tasks.status 永不落库 → 任务永久 executing(前至下次启动 reconcile 才收尾);
                     #   此处为与 _persist 同级的实证高危写路径, 补齐有限重试。
                     await _persist_final(db.atxn("chat", _finalize_task_db, retry_locked=3))
+                    _final_db_ok = True
                 finally:
                     # X2(2026-09-12 小欧): L642-653 覆写/补发段整体删除——终态形态发射侧已定(event_log 原位
                     #   =应转发形态, 实时 stream_reader 与重连回放读同一形态), 覆写失去作用对象且会逆转终态(G2 复发);
@@ -1072,6 +1081,15 @@ async def run_agent_in_background(
                     _fs_outcome = getattr(agent, "status", None)
                     _fs_outcome = _fs_outcome.value if _fs_outcome is not None else "failed"
                     await _publish_final_stats(agent, _fs_outcome)
+                    # 2026-12-15 小欧 - final 压缩登记(唯一触发点): 终态步骤与最终答复已落库成功后才登记, 异步拼装查 DB 不缺尾; 落库失败不登记(下次 start 老路兜底), 登记失败只告警不影响终态 — 小欧-2026-12-15
+                    if _final_db_ok and agent is not None:
+                        try:
+                            from app.services.agent.compaction.final_summary import register_final_compaction
+                            register_final_compaction(agent)
+                        except Exception as _reg_e:
+                            logger.warning(f"[final_summary] 登记失败(终态不受影响): {type(_reg_e).__name__}: {_reg_e!r}", exc_info=True)
+                    elif agent is not None:
+                        logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 终态未落库成功(_final_db_ok=False), 下次 start 老路兜底")
                 # 文件A/B footer(终态回填 end_time/status/record_count) — 小欧 2026-08-23
                 #   非DB文件写, 移出DB事务块(后端卡死修复 offload 小欧 2026-08-24):
                 #   成功路径等价; 失败路径更稳——旧代码 footer 写失败会连坐回滚整个 update_task 事务,
@@ -1095,11 +1113,11 @@ async def run_agent_in_background(
             except Exception as _fp_e2:
                 logger.warning(f"[Runner] 文件A/B footer 兜底失败(task={task_id}): {_fp_e2}")
 
-        # token_usage 明细已前移 _publish 路由实时落库(2026-10-01, 解 A10), finally 不再批量插;
-        # 累计列更早前移 react_step 每轮即时写(11.1b), 此处零 token 写。
+        # token_usage 明细已前移 _publish 路由实时落库(2026-10-01), finally 不再批量插;
+        # 累计列更早前移 react_step 每轮即时写, 此处零 token 写。
 
-        # 12.2-Q3 对账告警: token_usage明细SUM vs 权威累计列不一致即告警(不阻断) — 小欧 2026-08-21
-        if db_ops and hasattr(db_ops, 'query_task_acc'):  # 防御: db_ops=None/注入不完整时跳过(与 insert_token/update_task 同守卫风格) — 小欧 2026-08-21 三堂会审修复
+        # 对账告警: token_usage明细SUM vs 权威累计列不一致即告警(不阻断) — 小欧 2026-08-21
+        if db_ops and hasattr(db_ops, 'query_task_acc'):  # 防御: db_ops=None/注入不完整时跳过(与 insert_token/update_task 同守卫风格) — 小欧 2026-08-21
             try:
                 # 落库 offload 出事件循环(后端卡死修复 小欧 2026-08-24)
                 _sum_row, _auth_acc = await db.atxn("chat", lambda conn: (
