@@ -48,6 +48,7 @@
 #   2026-12-14 小欧 - 函数名改回 use_tool_observation (截断长名不够顺口, 北京老陈定; 末标记截断与不改入参浅拷贝逻辑保留不变)
 #   2026-12-15 小欧 - _salient_tokens 改线性切分替代灾难回溯正则 (无空白无点号长串挂死根治, 命中语义同旧正则, 引用判定不变)
 #   2026-12-16 小欧 - 删除零生产调用备用函数 use_tool_summary(_summary 全库仅状态/计数行, 替换灭失正文; 插槽由 compress_long_tool_output 占据), 同步删 USE_SUMMARY_MIN_CHARS 常量与现行注释 — 小欧-2026-12-16
+#   2026-12-16 小欧 - compress_long_tool_output 摘要改保首+保尾(TOOL_SUMMARY_TAIL_CHARS 与保首同源 500): 治尾部报错堆栈/结论被首段摘要丢掉的问题; 短文本头尾重叠跳过防反向膨胀 — 小欧-2026-12-16
 """compaction.prune — C3 剪枝压缩 + 观察收敛 + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
@@ -56,7 +57,7 @@
 函数关系:
   - clear_tool_outputs: 通用清零旧 tool output, 保留 tool_call 参数(零 LLM)。
   - use_tool_observation: tool 结果只留 llm_data 观察段(丢 data 详情段), 结构与 FC 配对不动, 不改入参元素。
-  - compress_long_tool_output: 通用字符串级摘要兜底(无 per-tool 模板, 直接保首段, 不依赖 stash 的 `_summary`)。
+  - compress_long_tool_output: 通用字符串级摘要兜底(无 per-tool 模板, 保首段+保尾段, 不依赖 stash 的 `_summary`)。
   - keep_valuable_messages: 按价值权重保留, 预算内先丢低价值 FC 轮(保真增强, FC 对原子不可拆)。
   - distill_fc_rounds: 指定 FC 轮区间内整轮折叠为索引消息(轮级蒸馏, 保留轮次语义, 不产生 dangling FC 对)。
 
@@ -86,6 +87,7 @@ from app.services.agent.compaction_constants import (
     SUMMARY_PREFIX_CURRENT,  # 2026-12-14 小欧 三审收口: 结构锚前缀走常量真源(原独立副本) — 小欧-2026-12-14
     SUMMARY_PREFIX_PREVIOUS,
     TOOL_SUMMARY_HEAD_CHARS,  # 2026-10-29 小欧: 原文摘要头部截长(魔法数字清账)
+    TOOL_SUMMARY_TAIL_CHARS,  # 2026-12-16 小欧: 原文摘要保尾段(与保首同源)
     VALUE_SIGNAL_CONSTRAINT_BONUS,  # 2026-12-14 小欧 - 四路信号修正值 — 小欧-2026-12-14
     VALUE_SIGNAL_COST_PENALTY_CAP,
     VALUE_SIGNAL_ERROR_BONUS,
@@ -194,17 +196,19 @@ def use_tool_observation(messages: List[Dict]) -> tuple[List[Dict], int]:
 def compress_long_tool_output(messages: List[Dict],
                              min_release: int = PRUNE_MINIMUM_TOKENS,
                              protect_tokens: int = PRUNE_PROTECT_TOKENS) -> tuple[List[Dict], int]:
-    """逐工具观测压缩：超长 tool 输出压缩为一行通用摘要 — 小健 2026-08-17
+    """逐工具观测压缩：超长 tool 输出压缩为保首+保尾的一行摘要 — 小健 2026-08-17
 
-    适用场景: 超长 tool 输出的通用字符串级一行摘要兜底——不依赖工具 stash 的 `_summary`, 直接保首段。
+    适用场景: 超长 tool 输出的通用字符串级一行摘要兜底——不依赖工具 stash 的 `_summary`,
+              保首段(目标/开头)+保尾段(报错堆栈/最终状态), 中段明示省略字数。
     使用方法: 对消息列表调用, 返回 (新列表, 释放 token 估算); 默认受保护/最小释放阈值由常量控制。
     输入: messages 消息列表; min_release 最小需释放 token(默认 PRUNE_MINIMUM_TOKENS=20000);
           protect_tokens 受保护 token 阈值(默认 PRUNE_PROTECT_TOKENS=40000, 短输出不压缩防反向膨胀)。
     输出: (处理后的消息列表, 释放的 token 估算 int); 被压缩消息带 `_raw` 与 `_compressed=True` 标记。
-    前置条件: 无; 只处理 role=tool 且未 `_compressed` 的消息, 已压缩/短输出自动跳过。
+    前置条件: 无; 只处理 role=tool 且未 `_compressed` 的消息, 已压缩/短输出/头尾重叠的自动跳过。
 
     设计文档: compress_long_tool_output Tool-Summary + 14.9.6 C2——不依赖工具层 stash 的 `_summary`,
-    直接用内容首段 + 长度标记生成"一行摘要"(零 per-tool 模板, 去 14.7 指出的过度设计)。
+    直接用内容首段+尾段+中略字数生成"一行摘要"(零 per-tool 模板, 去 14.7 指出的过度设计)。
+    2026-12-16 小欧 - 保尾理由: 报错堆栈/最终状态常在尾部, 只保首段的旧摘要会丢结论([25] 实测三方法均丢 AssertionError); 短文本头尾重叠会反向膨胀, 跳过不压。
     """
     released = 0
     for msg in messages:
@@ -213,12 +217,16 @@ def compress_long_tool_output(messages: List[Dict],
         raw = str(msg.get("content", "") or "")
         if len(raw) <= protect_tokens * CHARS_PER_TOKEN:   # 近期/短输出受保护, 不压缩(防小输出反向膨胀)
             continue
+        if len(raw) <= TOOL_SUMMARY_HEAD_CHARS + TOOL_SUMMARY_TAIL_CHARS + 20:  # 头尾重叠/无中略空间: 压了反而变大
+            continue
         release = estimate_tokens(raw)
         if release < min_release:
             continue                          # 释放不足 PRUNE_MINIMUM_TOKENS 跳过(防抖动, 借鉴 OPENCODE)
-        head = " ".join(raw.split())[:TOOL_SUMMARY_HEAD_CHARS]
+        normalized = " ".join(raw.split())
+        head = normalized[:TOOL_SUMMARY_HEAD_CHARS]
+        tail = normalized[-TOOL_SUMMARY_TAIL_CHARS:]
         MessageBuilder.keep_full_raw(msg, raw)   # 2026-10-30 小欧: _raw 写入收口 message_builder 单点
-        msg["content"] = f"[tool-summary] {head}…({len(raw)}字符)"
+        msg["content"] = f"[tool-summary] {head}…(中略 {len(raw)} 字符)…{tail}"
         msg["_compressed"] = True
         released += release
     return messages, released

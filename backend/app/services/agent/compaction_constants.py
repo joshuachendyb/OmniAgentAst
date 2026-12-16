@@ -73,6 +73,7 @@
   2026-12-14 小欧 SUMMARY_FEED_MAX_CHARS 改名 SUMMARY_TOOL_CONTENT_MAX_CHARS (值不变、配置键不变); 新增 SUMMARY_PREFIX_PREVIOUS/CURRENT 摘要来源前缀常量自 start_step 迁入单一真源 — 小欧-2026-12-14
   2026-12-15 小欧 摘要来源标签改独占一行收尾(北京老陈定): SUMMARY_PREFIX_PREVIOUS/CURRENT 改以冒号空格加换行收尾(标签一行、正文下一行顶格), 渲染形态与旧常量加换行一致
    2026-12-16 小欧 删除 TRIGGER_MAX_MSGS/USE_SUMMARY_MIN_CHARS 两个零消费常量: 对应备用函数 should_compact_now/use_tool_summary 已删(现役 _trim_signal/compress_long_tool_output 覆盖), 历史条目保留沿革
+   2026-12-16 小欧 新增 TOOL_SUMMARY_TAIL_CHARS(保尾长度=保首同源 500): 超长 tool 输出摘要改保首+保尾, 治尾部报错/结论被首段摘要丢掉的问题 — 小欧-2026-12-16
 """
 # ============================================================
 # A. 压缩/裁剪核心阈值(自 app/constants.py 第4节迁入, 2026-08-17) — 小健
@@ -211,6 +212,8 @@ SPLIT_TURN_MAX_ASSISTANT_CHARS = 4000  # 半轮劈分: 单条消息内容超此�
 #   (只够一行, 摘要 LLM 看不出这是什么); 1/4 与 1/2 分别占 25.4%/45.7%, 1/2 更等于 SUMMARY_TOOL_CONTENT_MAX_CHARS
 #   (摘要 feed 上限) → 压了等于没压。— 小欧-2026-10-31
 TOOL_SUMMARY_HEAD_CHARS = SPLIT_TURN_MAX_ASSISTANT_CHARS // 8  # 超长 tool 输出/参数保首段长度(=4000/8=500)
+# 2026-12-16 小欧 - 保尾长度与保首同源(禁裸字面量): 报错堆栈/最终状态常在尾部, 摘要只保首段会丢结论 — 小欧-2026-12-16
+TOOL_SUMMARY_TAIL_CHARS = TOOL_SUMMARY_HEAD_CHARS  # 超长 tool 输出摘要保尾段长度(=500, 与保首同源派生)
 
 # ---- FC 轮蒸馏(distill_fc_rounds) ————————————————————————
 # 意义: 把一整轮 FC(assistant 决策 + 全部 tool 结果)折叠成一条索引消息时的参与门槛与各段摘录长度。
