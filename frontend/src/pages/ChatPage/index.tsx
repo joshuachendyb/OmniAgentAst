@@ -72,6 +72,7 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 浮层「定位」找不到目标行时给可见提示(不再静默), 走 chatMessages 统一提示入口 — 小欧-2026-12-12
 // 编辑历史: 2026-12-15 小欧 - 生命周期订阅补 task_final_summary: 本会话事件刷新左列任务(徽标状态真源), 失败提示在本会话分支按会话+可见判定后弹(全局壳层不弹) — 小欧-2026-12-15
 // 编辑历史: 2026-12-16 小欧 - task_final_summary 分支变量改语义名(原 _fs* 前缀), 本文件 utils 导入收口 @/ 别名(与同块 Colors 一致) — 小欧-2026-12-16
+// 编辑历史: 2026-12-16 小欧 - task_final_summary 失败提示判定内联本分支(isCurrentSession 已单次计算且订阅以非空 sessionId 为前提), 删除单函数透传文件 finalSummaryNotify(KISS/YAGNI) — 小欧-2026-12-16
 
 import React, {
   useState,
@@ -115,7 +116,6 @@ import type { BgFloatSignal } from '../../features/chat/components/ChatToolbar';
 import AuthorizationModal from '../../components/AuthorizationModal';
 import { Colors } from '@/utils/stepStyles';
 import { showFinalSummaryFailed, showWarning } from '@/utils/chatMessages'; // 2026-12-12 小欧 - 定位失败可见提示, 走统一提示入口
-import { shouldShowFinalSummaryFailed } from '@/utils/finalSummaryNotify';
 
 const ChatPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -287,7 +287,8 @@ const ChatPage: React.FC = () => {
         const eventStatus = (ev.data as { status?: unknown }).status;
         if (
           eventStatus === 'failed' &&
-          shouldShowFinalSummaryFailed(ev.session_id, sessionId, document.visibilityState === 'visible')
+          isCurrentSession &&
+          document.visibilityState === 'visible'
         ) {
           showFinalSummaryFailed();
         }
