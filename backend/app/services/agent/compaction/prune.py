@@ -49,6 +49,7 @@
 #   2026-12-15 小欧 - _salient_tokens 改线性切分替代灾难回溯正则 (无空白无点号长串挂死根治, 命中语义同旧正则, 引用判定不变)
 #   2026-12-16 小欧 - 删除零生产调用备用函数 use_tool_summary(_summary 全库仅状态/计数行, 替换灭失正文; 插槽由 compress_long_tool_output 占据), 同步删 USE_SUMMARY_MIN_CHARS 常量与现行注释 — 小欧-2026-12-16
 #   2026-12-16 小欧 - compress_long_tool_output 摘要改保首+保尾(TOOL_SUMMARY_TAIL_CHARS 与保首同源 500): 治尾部报错堆栈/结论被首段摘要丢掉的问题; 短文本头尾重叠跳过防反向膨胀 — 小欧-2026-12-16
+#   2026-12-16 小欧 - compress_long_tool_output 出入口扩展: 新增 in_place/ignore_compressed 两可选关键字参(默认保持 start 原地改行为), 供 loop 三级渐进干净复用 — 小欧-2026-12-16
 """compaction.prune — C3 剪枝压缩 + 观察收敛 + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
@@ -195,41 +196,52 @@ def use_tool_observation(messages: List[Dict]) -> tuple[List[Dict], int]:
 
 def compress_long_tool_output(messages: List[Dict],
                              min_release: int = PRUNE_MINIMUM_TOKENS,
-                             protect_tokens: int = PRUNE_PROTECT_TOKENS) -> tuple[List[Dict], int]:
+                             protect_tokens: int = PRUNE_PROTECT_TOKENS,
+                             *, in_place: bool = True,
+                             ignore_compressed: bool = False) -> tuple[List[Dict], int]:
     """逐工具观测压缩：超长 tool 输出压缩为保首+保尾的一行摘要 — 小健 2026-08-17
 
     适用场景: 超长 tool 输出的通用字符串级一行摘要兜底——不依赖工具 stash 的 `_summary`,
               保首段(目标/开头)+保尾段(报错堆栈/最终状态), 中段明示省略字数。
     使用方法: 对消息列表调用, 返回 (新列表, 释放 token 估算); 默认受保护/最小释放阈值由常量控制。
     输入: messages 消息列表; min_release 最小需释放 token(默认 PRUNE_MINIMUM_TOKENS=20000);
-          protect_tokens 受保护 token 阈值(默认 PRUNE_PROTECT_TOKENS=40000, 短输出不压缩防反向膨胀)。
+          protect_tokens 受保护 token 阈值(默认 PRUNE_PROTECT_TOKENS=40000, 短输出不压缩防反向膨胀);
+          in_place 是否原地改(默认 True=现行行为; False=逐条浅拷贝后改、返回新列表不改入参);
+          ignore_compressed 是否忽略 `_compressed` 守卫(默认 False; 为真时已压过的长条继续压, 供观察段收敛后串联)。
     输出: (处理后的消息列表, 释放的 token 估算 int); 被压缩消息带 `_raw` 与 `_compressed=True` 标记。
-    前置条件: 无; 只处理 role=tool 且未 `_compressed` 的消息, 已压缩/短输出/头尾重叠的自动跳过。
+    前置条件: 无; 只处理 role=tool 且未 `_compressed` 的消息(ignore_compressed=True 时含已压者), 已压缩/短输出/头尾重叠的自动跳过。
 
     设计文档: compress_long_tool_output Tool-Summary + 14.9.6 C2——不依赖工具层 stash 的 `_summary`,
     直接用内容首段+尾段+中略字数生成"一行摘要"(零 per-tool 模板, 去 14.7 指出的过度设计)。
     2026-12-16 小欧 - 保尾理由: 报错堆栈/最终状态常在尾部, 只保首段的旧摘要会丢结论([25] 实测三方法均丢 AssertionError); 短文本头尾重叠会反向膨胀, 跳过不压。
     """
     released = 0
+    out: List[Dict] = []
     for msg in messages:
-        if msg.get("role") != "tool" or msg.get("_compressed"):
+        if msg.get("role") != "tool" or (msg.get("_compressed") and not ignore_compressed):
+            out.append(msg)
             continue
         raw = str(msg.get("content", "") or "")
         if len(raw) <= protect_tokens * CHARS_PER_TOKEN:   # 近期/短输出受保护, 不压缩(防小输出反向膨胀)
+            out.append(msg)
             continue
         if len(raw) <= TOOL_SUMMARY_HEAD_CHARS + TOOL_SUMMARY_TAIL_CHARS + 20:  # 头尾重叠/无中略空间: 压了反而变大
+            out.append(msg)
             continue
         release = estimate_tokens(raw)
         if release < min_release:
+            out.append(msg)
             continue                          # 释放不足 PRUNE_MINIMUM_TOKENS 跳过(防抖动, 借鉴 OPENCODE)
         normalized = " ".join(raw.split())
         head = normalized[:TOOL_SUMMARY_HEAD_CHARS]
         tail = normalized[-TOOL_SUMMARY_TAIL_CHARS:]
-        MessageBuilder.keep_full_raw(msg, raw)   # 2026-10-30 小欧: _raw 写入收口 message_builder 单点
-        msg["content"] = f"[tool-summary] {head}…(中略 {len(raw)} 字符)…{tail}"
-        msg["_compressed"] = True
+        target = msg if in_place else dict(msg)   # in_place=False 逐条浅拷贝, 不改入参元素 — 小欧-2026-12-16
+        MessageBuilder.keep_full_raw(target, raw)   # 2026-10-30 小欧: _raw 写入收口 message_builder 单点
+        target["content"] = f"[tool-summary] {head}…(中略 {len(raw)} 字符)…{tail}"
+        target["_compressed"] = True
+        out.append(target)
         released += release
-    return messages, released
+    return (messages if in_place else out), released
 
 
 def prune_tool_output_keeping_tail(messages: List[Dict],
