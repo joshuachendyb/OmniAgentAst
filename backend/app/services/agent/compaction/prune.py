@@ -387,7 +387,9 @@ def _message_token_cost(msg: Dict) -> int:
 
 
 # 已接线经 compaction.final_summary final 两级 feed 第二级调用（用途/概要逻辑见 docstring 首段）— 小欧-2026-12-15
-def keep_valuable_messages(messages: List[Dict], budget_tokens: int, estimator: Callable[[List[Dict]], int]) -> List[Dict]:
+def keep_valuable_messages(messages: List[Dict], budget_tokens: int, estimator: Callable[[List[Dict]], int],
+                           *, protect_user_final_pairs: bool = False,
+                           boundary_final_present: bool = False) -> List[Dict]:
     """按四路信号价值分保留, 预算内先丢低价值 FC 轮 — 小欧 2026-08-16; 2026-12-14 小欧 改造价值判定 — 小欧-2026-12-14
 
     【备用件说明·有独特价值】用途：关键决策发生在早期轮时的保真裁剪——按语义价值而非年龄决定去留（与现行“保最近 N 轮”互补）。概要逻辑：FC 对原子分组 → 每条按 _value_score 四路合成（基线分 + 内容信号：报错/裁定词/写类工具名 + 后文引用 + 时序位置 − 成本惩罚）→ 组分取组内最高 → 高分整组优先装箱、整组不拆 → 按原始时序还原；结构锚（history_mem/system/摘要锚）无条件保留（2026-10-08 已修 FC 原子性与无条件保留收窄两处实测 bug）。当前状态：已接 final 两级 feed 第二级（经 compaction.final_summary 子模块路径调用，不统一导出）（2026-12-15 小欧订正接线状态）。
@@ -401,6 +403,11 @@ def keep_valuable_messages(messages: List[Dict], budget_tokens: int, estimator: 
     2026-12-14 小欧 价值判定改造(北京老陈令): 纯 role 六档权重废为基线下限, 叠四路信号修正(_value_score);
       装箱排序键由基线权重改组有效分(组内最高条分 − 组成本惩罚已含在条分内, 组不再二次扣); 结构锚判定
       扩至 start 摘要/loop 锚前缀(原仅 _WEIGHT_ALWAYS_KEEP>=90 的两类)。 — 小欧-2026-12-14
+    protect_user_final_pairs(2026-12-16 小欧, 北京老陈令): 为真时有最终答复的任务段 user+最终答复
+      无条件保留(防悬空答复, 与 trim_conv_history ④成对保留同口径), 无答复段不保护; 默认 False
+      保持 final 既有行为不变, 仅 loop 渐进③开启。
+    boundary_final_present(2026-12-16 小欧): 调用方告知末段最终答复落在传入列表之外(如保护区)时,
+      末段 user 一并无条件保留, 防跨界对子被拆散。
     """
     if not messages:
         return []
@@ -408,13 +415,28 @@ def keep_valuable_messages(messages: List[Dict], budget_tokens: int, estimator: 
     referenced = _referenced_flags(messages)
     scores = [_value_score(m, i, total, referenced[i], estimator) for i, m in enumerate(messages)]
     units = fc_atomic_units(messages)
+    # 成对保护索引集(可选): 有最终答复的任务段 user+最终答复无条件保留 — 小欧-2026-12-16
+    pair_idx: Set[int] = set()
+    if protect_user_final_pairs:
+        _seg_u, _seg_finals = None, []
+        for _i, _m in enumerate(messages):
+            if _m.get("role") == "user":
+                if _seg_u is not None and _seg_finals:
+                    pair_idx.update([_seg_u] + _seg_finals)
+                _seg_u, _seg_finals = _i, []
+            elif _seg_u is not None and _m.get("role") == "assistant" and not _m.get("tool_calls"):
+                _seg_finals.append(_i)
+        if _seg_u is not None and _seg_finals:
+            pair_idx.update([_seg_u] + _seg_finals)
+        if boundary_final_present and _seg_u is not None:
+            pair_idx.add(_seg_u)   # 末段最终答复在列表之外: 末段 user 必须留 — 小欧-2026-12-16
     # 组有效分: 组内最高条分(FC 组由决策条抬分, tool 结果不单独计价); 成本已在条分内扣罚, 组级不再二次扣 — 小欧-2026-12-14
     ranked = sorted(units, key=lambda g: max(scores[j] for j in g), reverse=True)
     kept_idx: List[int] = []
     used = 0
     for grp in ranked:
         cost = estimator([messages[j] for j in grp])
-        if any(_is_structural_anchor(messages[j]) for j in grp):
+        if any(_is_structural_anchor(messages[j]) or j in pair_idx for j in grp):
             kept_idx.extend(grp)
             used += cost
         elif used + cost <= budget_tokens:

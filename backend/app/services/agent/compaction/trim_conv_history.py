@@ -5,11 +5,12 @@
 #   2026-12-12 小欧 修复: user+最终答复成对判定改扫整段任务(含保护区), 原仅扫队列在答复/后续轮
 #                  落入保护区时误删 user, 留有答无问 — 小欧-2026-12-12
 #   2026-12-16 小欧 - trim_history 增 progressive 开关与三级渐进块(切详情+截参数→压content→价值丢轮), 达标用头部+队列判定、保护区不计入, 反空转; 默认 True, 传 False 回退纯最旧删除 — 小欧-2026-12-16
+#   2026-12-16 小欧 - ④兜底性能收口: 逐轮重扫 O(n²) 改一次预计算删除集合(逐条成本/段判定静态预计算/收尾一次孤儿清理), 语义不变 — 小欧-2026-12-16
 """compaction.trim_conv_history — loop 裁剪的纯列表手术(无状态, 不读信号/不写标志位) — 小欧 2026-12-12
 
 职责(单一职责):
   给定消息列表 + 出口预算 + 保护轮数, 先对保护轮外的队列做三级渐进处理(切详情截参数→压
-  content→价值丢轮), 再循环删除最旧的工具轮, 直到达标或队列里没有可删的工具轮。
+  content→价值丢轮), 未达标再一次预计算删除集合删最旧的工具轮, 直到达标或队列里没有可删的工具轮。
   返回新列表与"是否发生裁剪"。
 
 轮的定义(北京老陈 2026-12-12 确认):
@@ -110,11 +111,24 @@ def trim_history(messages: List[Dict], exit_budget: int,
                 working, did_trim = working[:system_count] + q2 + protected, True
                 settled = True   # ②达标即停, 不进④ — 小欧-2026-12-16
             else:
-                # ③ 价值丢轮(budget=出口−头部, 保护区不计入, 统一尺)
+                # ③ 价值丢轮(budget=出口−头部, 保护区不计入, 统一尺; 成对保护做在函数内, 防悬空答复) — 小欧-2026-12-16
                 queue_budget = exit_budget - head_tokens
                 if queue_budget > 0:
+                    # 跨界对子判定: 队列末段用户在全量 working 中的段若最终答复落在保护区, 告知函数保护其 user — 小欧-2026-12-16
+                    _boundary = False
+                    _q_end = len(working) - len(protected)
+                    for _bi in range(_q_end - 1, system_count - 1, -1):
+                        if working[_bi].get("role") == "user":
+                            _seg_end = _bi + 1
+                            while _seg_end < len(working) and working[_seg_end].get("role") != "user":
+                                _seg_end += 1
+                            _boundary = any(
+                                working[_fi].get("role") == "assistant" and not working[_fi].get("tool_calls")
+                                for _fi in range(_q_end, _seg_end))
+                            break
                     q3 = keep_valuable_messages(
-                        q2, queue_budget, MessageBuilder._estimate_tokens)
+                        q2, queue_budget, MessageBuilder._estimate_tokens,
+                        protect_user_final_pairs=True, boundary_final_present=_boundary)
                     if len(q3) < len(q2) or estimate_tokens(q3) < estimate_tokens(q2):
                         working, did_trim = working[:system_count] + q3 + protected, True   # 有进展才接受
         try:
@@ -125,46 +139,48 @@ def trim_history(messages: List[Dict], exit_budget: int,
             pass
         if settled:
             return working, did_trim
-    # ④ 以下为现行最旧删除循环(原样保留, 作用对象为上面的 working)
-    while True:
-        queue = working[system_count:len(working) - len(protected)]
-        # 一趟裁剪 = 删掉队列里最旧的一个工具轮(assistant(tool_calls)+其 tool 结果)。
-        step_start = None
-        for idx, m in enumerate(queue):
-            if m.get("role") == "assistant" and m.get("tool_calls"):
-                step_start = idx
+    # ④ 最旧删除兜底(2026-12-16 性能收口, 语义与旧逐轮循环一致): 一次预计算删除集合
+    #   (逐条成本一次算、段判定静态预计算、最后一次构建+孤儿清理), 消除每轮 O(n) 重扫的 O(n²);
+    #   判定口径不变: 最旧优先、工具轮删光无答复连 user 同删、达标即停、删后不足 2 条不接受。
+    queue_end = len(working) - len(protected)
+    if queue_end > system_count:
+        costs = [estimate_tokens([m]) for m in working]
+        projected = sum(costs)
+        # 段表(扫含保护区, 与旧判定同口径): [user_idx|None, [(轮起点,轮终)], [最终答复下标]]
+        segments: list = [[None, [], []]]
+        for _i in range(system_count, len(working)):
+            _m = working[_i]
+            if _m.get("role") == "user":
+                segments.append([_i, [], []])
+            elif _m.get("role") == "assistant" and _m.get("tool_calls"):
+                _j = _i + 1
+                while _j < len(working) and working[_j].get("role") == "tool":
+                    _j += 1
+                segments[-1][1].append((_i, _j))
+            elif _m.get("role") == "assistant":
+                segments[-1][2].append(_i)
+        delete_idx: set = set()
+        _stop = False
+        for _u, _rounds, _finals in segments:
+            if _stop:
                 break
-        if step_start is None:
-            break  # 队列里没有工具轮可删。
-        step_end = step_start + 1
-        while step_end < len(queue) and queue[step_end].get("role") == "tool":
-            step_end += 1
-        # 工具轮删光后: 该任务有最终答复(无 tool_calls 的 assistant)则保留 user+答复成对;
-        # 无最终答复(中途中止)则连 user 同删, 防有问无答; 其余 user 不碰 — 小欧-2026-12-12
-        # 判定须扫整段任务(含保护区): 最终答复/后续工具轮落在保护区时, 队列内看似"删光"实为任务
-        # 仍在继续, 此时删 user 会留下有答无问的悬空答复 — 小欧-2026-12-12
-        task_start = step_start
-        while task_start > 0 and queue[task_start].get("role") != "user":
-            task_start -= 1
-        if queue[task_start].get("role") == "user":
-            seg_start_abs = system_count + step_start
-            seg_end_abs = seg_start_abs + 1
-            while seg_end_abs < len(working) and working[seg_end_abs].get("role") != "user":
-                seg_end_abs += 1
-            more_rounds = any(working[i].get("role") == "assistant" and working[i].get("tool_calls")
-                              for i in range(seg_start_abs + 1, seg_end_abs))
-            has_final = any(working[i].get("role") == "assistant" and not working[i].get("tool_calls")
-                            for i in range(system_count + step_end, seg_end_abs))
-            if not more_rounds and not has_final:
-                step_start = task_start
-        candidate = (working[:system_count + step_start]
-                     + working[system_count + step_end:])
-        candidate = remove_dangling_tool_calls(candidate)
-        if len(candidate) < 2 or len(candidate) >= len(working):
-            break  # 无进展: 停止, 防空转。
-        working = candidate
-        did_trim = True
-        # 裁完才算剩余并比出口: 高于出口就回循环头再删一轮。
-        if estimate_tokens(working) <= exit_budget:
-            break
+            for _ri, (_rs, _re) in enumerate(_rounds):
+                if _rs >= queue_end:
+                    break  # 保护区轮不删(段内轮按序, 之后皆保护区)
+                _more = _ri < len(_rounds) - 1
+                _has_final = bool(_finals)   # 段内任一最终答复即保留 user(成对定案, 防轮前答复悬空) — 小欧-2026-12-16
+                _del = list(range(_rs, _re))
+                if _u is not None and not _more and not _has_final:
+                    _del.append(_u)
+                for _di in _del:
+                    delete_idx.add(_di)
+                    projected -= costs[_di]
+                if projected <= exit_budget:
+                    _stop = True
+                    break
+        if delete_idx:
+            candidate = remove_dangling_tool_calls(
+                [m for _i, m in enumerate(working) if _i not in delete_idx])
+            if len(candidate) >= 2:
+                working, did_trim = candidate, True   # 孤儿清理只会更小; 不足 2 条不接受(同旧守卫)
     return working, did_trim
