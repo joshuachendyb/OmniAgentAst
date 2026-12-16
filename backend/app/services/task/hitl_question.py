@@ -9,6 +9,7 @@
 #   _cleanup_stale_questions 清理阈值同步 + GRACE(防宽限期内 pending 被提前摘除致提交失效); 配合前端倒计时归零自动提交 — 小欧-2026-12-08
 # 2026-12-13 小欧 - pending/settled 广播改统一信封: 内容进 payload, kind 改名 hitl_kind(避与外壳 kind=chat 冲突) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名与清理/检查节拍常量收口至 task_constant 单源(节拍与 confirmation 同名同值双源已消), 本模块改导入复用
+# 2026-12-14 小欧 - task_constant 导入多行化整理(无逻辑变更)
 """
 hitl_question — question 工具阻塞问询三原语(业务逻辑层)
 
@@ -27,7 +28,12 @@ from app.constants import MAX_PENDING_CONFIRMATIONS as _D_MAX_CONFIRM
 from app.constants import QUESTION_SUBMIT_GRACE
 from app.logger import logger
 from app.services.task.event_bus import publish_for_task  # 商量 2026-11-24: 问询待处理广播
-from app.services.task.task_constant import EVENT_HITL_PENDING, EVENT_HITL_SETTLED, _CHECK_INTERVAL, _CLEANUP_INTERVAL  # 2026-12-13 小欧 - 收口至 task_constant 单源
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    _CHECK_INTERVAL,
+    _CLEANUP_INTERVAL,
+    EVENT_HITL_PENDING,
+    EVENT_HITL_SETTLED,
+)
 from app.services.task.task_runtime import check_cancelled
 
 

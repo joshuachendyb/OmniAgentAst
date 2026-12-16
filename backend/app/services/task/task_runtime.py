@@ -67,6 +67,7 @@
 #   台账无记录时保留取消预告事件, 避免排队期取消丢失可见性
 # 2026-12-06 15:26 小欧 - 取消 chat = 取消名下全部后台子任务: cancel_task 在 hub.cancel(chat:xxx) 后加 hub.cancel(owner_task_id=xxx), 根治"用户取消父任务但后台shell/delegate仍跑"的退化(12-05删父取消轮询的替换方案只精确匹配task_key)
 # 2026-12-13 小欧 - 事件名与取消来源终态文案字典收口至 task_constant 单源, 本模块改导入复用(取消逻辑不变)
+# 2026-12-14 小欧 - cancel_task 回执改 data 对象(task_status/cancel_time), 不再平摊关键字参数
 """
 task_runtime — 运行态任务管理（内存）
 
@@ -88,8 +89,13 @@ from app.logger import (  # 2026-09-08 小欧: log_and_print 双写(console可�
     logger,
 )
 from app.services.agent.status_table import AgentStatus, set_status
-from app.services.task.event_bus import publish_event  # 2026-12-05 小欧: 台账无记录时保留取消预告可见性
-from app.services.task.task_constant import CANCEL_SOURCE_TERMINAL_TEXT, EVENT_TASK_STATUS_CHANGED  # 2026-12-13 小欧 - 收口至 task_constant 单源
+from app.services.task.event_bus import (
+    publish_event,  # 2026-12-05 小欧: 台账无记录时保留取消预告可见性
+)
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    CANCEL_SOURCE_TERMINAL_TEXT,
+    EVENT_TASK_STATUS_CHANGED,
+)
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 取消统一走治理 Hub; chat_status_payload 为状态事件单一 schema
     chat_status_payload,
     hub,
@@ -187,10 +193,13 @@ async def cancel_task(task_id: str, session_id=None, source: str = "user_request
                       chat_status_payload(task_id, "cancelled"), session_id)
     if success:
         logger.info(f"[Task Cancelled] 任务 {task_id} 已标记为cancelled,保留记录")
-        return api_success(message=f"任务 {task_id} 已取消", task_status="cancelled", cancel_time=cancel_time.isoformat())
-    else:
-        logger.debug(f"[TaskControl] 任务 {task_id} 不存在,可能已结束")  # 2026-11-03 小欧: 资源不存在, 降 DEBUG
-        return api_failure(message=f"任务 {task_id} 不存在", task_status="not_found")
+        return api_success(
+            message=f"任务 {task_id} 已取消",
+            data={"task_status": "cancelled", "cancel_time": cancel_time.isoformat()})
+    logger.debug(f"[TaskControl] 任务 {task_id} 不存在,可能已结束")  # 2026-11-03 小欧: 资源不存在, 降 DEBUG
+    return api_failure(
+        message=f"任务 {task_id} 不存在",
+        data={"task_status": "not_found"})
 
 # ============================================================
 # 取消/暂停检查 + SSE（从 task_cancel_check 迁入）

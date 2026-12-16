@@ -24,6 +24,7 @@
 //   中间有一次渲染仍带着上一会话的 tasks/total/latestTaskId(实测闪现旧会话 48 个任务与「任务数 48」)。
 //   新增 tasksSessionId 记录当前 tasks 属于哪个会话, 渲染期按 sessionId 归属派生对外值——
 //   未归属(切会话那一帧)即空列表 + loading=true, 陈旧态从渲染源头消失 — 小欧-2026-11-18
+// 编辑历史: 2026-12-16 小欧 - 会话任务集合键对齐后端 items/count
 /**
  * useSessionTasks - 会话任务清单 Hook（消费 6.1.9 B1 接口）
  *
@@ -103,7 +104,7 @@ export const useSessionTasks = (sessionId: string | null) => {
       //   取到即写进同一份缓存, 后续 refresh 与 updateTaskResponse 写入值同等保留 — 小欧-2026-10-28
       const live = chatStreamStore.getSnapshot(sid);
       setTasks(
-        res.tasks.map((t) => {
+        res.items.map((t) => {
           let response = finalResponsesRef.current.get(t.task_id);
           if (response === undefined) {
             response = liveTaskAnswer(live, t);
@@ -114,7 +115,7 @@ export const useSessionTasks = (sessionId: string | null) => {
           return { ...t, response };
         })
       );
-      setTotal(res.total);
+      setTotal(res.count);
       setLatestTaskId(res.latest_task_id ?? null); // 2026-08-30 小欧 v1.103: 后端 null 兜底
       setTasksSessionId(sid);
     } catch (e) {

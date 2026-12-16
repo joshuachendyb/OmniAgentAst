@@ -34,14 +34,20 @@
  * 编辑历史: 2026-12-13 小欧 - 新增 refreshCurrent(浮层打开拉 /current 补新鲜帧, hbSeq 水位防迟到覆盖, 单飞, 只合并 payload/state/elapsed 不整份替换); delegate 二级六项补 tool_calls/current/status 承接字段, 心跳/终态采样/拉取三路共用同一 payload 解包口; chat 心跳后端停发后删 chat 显式丢弃分支(无视图自然落空) — 小欧-2026-12-13
  * 编辑历史: 2026-12-13 小欧 - 全链路整改: 重复 started 不冲视图(已有视图直接忽略); 心跳 hb_seq 单调守卫+终态不消费心跳; refreshCurrent 新鲜帧补 lastBeatAt/清 stale; shell exit_code 承接至视图 exitCode(运行期 payload 与终态 payload 同口径); 未知 kind 事件记 warn 留痕不静默吞 — 小欧-2026-12-13
  * 编辑历史: 2026-12-14 小欧 - elapsedS 增加接收时刻 elapsedAt(心跳/拉取/对账三路同口径保留), 供浮层以后端 elapsed_s 为锚校准本地计时; 仅新增字段, 不改既有判变与解包逻辑 — 小欧-2026-12-14
+ * 编辑历史: 2026-12-16 小欧 - 载荷两槽条目表: applyRuntimePayload 解包 runtime/result, 逻辑读取取条目 value; label/result 改条目表并参与判等
  */
 import { useSyncExternalStore } from 'react';
 
 import {
   bgTaskApi,
+  type BgTaskEntries,
   type BgTaskItem,
-  type BgTaskRuntimeState,
 } from '@/services/api/task.api';
+import {
+  entriesEqual,
+  entryValue,
+  labelEntries,
+} from './bgTaskState';
 import { isChannelHealthy, type LifecycleEvent } from './sessionEventsStore';
 
 /** 台账复合键: 后端事件/快照只给 task_id(本地 id)+kind, 前端按 kind+id 组内部键(与后端台账键同构) */
@@ -52,13 +58,14 @@ export interface BgTaskView {
   taskKey: string;
   kind: 'shell' | 'delegate';
   state: string;
-  label: string;
+  /** 后端组装的展示名条目表(shell{command,shell_type?,cwd?} / delegate{agent,description,prompt}) */
+  label: BgTaskEntries;
   startedAt: string;
   sessionId: string | null;
   ownerTaskId: string | null;
   reason: string;
-  /** 结果入口: ref 定位符(shell 输出文件) / summary 一句话摘要(delegate 结论) */
-  result: { ref: string; summary: string };
+  /** 结果条目表: ref 定位符(shell 输出文件) / summary 一句话摘要(delegate 结论) 等 */
+  result: BgTaskEntries;
   finishedAt: string | null;
   /** 二级六项承接字段(仅 delegate): 前三项终态事件给(toolChain/artifacts 快照不带),
    *  toolCalls/current/delegateStatus 随心跳 payload 与终态采样共用解包口(见 applyRuntimePayload) */
@@ -78,7 +85,8 @@ export interface BgTaskView {
    *  参与 sameViews 判等是有意的: 锚点变化意味着外推需校正, 必须通知订阅者重算;
    *  心跳本身另有 hbSeq 变化, 短路收益本就不由本字段决定 — 小欧-2026-12-14 */
   elapsedAt?: number;
-  runtimePayload?: BgTaskRuntimeState['payload'];
+  /** 运行期采样条目表(心跳/拉取/终态采样三路同口径, 判别键由 kind 决定) */
+  runtimePayload?: BgTaskEntries;
   /** 后端心跳间隔(秒), 随 start/心跳下发; 用于失联阈值, 缺省回落 DEFAULT_HEARTBEAT_INTERVAL_S */
   heartbeatIntervalS?: number;
   /** 疑似失联：通道健康下连续 K 拍无心跳（本地判定，非后端字段） */
@@ -143,51 +151,47 @@ const parseIntervalS = (v: unknown): number | undefined =>
 
 const isTerminal = (state: string): boolean => BG_TERMINAL.has(state);
 
-/** 运行期 payload 单一解包口(心跳/终态采样/拉取三路共用): 非对象或 null 表示本拍无新采样,
- *  不动遥测绝不冲掉已累积值; delegate 时同步二级六项承接字段(缺失项保留旧值不臆造) */
+/** 运行期 payload 单一解包口(心跳/终态采样/拉取三路共用): 载荷恒为 {runtime?, result?} 两槽,
+ *  非对象或 null 表示本拍无新采样, 不动遥测绝不冲掉已累积值; 槽内值为条目表, 逻辑读取一律取 value。
+ *  delegate 时同步二级承接字段(缺失项保留旧值不臆造) */
 function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
   if (payload == null || typeof payload !== 'object') return;
-  next.runtimePayload = payload as BgTaskView['runtimePayload'];
+  const wrapper = payload as { runtime?: unknown; result?: unknown };
+  if (wrapper.result != null && typeof wrapper.result === 'object')
+    next.result = wrapper.result as BgTaskEntries;
+  const rt = wrapper.runtime;
+  if (rt == null || typeof rt !== 'object') return;
+  const entries = rt as BgTaskEntries;
+  next.runtimePayload = entries;
   if (next.kind === 'shell') {
-    // shell 退出码同口径承接: 运行期恒 null 不覆盖, 终态真值落视图供浮层失败文案 — 小欧-2026-12-13
-    const ec = (payload as { exit_code?: unknown }).exit_code;
+    // shell 退出码同口径承接: 运行期恒 null 不覆盖, 终态真值落视图供浮层失败文案
+    const ec = entryValue(entries, 'exit_code');
     if (typeof ec === 'number') next.exitCode = ec;
     else if (ec === null && next.exitCode == null) next.exitCode = null;
     return;
   }
   if (next.kind !== 'delegate') return;
-  const p = payload as {
-    llm_call_count?: unknown;
-    tool_calls?: unknown;
-    tool_chain?: unknown;
-    current?: unknown;
-    artifacts?: unknown;
-    status?: unknown;
-  };
-  if (typeof p.llm_call_count === 'number')
-    next.llmCallCount = p.llm_call_count;
-  if (typeof p.tool_calls === 'number') next.toolCalls = p.tool_calls;
-  if (Array.isArray(p.tool_chain))
-    next.toolChain = p.tool_chain.filter(
-      (t): t is string => typeof t === 'string'
-    );
-  if (Array.isArray(p.artifacts))
-    next.artifacts = p.artifacts.filter(
-      (t): t is string => typeof t === 'string'
-    );
-  if (typeof p.status === 'string') next.delegateStatus = p.status;
-  if (p.current != null && typeof p.current === 'object') {
-    const c = p.current as {
-      type?: unknown;
-      tool?: unknown;
-      summary?: unknown;
-    };
+  const llmCount = entryValue(entries, 'llm_call_count');
+  if (typeof llmCount === 'number') next.llmCallCount = llmCount;
+  const toolCalls = entryValue(entries, 'tool_calls');
+  if (typeof toolCalls === 'number') next.toolCalls = toolCalls;
+  const toolChain = entryValue(entries, 'tool_chain');
+  if (Array.isArray(toolChain))
+    next.toolChain = toolChain.filter((t): t is string => typeof t === 'string');
+  const artifacts = entryValue(entries, 'artifacts');
+  if (Array.isArray(artifacts))
+    next.artifacts = artifacts.filter((t): t is string => typeof t === 'string');
+  const status = entryValue(entries, 'status');
+  if (typeof status === 'string') next.delegateStatus = status;
+  const cur = entries.current?.value;
+  if (cur != null && typeof cur === 'object') {
+    const c = cur as { type?: unknown; tool?: unknown; summary?: unknown };
     next.delegateCurrent = {
       type: typeof c.type === 'string' ? c.type : '',
       tool: typeof c.tool === 'string' ? c.tool : '',
       summary: typeof c.summary === 'string' ? c.summary : '',
     };
-  } else if (p.current === null) {
+  } else if (cur === null) {
     next.delegateCurrent = null;
   }
 }
@@ -199,13 +203,12 @@ const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
       v.taskKey === b[i].taskKey &&
       v.kind === b[i].kind &&
       v.state === b[i].state &&
-      v.label === b[i].label &&
+      entriesEqual(v.label, b[i].label) &&
       v.startedAt === b[i].startedAt &&
       v.sessionId === b[i].sessionId &&
       v.ownerTaskId === b[i].ownerTaskId &&
       v.reason === b[i].reason &&
-      v.result.ref === b[i].result.ref &&
-      v.result.summary === b[i].result.summary &&
+      entriesEqual(v.result, b[i].result) &&
       v.finishedAt === b[i].finishedAt &&
       v.llmCallCount === b[i].llmCallCount &&
       v.toolChain === b[i].toolChain &&
@@ -268,7 +271,7 @@ export function applyEvent(ev: LifecycleEvent): void {
     started_at_iso?: unknown;
     owner_task_id?: unknown;
     reason?: unknown;
-    finished_at?: unknown;
+    finished_at_iso?: unknown;
     heartbeat_interval_s?: unknown;
     payload?: unknown;
   };
@@ -294,7 +297,7 @@ export function applyEvent(ev: LifecycleEvent): void {
     // 重复 started(重放/重注册)绝不冲掉已有视图遥测: 已有台账直接忽略本帧 — 小欧-2026-12-13
     if (existing) return;
     const payload = (d.payload ?? {}) as { label?: unknown };
-    const label = typeof payload.label === 'string' ? payload.label : '';
+    const label = labelEntries(payload.label);
     byKey.set(taskKey, {
       taskKey,
       kind,
@@ -304,7 +307,7 @@ export function applyEvent(ev: LifecycleEvent): void {
       sessionId: ev.session_id,
       ownerTaskId: typeof d.owner_task_id === 'string' ? d.owner_task_id : null,
       reason: '',
-      result: { ref: '', summary: '' },
+      result: {},
       finishedAt: null,
       heartbeatIntervalS: parseIntervalS(d.heartbeat_interval_s),
     });
@@ -315,41 +318,12 @@ export function applyEvent(ev: LifecycleEvent): void {
     };
     if (ev.type === 'task_ended') {
       if (typeof d.reason === 'string') next.reason = d.reason;
-      const payload = (d.payload ?? {}) as {
-        result?: unknown;
-        exit_code?: unknown;
-        llm_call_count?: unknown;
-        tool_chain?: unknown;
-        artifacts?: unknown;
-        runtime?: unknown;
-      };
-      if (payload.result && typeof payload.result === 'object') {
-        const r = payload.result as { ref?: unknown; summary?: unknown };
-        next.result = {
-          ref: typeof r.ref === 'string' ? r.ref : '',
-          summary: typeof r.summary === 'string' ? r.summary : '',
-        };
-      }
-      if (typeof payload.exit_code === 'number')
-        next.exitCode = payload.exit_code;
-      if (typeof d.finished_at === 'string' && d.finished_at)
-        next.finishedAt = d.finished_at;
-      else if (!next.finishedAt) next.finishedAt = new Date().toISOString(); // 终态缺时间戳时以当前时刻补戳: 清理判据恒有限, 不永久驻留 — 小欧 2026-12-11
-      if (kind === 'delegate') {
-        if (typeof payload.llm_call_count === 'number')
-          next.llmCallCount = payload.llm_call_count;
-        if (Array.isArray(payload.tool_chain))
-          next.toolChain = payload.tool_chain.filter(
-            (t): t is string => typeof t === 'string'
-          );
-        if (Array.isArray(payload.artifacts))
-          next.artifacts = payload.artifacts.filter(
-            (t): t is string => typeof t === 'string'
-          );
-      }
-      // 终态采样回填同一 payload.runtime: 运行中输入最终尾部快照, 浮层可立即展示最终输出;
+      if (typeof d.finished_at_iso === 'string' && d.finished_at_iso)
+        next.finishedAt = d.finished_at_iso;
+      else if (!next.finishedAt) next.finishedAt = new Date().toISOString(); // 终态缺时间戳时以当前时刻补戳: 清理判据恒有限, 不永久驻留 — 小欧-2026-12-13
+      // 终态载荷 {runtime?, result?} 走共用解包口: result 条目落视图, runtime 回填最终采样;
       //   runtime 为 null/缺失仅表示本拍无终态采样, 保留心跳累积遥测绝不冲掉(与心跳同口径, 三路共用解包口) — 小欧-2026-12-13
-      applyRuntimePayload(next, payload.runtime);
+      applyRuntimePayload(next, d.payload);
     }
     byKey.set(taskKey, next);
   } else {
@@ -570,15 +544,12 @@ export function reconcile(sessionId?: string): Promise<void> {
           taskKey: key,
           kind: it.kind,
           state: it.state,
-          label: it.label ?? '',
+          label: labelEntries(it.label),
           startedAt: it.started_at_iso ?? '',
           sessionId: it.session_id ?? null,
           ownerTaskId: it.owner_task_id ?? null,
           reason: it.reason ?? '',
-          result: {
-            ref: it.result?.ref ?? '',
-            summary: it.result?.summary ?? '',
-          },
+          result: it.result ?? {},
           // 终态缺 finished_at_iso 时以重建时刻补戳(保留窗从此刻起算, 不按开始时间提前删, 也不永久驻留) — 小欧 2026-12-11
           finishedAt:
             it.finished_at_iso ??

@@ -33,6 +33,7 @@
 // 编辑历史: 2026-12-13 小欧 - 抽 ChatTaskRowBase 共享基座(task_id/status/created_at/updated_at 四字段单源, 可空时间列只此一定义): SessionTaskItem 与 RunningTask 是同表两端点两投影(全量行/轻量行), 仅基座同形, 禁整型合并(必有一方字段说谎), 也禁两处重抄基座 — 小欧-2026-12-13
 // 编辑历史: 2026-12-15 小欧 - SessionTaskItem/TaskDetail 补终步摘要状态两字段(final_summary_status/final_summary_error); adaptTaskDetail 归一状态词表 — 小欧-2026-12-15
 // 编辑历史: 2026-12-16 小欧 - 终步摘要状态空值由 null 收口为空串(与后端默认 '' 单源, 禁 backward): SessionTaskItem/TaskDetail/adaptTaskDetail 三处同改, 徽标 prop 同步收 '' — 小欧-2026-12-16
+// 编辑历史: 2026-12-16 小欧 - 后台任务契约改条目表(BgTaskField/BgTaskEntries)与两槽 payload(runtime/result); 会话任务集合键 items/count; 新增 cancelBgTask
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -185,8 +186,9 @@ export interface SessionTaskItem extends ChatTaskRowBase {
 }
 
 export interface SessionTasksResponse {
-  tasks: SessionTaskItem[];
-  total: number;
+  // 2026-12-16 小欧 - 集合键统一 items/count(与 bg-tasks 快照同词, 原 tasks/total 删除)
+  items: SessionTaskItem[];
+  count: number;
   // 2026-08-30 小欧 设计文档 v1.103: 最新任务显式锚点(排序一义后顶栏/默认选中/链token锚点统一消费)
   latest_task_id: string | null;
 }
@@ -344,18 +346,29 @@ export interface BgTaskApiEnvelope<T> {
   data: T;
 }
 
+/** 载荷条目 {name?, value}: name 只是显示标记, 逻辑读取一律 value(与后端 BgTaskField 同构) */
+export interface BgTaskField {
+  name?: string | null;
+  value: unknown;
+}
+
+/** 条目表: 键→条目, 顺序即后端下发顺序(前端按序渲染, 零映射) */
+export type BgTaskEntries = Record<string, BgTaskField>;
+
 /** GET /chat/bg-tasks 的快照项 = Hub TaskRecord 公开投影白名单（不含 cancel/handle/内部时钟） */
 export interface BgTaskItem {
   task_id: string;
   kind: string;
   state: string;
-  label: string;
+  /** 2026-12-16 小欧 - 条目表(原裸串): shell{command,shell_type?,cwd?} / delegate{agent,description,prompt} / chat{last_message} */
+  label: BgTaskEntries;
   started_at_iso: string;
   finished_at_iso?: string | null;
   session_id: string | null;
   owner_task_id?: string | null;
   reason?: string;
-  result?: { ref?: string; summary?: string };
+  /** 2026-12-16 小欧 - 条目表(原 {ref,summary} 裸串): ref 定位符 / summary 结论段 */
+  result?: BgTaskEntries;
 }
 
 export interface BgTasksResponse extends BgTaskApiEnvelope<{
@@ -365,24 +378,24 @@ export interface BgTasksResponse extends BgTaskApiEnvelope<{
   metrics: unknown[] | null;
 }> {}
 
-/** shell 运行期采样: 输出大小/行数/尾部 + 退出码(运行中为空) */
+/** shell 运行期采样条目表(每项 {name?, value}): 输出大小/采样行数/尾部/截断标记 + 退出码(运行中为空) */
 export interface BgTaskRuntimePayloadShell {
-  output_bytes: number;
-  output_lines: number;
-  tail: string;
-  truncated: boolean;
-  exit_code: number | null;
+  output_bytes: BgTaskField;
+  /** 采样段行数(截断时为下界, 配合 truncated 判断) */
+  sampled_lines: BgTaskField;
+  tail: BgTaskField;
+  truncated: BgTaskField;
+  exit_code: BgTaskField;
 }
 
-/** delegate 运行期二级采样; summary 仅 /result 端点并入 payload 时出现(心跳采样不带) — 小欧 2026-12-13 */
+/** delegate 运行期二级采样条目表; summary 只在 payload.result(心跳采样不带) — 小欧-2026-12-16 */
 export interface BgTaskRuntimePayloadDelegate {
-  llm_call_count: number;
-  tool_calls: number;
-  tool_chain: string[];
-  current: { type: string; tool: string; summary: string } | null;
-  artifacts?: string[];
-  status: string;
-  summary?: string;
+  llm_call_count: BgTaskField;
+  tool_calls: BgTaskField;
+  tool_chain: BgTaskField;
+  current: BgTaskField;
+  artifacts: BgTaskField;
+  status: BgTaskField;
 }
 
 /** 统一运行态外壳: 恒定字段 + 单一 payload(判别键=kind); 采不到时 payload=null */
@@ -395,7 +408,11 @@ export interface BgTaskRuntimeState {
   elapsed_s: number;
   /** 后端当前心跳间隔(秒): 随 start/心跳/current 下发, 前端据此校正失联阈值并随配置热更即时生效 */
   heartbeat_interval_s?: number;
-  payload: BgTaskRuntimePayloadShell | BgTaskRuntimePayloadDelegate | null;
+  payload: {
+    runtime?: BgTaskRuntimePayloadShell | BgTaskRuntimePayloadDelegate | null;
+    /** 仅 /result 与 task_ended: 终态结果条目表(ref 定位符 / summary 结论段) */
+    result?: BgTaskEntries | null;
+  } | null;
 }
 
 /** current/result 共用外壳: data=运行态对象, 无台账为 null; 禁再回旧平摊字段 — 小欧 2026-12-13 */
@@ -430,6 +447,20 @@ export const bgTaskApi = {
       .get(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/current`, {
         _silent: true,
       } as ApiRequestConfig)
+      .then((r) => r.data),
+  /** 按单个后台任务终止(仅 shell/delegate): 后端取消执行并收敛终态, 返回命中/请求统计 */
+  cancelBgTask: (
+    taskKey: string
+  ): Promise<
+    BgTaskApiEnvelope<{
+      task_key: string;
+      matched: number;
+      requested: boolean;
+      already_terminal: boolean;
+    }>
+  > =>
+    api
+      .post(`/chat/bg-tasks/${encodeURIComponent(taskKey)}/tool-cancel`, {})
       .then((r) => r.data),
 };
 

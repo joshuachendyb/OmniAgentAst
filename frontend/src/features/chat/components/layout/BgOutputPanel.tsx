@@ -5,6 +5,7 @@
 // 编辑历史: 2026-12-13 小欧 - 输出响应改统一 {success,message,data}: 只缓存/渲染 data 运行态对象, 文本按 kind 读 data.payload(shell tail/delegate summary) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 加载态三态判别(undefined 未加载/null 无台账/对象有台账)修无台账空白与终态 null 不入缓存; 已加载值按 taskKey 隔离防切换串显 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 全链路整改: 响应先验 success!==true 走错误可重试路径, 终态错误响应不再被当真值入缓存永不重拉 — 小欧-2026-12-13
+// 编辑历史: 2026-12-16 小欧 - 输出文本按两槽条目表取值: delegate 取 result.summary, shell 取 runtime.tail
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
@@ -51,14 +52,16 @@ function clipOutput(text: string): string {
   return `${text.slice(0, HEAD_CHARS)}\n…（中间省略 ${text.length - HEAD_CHARS - TAIL_CHARS} 字）…\n${text.slice(-TAIL_CHARS)}`;
 }
 
-/** 输出文本单源: delegate 取 payload.summary, shell 取 payload.tail 限长 — 小欧 2026-12-12 */
+/** 输出文本单源(2026-12-16 两槽条目表): delegate 取 payload.result.summary, shell 取 payload.runtime.tail 限长 — 小欧-2026-12-16 */
 function outputText(data: OutputResult): string {
-  if (!data) return '';
-  const payload = data.payload;
+  if (!data?.payload) return '';
+  const { runtime, result } = data.payload;
   if (data.kind === 'delegate') {
-    return payload && 'summary' in payload ? (payload.summary ?? '') : '';
+    const summary = result?.summary?.value;
+    return typeof summary === 'string' ? summary : '';
   }
-  return payload && 'tail' in payload ? clipOutput(payload.tail ?? '') : '';
+  const tail = runtime && 'tail' in runtime ? runtime.tail.value : '';
+  return typeof tail === 'string' ? clipOutput(tail) : '';
 }
 
 /** 终态输出缓存(taskKey→响应): 反复开关浮层不重拉; 运行中不入缓存; 上限防长会话无界增长(LRU: 命中重插) — 小欧 2026-12-12 */

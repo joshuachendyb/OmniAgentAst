@@ -1,5 +1,6 @@
 // 编辑历史: 2026-12-07 小欧 - 新建: 独立常驻 aria-live 播报(启动/终态, 不逐秒)。
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本) — 小欧-2026-12-12
+// 编辑历史: 2026-12-16 小欧 - label 条目表经 entriesText 拼一行播报
 /**
  * BgTaskAriaLive - 后台任务读屏播报节点(常驻、视觉隐藏)
  *
@@ -17,6 +18,7 @@ import {
   useTerminalTasks,
   type BgTaskView,
 } from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源
+import { entriesText } from '@/features/chat/streams/bgTaskState'; // 2026-12-16 小欧 - label 条目表→单行文本
 
 const VISUALLY_HIDDEN: React.CSSProperties = {
   position: 'absolute',
@@ -54,13 +56,13 @@ export const BgTaskAriaLive: React.FC = () => {
       next.set(t.taskKey, t.state);
       const before = prev.current.get(t.taskKey);
       if (before === undefined && !BG_TERMINAL.has(t.state)) {
-        announces.push(`${startText(t)}：${t.label}`);
+        announces.push(`${startText(t)}：${entriesText(t.label)}`);
       } else if (
         before !== undefined &&
         !BG_TERMINAL.has(before) &&
         BG_TERMINAL.has(t.state)
       ) {
-        announces.push(`${endText(t)}：${t.label}`);
+        announces.push(`${endText(t)}：${entriesText(t.label)}`);
       }
     }
     prev.current = next;

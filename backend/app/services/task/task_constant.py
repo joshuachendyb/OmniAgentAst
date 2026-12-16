@@ -10,8 +10,13 @@
 # 2026-12-13 小欧 - 增 REPLAY_FIELD_RENAMES(存量旧帧→新契约字段改名单源)/NESTED_RUNTIME_KEYS(采样嵌套子形状白名单), 供回放归一与递归采样执法派生 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 增 RUNTIME_PAYLOAD_TYPES(采样字段类型表单一真源, 类别串与 models 子模型逐字段同源), 供 Hub 类型执法与 models 断言守恒 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 注明 REPLAY_FIELD_RENAMES 日落: 旧帧仅存量兼容, 2026-12-20 后按保留期清完旧行须连同回放归一旧帧分支一并删除 — 小欧-2026-12-13
+# 2026-12-14 小欧 - 后台任务载荷整改: 控制面键(hb_seq/heartbeat_interval_s)从事实键分出演 EVENT_CONTROL_KEYS;
+#   shell 采样键 output_lines 正名 sampled_lines(与总字节 output_bytes 口径对称); delegate 采样白名单删 summary(归 result 槽);
+#   终态时间键 finished_at 统一 finished_at_iso(与快照同键); 新增 SUMMARY_TEXT 结论段词表(摘要与通知首行单一来源)
 # 2026-12-15 小欧 - 新增终步摘要状态事件 task_final_summary 与状态词表 FINAL_SUMMARY_STATUS_*: 仅唤醒前端刷新 chat_tasks.final_summary_status 真源
 # 2026-12-15 小欧 - task_final_summary 移出落库集合: 事件仅唤醒、状态真源在 DB, 落库回放会误弹历史失败提示(与心跳同类只广播不入库)
+# 2026-12-16 小欧 - 新增 RUNTIME_DISPLAY_KEYS(运行期允许携带 name 的键, 其余 name 一律剔除)与 RESULT_PAYLOAD_KEYS(终态 result 槽按 kind 的键白名单)
+# 2026-12-16 小欧 - 增 RESULT_DEFAULT_KEYS(result 槽缺省条目按 kind): delegate 无 ref, 缺省不再塞 ref 触发白名单剔除
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -19,7 +24,7 @@ services.task.task_constant — 任务域事件与形状常量单一真源 — �
 采样执法/子模型断言)一律导入, 禁本模块外再定义同名同形常量。
 前端类型受跨语言限制无法共享, 靠命名同步约定(见 models.py 与 task.api.ts 对齐注释)。
 """
-from typing import Dict, FrozenSet, Optional
+from typing import Dict, FrozenSet, Optional, Tuple
 
 #: 任务 kind —— 与前端 kind 字面量、task_key 前缀同源
 KIND_CHAT = "chat"
@@ -56,15 +61,20 @@ EVENT_FACT_KEYS: Dict[str, FrozenSet[str]] = {
         "started_at_iso", "heartbeat_interval_s", "payload"}),
     EVENT_TASK_ENDED: frozenset({
         "kind", "task_id", "owner_task_id", "state",
-        "reason", "finished_at", "payload"}),
+        "reason", "finished_at_iso", "payload"}),
     EVENT_TASK_STATUS_CHANGED: frozenset({
         "kind", "task_id", "owner_task_id", "state", "payload"}),
     EVENT_TASK_HEARTBEAT: frozenset({
         "task_id", "kind", "owner_task_id", "session_id", "state",
-        "elapsed_s", "payload", "heartbeat_interval_s", "hb_seq"}),
+        "elapsed_s", "payload"}),
     EVENT_HITL_PENDING: frozenset({"task_id", "payload"}),
     EVENT_HITL_SETTLED: frozenset({"task_id", "payload"}),
     EVENT_TASK_FINAL_SUMMARY: frozenset({"task_id", "status", "payload"}),
+}
+
+#: 控制面投影键(非任务事实): 传输节拍与流控水位。校验时允许出现但不要求(心跳由发射层追加 hb_seq) — 小欧-2026-12-14
+EVENT_CONTROL_KEYS: Dict[str, FrozenSet[str]] = {
+    EVENT_TASK_HEARTBEAT: frozenset({"heartbeat_interval_s", "hb_seq"}),
 }
 
 #: 必落库的不可再生事件(由键集派生: 全集减心跳与终步摘要唤醒事件; 二者可再生/仅唤醒只广播不入库, 状态真源在 chat_tasks)
@@ -76,10 +86,10 @@ REASONS = ("", "timeout", "oversize", "killed", "error")
 
 #: 采样子形状按 kind 的键白名单(与前端 BgTaskRuntimePayload* 及 GET 子模型同源口径, 由 models.py 断言守恒)
 RUNTIME_PAYLOAD_KEYS: Dict[str, FrozenSet[str]] = {
-    KIND_SHELL: frozenset({"output_bytes", "output_lines", "tail", "truncated", "exit_code"}),
+    KIND_SHELL: frozenset({"output_bytes", "sampled_lines", "tail", "truncated", "exit_code"}),
     KIND_DELEGATE: frozenset({
         "llm_call_count", "tool_calls", "tool_chain",
-        "current", "artifacts", "status", "summary"}),
+        "current", "artifacts", "status"}),
 }
 
 #: 存量旧帧→新契约的字段改名单一真源(旧键→新键; 值为 None 表示丢弃该旧键)。
@@ -89,6 +99,30 @@ REPLAY_FIELD_RENAMES: Dict[str, Dict[str, Optional[str]]] = {
     EVENT_HITL_PENDING: {"kind": "hitl_kind"},
     EVENT_HITL_SETTLED: {"kind": "hitl_kind"},
     EVENT_TASK_STARTED: {"command": "label", "shell_id": None},
+    EVENT_TASK_ENDED: {"finished_at": "finished_at_iso"},
+}
+
+#: 运行期允许携带展示名(name)的键: 其余键 name 一律剔除(名字只是展示标记, 不挂在逻辑字段上) — 小欧-2026-12-16
+RUNTIME_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
+    KIND_SHELL: frozenset({"tail", "exit_code"}),
+    KIND_DELEGATE: frozenset({"llm_call_count", "tool_calls", "tool_chain", "current"}),
+}
+
+#: 终态 result 槽的键白名单(按 kind): result 是一次性终态事实, 只收设计矩阵列出的键。
+#: 值均为展示文本类, 不做类型表(与 runtime 的流采样不同, 无机器消费的口径); 未知键拒收并记 error。
+RESULT_PAYLOAD_KEYS: Dict[str, FrozenSet[str]] = {
+    KIND_CHAT: frozenset({"ref", "summary"}),
+    KIND_SHELL: frozenset({
+        "ref", "summary", "status", "detail", "exit_meaning", "duration", "output"}),
+    KIND_DELEGATE: frozenset({"summary", "error_type"}),
+}
+
+#: 登记/终态 result 槽的缺省条目名(按 kind, 顺序即渲染顺序): ref 仅产出文件/引用的 kind 有意义,
+#: delegate 无 ref, 缺省不得塞 ref(否则每次终态都被白名单剔除并记 error) — 小欧-2026-12-16
+RESULT_DEFAULT_KEYS: Dict[str, Tuple[str, ...]] = {
+    KIND_CHAT: ("ref", "summary"),
+    KIND_SHELL: ("ref", "summary"),
+    KIND_DELEGATE: ("summary",),
 }
 
 #: 采样子形状的嵌套字段白名单(顶层键→子形状允许键集); Hub 递归净化与 models 子模型双保险 — 小欧-2026-12-13
@@ -100,11 +134,21 @@ NESTED_RUNTIME_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {
 #: ? 表示可为 None, 与 models.py 子模型 Optional 口径逐字段一致, 由 models 导入期断言键集守恒) — 小欧-2026-12-13
 RUNTIME_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
     KIND_SHELL: {
-        "output_bytes": "int", "output_lines": "int", "tail": "str",
+        "output_bytes": "int", "sampled_lines": "int", "tail": "str",
         "truncated": "bool", "exit_code": "int?"},
     KIND_DELEGATE: {
         "llm_call_count": "int", "tool_calls": "int", "tool_chain": "list[str]",
-        "current": "dict?", "artifacts": "list[str]?", "status": "str", "summary": "str?"},
+        "current": "dict?", "artifacts": "list[str]?", "status": "str"},
+}
+
+#: task_ended.result.summary 的结论段词表单一来源(摘要与通知首行结论段共用) — 小欧-2026-12-14
+SUMMARY_TEXT = {
+    "success": "执行完成",
+    "warning": "执行完成但有警告",
+    "timeout": "执行超时",
+    "oversize": "输出超限",
+    "error": "执行失败",
+    "cancelled": "已取消",
 }
 
 #: 事件流保活 ping 间隔(秒): /chat/events 端点保活兼断开检测节拍(与正文流、业务心跳三线区分, 数值互不牵连)
@@ -159,10 +203,12 @@ __all__ = [
     "FINAL_SUMMARY_STATUS_PENDING", "FINAL_SUMMARY_STATUS_DONE",
     "FINAL_SUMMARY_STATUS_SKIPPED", "FINAL_SUMMARY_STATUS_FAILED",
     "FINAL_SUMMARY_STATUSES",
-    "EVENT_FACT_KEYS", "PERSISTED_EVENT_TYPES",
+    "EVENT_FACT_KEYS", "EVENT_CONTROL_KEYS", "PERSISTED_EVENT_TYPES",
     "TERMINAL", "REASONS", "RUNTIME_PAYLOAD_KEYS",
     "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",
+    "RUNTIME_DISPLAY_KEYS", "RESULT_PAYLOAD_KEYS", "RESULT_DEFAULT_KEYS",
     "EVENT_STREAM_HEARTBEAT_S", "JOURNAL_PAGE_SIZE",
+    "SUMMARY_TEXT",
     "CANCEL_SOURCE_TERMINAL_TEXT",
     "_KIND_DEFAULTS", "_GLOBAL_DEFAULT", "_ZOMBIE_MAX", "_ACTIVE_FALLBACK_SECONDS",
     "_CANCEL_INTENT_TTL", "_METRIC_RING_MAX",

@@ -8,6 +8,7 @@
 #   去重合并 action(预览/canonical)与 rejected 三类事件; 被拦截/拒绝/超时工具经
 #   rejected.tool_name 进链(全拦截轮不再漏计、部分拦截不再丢项); 运行期采样与终态建链同口径。
 # 2026-12-13 小欧 - 采样上限三常量收口至 task_constant 单源, 本模块改导入复用(采样逻辑不变)
+# 2026-12-14 小欧 - delegate 运行期采样改条目表(轮数/工具调用/工具链/当前动作/状态/产物), 逻辑字段名不变
 """子智能体二级聚合与运行期采样(只读, 不改任何状态)。
 
 边界: 只从既有数据抽轻量聚合, 不落库、不取锁、不 await; 工具链数据源是持久化步骤,
@@ -16,7 +17,12 @@
 from typing import Any, Dict, List, Optional
 
 from app.logger import logger
-from app.services.task.task_constant import _ARTIFACTS_MAX, _CURRENT_SUMMARY_MAX, _TOOL_CHAIN_MAX  # 2026-12-13 小欧 - 采样上限收口至 task_constant 单源
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 采样上限收口至 task_constant 单源
+    _ARTIFACTS_MAX,
+    _CURRENT_SUMMARY_MAX,
+    _TOOL_CHAIN_MAX,
+)
+from app.services.task.task_payload import field, plain
 
 
 def _as_step_dict(step: Any) -> Dict[str, Any]:
@@ -149,15 +155,15 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
                                "summary": summary[:_CURRENT_SUMMARY_MAX]}
         cur["i"] = i
         payload: Dict[str, Any] = {
-            "llm_call_count": int(getattr(sub_agent, "llm_call_count", 0) or 0),
-            "tool_calls": len(chain),
-            "tool_chain": chain[-_TOOL_CHAIN_MAX:],
-            "current": cur.get("last"),
-            "status": str(getattr(sub_agent, "status", "") or ""),
+            "llm_call_count": field("LLM轮数", int(getattr(sub_agent, "llm_call_count", 0) or 0)),
+            "tool_calls": field("工具调用", len(chain)),
+            "tool_chain": field("工具链", chain[-_TOOL_CHAIN_MAX:]),
+            "current": field("当前动作", cur.get("last")),
+            "status": plain(str(getattr(sub_agent, "status", "") or "")),
         }
         arts = artifacts_paths(sub_agent)
         if arts:
-            payload["artifacts"] = arts
+            payload["artifacts"] = plain(arts)
         return payload
     except Exception as exc:
         logger.warning(f"[subagent_step_reader] 运行期采样失败: {exc!r}")

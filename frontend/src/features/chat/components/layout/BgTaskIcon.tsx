@@ -7,6 +7,7 @@
 // 编辑历史: 2026-12-12 小欧 - 状态色改用 streams/bgTaskState 单源(与浮层/工具行同口径); 新增 paused 分支: 中性灰静态、不脉冲、aria 报已暂停, 不再按运行中 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 触屏 pointerup 切换浮层/定位先关浮层/终态 aria 报成败与任务名/取消减号角标区别于 paused/色块走 PILL 深档与 ACCENT_ORANGE 达对比/脉冲 scale1.6/终态退订秒拍 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 失联口径收口 isEffectiveStale(暂停/终态不算失联); 阶段着色抽 resolvePhaseColor 纯函数; 终态文案改引 BG_STATE_LABEL 单源(与浮层/工具行一致, 删本地副本); 删 void tick 哑表达式与 tooltip 哑值; 删 pointerup 切换(交互归 PillShell 统一模型) — 小欧-2026-12-12
+// 编辑历史: 2026-12-16 小欧 - 无障碍文案的 label 经 entriesText 拼接
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -38,6 +39,7 @@ import {
 import {
   BG_STATE_LABEL,
   bgTaskColor,
+  entriesText,
 } from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态色/文案单源
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 const HOLDING_MS = 15000;
@@ -197,6 +199,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       cancelledBadge
     ) : null;
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
+  const labelText = entriesText(task.label);
   // 终态文案单源(与浮层/工具行同口径): 不再本地手写三分支 — 小欧 2026-12-12
   const terminalText = BG_STATE_LABEL[task.state] ?? '已结束';
   // 浮层内 Esc: 关闭并把焦点送回触发图标 — 小欧 2026-12-12
@@ -214,12 +217,12 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       role="button"
       ariaLabel={
         isTerminal
-          ? `${kindLabel}${terminalText}：${task.label}`
+          ? `${kindLabel}${terminalText}：${labelText}`
           : isPaused
-            ? `${kindLabel}已暂停：${task.label}` // 2026-12-12 小欧 - paused 报已暂停, 不再误报运行中
+            ? `${kindLabel}已暂停：${labelText}` // 2026-12-12 小欧 - paused 报已暂停, 不再误报运行中
             : stale
-              ? `${kindLabel}疑似失联：${task.label}`
-              : `${kindLabel}运行中：${task.label}`
+              ? `${kindLabel}疑似失联：${labelText}`
+              : `${kindLabel}运行中：${labelText}`
       }
       ariaHaspopup
       dense

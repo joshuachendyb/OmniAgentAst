@@ -10,10 +10,12 @@
 // 编辑历史: 2026-12-13 小欧 - 打开瞬间拉 /current 补新鲜帧(store.refreshCurrent, 终态不拉); delegate 二级补当前动作/调用计数两行与子任务状态提示(已发未接三项接线, status 只附状态行不单独成行) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 全链路整改: shell 运行期遥测上浮层(输出字节/行数含截断下界标记/尾部预览/退出码, 与 delegate 同分区口径); 失败态文案拼真退出码(exitCode 承接后)不再只剩英文 reason — 小欧-2026-12-13
 // 编辑历史: 2026-12-14 小欧 - 耗时与后端 elapsed_s 校准: 偏差 ≤3s 本地秒拍不动, 超出才以后端值为锚外推(防时钟漂移/休眠累积误差); 终态用 finishedAt 精确区间不校准; 后端 elapsed_s 终态已冻结不再增长
+// 编辑历史: 2026-12-16 小欧 - 浮层改读条目表(label/result/runtime 按后端顺序渲染), 新增运行中任务的终止按钮(调后端 tool-cancel, 失败就地提示)
+// 编辑历史: 2026-12-16 小欧 - delegate 二级信息渲染拆至 bgDelegateSecondary.ts, 三级信息另立 bgDelegateTertiary.ts(浮层只做分区组装)
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
- * 只显示这一条活: 一级 base 分区 + delegate 二级分区; shell 无二级(此区不渲染);
+ * 只显示这一条活: 一级 base 分区 + delegate 二级/三级分区(各自独立文件); shell 无二级(此区不渲染);
  * 耗时由开始/结束时间本地计算, 浮层打开期间每秒重算(不进 store、不发请求);
  * 术语统一用「代理任务」。
  *
@@ -28,6 +30,8 @@ import {
   type PillTipSection,
 } from '@/components/Layout/PillTip';
 import { BgOutputPanel } from './BgOutputPanel';
+import { delegateSecondarySection } from './bgDelegateSecondary';
+import { delegateTertiarySection } from './bgDelegateTertiary';
 import {
   BG_TERMINAL,
   bgTasksStore,
@@ -37,8 +41,18 @@ import {
 import {
   BG_STATE_LABEL,
   bgTaskTone,
-} from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源
-import { Colors, FontSize, FontWeight, Spacing } from '@/utils/stepStyles';
+  entriesRows,
+  entriesText,
+  entryValue,
+} from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源; 2026-12-16 - 条目表读口
+import { bgTaskApi } from '@/services/api/task.api';
+import {
+  Colors,
+  FontSize,
+  FontWeight,
+  Radius,
+  Spacing,
+} from '@/utils/stepStyles';
 
 const REASON_TEXT: Record<string, string> = {
   timeout: '超时',
@@ -95,6 +109,20 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   const isTerminal = BG_TERMINAL.has(task.state);
   const rootRef = useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // 取消走后端终止端点(按任务键): 终态不渲染、请求在途禁用; 失败只就地提示不弹全局 — 小欧-2026-12-16
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const requestCancel = async (): Promise<void> => {
+    setCancelBusy(true);
+    setCancelError('');
+    try {
+      await bgTaskApi.cancelBgTask(task.taskKey);
+    } catch {
+      setCancelError('取消失败, 请重试');
+    } finally {
+      setCancelBusy(false);
+    }
+  };
   // 秒拍仅在浮层打开且非终态时运行(关闭即停, 不再后台每秒重渲), 重开先对齐当前时刻 — 小欧 2026-12-12
   useEffect(() => {
     if (!open || isTerminal) return;
@@ -180,24 +208,38 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     ];
     const started = timeText(task.startedAt);
     if (started) rows.push({ label: '开始时间', value: started });
-    rows.push({
-      label: task.kind === 'delegate' ? '任务' : '命令',
-      value: task.label || '（无摘要）',
-      mono: true,
-      title: task.label || undefined,
-    });
+    // label 条目表按后端下发顺序逐行渲染(name 缺省用键名), 前端不做任何映射 — 小欧-2026-12-16
+    const labelRows = entriesRows(task.label);
+    if (labelRows.length) {
+      for (const r of labelRows)
+        rows.push({
+          label: r.label,
+          value: r.value,
+          mono: true,
+          title: r.value,
+        });
+    } else {
+      rows.push({
+        label: task.kind === 'delegate' ? '任务' : '命令',
+        value: '（无摘要）',
+      });
+    }
     const ms = elapsedMs(task, nowMs);
     if (ms != null) rows.push({ label: '耗时', value: formatDuration(ms) });
     if (isTerminal) {
       const ended = timeText(task.finishedAt);
       if (ended) rows.push({ label: '结束时间', value: ended });
       if (task.kind === 'shell') {
-        const dir = (task.result.ref || '').replace(/[\\/][^\\/]*$/, '');
+        const ref = entryValue(task.result, 'ref');
+        const dir =
+          typeof ref === 'string' ? ref.replace(/[\\/][^\\/]*$/, '') : '';
         rows.push({ label: '输出结果', value: dir || '—', mono: !!dir });
       } else {
+        const summary = entryValue(task.result, 'summary');
         rows.push({
           label: '输出结果',
-          value: task.result.summary || '（无结果摘要）',
+          value:
+            typeof summary === 'string' && summary ? summary : '（无结果摘要）',
         });
       }
     }
@@ -214,22 +256,26 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
 
   const sections = useMemo<PillTipSection[] | undefined>(() => {
     if (task.kind === 'shell') {
-      // shell 运行期分区: 心跳/拉取/终态采样三路 payload 同口径读 runtimePayload(判别键 tail) — 小欧-2026-12-13
+      // shell 运行期分区: 心跳/拉取/终态采样三路 payload 同口径读 runtimePayload 条目表(判别键 tail) — 小欧-2026-12-13
       const rp = task.runtimePayload;
       const st = rp && 'tail' in rp ? rp : null;
       const rows: PillTipRow[] = [];
       if (st) {
-        if (typeof st.output_bytes === 'number')
-          rows.push({ label: '输出字节', value: `${st.output_bytes}` });
-        if (typeof st.output_lines === 'number')
+        const bytes = entryValue(st, 'output_bytes');
+        if (typeof bytes === 'number')
+          rows.push({ label: '输出字节', value: `${bytes}` });
+        const lines = entryValue(st, 'sampled_lines');
+        const truncated = entryValue(st, 'truncated') === true;
+        if (typeof lines === 'number')
           rows.push({
             label: '输出行数',
             // truncated=true 时行数仅采样段下界, 必须带标记不冒充精确值 — 小欧-2026-12-13
-            value: st.truncated
-              ? `≥${st.output_lines}（仅采样段）`
-              : `${st.output_lines}`,
+            value: truncated ? `≥${lines}（仅采样段）` : `${lines}`,
           });
-        const tailText = (st.tail ?? '').replace(/\s+/g, ' ').trim();
+        const tailRaw = entryValue(st, 'tail');
+        const tailText = (typeof tailRaw === 'string' ? tailRaw : '')
+          .replace(/\s+/g, ' ')
+          .trim();
         if (tailText)
           rows.push({
             label: '尾部预览',
@@ -244,72 +290,19 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       return rows.length ? [{ title: '命令明细', rows }] : undefined;
     }
     if (task.kind !== 'delegate') return undefined;
-    // 运行期优先读心跳续传的 runtimePayload, 终态回退 task_ended 带来的静态值:
-    // 运行中也能实时看到轮数/调用链/产出物, 不只终态才显 — 小欧-2026-12-13
-    // 以判别键收窄至 task.api 单源 delegate 形状(本分支 kind 已定 delegate), 删内联重复声明 — 小欧-2026-12-13
-    const rp = task.runtimePayload;
-    const rt = rp && 'llm_call_count' in rp ? rp : null;
-    const llmCount =
-      typeof rt?.llm_call_count === 'number'
-        ? rt.llm_call_count
-        : task.llmCallCount;
-    const toolChain = rt?.tool_chain?.length ? rt.tool_chain : task.toolChain;
-    const artifacts = rt?.artifacts?.length ? rt.artifacts : task.artifacts;
-    const toolCalls =
-      typeof rt?.tool_calls === 'number' ? rt.tool_calls : task.toolCalls;
-    const current = rt?.current ?? task.delegateCurrent;
-    const rows: PillTipRow[] = [];
-    // 当前动作置首行: 工具名 + 截断摘要, 全文走 title — 小欧-2026-12-13
-    const currentText = current
-      ? [current.tool, current.summary].filter(Boolean).join('：')
-      : '';
-    if (currentText)
-      rows.push({
-        label: '当前动作',
-        value:
-          currentText.length > 60
-            ? `${currentText.slice(0, 60)}…`
-            : currentText,
-        title: currentText,
-      });
-    if (typeof llmCount === 'number')
-      rows.push({ label: '轮数', value: `${llmCount} 轮` });
-    if (typeof toolCalls === 'number')
-      rows.push({ label: '调用计数', value: `${toolCalls} 次` });
-    if (toolChain?.length) {
-      const CHAIN_MAX = 8;
-      const shown = toolChain.slice(0, CHAIN_MAX).join(' → ');
-      const rest = toolChain.length - CHAIN_MAX;
-      rows.push({
-        label: '调用链',
-        value: rest > 0 ? `${shown} → …还有 ${rest} 项` : shown,
-        mono: true,
-      });
-    }
-    if (artifacts?.length)
-      rows.push({
-        label: '产出物',
-        value: artifacts.join('、'),
-        mono: true,
-      });
-    return rows.length ? [{ title: '代理明细', rows }] : undefined;
-  }, [
-    task.kind,
-    task.state,
-    task.exitCode,
-    task.llmCallCount,
-    task.toolChain,
-    task.artifacts,
-    task.toolCalls,
-    task.delegateCurrent,
-    task.runtimePayload,
-  ]);
+    // delegate 二级/三级信息各自独立文件: 浮层只做分区组装, 后续加三级不挤进二级 — 小欧-2026-12-16
+    return [
+      delegateSecondarySection(task),
+      delegateTertiarySection(task),
+    ].filter((s): s is PillTipSection => s != null);
+  }, [task]);
 
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
-  const popTitle = task.label
-    ? task.label.length > 36
-      ? `${task.label.slice(0, 36)}…`
-      : task.label
+  const labelText = entriesText(task.label);
+  const popTitle = labelText
+    ? labelText.length > 36
+      ? `${labelText.slice(0, 36)}…`
+      : labelText
     : kindLabel;
 
   return (
@@ -318,7 +311,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       tabIndex={-1}
       className="panel-scroll"
       role="dialog"
-      aria-label={`后台任务详情：${task.label}`}
+      aria-label={`后台任务详情：${labelText || kindLabel}`}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose?.();
       }}
@@ -340,6 +333,41 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
             : undefined
         }
       />
+      {/* 终止入口(仅运行中): 走后端按任务键取消, 不自造本地终态 */}
+      {!isTerminal && (
+        <div style={{ marginTop: Spacing.XS }}>
+          <button
+            type="button"
+            disabled={cancelBusy}
+            onClick={() => void requestCancel()}
+            style={{
+              padding: `${Spacing.XS}px ${Spacing.SM}px`,
+              background: 'none',
+              border: 'none',
+              borderRadius: Radius.SM,
+              fontFamily: 'inherit',
+              fontSize: FontSize.SECONDARY,
+              fontWeight: FontWeight.MEDIUM,
+              color: Colors.ERROR_TEXT,
+              cursor: cancelBusy ? 'default' : 'pointer',
+              opacity: cancelBusy ? 0.6 : 1,
+            }}
+          >
+            {cancelBusy ? '取消中…' : '取消'}
+          </button>
+          {cancelError && (
+            <span
+              style={{
+                marginLeft: Spacing.SM,
+                fontSize: FontSize.SECONDARY,
+                color: Colors.ERROR_TEXT,
+              }}
+            >
+              {cancelError}
+            </span>
+          )}
+        </div>
+      )}
       {open && (
         <div style={{ marginTop: Spacing.SM }}>
           <div
@@ -360,7 +388,12 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
               taskKey={task.taskKey}
               open={open}
               finished={isTerminal}
-              outputFile={task.kind === 'shell' ? task.result.ref : undefined}
+              outputFile={
+                task.kind === 'shell' &&
+                typeof entryValue(task.result, 'ref') === 'string'
+                  ? (entryValue(task.result, 'ref') as string)
+                  : undefined
+              }
             />
           </div>
         </div>

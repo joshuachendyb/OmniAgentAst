@@ -65,6 +65,7 @@
 # 2026-12-13 小欧 - chat 开始事件对齐统一信封: 删 data 内冗余 session_id(会话定位走 publish_event 的 session_id 参数), 补 heartbeat_interval_s(与 Hub 同一配置源) 与 payload=null — 小欧-2026-12-13
 # 2026-12-13 小欧 - 开始事件载荷收口至 TaskHub.build_started_data 单一构造口(删本文件手工字典复制, 输出不变) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名与孤儿缓存上限常量收口至 task_constant 单源, 本模块改导入复用(注册逻辑不变); 头部续行错位已归位
+# 2026-12-14 小欧 - register_task 增 last_message, 开始事件 label 改条目表(消息, 截断 200)经 event_fields 下发
 """
 task_registry — running_tasks 数据层唯一入口
 
@@ -91,16 +92,19 @@ from app.db import db
 from app.logger import logger
 from app.services.agent.steps import MetaStep  # 小欧 2026-07-13: build_step_dict 统一走 MetaStep
 from app.services.chat.storage import bind_message_to_task, delete_user_message, insert_user_message
-from app.services.task.event_bus import publish_event  # 2026-11-24 商量: 任务生命周期广播(前端即时接流, 替代 3 秒轮询)
+from app.services.task.event_bus import (
+    publish_event,  # 2026-11-24 商量: 任务生命周期广播(前端即时接流, 替代 3 秒轮询)
+)
 from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名收口至 task_constant 单源
+    _ORPHAN_MAX_ITEMS,
     EVENT_TASK_STARTED,
     EVENT_TASK_STATUS_CHANGED,
-    _ORPHAN_MAX_ITEMS,
 )
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理统一台账(取消级联); chat_status_payload 为状态事件单一 schema
     chat_status_payload,
     hub,
 )
+from app.services.task.task_payload import field
 from app.services.task.task_state import (
     running_tasks,
     running_tasks_lock,
@@ -128,8 +132,10 @@ def _trim_orphaned_inbox() -> None:
 # 注册 / 清理
 # ============================================================
 
-async def register_task(task_id: str, session_id: Optional[str] = None) -> Optional[str]:  # 删 ai_service 参数 — 小欧-2026-09-25
+async def register_task(task_id: str, session_id: Optional[str] = None,
+                        last_message: Optional[str] = None) -> Optional[str]:  # 删 ai_service 参数 — 小欧-2026-09-25
     """注册任务到 running_tasks — 小欧 2026-09-20 X5: 增 session_id + 任务级 inbox(运行中注入) — 小欧-2026-09-20
+    last_message: 本次用户输入(或续跑通知)的短显, 进 started 的 label 条目表(与 shell/delegate 同规)。
     串行守卫(2026-09-20 小欧): 锁内检查同 session 已有活跃任务(running/paused), 存在即
     **返回该活跃任务 task_id** 而非抛异常 —— 根治编排层 has_active_task_in_session 与 register_task 分离 await
     的 TOCTOU(两会话并发双请求可注册双任务), 且不丢消息: 调用方(编排层)拿返回值改道注入占位任务, 消息保住。
@@ -161,10 +167,13 @@ async def register_task(task_id: str, session_id: Optional[str] = None) -> Optio
         #   信封带 created_at 让前端无需查库即可 reanchorToTask, 这是消除延迟的关键;
         #   同步 put_nowait 无 await, 锁内调用安全。任务诞生必过本函数, 故播报点不可能漏。
         # 收口至 TaskHub.build_started_data 单一构造口(与 Hub 台账路径同一份 schema, 不再手工复制);
-        # chat 任务自身即根任务(owner=task_id), 开始态 running, payload 无内容槽为 None — 小欧-2026-12-13
+        # chat 任务自身即根任务(owner=task_id), 开始态 running, payload 只放 label 条目表(无输入为 None) — 小欧-2026-12-13
+        _adapter_fields = (
+            {"label": {"last_message": field("消息", last_message[:200])}}
+            if last_message else None)
         publish_event(EVENT_TASK_STARTED, hub.build_started_data(
             "chat", task_id, task_id, "running",
-            _created_at.isoformat(), hub.heartbeat_interval_s()), session_id)
+            _created_at.isoformat(), hub.heartbeat_interval_s(), _adapter_fields), session_id)
         return None
 
 

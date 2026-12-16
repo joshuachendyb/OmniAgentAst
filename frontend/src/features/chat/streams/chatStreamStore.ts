@@ -93,6 +93,7 @@
 //   ②resumeStreamRequest 早退不建句柄: 抽 precheckResume 前置判定, 早退(pending_draft/recovering)直接返回,
 //     不再留一个微任务的有效期 resumeDone, 防 hasInflightWork/对账闸②同 tick 误判"续传在飞";
 //   ③断旧流单一出口: clearCompleted/purgeSessionEntry 改调 cutOldStream, 删三处手抄 — 小欧-2026-12-04
+// 编辑历史: 2026-12-16 小欧 - 会话任务集合键对齐后端 items
 
 import type { ExecutionStep } from '@/types/execution';
 // 2026-10-21 小杨 - refs 随消息上行（类型来自 types/chat，勿在本文件另立形状）
@@ -832,7 +833,7 @@ async function findLiveTask(
 ): Promise<SessionTaskItem | undefined> {
   const resp = await sessionTaskApi.listTasks(sessionId);
   const now = Date.now();
-  const hits = resp.tasks.filter((t) => {
+  const hits = resp.items.filter((t) => {
     if (t.status !== 'executing' || t.task_id === excludeTaskId) return false;
     const created = Date.parse(t.created_at ?? ''); // 2026-12-13 小欧 - 库列可空缺失为 null, ?? '' 解析 NaN 走不限龄放行口径 — 小欧-2026-12-13
     return Number.isNaN(now - created) || now - created <= maxAgeMs;
@@ -1721,7 +1722,7 @@ export const chatStreamStore = {
     let tasks: SessionTaskItem[];
     try {
       const resp = await sessionTaskApi.listTasks(sessionId);
-      tasks = resp.tasks ?? [];
+      tasks = resp.items ?? [];
     } catch {
       return false; // DB 查询失败静默, 下次对账自愈
     }

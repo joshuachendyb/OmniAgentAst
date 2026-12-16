@@ -69,6 +69,7 @@
 # 2026-12-13 小欧 - 事件字段改统一信封: event_fields 只保留开始事件(label+shell_id 进 payload), 状态/终态专属字段删改 Hub 统一构造(rc 经 event_extra 进 payload); 未用事件常量导入一并删除 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 终态 finish 的 rc 改名 exit_code 与采样器同名单源(禁双名); _sample_shell_runtime 读文件 OSError 改返回 None(采样失败语义, Hub 保留上次快照不再被零值覆写) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名与 kind 字面量收口至 task_constant 单源(原本地 _KIND_SHELL 字面量删除, 改导入常量, 注入路径不变)
+# 2026-12-14 小欧 - 后台 shell 终态单口 build_shell_outcome: 五段摘要与 result 条目同源(ref/摘要/状态/详情/退出码含义/耗时/输出); 采样键 output_lines 正名 sampled_lines; label 改条目表; 取消收敛经 terminal_result 回填输出文件引用
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -90,7 +91,12 @@ from app.config import get_config
 from app.logger import logger
 from app.proc import client
 from app.proc.workers import WorkerPool
-from app.services.task.task_constant import EVENT_TASK_STARTED, KIND_SHELL as _KIND_SHELL  # 2026-12-13 小欧 - 事件名与 kind 收口至 task_constant 单源
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名与 kind 收口至 task_constant 单源
+    EVENT_TASK_STARTED,
+    SUMMARY_TEXT,
+)
+from app.services.task.task_constant import KIND_SHELL as _KIND_SHELL
+from app.services.task.task_payload import field, plain
 from app.tools.tool_constants import ERR_SHELL_EXCEPTION, EXIT_CODE_MEANING
 from app.tools.tool_response import build_error, build_success
 
@@ -209,6 +215,17 @@ def _bg_output_dirs() -> list[str]:
     return list(dict.fromkeys(dirs))
 
 
+def _label_entries(cmd_short: str, shell_type: str, cwd: Optional[str]) -> Dict[str, Any]:
+    """开始事件与快照的展示名条目: 键名用 bash 工具原参数名供程序消费,
+    name 中文显示名与顺序由后端组装, 前端零映射。后两键有值才下发。"""
+    label: Dict[str, Any] = {"command": field("命令", cmd_short)}
+    if shell_type:
+        label["shell_type"] = field("类型", shell_type)
+    if cwd:
+        label["cwd"] = field("目录", cwd)
+    return label
+
+
 def _start_params(command: str, shell_type: str, cwd: Optional[str]) -> Dict[str, Any]:
     """异步启动的 action.params: 与前台同口径带 shell_type, cwd 非空才留痕 — 小欧-2026-11-21"""
     p: Dict[str, Any] = {"command": command, "background": True}
@@ -311,6 +328,7 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
         with _BG_LOCK:
             _BG_REGISTRY[shell_id] = {
                 "bg_task_id": bg_task_id, "output_file": output_file, "task_id": task_id,
+                "shell_id": shell_id,
                 "command": command, "shell_type": shell_type, "cwd": cwd or "",
                 "started_at": time.time(), "t0_mono": time.monotonic(),
                 "timeout": timeout,
@@ -335,16 +353,18 @@ def run_shell_background(command: str, shell_type: str, cwd: Optional[str],
             _rec = _TASK_RECORD(
                 task_key=_task_key, kind=_KIND_SHELL,
                 owner_task_id=task_id, session_id=session_id,
-                label=cmd_short[:200],
+                label=_label_entries(cmd_short[:200], shell_type, cwd),
                 deadline=(time.monotonic() + timeout) if timeout else None,
                 handle=None)
             _rec.cancel = functools.partial(_cancel_shell, shell_id)
             # kind 专属事件字段由 adapter 填(Hub 零 if kind, 新 kind 零改动)
             _rec.event_fields = {
-                # 开始事件内容只放 label 进 payload(定位id已在外壳 task_id, 不再冗余双写 shell_id); 状态事件无内容=null — 小欧-2026-12-13
-                EVENT_TASK_STARTED: {"label": cmd_short[:200]},
+                # 开始事件内容只放 label 条目表进 payload(定位id已在外壳 task_id, 不再冗余双写 shell_id); 状态事件无内容=null
+                EVENT_TASK_STARTED: {"label": _label_entries(cmd_short[:200], shell_type, cwd)},
             }
             _rec.sample = functools.partial(_sample_shell_runtime, shell_id)
+            # 取消收敛不经过 finish: 回填已知终态事实(输出文件引用), 摘要留空不造假
+            _rec.terminal_result = lambda: {"ref": field("输出文件", output_file)}
             if not _TASK_HUB.register(_rec, handle=None):
                 with _BG_LOCK:
                     _info = _BG_REGISTRY.get(shell_id)
@@ -567,49 +587,150 @@ async def _await_process(info: dict):
     return (rc if rc is not None else -1), outcome, time.monotonic()
 
 
-def _build_notice_text(shell_id: str, info: dict, rc: int, outcome: str) -> str:
-    """拼完成通知正文(纯函数: 只读注册表快照, 不写状态不发路由, 便于单测) — 小欧-2026-11-21"""
-    duration = _fmt_duration(info.get("duration_s") or 0.0)
-    # 2026-12-06 16:33 小欧 - 合并一次 open: 开头/尾部/行数文案/关键行一次拿齐, 不再两次读同一文件
-    head_text, tail, truncated, count_text, keylines = _read_output_notice(info["output_file"])
-    rc_text = _rc_text(rc, success=(outcome == "completed"))
+def _tool_status(outcome: str, tail: str) -> str:
+    """tool 三态: killed 归 warning; 成功退出但尾部命中真实错误行降为 warning; 其余失败归 error。"""
+    if outcome == "killed":
+        return "warning"
+    if outcome == "completed":
+        return "warning" if _NOTICE_KEYLINE_RE.search(tail) else "success"
+    return "error"
+
+
+def _summary_text(outcome: str, status: str) -> str:
+    """结论段词表单源: reason 级超时/超限优先于三态。"""
     if outcome == "timeout":
-        head = (f"{HD_Notice} 后台shell 执行超时已被强制终止(shell_id={shell_id}, "
-                f"限时{info.get('timeout')}s, 实际运行{duration})")
+        return SUMMARY_TEXT["timeout"]
+    if outcome == "oversize":
+        return SUMMARY_TEXT["oversize"]
+    if outcome == "killed":
+        return SUMMARY_TEXT["cancelled"]
+    if status == "success":
+        return SUMMARY_TEXT["success"]
+    if status == "warning":
+        return SUMMARY_TEXT["warning"]
+    return SUMMARY_TEXT["error"]
+
+
+def _detail_text(info: dict, rc: int, outcome: str, status: str, keylines: list) -> str:
+    """detail 来源: 与摘要同一次判定, 不另算; 成功不出该键。"""
+    if outcome == "timeout":
+        return f"命令执行超时({info.get('timeout')}秒)"
+    if outcome == "oversize":
+        return "输出达到上限被强制终止"
+    if outcome == "killed":
+        return "已被取消终止"
+    if status == "success":
+        return ""
+    if keylines:
+        return str(keylines[0][1])[:200]
+    meaning = EXIT_CODE_MEANING.get(rc) if rc > 0 else None
+    if meaning:
+        return meaning
+    return _rc_text(rc) if rc >= 0 else "执行异常"
+
+
+def _exit_meaning(rc: int, outcome: str) -> str:
+    """退出码含义(条件项单源): 非成功/超时/超限且有释义时给出, result 与通知同一次判定。"""
+    if rc > 0 and rc in EXIT_CODE_MEANING and outcome not in ("completed", "timeout", "oversize"):
+        return EXIT_CODE_MEANING[rc]
+    return ""
+
+
+def _summary_segments(info: dict, rc: int, outcome: str, facts: tuple) -> Dict[str, Any]:
+    """五段摘要段集合(单一来源): 结论/退出码/耗时/输出/补充[]。
+
+    result.summary 取 conclusion, 通知首行按同一集合拼接; status 随段带出供 detail 判定复用, 不另算。
+    """
+    _head, tail, _tail_truncated, line_count, scan_truncated, _keylines = facts
+    status = _tool_status(outcome, tail)
+    if line_count is None:
+        output = "输出未知"
+    else:
+        output = (f"输出{_fmt_bytes(_file_size(info['output_file']))}/"
+                  f"{'≥' if scan_truncated else ''}{line_count}行")
+    extras: list = []
+    meaning = _exit_meaning(rc, outcome)
+    if meaning:
+        extras.append(f"退出码含义:{meaning}")
+    if outcome == "timeout":
+        extras.append(f"限时{info.get('timeout')}s")
+    elif outcome == "oversize":
+        extras.append(f"输出上限{_fmt_bytes(info.get('max_output_bytes') or 0)}")
+    return {
+        "conclusion": _summary_text(outcome, status),
+        "exit_code": "退出码未知" if rc is None or rc < 0 else f"退出码{rc}",
+        "duration": _fmt_duration(info.get("duration_s") or 0.0),
+        "output": output,
+        "extras": extras,
+        "status": status,
+    }
+
+
+def build_shell_outcome(info: dict, rc: int, outcome: str) -> Dict[str, Any]:
+    """终态单口: 只读 info 快照与输出文件一次, 返回 {state, reason, result, notice_text}。
+
+    纯函数: 不改注册表/不发事件/不写盘, 便于单测。result 按存在矩阵产出,
+    摘要与通知首行出自同一次 _summary_segments 判定; killed 实际不落事件(调用方跳过), 仅为全覆盖。
+    """
+    facts = _read_output_notice(info["output_file"])
+    _head, _tail, _tail_truncated, _line_count, _scan, keylines = facts
+    seg = _summary_segments(info, rc, outcome, facts)
+    result: Dict[str, Any] = {
+        "ref": field("输出文件", info["output_file"]),
+        "summary": field("摘要", seg["conclusion"]),
+        "status": plain(seg["status"]),
+    }
+    detail = _detail_text(info, rc, outcome, seg["status"], keylines)
+    if detail:
+        result["detail"] = field("详情", detail)
+    meaning = _exit_meaning(rc, outcome)
+    if meaning:
+        result["exit_meaning"] = field("退出码含义", meaning)
+    result["duration"] = field("耗时", seg["duration"])
+    if outcome != "killed":
+        result["output"] = field("输出", seg["output"])
+    state, reason = _HUB_STATE.get(outcome, ("failed", ""))
+    return {"state": state, "reason": reason, "result": result,
+            "notice_text": _build_notice_text(info, rc, outcome, facts, seg)}
+
+
+def _build_notice_text(info: dict, rc: int, outcome: str, facts: tuple,
+                       seg: Dict[str, Any]) -> str:
+    """拼完成通知正文(纯函数: 只读注册表快照与已读输出事实, 不写状态不发路由, 便于单测)。
+
+    首行五段摘要与 result 条目同源; shell_id/命令/工作目录/Shell 类型移出首行;
+    删「结果全貌」行(信息已并入五段摘要)。
+    """
+    head_text, tail, truncated, _line_count, _scan, keylines = facts
+    if outcome == "timeout":
         hint = "命令未在限定时间内完成, 已强制终止; 请检查是否需优化命令或调大 timeout"
     elif outcome == "oversize":
-        limit = info.get("max_output_bytes") or 0
-        written = _file_size(info["output_file"])
-        head = (f"{HD_Notice} 后台shell 输出达{_fmt_bytes(written)}(上限{_fmt_bytes(limit)})已被强制终止"
-                f"(shell_id={shell_id}, {rc_text}, 实际运行{duration})")
         hint = "输出文件过大, 已强制终止防磁盘写满; 请降低输出量或把输出重定向到文件"
     elif outcome == "completed":
-        head = f"{HD_Notice} 后台shell 执行完成(shell_id={shell_id}, {rc_text}, 耗时{duration})"
         hint = ""
     else:
-        head = f"{HD_Notice} 后台shell 执行失败(shell_id={shell_id}, {rc_text}, 耗时{duration})"
         # 等待环节自身异常时 rc=-1, 此时"退出码非成功"的解释不成立, 不能笼统说去尾部找原因
         hint = ("等待进程时异常, 未能取得退出码, 请检查输出文件判断命令是否已执行"
                 if rc < 0 else "非成功退出, 详细原因见下方关键行与输出片段")
-    lines = [head, f"命令: {_cmd_display(info['command'])}"]
+    parts = [seg["conclusion"], seg["exit_code"], seg["duration"], seg["output"], *seg["extras"]]
+    head = f"{HD_Notice} 后台shell：" + "，".join(parts)
+    head = head if len(head) <= 120 else head[:119] + "…"
+    lines = [head, f"shell_id: {info.get('shell_id', '')} | 命令: {_cmd_display(info['command'])}"]
     if info.get("cwd"):
         lines.append(f"工作目录: {info['cwd']}")
     if info.get("shell_type"):
         lines.append(f"Shell类型: {info['shell_type']}")
-    # C 结果全貌: 输出大小/行数, 让 LLM 判断值不值得读全文 — 小欧 2026-12-06
-    written = _file_size(info["output_file"])
-    lines.append(f"结果全貌: 输出 {_fmt_bytes(written)}, {count_text}, {rc_text}")
-    # D 路径 + 明确 read 指令: 让路径从静态信息变成 LLM 可执行动作 — 小欧 2026-12-06
     lines.append(f"输出文件: {info['output_file']}")
     lines.append("  如需完整输出, 用 read 工具读取此路径(建议按 offset/limit 分段)")
     if hint:
         lines.append(f"提示: {hint}")
-    # B 关键行: ERROR/WARN/FATAL 等, 失败根因常在此而非尾部; 成功命令不展示(避免"0 errors"类噪音) — 小欧 2026-12-06
+    # 关键行: ERROR/WARN/FATAL 等, 失败根因常在此而非尾部; 成功命令不展示(避免"0 errors"类噪音) — 小欧 2026-12-06
     if keylines and outcome != "completed":
         lines.append(f"关键行(自动提取, 共{len(keylines)}条):")
         for lineno, content in keylines:
             lines.append(f"  [L{lineno}] {content}")
-    # A 头尾双段: 单尾部会漏掉"开头就失败"的场景; 开头被尾部完全覆盖时不重复展示 — 小欧 2026-12-06
+    written = _file_size(info["output_file"])
+    # 头尾双段: 单尾部会漏掉"开头就失败"的场景; 开头被尾部完全覆盖时不重复展示 — 小欧 2026-12-06
     if head_text and head_text not in tail:
         lines.append(f"输出开头(前{_NOTICE_HEAD_CHARS}字符):")
         lines.append(head_text)
@@ -648,14 +769,13 @@ async def _finish_and_notify(shell_id: str, info: dict, rc: int, outcome: str,
         logger.info(f"[bg_shell] task_key=shell:{shell_id} 已被任务取消连带杀, 跳过完成通知")
         return
 
-    # 治理终态: killed 由 Hub 看护收敛, 其余在此换算落账 — 小欧-2026-12-05
-    if _TASK_HUB is not None:
-        _st, _rs = _HUB_STATE.get(outcome, ("failed", ""))
-        if _st != "cancelled":
-            _TASK_HUB.finish(f"{_KIND_SHELL}:{shell_id}", _st, reason=_rs,
-                             result={"ref": info.get("output_file", ""), "summary": ""}, exit_code=rc)
+    # 治理终态: killed 由 Hub 看护收敛, 其余在此换算落账; 输出只读一次, result 条目与通知五段共用 — 小欧-2026-12-14
+    o = build_shell_outcome(info, rc, outcome)
+    if _TASK_HUB is not None and o["state"] != "cancelled":
+        _TASK_HUB.finish(f"{_KIND_SHELL}:{shell_id}", o["state"], reason=o["reason"],
+                         result=o["result"])
 
-    text = _build_notice_text(shell_id, info, rc, outcome)
+    text = o["notice_text"]
     logger.info(f"[bg_shell] task_key=shell:{shell_id} 后台已结束 outcome={outcome} rc={rc} "
                 f"耗时{_fmt_duration(info['duration_s'])}")
     if _BG_NOTIFY_ROUTER is None:
@@ -708,9 +828,9 @@ def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
             output_file = str(info.get("output_file") or "")
             rc = info.get("returncode")
         payload: Dict[str, Any] = {
-            "output_bytes": 0, "output_lines": 0, "tail": "",
-            "truncated": False,
-            "exit_code": int(rc) if isinstance(rc, int) else None,
+            "output_bytes": plain(0), "sampled_lines": plain(0), "tail": plain(""),
+            "truncated": plain(False),
+            "exit_code": field("退出码", int(rc) if isinstance(rc, int) else None),
         }
         if not output_file:
             return payload
@@ -720,11 +840,11 @@ def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
                 fh.seek(max(0, size - _SAMPLE_TAIL_BYTES))
                 raw = fh.read(_SAMPLE_TAIL_BYTES)
             text = raw.decode("utf-8", errors="replace")
-            payload["output_bytes"] = size
-            payload["truncated"] = size > _SAMPLE_TAIL_BYTES
-            payload["output_lines"] = (text.count("\n")
-                                      + (1 if text and not text.endswith("\n") else 0))
-            payload["tail"] = text[-_SAMPLE_TAIL_CHARS:]
+            payload["output_bytes"] = plain(size)
+            payload["truncated"] = plain(size > _SAMPLE_TAIL_BYTES)
+            payload["sampled_lines"] = plain(text.count("\n")
+                                            + (1 if text and not text.endswith("\n") else 0))
+            payload["tail"] = field("尾部预览", text[-_SAMPLE_TAIL_CHARS:])
         except OSError:
             # 读失败返回 None 走"无新采样"语义(Hub 保留上次快照), 不再以零值 payload 覆写真值 — 小欧-2026-12-13
             return None
@@ -733,8 +853,8 @@ def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _read_output_notice(path: str) -> Tuple[str, str, bool, str, list]:
-    """一次 open 读齐通知所需信息: (开头, 尾部, 尾部是否截断, 行数文案, 关键行) — 小欧 2026-12-06
+def _read_output_notice(path: str) -> Tuple[str, str, bool, Optional[int], bool, list]:
+    """一次 open 读齐通知所需信息: (开头, 尾部, 尾部是否截断, 行数, 扫描是否截断, 关键行) — 小欧 2026-12-06
 
     后台命令已结束、文件不再增长。原 _read_output_tail/_read_output_summary 各开一次文件,
     合为一次 open 减少重复 IO: 开头/行数/关键行走头部扫描, 尾部走末尾 seek。
@@ -751,7 +871,7 @@ def _read_output_notice(path: str) -> Tuple[str, str, bool, str, list]:
                 raw_tail = f.read()
     except OSError as e:
         logger.warning(f"[bg_shell] 读取输出失败 {path}: {e}")
-        return "(输出文件读取失败)", "(输出文件读取失败)", False, "行数未知", []
+        return "(输出文件读取失败)", "(输出文件读取失败)", False, None, False, []
 
     scan_truncated = len(raw_head) > _NOTICE_SCAN_MAX_BYTES
     head_full = raw_head[:_NOTICE_SCAN_MAX_BYTES].decode("utf-8", errors="replace")
@@ -767,8 +887,7 @@ def _read_output_notice(path: str) -> Tuple[str, str, bool, str, list]:
             keylines.append((idx, line.strip()[:_NOTICE_CMD_CHARS]))
             if len(keylines) >= _NOTICE_KEYLINE_MAX:
                 break
-    count_text = f"≥{len(lines)} 行(仅前{_fmt_bytes(_NOTICE_SCAN_MAX_BYTES)})" if scan_truncated else f"{len(lines)} 行"
-    return head_text, tail, tail_truncated, count_text, keylines
+    return head_text, tail, tail_truncated, len(lines), scan_truncated, keylines
 
 
 def _terminate_and_mark(sid: str) -> None:

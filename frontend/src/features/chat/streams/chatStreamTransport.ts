@@ -72,6 +72,7 @@
 // 编辑历史: 2026-12-04 小欧 - 整改: 两道早退守卫(pending_draft/recovering)+pollSignal 复位抽为
 //   precheckResume 单点, 由包装层在建句柄**之前**调用——原主体内早退时句柄已置位, 会留一个微任务的
 //   有效期让 hasInflightWork/对账活流闸误判"续传在飞"而跳过恢复 — 小欧-2026-12-04
+// 编辑历史: 2026-12-16 小欧 - 会话任务集合键对齐后端 items
 
 import { processSSEData } from '@/features/chat/services/sseParser';
 import {
@@ -523,7 +524,7 @@ async function runResume(s: ChatStreamSession): Promise<ResumeResult> {
 /** 任务条目类型（由 API 签名推导，避免手写漂移） */
 type TaskEntry = Awaited<
   ReturnType<typeof sessionTaskApi.listTasks>
->['tasks'][number];
+>['items'][number];
 
 /** 以 chat_tasks 为唯一权威源回读该会话当前 task 的任务条目（DRY）。
  *  2026-09-30 小欧 - 抽此 helper：原先「listTasks → find(task_id)」在 store.stop(STOP_RACE)、
@@ -533,7 +534,7 @@ export async function readAuthoritativeTask(
   s: ChatStreamSession
 ): Promise<TaskEntry | null> {
   const resp = await sessionTaskApi.listTasks(s.sessionId);
-  return resp.tasks.find((x) => x.task_id === s.serverTaskId) ?? null;
+  return resp.items.find((x) => x.task_id === s.serverTaskId) ?? null;
 }
 
 /**
@@ -1399,7 +1400,7 @@ export async function handleTransportError(
   //   POST失败但服务端可能已创建任务; 回查listTasks找到则续传, 否则friendly提示
   try {
     const resp = await sessionTaskApi.listTasks(s.sessionId);
-    const active = resp.tasks.filter((t) => !isTerminalStatus(t.status));
+    const active = resp.items.filter((t) => !isTerminalStatus(t.status));
     const last = active[active.length - 1];
     if (last) {
       commit(s, (d) => {

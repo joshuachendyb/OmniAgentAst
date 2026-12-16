@@ -1,4 +1,6 @@
 // 编辑历史: 2026-12-12 小欧 - 新建: 后台任务状态→语义色/文案单一真源(供胶囊图标/浮层/工具行点共用), 收敛原三处各自编码; paused 纳入统一映射(已暂停/neutral 灰, 不再按运行中或原样上屏) — 小欧-2026-12-12
+// 编辑历史: 2026-12-16 小欧 - 新增载荷条目读口(entryValue/entryText/entriesText/entriesRows): label/result/runtime 均为后端组装的条目表, 前端只按序渲染 name+value, 零映射零猜测 — 小欧-2026-12-16
+import type { BgTaskEntries, BgTaskField } from '@/services/api/task.api';
 import { TONE_COLOR, type Tone } from '@/utils/tone';
 
 /** 状态→tone 唯一映射: failed→error/completed→ok/stale→alert/paused 与 cancelled→neutral/running 与 started→info; stale 优先于运行态 — 小欧-2026-12-12 */
@@ -34,3 +36,63 @@ export const BG_STATE_LABEL: Record<string, string> = {
   failed: '已失败',
   cancelled: '已取消',
 };
+
+/** label 归一为条目表: 旧帧纯字符串包成单条目(不猜显示名), 新帧条目表原样, 空值给空表 */
+export function labelEntries(label: unknown): BgTaskEntries {
+  if (typeof label === 'string')
+    return label ? { text: { value: label } } : {};
+  if (label != null && typeof label === 'object') return label as BgTaskEntries;
+  return {};
+}
+
+/** 条目值(逻辑读取一律 value, name 只作显示标记) */
+export function entryValue(
+  entries: BgTaskEntries | null | undefined,
+  key: string
+): unknown {
+  return entries?.[key]?.value;
+}
+
+/** 单条目→显示文本: 字符串原样, 标量直转, 对象/数组走紧凑 JSON; 空值为空串 */
+export function entryText(e?: BgTaskField | null): string {
+  const v = e?.value;
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return '';
+  }
+}
+
+/** 条目表→一行摘要(按后端下发顺序, 空值跳过): 图标无障碍/标题等单行场景用 */
+export function entriesText(entries: BgTaskEntries | null | undefined): string {
+  return Object.values(entries ?? {})
+    .map((e) => entryText(e))
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** 条目表→浮层行(名称取条目 name, 缺省用键名; 按序; 空值跳过) */
+export function entriesRows(
+  entries: BgTaskEntries | null | undefined
+): { label: string; value: string }[] {
+  return Object.entries(entries ?? {})
+    .map(([k, e]) => ({ label: e?.name || k, value: entryText(e) }))
+    .filter((r) => r.value);
+}
+
+/** 条目表判等(键集+逐条目值文本): sameViews 只据此判变, 不因对象重建而无谓重渲 */
+export function entriesEqual(
+  a: BgTaskEntries | null | undefined,
+  b: BgTaskEntries | null | undefined
+): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a ?? {});
+  const kb = Object.keys(b ?? {});
+  if (ka.length !== kb.length) return false;
+  return ka.every(
+    (k) => k in (b ?? {}) && entryText(a?.[k]) === entryText(b?.[k])
+  );
+}

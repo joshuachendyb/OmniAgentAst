@@ -280,6 +280,7 @@
 #   与通知路由层共用单一口径 — 小欧-2026-12-04
 # 2026-12-08 小欧 - 两处 db_ops 注入 heartbeat_task(运行中心跳), 供启动收尾区分活/死实例。
 # 2026-12-14 小欧 - 历史加载改调 load_chain_messages_in_id_range (原 _load_previous_messages 改名公开, 逻辑不变, 两处闭包同步)
+# 2026-12-14 小欧 - 注册任务传入 last_message(首轮用户输入与续跑通知), 供 started 帧与快照的 label 条目表; 导入排序归位(heartbeat_task)
 # 2026-12-15 小欧 - 整改: 两处 db_ops 构造收口为模块级工厂 build_db_ops(消死登记与闭包重复); resume 路径 logger 误用改 log_and_print — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 头部历史归位: 2026-11-03 log level 条自 2026-10-26 与 2026-10-29 之间移至 2026-11-03 输入校验条之后、2026-11-04 条之前 (内容原样保留)
@@ -350,9 +351,9 @@ from app.services.chat.storage import (  # 追加权威累计查询 — 小欧 2
     count_chain_siblings,  # 2026-10-09 小欧 - link 序号 N 取数(第几个 link 任务)
     delete_user_message,  # 2026-11-14 商量 - 续跑失败补偿删除未投递的 system_notice 消息
     get_previous_task_chain,
-    heartbeat_task,  # 2026-12-08 小欧 - 运行中心跳, 供启动收尾区分活/死实例
     get_session_link,  # 2026-10-03 小欧 - link 开关真值 conn 级读(与 get_previous_task_chain 同族同出口), 经 db.atxn offload 出事件循环
     get_user_message_id,
+    heartbeat_task,  # 2026-12-08 小欧 - 运行中心跳, 供启动收尾区分活/死实例
     insert_task,
     insert_user_message,  # 2026-11-13 商量: 续跑系统通知消息落库(msg_kind=system_notice)
     query_task_accumulation,
@@ -892,7 +893,8 @@ async def chat_stream_orchestrator(
         buffer = create_task_stream_buffer(task_id, session_id, journal_sink)
         # 占位注册方案(2026-09-20 小欧, 定案): register_task 不再抛异常, 守卫命中返回占位tid
         #   同会话活跃任务被并发请求抢先占位(TOCTOU窗口), 本消息改道注入占位任务, 不丢消息。
-        _reg_res = await register_task(task_id, session_id=session_id)  # 删 ai_service — 小欧-2026-09-25
+        _reg_res = await register_task(task_id, session_id=session_id,
+                                       last_message=user_input)  # 删 ai_service — 小欧-2026-09-25
         if _reg_res:
             logger.warning(f"[chat] B-3竞态守卫命中(session={session_id}, 占位={_reg_res}, 本task={task_id}作废), 改道注入")
             _inj2 = await inject_message_to_task(_reg_res, user_input, _user_msg_id)
@@ -911,7 +913,8 @@ async def chat_stream_orchestrator(
                 return
             # 极端: 占位任务恰在守卫命中与注入之间终态(已清出活跃集) → 重试注册(此时守卫应放行), 消息仍不丢
             logger.warning(f"[chat] B-3占位任务 {_reg_res} 已释出, 重试注册新建: session={session_id}")
-            _reg_retry = await register_task(task_id, session_id=session_id)  # 删 ai_service — 小欧-2026-09-25
+            _reg_retry = await register_task(task_id, session_id=session_id,
+                                             last_message=user_input)  # 删 ai_service — 小欧-2026-09-25
             if _reg_retry:
                 # 双极端(占位者再次抢先): 概率极低, 交给外层异常兜底(不再深挖, KISS)
                 raise RuntimeError(f"B-3 重试注册仍被占位: session={session_id}, 占位={_reg_retry}")
@@ -1185,7 +1188,8 @@ async def resume_session_with_notice(
         return False
 
     create_task_stream_buffer(task_id, session_id, journal_append)
-    _reg_res = await register_task(task_id, session_id=session_id)
+    _reg_res = await register_task(task_id, session_id=session_id,
+                                   last_message=notice_text)
     if _reg_res:
         # 竞态窗口: 判定后已有任务抢先注册 → 通知注入活跃任务, 本任务作废
         reclaim_memory_buffer(task_id)

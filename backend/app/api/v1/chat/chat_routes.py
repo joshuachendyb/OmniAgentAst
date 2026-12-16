@@ -52,6 +52,9 @@
 # 2026-12-13 - 小欧 - 事件流保活间隔 EVENT_STREAM_HEARTBEAT_S 收口至 task_constant 单源, 本模块改导入(值与保活逻辑不变) — 小欧-2026-12-13
 # 2026-12-13 - 小欧 - 头注旧名订正: /output 已并入 /result, "current/output 同口径"订正为 "current/result" — 小欧-2026-12-13
 
+# 2026-12-14 小欧 - 后台任务结果端点: 终态并列 payload.result 条目表(与 task_ended 同形), delegate 缺摘要补空条目, 不重复注入 status;
+#   新增单任务终止端点 POST /chat/bg-tasks/{task_key}/tool-cancel(仅 shell/delegate, 回执含命中/请求统计)
+
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
 
@@ -68,6 +71,7 @@ from fastapi.responses import StreamingResponse
 from app.api.v1.chat.models import (
     BgTaskRuntimeResponse,
     BgTasksResponse,
+    BgTaskToolCancelResponse,
     ChatRequest,
 )
 from app.api.v1.chat.task_execution import (
@@ -373,17 +377,40 @@ def get_bg_task_current(task_key: str):
 def get_bg_task_result(task_key: str):
     """展开态结果采样(/current 的展开兄弟): 与 current 同口径返回运行态对象(data), 禁平摊 payload 字段。
 
-    shell 读 data.payload.tail; delegate 读 data.payload.summary(终态摘要由本端点在采样
-    基础上并入 payload, 运行态心跳不带 summary)。只读原始输出、不是进度; 无台账 data=None。"""
+    终态并列 payload.result(取台账条目表, 与 task_ended.payload.result 同形); 运行期与 /current 相同。
+    delegate 摘要缺条目时补空摘要; 不重复注入 status(runtime 已有)。只读, 无台账 data=None。"""
     from app.services.task.task_hub import hub
     from app.utils.response_utils import api_success
     state = hub.current(task_key)
     if state is None:
         return api_success(data=None)
+    rec = hub.describe(task_key) or {}
+    payload = dict(state.get("payload") or {})
+    result = dict(rec.get("result") or {})
     if state.get("kind") == "delegate":
-        rec = hub.describe(task_key) or {}
-        payload = dict(state.get("payload") or {})
-        payload["summary"] = (rec.get("result") or {}).get("summary", "")
-        state = {**state, "payload": payload}
+        result.setdefault("summary", {"name": "摘要", "value": ""})
+    payload["result"] = result
+    state = {**state, "payload": payload}
     return api_success(data=state)
+
+
+@router.post("/chat/bg-tasks/{task_key}/tool-cancel", response_model=BgTaskToolCancelResponse)
+def cancel_bg_task_tool(task_key: str):
+    """按单个后台任务终止: 只调 Hub 取消, 不碰 chat 台账、不写 chat 终态。
+
+    只接受 shell:/delegate: 前缀(chat 任务的取消走 /chat/cancel/{task_id}); 回执与三个 GET 同外壳
+    {success, message, data}; 重复点击落 already_requested, 终态落 already_terminal, 不存在 matched=0。
+    """
+    from app.services.task.task_hub import hub
+    from app.utils.response_utils import api_failure, api_success
+    if not task_key.startswith(("shell:", "delegate:")):
+        return api_failure(message="仅支持后台 shell/delegate 任务")
+    res = hub.cancel(task_key=task_key)
+    data = {"task_key": task_key, "state": hub.state_of(task_key) or "",
+            "matched": res["matched"], "requested": res["requested"],
+            "already_requested": res["already_requested"],
+            "already_terminal": res["already_terminal"]}
+    if res["matched"] == 0:
+        return api_failure(message="任务不存在或已释放", data=data)
+    return api_success(message="已请求取消" if res["requested"] else "无需重复取消", data=data)
 

@@ -49,6 +49,10 @@
 # 2026-12-13 小欧 - 复核整改: ①采样净化递归到嵌套子形状(NESTED_RUNTIME_KEYS, 消 current 内脏键致 GET 500); ②snapshot 锁外取一次 retain_s(消锁内读配置 stat); ③删 _runtime_state 死参 with_hb_seq(心跳处单点注入, 全仓无 True 调用); ④hb_seq 注释订正为如实描述(失败拍续发防前端误判失联, 非"不烧号") — 小欧-2026-12-13
 # 2026-12-13 小欧 - 采样净化升级键+类型双执法(RUNTIME_PAYLOAD_TYPES 单源类型表, 非法字段单剔不陪绑, 嵌套非 dict/子字段非 str 剔除, 恒建新 dict 不改调用方入参) — 小欧-2026-12-13
 # 2026-12-14 小欧 - elapsed_s 终态冻结: 终态以 finished_at 截止, 运行期才取当前时刻; 原先一律 now-started_at 使终态耗时仍增长, 与 finished_at_iso 矛盾且不可作前端计时校准源
+# 2026-12-14 小欧 - 后台任务载荷整改: 载荷条目化({name?, value}), _runtime_state 改 payload.runtime 单路径;
+#   _sanitize 改条目表执法(名字/值逐项校验, 嵌套对条目 value); finish 删 event_extra 与 payload.update, result 为条目表;
+#   _ended_data 只出 {result, runtime} 两槽, 终态时间键统一 finished_at_iso; 孤儿终态同口径
+# 2026-12-16 小欧 - result 缺省按 kind 收敛(RESULT_DEFAULT_KEYS): delegate 无 ref, 不再因缺省塞 ref 被白名单剔除并记 error
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -87,13 +91,22 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     KINDS,
     NESTED_RUNTIME_KEYS,
     REASONS,
+    RESULT_DEFAULT_KEYS,
+    RESULT_PAYLOAD_KEYS,
+    RUNTIME_DISPLAY_KEYS,
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
     TERMINAL,
 )
+from app.services.task.task_payload import plain
 from app.utils.background_tasks import spawn_bg
 
 # 配额默认/僵尸上限/取消意图 TTL/指标环上限/心跳缺省下限均已收口至 task_constant(2026-12-13), 本模块导入复用
+
+
+def _default_result(kind: str) -> Dict[str, Any]:
+    """登记/终态 result 槽缺省条目: 按 kind 只给白名单内有意义的键, 空串占位(无机器值)。"""
+    return {key: plain("") for key in RESULT_DEFAULT_KEYS.get(kind, ("summary",))}
 
 
 @dataclass
@@ -104,14 +117,14 @@ class TaskRecord:
     kind: str                         # chat | shell | delegate
     owner_task_id: Optional[str]       # 归属会话任务(恒填根 chat task_id)
     session_id: Optional[str]         # 登记时尽量从 owner 继承; root 任务允许 None
-    label: str                        # 命令 或 委托描述(adapter 已截断至 ≤200 字符)
+    label: Dict[str, Any]            # 展示名条目表 {键: {name?, value}}(adapter 组装, 中文名与顺序后端负责)
     state: str = "running"
     reason: str = ""                  # "" | timeout | oversize | killed | error
     started_at: float = field(default_factory=time.monotonic)
     started_at_iso: str = field(default_factory=lambda: datetime.now().isoformat())
     finished_at: Optional[float] = None
     finished_at_iso: Optional[str] = None
-    result: Dict[str, str] = field(default_factory=lambda: {"ref": "", "summary": ""})
+    result: Dict[str, Any] = field(default_factory=dict)
     can_pause: bool = False
     cancel_requested: bool = False
     deadline: Optional[float] = None   # monotonic 声明超时; Hub 只记录不执行
@@ -124,6 +137,14 @@ class TaskRecord:
     runtime_payload: Optional[Dict[str, Any]] = None
     hb_seq: int = 0
     hb_next: float = 0.0
+    # adapter 提供的取消收敛结果补充口: 取消时 finish 不会执行, result 仍是登记默认值,
+    #   由本回调回填输出文件引用等已知事实(如 shell 的 ref), 与 finish 的 result 同槽同形。
+    terminal_result: Optional[Callable[[], Dict[str, Any]]] = None
+
+    def __post_init__(self) -> None:
+        """result 缺省按 kind 收敛: 未显式给结果时只补该 kind 白名单内的空条目。"""
+        if not self.result:
+            self.result = _default_result(self.kind)
 
     @property
     def local_id(self) -> str:
@@ -141,12 +162,12 @@ class TaskRecord:
             "kind": self.kind,
             "owner_task_id": self.owner_task_id,
             "session_id": self.session_id,
-            "label": self.label,
+            "label": {k: dict(v) for k, v in self.label.items()},
             "state": self.state,
             "reason": self.reason,
             "started_at_iso": self.started_at_iso,
             "finished_at_iso": self.finished_at_iso,
-            "result": dict(self.result),
+            "result": {k: dict(v) for k, v in self.result.items()},
         }
 
 
@@ -409,18 +430,17 @@ class TaskHub:
             return False
 
     def finish(self, task_key: str, state: str, reason: str = "",
-               result: Optional[Dict[str, str]] = None, **event_extra: Any) -> bool:
+               result: Optional[Dict[str, Any]] = None) -> bool:
         """终态(仅 completed/failed, 首次生效)。只做治理, 不做业务续跑。
 
-        result: 结果入口 {ref, summary}(ref 定位符 / summary 一句话摘要, 可空)。
-        event_extra: adapter 附加的事件字段(如 shell 的 rc), 只进 task_ended 的 payload(与 result/runtime 同槽), 不写台账公开字段。
+        result: 结果条目表 {键: {name?, value}}(ref 定位符 / summary 结论段等, 语义由 adapter 负责, Hub 不解释)。
+        tool 专属字段一律进 result 条目, 不再另设顶层附加参数。
         """
         kind = None
         orphan_ended: Optional[Dict[str, Any]] = None
-        _result = {"ref": "", "summary": ""}
+        _result: Dict[str, Any] = _default_result(task_key.split(":", 1)[0])
         if isinstance(result, dict):
-            _result["ref"] = str(result.get("ref") or "")
-            _result["summary"] = str(result.get("summary") or "")
+            _result.update(result)
         try:
             if state not in ("completed", "failed"):
                 logger.warning(f"[TaskHub] finish 拒收 {state}(cancelled 唯一入口是 cancel)")
@@ -439,10 +459,10 @@ class TaskHub:
                         "owner_task_id": None,
                         "state": state,
                         "reason": reason,
-                        "finished_at": datetime.now().isoformat(),
-                        "payload": {"result": dict(_result), "runtime": None},
+                        "finished_at_iso": datetime.now().isoformat(),
+                        "payload": {"result": self._sanitize_result_payload(
+                            task_key.split(":", 1)[0], dict(_result)), "runtime": None},
                     }
-                    orphan_ended["payload"].update(event_extra)
                 elif rec.state in TERMINAL:
                     # 僵尸项执行体回报: 看护已强制 cancelled, 但槽位仍被僵尸持有。
                     # 执行体真正回报即证明它已退出, 归还槽位并从僵尸集移除(防永久泄漏) — 小欧-2026-12-05
@@ -455,14 +475,13 @@ class TaskHub:
                 else:
                     rec.state = state
                     rec.reason = reason
-                    rec.result = dict(_result)
+                    rec.result = self._sanitize_result_payload(rec.kind, dict(_result))
                     rec.finished_at = time.monotonic()
                     rec.finished_at_iso = datetime.now().isoformat()
                     rec.handle = None
                     rec.cancel = None
                     kind = rec.kind
                     data = self._ended_data(rec, state, reason)
-                    data["payload"].update(event_extra)   # 附加字段(rc/二级等)进 payload, 不进 TaskRecord
                     session_id = rec.session_id
             # 2026-12-08 小欧 终态补偿采样(锁外, 防持锁 I/O): 让输出端点 exit_code/尾部反映真实收尾;
             #   采完再断采样闭包(与 _converge 一致)。孤儿/僵尸路径 rec 为 None 或已终态返回, 不采。
@@ -626,12 +645,38 @@ class TaskHub:
         return False
 
     @classmethod
-    def _sanitize_runtime_payload(cls, kind: str, payload: Any) -> Optional[Dict[str, Any]]:
-        """采样子形状执法: 非 dict/未知 kind 返回 None; 白名单外键与类型不符字段剔除并记 error(不静默),
-        合法字段保留, 嵌套子形状递归同执法; 恒建新 dict(列表浅拷)不改调用方入参 — 小欧-2026-12-13。
+    def _sanitize_result_payload(cls, kind: str, result: Any) -> Dict[str, Any]:
+        """终态 result 槽执法: 按键白名单(RESULT_PAYLOAD_KEYS)过滤, 非条目/坏 name 逐项剔除并记 error。
 
-        原严格子集判定会因单个多余键整包丢弃(采样器恒多一键即遥测永假死), 改为过滤+显性记错:
-        脏键/错型进不了数据面, 合法遥测不陪绑 — 小欧-2026-12-13"""
+        与 runtime 同一条目规则 {name?: 非空 str, value}; result 是一次性终态事实, 无嵌套子形状。
+        白名单外键拒收(设计矩阵之外的结果键不得进数据面), 合法条目原样保留。"""
+        if not isinstance(result, dict):
+            return {}
+        allowed = RESULT_PAYLOAD_KEYS.get(kind)
+        if allowed is None:
+            logger.error(f"[TaskHub] 未知 kind 结果被拒 kind={kind} keys={sorted(result)}")
+            return {}
+        clean: Dict[str, Any] = {}
+        for key, entry in result.items():
+            if key not in allowed:
+                logger.error(f"[TaskHub] 结果条目含白名单外键已剔除 kind={kind} field={key}")
+                continue
+            if not isinstance(entry, dict) or "value" not in entry:
+                logger.error(f"[TaskHub] 结果条目非 {{name?, value}} 已剔除 kind={kind} field={key}")
+                continue
+            name = entry.get("name")
+            if name is not None and (not isinstance(name, str) or not name):
+                logger.error(f"[TaskHub] 结果条目 name 非法已剔除 kind={kind} field={key} name={name!r}")
+                continue
+            clean[key] = {"value": entry["value"], **({"name": name} if name is not None else {})}
+        return clean
+
+    @classmethod
+    def _sanitize_runtime_payload(cls, kind: str, payload: Any) -> Optional[Dict[str, Any]]:
+        """采样条目表执法: 非 dict/未知 kind 返回 None; 白名单外键、非条目、坏 name、值类型不符逐项剔除并记 error(不静默),
+        合法条目保留, 嵌套子形状对条目 value 递归同执法; 恒建新 dict(列表浅拷)不改调用方入参 — 小欧-2026-12-14。
+
+        条目 = {name?: 非空 str, value: 按类型表}; 单字段违规只剔该字段, 不整包丢弃: 脏值进不了数据面, 合法遥测不陪绑。"""
         if not isinstance(payload, dict):
             return None
         allowed = RUNTIME_PAYLOAD_KEYS.get(kind)
@@ -640,23 +685,37 @@ class TaskHub:
             return None
         dropped = set(payload) - allowed
         if dropped:
-            logger.error(f"[TaskHub] 采样子形状含白名单外键已剔除 kind={kind} dropped={sorted(dropped)}")
+            logger.error(f"[TaskHub] 采样条目表含白名单外键已剔除 kind={kind} dropped={sorted(dropped)}")
         types = RUNTIME_PAYLOAD_TYPES.get(kind, {})
         clean: Dict[str, Any] = {}
-        for key, value in payload.items():
+        for key, entry in payload.items():
             if key not in allowed:
                 continue
+            if not isinstance(entry, dict) or "value" not in entry:
+                logger.error(f"[TaskHub] 采样条目非 {{name?, value}} 已剔除 kind={kind} field={key}")
+                continue
+            name = entry.get("name")
+            if name is not None and (not isinstance(name, str) or not name):
+                logger.error(f"[TaskHub] 采样条目 name 非法已剔除 kind={kind} field={key} name={name!r}")
+                continue
+            if name is not None and key not in RUNTIME_DISPLAY_KEYS.get(kind, frozenset()):
+                logger.error(f"[TaskHub] 非展示项携带 name 已剔除 name kind={kind} field={key}")
+                name = None
             spec = types.get(key, "")
+            value = entry["value"]
             if not cls._payload_value_ok(spec, value):
                 logger.error(
-                    f"[TaskHub] 采样子形状字段类型不符已剔除 kind={kind} field={key} "
+                    f"[TaskHub] 采样条目值类型不符已剔除 kind={kind} field={key} "
                     f"expected={spec} actual={type(value).__name__}")
                 continue
-            clean[key] = list(value) if isinstance(value, list) else value
+            item: Dict[str, Any] = {"value": list(value) if isinstance(value, list) else value}
+            if name is not None:
+                item["name"] = name
+            clean[key] = item
         for field_key, sub_allowed in NESTED_RUNTIME_KEYS.get(kind, {}).items():
             if field_key not in clean:
                 continue
-            sub = clean[field_key]
+            sub = clean[field_key].get("value")
             if sub is None:
                 continue
             if not isinstance(sub, dict):
@@ -674,7 +733,7 @@ class TaskHub:
                 logger.error(
                     f"[TaskHub] 采样嵌套子形状含白名单外/错型键已剔除 kind={kind} "
                     f"field={field_key} dropped={sorted(bad)}")
-            clean[field_key] = sub_clean
+            clean[field_key]["value"] = sub_clean
         return clean or None
 
     def _runtime_state(self, rec: TaskRecord) -> Dict[str, Any]:
@@ -702,7 +761,9 @@ class TaskHub:
             "owner_task_id": rec.owner_task_id, "session_id": rec.session_id,
             "state": rec.state,
             "elapsed_s": round(max(0.0, end_at - rec.started_at), 1),
-            "payload": rec.runtime_payload,
+            # 仅登记了采样形状的 kind 才有 payload.runtime; chat 无采样模型 → payload 整体 null, 不造假空槽
+            "payload": ({"runtime": rec.runtime_payload}
+                        if rec.kind in RUNTIME_PAYLOAD_KEYS else None),
             "heartbeat_interval_s": self.heartbeat_interval_s(),
         }
         return data
@@ -856,17 +917,12 @@ class TaskHub:
             rec.event_fields.get(EVENT_TASK_STATUS_CHANGED))
 
     def _ended_data(self, rec: TaskRecord, state: str, reason: str) -> Dict[str, Any]:
-        data = self._event_data(rec, EVENT_TASK_ENDED, {
+        """终态载荷单一构造口: 外壳事实键 + payload 仅 result/runtime 两槽(条目表)。"""
+        return {
             "kind": rec.kind, "task_id": rec.local_id, "owner_task_id": rec.owner_task_id,
-            "state": state, "reason": reason, "finished_at": rec.finished_at_iso or "",
-        })
-        payload = data.get("payload") or {}
-        payload["result"] = dict(rec.result)
-        # runtime 槽: finish 锁外终态采样成功时回填最新值; 未采样时以最近心跳采样兜底(心跳丢帧亦不丢遥测),
-        #   从未采样才为 null —— 前端以 null 保留已累积遥测(二线兜底互补, 任一侧保真即不丢) — 小欧-2026-12-13
-        payload.setdefault("runtime", rec.runtime_payload)
-        data["payload"] = payload
-        return data
+            "state": state, "reason": reason, "finished_at_iso": rec.finished_at_iso or "",
+            "payload": {"result": dict(rec.result), "runtime": rec.runtime_payload},
+        }
 
     # ── 内部: 播报 ─────────────────────────────────────────────
 
@@ -1020,12 +1076,26 @@ class TaskHub:
                     _converge_final = self._sanitize_runtime_payload(_pre.kind, _cand)
             except Exception as exc:
                 logger.warning(f"[TaskHub] 收敛终态采样失败 {key}: {exc!r}")
+        # 取消收敛不经过 finish, result 仍是登记默认值: 由 adapter 的 terminal_result 回填已知终态事实(如 ref)
+        _final_result: Dict[str, Any] = {}
+        _tr_fn = (_pre.terminal_result
+                  if _pre is not None and _pre.state not in TERMINAL else None)
+        if _tr_fn is not None:
+            try:
+                _tr = _tr_fn()
+                if isinstance(_tr, dict):
+                    _final_result = _tr
+            except Exception as exc:
+                logger.warning(f"[TaskHub] 收敛终态结果补充失败 {key}: {exc!r}")
         with self._lock:
             rec = self._records.get(key)
             if rec is None or rec.state in TERMINAL:
                 return False
             rec.state = state
             rec.reason = reason
+            if _final_result:
+                rec.result = self._sanitize_result_payload(
+                    rec.kind, {**rec.result, **_final_result})
             rec.finished_at = time.monotonic()
             rec.finished_at_iso = datetime.now().isoformat()
             if state == "cancelled":

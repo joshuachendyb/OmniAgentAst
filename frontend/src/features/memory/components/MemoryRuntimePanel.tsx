@@ -6,6 +6,7 @@
 // 2026-12-02 小沈 - 术语统一: 情景记忆→情景事件、程序记忆→操作步骤; 仅展示文案, 数据契约不变。
 // 2026-12-02 22:52:48 小欧 - 面板标题改「运行时注入信息预览（只读）」: 与 Tab「情景与步骤」分工, 明确是注入预览且只读。
 // 2026-12-02 22:58:17 小欧 - 读取失败兜底文案改「情景与步骤预览读取失败」, 与面板标题一致。
+// 2026-12-16 小欧 - 会话任务集合键对齐后端 items(原 tasks)。
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Card, Empty, Select, Space, Spin, Tag } from 'antd';
@@ -113,7 +114,7 @@ export const MemoryRuntimePanel: React.FC = () => {
     sessionTaskApi
       .listTasks(sessionId)
       .then((res) => {
-        if (alive) setTasks(res.tasks ?? []);
+        if (alive) setTasks(res.items ?? []);
       })
       .catch(() => {
         if (alive) setTasks([]);

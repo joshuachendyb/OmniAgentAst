@@ -87,6 +87,8 @@
   2026-12-12 小欧 - 子智能体超时/深度两键改名 tuning.agent.subagent_* 并迁调优组智能体行为小节(旧键 agent.subagent_* 废弃); 两处读取同步改键 — 小欧-2026-12-12
   2026-12-13 小欧 - 生命周期事件统一信封: event_fields 只保留开始事件(label+delegate_id 进 payload), 状态/终态专属字段删改 Hub 统一构造(无内容=null, 二级经 event_extra 进 payload); 未用事件常量导入一并删除 — 小欧-2026-12-13
   2026-12-13 小欧 - 事件名与 delegate kind 收口至 task_constant 单源, 本模块改导入复用(委托登记逻辑不变)
+  2026-12-14 小欧 - delegate label 改条目表(类型/描述/说明); 终态事实只进 result 条目(摘要/错误类型), 运行期计数与工具链归 runtime 采样, 不再经 event_extra 重复下发
+ 2026-12-16 小欧 - 终态 result 去掉 ref(delegate 无输出文件, 白名单不含 ref, 原空 ref 每次被剔除并记 error)
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -100,11 +102,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.logger import logger
 from app.services.agent.universal_agent import UniversalAgent
-from app.services.task.task_constant import EVENT_TASK_STARTED, KIND_DELEGATE  # 2026-12-13 小欧 - 收口至 task_constant 单源
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    EVENT_TASK_STARTED,
+    KIND_DELEGATE,
+)
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理
     TaskRecord,
     hub,
 )
+from app.services.task.task_payload import field
 from app.services.task.task_state import (
     create_task_stream_buffer,
     is_cancel_requested,
@@ -488,6 +494,15 @@ async def handle_delegate_completion(
                 f"[subagent_runner] 异步委托 {delegate_id} 结果落库兜底失败: {save_error}")
 
 
+def _delegate_label(config, description: str, prompt: str) -> Dict[str, Any]:
+    """委托 started 的 label 条目表: 类型/描述/说明, 顺序由后端定, 前端零映射。"""
+    return {
+        "agent": field("类型", str(getattr(config, "agent_id", "") or "")),
+        "description": field("描述", description[:200]),
+        "prompt": field("说明", prompt[:200]),
+    }
+
+
 async def _execute_background_delegate(
     parent_agent, config: "SubagentConfig", prompt: str, description: str,
     context: Optional[Dict[str, Any]], model: Optional[Dict[str, Any]],
@@ -558,31 +573,16 @@ async def _execute_background_delegate(
             # 2026-12-05 小欧 - 清账: 句柄强引用归 Hub 台账, 此处不再维护第二份登记
             # 取消由看护收敛(cancelled 唯一入口, 4.4); 其余在此落终态, 业务通知仍由 adapter 自己发
             if _hub_ok and _outcome_kind != "cancelled":
-                _extra: Dict[str, Any] = {"error_type": _error_type}
-                if result.get("llm_call_count") is not None:
-                    _extra["llm_call_count"] = result["llm_call_count"]
-                # 链: 成功路径已由执行体聚合; 失败路径结果不含则从已持久化业务步按序补,
-                #   保证「失败也有二级调用链」, 不伪造空值 — 小欧 2026-12-07
-                _chain = result.get("tool_chain") or []
-                if not _chain:
-                    _sid = result.get("sub_task_id")
-                    if _sid:
-                        try:
-                            from app.db import db
-                            from app.services.task.subagent_step_reader import build_tool_chain
-
-                            _chain = await db.atxn("chat", lambda c: build_tool_chain(c, _sid))
-                        except Exception as chain_error:
-                            logger.warning(
-                                f"[subagent_runner] 异步委托 {delegate_id} 失败链聚合失败: {chain_error}")
-                if _chain:
-                    _extra["tool_chain"] = _chain
-                if result.get("artifacts"):
-                    _extra["artifacts"] = result["artifacts"]
+                # 终态事实只进 result 条目: 运行期计数/工具链已在 runtime 采样, 此处不重复;
+                #   delegate 无 ref(不产出文件), error_type 仅失败时有值, 成功不造假。
+                _finish_result: Dict[str, Any] = {
+                    "summary": field("摘要", _result_summary),
+                }
+                if _error_type:
+                    _finish_result["error_type"] = field("错误类型", _error_type)
                 hub.finish(f"delegate:{delegate_id}",
                            "completed" if _outcome_kind == "success" else "failed",
-                           reason=_reason,
-                           result={"ref": "", "summary": _result_summary}, **_extra)
+                           reason=_reason, result=_finish_result)
             if _hub_ok:
                 # 结果投递抽独立函数(与 shell handle_shell_completion 对称) — 小欧 2026-12-06
                 try:
@@ -598,13 +598,13 @@ async def _execute_background_delegate(
     _rec = TaskRecord(
         task_key=f"delegate:{delegate_id}", kind=KIND_DELEGATE,
         owner_task_id=parent_task_id, session_id=session_id,
-        label=description[:200],
+        label=_delegate_label(config, description, prompt),
         deadline=time.monotonic() + _effective_timeout(config),
         handle=None)
     _rec.cancel = lambda: _task_box[0].cancel() if _task_box else None   # 看护回调: task 建好后可用
     _rec.event_fields = {
-        # 开始事件内容进 payload(label + 定位冗余); 状态事件无内容=null; 终态二级经 event_extra 进 payload
-        EVENT_TASK_STARTED: {"label": description[:200], "delegate_id": delegate_id},
+        # 开始事件内容只放 label 条目表进 payload; 状态事件无内容=null; 终态字段一律进 result 条目
+        EVENT_TASK_STARTED: {"label": _delegate_label(config, description, prompt)},
     }
     from app.services.task.subagent_step_reader import sample_delegate_runtime
     _sample_cursor: Dict[str, Any] = {}

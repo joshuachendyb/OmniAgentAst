@@ -4,6 +4,7 @@
  * 编辑历史: 2026-11-03 小欧 - 新建: 合并收口 getMergedRunningTasks, 消费收口 useMergedRunningTasks, 拉取单飞。
  * 编辑历史: 2026-12-13 小欧 - RunningTaskView 补 user_input_preview(目标对象预览, 后端截断); 内存新任务无正文时为空串走短ID回退 — 小欧-2026-12-13
  * 编辑历史: 2026-12-13 小欧 - created_at 可空承接: Date.parse 入参补 ?? ''(后端库列可空缺失为 null, 解析 NaN 走 startedAt=0 未知口径) — 小欧-2026-12-13
+ * 编辑历史: 2026-12-16 小欧 - 在跑任务集合键对齐后端 items
  */
 
 import { useSyncExternalStore } from 'react';
@@ -68,7 +69,7 @@ export function refreshRunningTasks(): Promise<void> {
   inflight = sessionApi
     .listRunningTasks()
     .then((r) => {
-      const next = (r.tasks ?? []).map(toView);
+      const next = (r.items ?? []).map(toView);
       // 快照时刻必须先落: 合并判据"内存任务是否新于本快照"依赖它, 与内容是否变化无关
       snapshotAt = at;
       if (sameTasks(current, next)) return;

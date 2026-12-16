@@ -40,6 +40,7 @@
 // 编辑历史: 2026-12-13 小欧 - RunningTask 补 user_input_preview(后端服务端截断的目标对象预览); updated_at 保留供后续优化 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - RunningTask created_at/updated_at 改 string|null: 后端 RunningTaskItem 两列可空(库列可空缺失为 null), 前端类型须同口径 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - RunningTask 改 extends ChatTaskRowBase(task.api 单源基座): 上一行两处重抄可空时间列作废, 基座四字段全站只定义一次, 本型仅补 session_id/user_input_preview 两投影私有字段 — 小欧-2026-12-13
+// 编辑历史: 2026-12-16 小欧 - 集合键统一 items/count, 单条资源 data 直给对象(删 task 包层)
 
 import api, { dedupeGet } from './client';
 import type { ExecutionStep } from '@/types/execution';
@@ -81,9 +82,10 @@ export interface RunningTask extends ChatTaskRowBase {
   user_input_preview: string;
 }
 
+/** 2026-12-16 小欧 - 集合键统一 items/count(原 total/tasks 删除, 与 bg-tasks 快照同词) */
 export interface RunningTasksResponse {
-  total: number;
-  tasks: RunningTask[];
+  count: number;
+  items: RunningTask[];
 }
 
 export interface ApiMessage {
@@ -473,13 +475,14 @@ export const sessionApi = {
   // 2026-11-03 小欧 - 单任务状态轻量读口(前端退订后每 60s 后台复核专用): 只读单行,
   //   替代拉整会话任务正文的 /sessions/{id}/tasks; task 为 null 表示该任务行不存在(=已结束, 常态非异常)
   // 2026-12-13 小欧 - 全链路整改: 统一外壳 {success,message,data}, 本口读 data.task — 小欧-2026-12-13
+  // 2026-12-16 小欧 - 单条资源直给: data 即任务对象(无则 null), 删 {task} 包层
   getTaskStatus: async (taskId: string): Promise<RunningTask | null> => {
     const response = await api.get<{
       success: boolean;
       message: string;
-      data: { task: RunningTask | null };
+      data: RunningTask | null;
     }>(`/sessions/tasks/${encodeURIComponent(taskId)}`);
-    return response.data.data.task;
+    return response.data.data;
   },
 
   // 2026-11-13 小欧 - 会话任务产出物清单(「本会话产物」唯一真源): 读 chat_tasks.artifacts,

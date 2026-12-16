@@ -37,6 +37,7 @@
 # 2026-12-13 小欧 - RunningTaskItem 补目标对象字段 user_input_preview(服务端截断80字); updated_at 保留供前端后续优化, 不删
 # 2026-12-13 小欧 - RunningTaskItem created_at/updated_at 改 Optional: chat_tasks 两列可空(历史/异常行缺值), 必填 str 会在 /tasks/running 的 response_model 处 500, 改可空容错 — 小欧-2026-12-13
 
+# 2026-12-14 小欧 - 任务只读接口集合键统一 items/count(原 tasks/total 删除, 与 bg-tasks 快照同词); 单任务状态 data 直给对象(删 task 包层, 不存在为 null)
 
 """
 sessions — 会话API路由薄壳 (A7 后路由+DTO 调 session_service)
@@ -81,8 +82,9 @@ class RunningTaskItem(BaseModel):
 
 
 class RunningTasksData(BaseModel):
-    total: int = Field(default=0, description="tasks 条数")
-    tasks: List[RunningTaskItem] = Field(default_factory=list, description="在跑任务行")
+    """在跑任务集合 data: 与 bg-tasks 快照同形(items 集合 + count 条数), 无分页故不用 total。"""
+    count: int = Field(default=0, description="items 条数")
+    items: List[RunningTaskItem] = Field(default_factory=list, description="在跑任务行")
 
 
 class RunningTasksResponse(BaseModel):
@@ -91,22 +93,19 @@ class RunningTasksResponse(BaseModel):
     data: RunningTasksData = Field(default_factory=RunningTasksData, description="在跑任务数据")
 
 
-class TaskStatusData(BaseModel):
-    task: Optional[RunningTaskItem] = Field(default=None, description="单任务行; 不存在为 null")
-
-
 class TaskStatusResponse(BaseModel):
     success: bool = Field(default=True, description="是否成功")
     message: str = Field(default="ok", description="提示信息")
-    data: TaskStatusData = Field(default_factory=TaskStatusData, description="单任务状态数据")
+    data: Optional[RunningTaskItem] = Field(
+        default=None, description="单任务行; 不存在为 null(直给对象, 不再包一层 task)")
 
 
 class SessionTasksData(BaseModel):
-    """会话任务列表 data: tasks 为 storage 全量任务行投影(dict 透传, 前端 SessionTaskItem 同源)。"""
+    """会话任务列表 data: items 为 storage 全量任务行投影(dict 透传, 前端 SessionTaskItem 同源)。"""
 
     session_id: str = Field(..., description="会话 id")
-    total: int = Field(default=0, description="任务总数")
-    tasks: List[Dict[str, Any]] = Field(default_factory=list, description="任务行列表")
+    count: int = Field(default=0, description="items 条数")
+    items: List[Dict[str, Any]] = Field(default_factory=list, description="任务行列表")
     latest_task_id: Optional[str] = Field(default=None, description="最新任务 id")
 
 
@@ -174,16 +173,16 @@ def list_running_tasks_endpoint():
     前端只在挂载/窗口聚焦/列表重载时各调一次, 不做轮询。外壳统一 {success,message,data} — 小欧-2026-12-13"""
     with db.get_conn("chat") as conn:
         tasks = list_running_tasks(conn)
-    return api_success(data={"total": len(tasks), "tasks": tasks})
+    return api_success(data={"count": len(tasks), "items": tasks})
 
 
 @router.get("/sessions/tasks/{task_id}", response_model=TaskStatusResponse)
 def get_task_status_endpoint(task_id: str):
     """单任务状态轻量读口(退订后 60s 后台复核专用): task_id 为 UNIQUE, 单行读, 只带截断预览不拉任务全文。 — 小欧-2026-11-03, 小欧-2026-12-13
-    任务行不存在返回 data.task=null 而非 404 —— 前端据此落 idle, "已结束"是常态不是异常。外壳统一 {success,message,data} — 小欧-2026-12-13"""
+    任务行不存在返回 data=null 而非 404 —— 前端据此落 idle, "已结束"是常态不是异常。外壳统一 {success,message,data} 且 data 直给对象 — 小欧-2026-12-13"""
     with db.get_conn("chat") as conn:
         task = get_task_status(conn, task_id)
-    return api_success(data={"task": task})
+    return api_success(data=task)
 
 
 @router.get("/sessions/{session_id}/tasks", response_model=SessionTasksResponse)
@@ -192,7 +191,7 @@ def list_session_tasks_endpoint(session_id: str):
     2026-08-30 小欧 会话响应增强 v1.103: 响应新增 latest_task_id(配合 storage 三元组返回, 排序一义后锚点解耦)。外壳统一 {success,message,data} — 小欧-2026-12-13"""
     with db.get_conn("chat") as conn:
         tasks, total, latest_task_id = list_session_tasks(conn, session_id)
-    return api_success(data={"session_id": session_id, "total": total, "tasks": tasks, "latest_task_id": latest_task_id})
+    return api_success(data={"session_id": session_id, "count": total, "items": tasks, "latest_task_id": latest_task_id})
 
 
 @router.get("/sessions/{session_id}/artifacts")

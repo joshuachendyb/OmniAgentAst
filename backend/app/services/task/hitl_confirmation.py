@@ -44,6 +44,7 @@
 # 2026-12-13 小欧 - 事件名与清理节拍常量收口至 task_constant 单源(与 question 同名同值双源已消), 本模块改导入复用
 # 2026-12-13 小欧 - pending 项 path 恒空修复: paths 收敛删除 path 字段后 list 仍取 entry.path 恒空,
 #   改由 paths 单源派生(path 取首项, paths 下发全量); create 广播同由已存 paths 派生, 只传 paths 的调用方不再丢路径 — 小欧-2026-12-13
+# 2026-12-14 小欧 - task_constant 导入多行化整理(无逻辑变更)
 """
 hitl_confirmation — HITL人工确认机制(业务逻辑层)
 
@@ -68,7 +69,11 @@ from app.constants import HITL_TIMEOUT as _D_HITL_TIMEOUT
 from app.constants import MAX_PENDING_CONFIRMATIONS as _D_MAX_CONFIRM
 from app.logger import logger
 from app.services.task.event_bus import publish_for_task  # 商量 2026-11-24: HITL 待处理广播
-from app.services.task.task_constant import EVENT_HITL_PENDING, EVENT_HITL_SETTLED, _CLEANUP_INTERVAL  # 2026-12-13 小欧 - 收口至 task_constant 单源
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    _CLEANUP_INTERVAL,
+    EVENT_HITL_PENDING,
+    EVENT_HITL_SETTLED,
+)
 from app.services.task.task_runtime import check_cancelled
 
 

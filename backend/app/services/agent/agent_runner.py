@@ -223,6 +223,7 @@
 # 2026-12-11 小欧 - 整改: 并发闸门阀值唯一真源改述为 hub.capacity(chat)(即 tuning.concurrency.task_hub_kind_max.chat),
 #   get_max_concurrent_tasks/agent.max_concurrent_tasks 旧键已删(禁 backward), 历史行原文保留不删 — 小欧-2026-12-11
 # 2026-12-13 小欧 - chat kind 常量收口至 task_constant 单源, 本模块改导入复用(登记逻辑不变)
+# 2026-12-14 小欧 - chat 任务 label 改条目表(消息, 截断 200), 开始事件 event_fields 与快照同源
 # 2026-12-15 小欧 - _build_history_context 改委托 history_loader.load_anchor_delta(start/final 共用取数口径); 终态落库后登记 final 压缩(register_final_compaction, 唯一触发点)
 # 2026-12-15 小欧 - 按共享取数口径整改: _build_history_context 改调 db_ops.load_anchor_delta 闭包(start 上界权威 uid, 不直依赖 chat 取数); final 登记移回 react_loop._finalize_cycle 单点, 本层不再登记 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 二次核查整改: load_anchor_delta 改 dict 口径同步读键; final 登记自 react_loop 收尾移回本层终态落库成功后单点(_finalize_cycle 时末步与最终答复未落库, 异步拼装查 DB 必缺尾) — 小欧-2026-12-15
@@ -273,11 +274,15 @@ from app.services.chat.storage import (
 from app.services.chat.stream_event_journal import (
     append as journal_append,  # 直连兜底注入 Journal sink
 )
-from app.services.task.task_constant import KIND_CHAT  # 2026-12-13 小欧 - 收口至 task_constant 单源
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    EVENT_TASK_STARTED,
+    KIND_CHAT,
+)
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 治理台账/终态/取消看护
     TaskRecord,
     hub,
 )
+from app.services.task.task_payload import field  # 2026-12-16 - label 条目表统一构造
 from app.services.task.task_registry import (
     claim_agent_task_for_cancel,  # 2026-12-05 小欧: 取消回调内幂等领取 agent 句柄
     set_agent_task,
@@ -484,11 +489,14 @@ async def run_agent_in_background(
             except Exception as _e:
                 logger.warning(f"[Runner] chat 取消关闭 LLM 连接失败(task={task_id}): {_e!r}")
 
+    # chat 的 label 与 shell/delegate 同规: 条目表 {键: {name, value}}, 快照与 started 帧同源
+    _chat_label = {"last_message": field("消息", (last_message or "")[:200])}
     _hub_rec = TaskRecord(
         task_key=f"chat:{task_id}", kind=KIND_CHAT,
         owner_task_id=task_id, session_id=session_id,
-        label=(last_message or "")[:200], can_pause=True, deadline=None)
+        label=_chat_label, can_pause=True, deadline=None)
     _hub_rec.cancel = _cancel_chat
+    _hub_rec.event_fields = {EVENT_TASK_STARTED: {"label": _chat_label}}
     hub.register(_hub_rec, handle=_self_task)
     if is_cancel_requested(task_id):      # 排队期已取消: 登记后立即补取消, 保证看护存在
         hub.cancel(task_key=f"chat:{task_id}")

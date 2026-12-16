@@ -20,6 +20,7 @@
 # 2026-12-13 小欧 - 全链路整改: 校验门下沉 publish 本体(直调旁路一并执法, 事实键白名单精确匹配+payload 子槽形状, 违约拒发记错不分配 id); publish/publish_event/publish_for_task 形参 payload 更名 data(data=整包信封, payload 仅为其中子槽, 消四义混用) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名/事实键白名单/必落库集合/保活间隔/队列标记常量收口至 task_constant 单源, 本模块改导入复用(校验逻辑不变)
 # 2026-12-13 小欧 - publish_for_task 形参 payload 改名 extra(实际语义=并入 data 顶层的额外键, HITL 传 {"payload":{...}} 得内容子槽), 消形参名与内容子槽撞义 — 小欧-2026-12-13
+# 2026-12-14 小欧 - 信封校验: 事实键须齐全且不超事实+控制面键(心跳可带 hb_seq); task_ended payload 严格 result/runtime 两槽并校验条目表, 心跳 payload 只允许 runtime
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -51,6 +52,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名�
     _Q_STOP,
     _SUB_QUEUE_MAX,
     _WORKER_ENV_VARS,
+    EVENT_CONTROL_KEYS,
     EVENT_FACT_KEYS,
     EVENT_TASK_ENDED,
     EVENT_TASK_FINAL_SUMMARY,
@@ -58,6 +60,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名�
     FINAL_SUMMARY_STATUSES,
     PERSISTED_EVENT_TYPES,
 )
+from app.services.task.task_payload import validate_entries
 
 # 队列上限/保活间隔/worker 环境变量面/队列标记均已收口至 task_constant(2026-12-13), 本模块导入复用
 
@@ -81,16 +84,17 @@ def assert_single_worker() -> None:
 
 
 def validate_event_envelope(event_type: str, data: Any) -> bool:
-    """统一信封执法: 业务六事件事实键精确匹配 + payload 为 None/dict;
-    task_ended 的 payload 必含 result(dict) 与 runtime(None/dict) 两子槽。
-    未知事件类型只要求 data 为 dict 且 payload 键(若有)形状合法。 — 小欧-2026-12-13"""
+    """统一信封执法: 业务事件事实键齐全且不超事实+控制面键, payload 为 None/dict;
+    task_ended 的 payload 只含 result/runtime 两子槽且均为条目表; 心跳 payload 只含 runtime。
+    未知事件类型只要求 data 为 dict 且 payload 键(若有)形状合法。 — 小欧-2026-12-14"""
     if not isinstance(data, dict):
         return False
     fact_keys = EVENT_FACT_KEYS.get(event_type)
     if fact_keys is None:
         payload = data.get("payload")
         return payload is None or isinstance(payload, dict)
-    if set(data.keys()) != fact_keys:
+    allowed = fact_keys | EVENT_CONTROL_KEYS.get(event_type, frozenset())
+    if not fact_keys <= set(data.keys()) <= allowed:
         return False
     payload = data["payload"]
     if payload is not None and not isinstance(payload, dict):
@@ -98,15 +102,18 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
     if event_type == EVENT_TASK_FINAL_SUMMARY:
         if data.get("status") not in FINAL_SUMMARY_STATUSES:
             return False
+    if event_type == EVENT_TASK_HEARTBEAT:
+        if payload is not None:
+            if set(payload.keys()) - {"runtime"}:
+                return False
+            if payload.get("runtime") is not None and not validate_entries(payload["runtime"]):
+                return False
     if event_type == EVENT_TASK_ENDED:
-        if not isinstance(payload, dict):
+        if not isinstance(payload, dict) or set(payload.keys()) != {"result", "runtime"}:
             return False
-        if not isinstance(payload.get("result"), dict):
+        if not validate_entries(payload["result"]):
             return False
-        if "runtime" not in payload:
-            return False
-        runtime = payload["runtime"]
-        if runtime is not None and not isinstance(runtime, dict):
+        if payload["runtime"] is not None and not validate_entries(payload["runtime"]):
             return False
     return True
 

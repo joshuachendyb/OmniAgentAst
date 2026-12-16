@@ -19,6 +19,9 @@
 #   payload 一律置 null 不造假; delegate 序列化省略 artifacts/summary 的 None 但保留 current — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 子模型 extra=ignore 改 forbid(GET 与 SSE 同口径严格+可见, 采样器漂移大声失败不再静默剥字段); 未知 kind payload 不再静默置 null, 改记 error 留痕后置 null — 小欧-2026-12-13
 # 2026-12-13 小欧 - 子模型字段集与 task_constant.RUNTIME_PAYLOAD_KEYS 导入期断言守恒(漂移在启动期大声失败); 键集真源收口至 task_constant
+# 2026-12-14 小欧 - 后台任务载荷整改: 新增 BgTaskField 条目 {name?, value}, 子模型各字段改条目;
+#   payload 改统一两槽 BgTaskPayload{runtime, result}, runtime 按 kind 收严; 删 BgTaskResult(改条目表);
+#   快照 label 改条目表、result 改条目表; output_lines 正名 sampled_lines; delegate 删 summary(归 result)
 
 """
 models — 从 chat_router.py 拷出
@@ -28,7 +31,7 @@ models — 从 chat_router.py 拷出
 
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.logger import logger
 
@@ -92,15 +95,23 @@ class ChatRequest(BaseModel):
                                           description="输入框引用条目列表(当轮有效, 不入库; 上限 20 条)")
 
 
-class BgTaskShellPayload(BaseModel):
-    """shell 运行期采样子形状(与 _sample_shell_runtime 及前端 BgTaskRuntimePayloadShell 对齐)。"""
+class BgTaskField(BaseModel):
+    """载荷条目 {name?, value}: name 只是显示标记(有则 UI 可渲染), 逻辑读取一律 value。"""
     model_config = ConfigDict(extra="forbid")
 
-    output_bytes: int = Field(default=0, description="输出总字节数")
-    output_lines: int = Field(default=0, description="采样段行数(截断时为下界)")
-    tail: str = Field(default="", description="输出尾部文本(限长)")
-    truncated: bool = Field(default=False, description="尾部是否被采样上限截断")
-    exit_code: Optional[int] = Field(default=None, description="退出码, 运行中为 null")
+    name: Optional[str] = Field(default=None, description="中文显示名, 无则仅逻辑消费")
+    value: Any = Field(default=None, description="条目值(任意 JSON)")
+
+
+class BgTaskShellPayload(BaseModel):
+    """shell 运行期采样条目表(与 _sample_shell_runtime 及前端 BgTaskRuntimePayloadShell 对齐)。"""
+    model_config = ConfigDict(extra="forbid")
+
+    output_bytes: BgTaskField = Field(default_factory=BgTaskField, description="输出总字节数")
+    sampled_lines: BgTaskField = Field(default_factory=BgTaskField, description="采样段行数(截断时为下界)")
+    tail: BgTaskField = Field(default_factory=BgTaskField, description="输出尾部文本(限长)")
+    truncated: BgTaskField = Field(default_factory=BgTaskField, description="尾部是否被采样上限截断")
+    exit_code: BgTaskField = Field(default_factory=BgTaskField, description="退出码, 运行中为 null")
 
 
 class BgTaskDelegateCurrent(BaseModel):
@@ -113,18 +124,15 @@ class BgTaskDelegateCurrent(BaseModel):
 
 
 class BgTaskDelegatePayload(BaseModel):
-    """delegate 运行期二级采样子形状(与 sample_delegate_runtime 及前端类型对齐)。
-
-    summary 仅 /result 端点并入时出现; 心跳/current 采样不带, 序列化时省略其 None。"""
+    """delegate 运行期二级采样条目表(与 sample_delegate_runtime 及前端类型对齐)。"""
     model_config = ConfigDict(extra="forbid")
 
-    llm_call_count: int = Field(default=0, description="LLM 调用次数")
-    tool_calls: int = Field(default=0, description="工具调用次数")
-    tool_chain: List[str] = Field(default_factory=list, description="工具链(去重保序)")
-    current: Optional[BgTaskDelegateCurrent] = Field(default=None, description="当前步, 无为 null")
-    artifacts: Optional[List[str]] = Field(default=None, description="产物路径, 无则省略")
-    status: str = Field(default="", description="子智能体状态串")
-    summary: Optional[str] = Field(default=None, description="终态摘要, 仅 /result并入")
+    llm_call_count: BgTaskField = Field(default_factory=BgTaskField, description="LLM 调用次数")
+    tool_calls: BgTaskField = Field(default_factory=BgTaskField, description="工具调用次数")
+    tool_chain: BgTaskField = Field(default_factory=BgTaskField, description="工具链(去重保序)")
+    current: BgTaskField = Field(default_factory=BgTaskField, description="当前动作, 无为 null")
+    artifacts: BgTaskField = Field(default_factory=BgTaskField, description="产物路径, 无则为 null")
+    status: BgTaskField = Field(default_factory=BgTaskField, description="子智能体状态串")
 
 
 # 2026-12-13 小欧 - 子模型字段集与 RUNTIME_PAYLOAD_KEYS 导入期断言守恒: 漂移在导入期大声失败, 不靠运行期静默剔除; 类型表键集一并守恒 — 小欧-2026-12-13
@@ -137,9 +145,14 @@ assert (set(BgTaskDelegateCurrent.model_fields)
         == NESTED_RUNTIME_KEYS[KIND_DELEGATE]["current"])
 
 
-class BgTaskResult(BaseModel):
-    ref: str = Field(default="", description="结果引用")
-    summary: str = Field(default="", description="结果摘要")
+class BgTaskPayload(BaseModel):
+    """统一载荷两槽: runtime(流式采样, 可 null)与 result(一次性终态, 运行期为 null)。"""
+    model_config = ConfigDict(extra="forbid")
+
+    runtime: Optional[Union[BgTaskShellPayload, BgTaskDelegatePayload]] = Field(
+        default=None, description="按 kind 判别的运行采样条目表; 采不到为 null")
+    result: Optional[Dict[str, BgTaskField]] = Field(
+        default=None, description="终态结果条目表; 运行期为 null")
 
 
 class BgTaskItem(BaseModel):
@@ -148,16 +161,18 @@ class BgTaskItem(BaseModel):
     kind: str = Field(..., description="chat|shell|delegate")
     owner_task_id: Optional[str] = Field(default=None, description="归属会话任务 id")
     session_id: Optional[str] = Field(default=None, description="归属会话 id, root 任务可为空")
-    label: str = Field(default="", description="展示名")
+    label: Dict[str, BgTaskField] = Field(default_factory=dict, description="展示名条目表")
     state: str = Field(default="", description="当前状态")
     reason: str = Field(default="", description="终态原因, 运行中为空")
     started_at_iso: str = Field(default="", description="开始时间(ISO)")
     finished_at_iso: Optional[str] = Field(default=None, description="终态时间(ISO), 未终态为 null")
-    result: BgTaskResult = Field(default_factory=BgTaskResult, description="终态结果入口")
+    result: Dict[str, BgTaskField] = Field(
+        default_factory=lambda: {"ref": BgTaskField(), "summary": BgTaskField()},
+        description="终态结果条目表(运行期为缺省空条目)")
 
 
 class BgTaskRuntimeState(BaseModel):
-    """单条运行态外壳(与 task_heartbeat.data 同构, 不带 hb_seq): 恒定字段 + 单一 payload。"""
+    """单条运行态外壳(与 task_heartbeat.data 同构, 不带 hb_seq): 恒定字段 + 统一两槽 payload。"""
     task_id: str = Field(..., description="任务本地 id")
     kind: str = Field(..., description="chat|shell|delegate")
     owner_task_id: Optional[str] = Field(default=None, description="归属会话任务 id")
@@ -165,39 +180,31 @@ class BgTaskRuntimeState(BaseModel):
     state: str = Field(default="", description="当前状态")
     elapsed_s: float = Field(default=0.0, description="已运行秒数")
     heartbeat_interval_s: float = Field(default=20.0, description="当前心跳间隔(秒)")
-    payload: Optional[Union[BgTaskShellPayload, BgTaskDelegatePayload]] = Field(
-        default=None, description="按 kind 判别的运行采样子模型(shell/delegate 字段由本模型单源约束); 采不到为 null")
+    payload: Optional[BgTaskPayload] = Field(
+        default=None, description="两槽载荷: runtime 按 kind 收严子模型; 采不到为 null")
 
     @model_validator(mode="before")
     @classmethod
     def _payload_by_kind(cls, value: Any) -> Any:
-        """按 kind 把采样 dict 收严为对应子模型; 未知 kind 置 null 不造假 — 小欧 2026-12-13。"""
-        if isinstance(value, dict) and isinstance(value.get("payload"), dict):
-            data = dict(value)
-            kind = data.get("kind")
-            raw = data["payload"]
-            if kind == "shell":
-                data["payload"] = BgTaskShellPayload.model_validate(raw)
-            elif kind == "delegate":
-                data["payload"] = BgTaskDelegatePayload.model_validate(raw)
-            else:
-                # 未知 kind 不静默吞: 记错留痕后置 null(新 kind 漏登记模型时大声失败) — 小欧-2026-12-13
-                logger.error(f"[BgTaskRuntimeState] 未知 kind={kind!r} 的 payload 置 null, task_id={data.get('task_id')}")
-                data["payload"] = None
+        """按 kind 把 runtime 收严为对应子模型; 未知 kind 置 null 不造假 — 小欧 2026-12-14。"""
+        if not isinstance(value, dict) or not isinstance(value.get("payload"), dict):
+            return value
+        data = dict(value)
+        payload = dict(data["payload"])
+        kind = data.get("kind")
+        raw = payload.get("runtime")
+        if raw is None:
             return data
-        return value
-
-    @field_serializer("payload", when_used="json")
-    def _serialize_payload(self, payload: Any) -> Any:
-        """shell 全字段原样(含 exit_code=null); delegate 省略 artifacts/summary 的 None,
-        但 current 恒显式输出(含 null), 与前端必填口径一致 — 小欧 2026-12-13。"""
-        if payload is None:
-            return None
-        if isinstance(payload, BgTaskShellPayload):
-            return payload.model_dump()
-        out = payload.model_dump(exclude_none=True)
-        out["current"] = payload.current.model_dump() if payload.current is not None else None
-        return out
+        if kind == "shell":
+            payload["runtime"] = BgTaskShellPayload.model_validate(raw)
+        elif kind == "delegate":
+            payload["runtime"] = BgTaskDelegatePayload.model_validate(raw)
+        else:
+            # 未知 kind 不静默吞: 记错留痕后置 null(新 kind 漏登记模型时大声失败) — 小欧-2026-12-14
+            logger.error(f"[BgTaskRuntimeState] 未知 kind={kind!r} 的 runtime 置 null, task_id={data.get('task_id')}")
+            payload["runtime"] = None
+        data["payload"] = payload
+        return data
 
 
 class BgTasksData(BaseModel):
@@ -218,3 +225,20 @@ class BgTaskRuntimeResponse(BaseModel):
     message: str = Field(default="ok", description="提示信息")
     data: Optional[BgTaskRuntimeState] = Field(
         default=None, description="运行态对象; 无台账为 null")
+
+
+class BgTaskToolCancelData(BaseModel):
+    """工具级取消回执数据: 只反映 Hub 台账, 不碰 chat 台账。"""
+    task_key: str = Field(default="", description="被操作的后台任务键(kind:id)")
+    state: str = Field(default="", description="操作后台账状态, 无记录为空")
+    matched: int = Field(default=0, description="命中的台账条目数")
+    requested: int = Field(default=0, description="本次新发起取消数")
+    already_requested: int = Field(default=0, description="此前已请求取消数")
+    already_terminal: int = Field(default=0, description="已终态无需取消数")
+
+
+class BgTaskToolCancelResponse(BaseModel):
+    success: bool = Field(default=True, description="是否成功")
+    message: str = Field(default="ok", description="提示信息")
+    data: Optional[BgTaskToolCancelData] = Field(
+        default=None, description="取消回执; 参数不合法时为 null")
