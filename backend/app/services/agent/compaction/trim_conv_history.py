@@ -26,10 +26,11 @@
 不做的事(SRP):
   - 不判断"要不要裁"(信号计算归 MessageBuilder._trim_signal);
   - 不守冷却、不写 _trimmed_this_round 等标志位、不打业务日志(归 MessageBuilder.trim_history);
-  - 不读配置(出口预算与保护轮数由调用方解析后传入)。
+  - 不读配置(出口预算与保护轮数由调用方解析后传入); 仅丢轮方法开关在函数内读 tuning.trim.valuable_discard_enabled(北京老陈令: 配置在 trim_history 代码内使用) — 小欧-2026-12-16。
 """
 from typing import Dict, List, Tuple
 
+from app.config import get_config
 from app.services.agent.agent_utils import CHARS_PER_TOKEN
 from app.services.agent.compaction.assembler import remove_dangling_tool_calls
 from app.services.agent.compaction.prune import (
@@ -54,7 +55,7 @@ def estimate_tokens(messages: List[Dict]) -> int:
 
 def trim_history(messages: List[Dict], exit_budget: int,
                  keep_recent_rounds: int, trim_base_limit: int,
-                 *, progressive: bool = True, use_valuable: bool = True) -> Tuple[List[Dict], bool]:
+                 *, progressive: bool = True, use_valuable=None) -> Tuple[List[Dict], bool]:
     """循环删除最旧工具轮直到不高于出口预算, 保护区不动 — 小欧 2026-12-12
 
     适用场景: loop 裁剪的真删动作(由 MessageBuilder.trim_history 在信号触发且冷却放行后调用)。
@@ -63,7 +64,8 @@ def trim_history(messages: List[Dict], exit_budget: int,
           keep_recent_rounds 最近 N 个 FC 工具轮的硬保护轮数;
           trim_base_limit 预算基准 token 数(粗估超过即真溢窗, 此时保护区再大也必须裁队列防 400);
           progressive 是否先走三级渐进(默认 True; False 回退纯最旧删除);
-          use_valuable 丢轮方法选择(默认 True=③价值丢轮; False=跳过③走④最旧删除; ①②不受影响)。
+          use_valuable 丢轮方法选择(None=函数内读 tuning.trim.valuable_discard_enabled, 缺省 True;
+          True=③价值丢轮; False=跳过③走④最旧删除; ①②不受影响)。
     输出: (新列表, did_trim); did_trim=False 表示原样保留(调用方可保留原历史且不复位冷却)。
     前置条件: 无; 空列表直接返回 ([], False)。
     渐进(默认 True, 守卫之后): 队列依次①切详情+截参数(不丢轮)②压 content(不丢轮)
@@ -114,6 +116,8 @@ def trim_history(messages: List[Dict], exit_budget: int,
             else:
                 # ③ 价值丢轮(budget=出口−头部, 保护区不计入, 统一尺; 成对保护做在函数内, 防悬空答复) — 小欧-2026-12-16
                 queue_budget = exit_budget - head_tokens
+                if use_valuable is None:
+                    use_valuable = bool(get_config().get('tuning.trim.valuable_discard_enabled', True))  # 开关在函数内读(北京老陈令) — 小欧-2026-12-16
                 if use_valuable and queue_budget > 0:
                     # 跨界对子判定: 队列末段用户在全量 working 中的段若最终答复落在保护区, 告知函数保护其 user — 小欧-2026-12-16
                     _boundary = False

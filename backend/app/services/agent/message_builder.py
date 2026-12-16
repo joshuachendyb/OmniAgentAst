@@ -794,8 +794,7 @@ class MessageBuilder:
 
             exit_budget = trim_exit_budget(self.MAX_CONTEXT_TOKENS)  # min(队列预算, 触发线上限×系数²) — 小欧-2026-12-12
             working, did_trim = trim_history(
-                self.conversation_history, exit_budget, self._keep_recent_rounds, trim_base,
-                use_valuable=bool(get_config().get('tuning.trim.valuable_discard_enabled', True)))  # 设置页开关: 开=③价值丢轮 关=④最旧删除 — 小欧-2026-12-16
+                self.conversation_history, exit_budget, self._keep_recent_rounds, trim_base)
             if did_trim:
                 self.conversation_history = working
                 self._trim_cooldown.mark_compacted()
