@@ -1,7 +1,7 @@
 1.18.11
-发布时间: 2026-12-16 08:39:31 - OmniAgent-2026-12-16
+发布时间: 2026-12-16 10:24:50 - OmniAgent-2026-12-16
 
-## 1.18.11汇总 从上一个 tag v1.18.10(2026-12-15)以来全部 11 个 commit(feat 3 / fix 6 / docs 1 / refactor 1); 本批主线: ①final 增量压缩全链路落地: 判定改转载后整段合取(锚点后下一任务首起)、三态证据源、超窗判定线改裸窗口 ctx(取消调节系数)、三级 feed(切详情→参数截断→按价值丢轮)逐级复算留痕、生成写回前加往次标签、独立活客户端治终态快照已关闭、调用前工作同步前置(prepare 拆出, 后台只剩 LLM+写回); ②final 九项整改: salient 线性化根治长串挂死、三步 feed 参数截断保轮、段落行首校验、content 空值归一、reasoning 保留、source 计数含参数、损坏 JSON 留痕与 legacy 合并、save_final 条件写、删 has_final 冗余形参; ③终步摘要状态通知与前端展示: chat_tasks 状态两列、task_final_summary 唤醒事件不落库防回放误弹、任务列表 SVG 徽标、失败提示收口本会话且页面可见时弹、登记返 None 回 skipped、重启清扫 pending 转 skipped、状态列默认空串、写回让位标 done; ④摘要模板与规格: loop 模板七段改五段、段数可变、spec 读取链统一校验构建、loop 兜底常量与 start 分叉、段名 Task Goals 改 Expired Task Goals(txt 可改、兜底冻结不随 txt 动); ⑤取消提示收口(删「正在取消任务」info 叠弹, 只保留成功/失败结果提示); ⑥文档 [26] 多轮订正、[27] 评估说明与 [28] 状态通知方案新增; ⑦测试夹具与生产 schema 对齐(conftest 补 owner 三列与 task_summary 及状态两列, 摘要假数据段名改运行时动态生成不绑死 txt)
+## 1.18.11汇总 从上一个 tag v1.18.10(2026-12-15)以来全部 12 个 commit(feat 3 / fix 6 / docs 1 / refactor 2); 本批主线: ①final 增量压缩全链路落地: 判定改转载后整段合取(锚点后下一任务首起)、三态证据源、超窗判定线改裸窗口 ctx(取消调节系数)、三级 feed(切详情→参数截断→按价值丢轮)逐级复算留痕、生成写回前加往次标签、独立活客户端治终态快照已关闭、调用前工作同步前置(prepare 拆出, 后台只剩 LLM+写回); ②final 九项整改: salient 线性化根治长串挂死、三步 feed 参数截断保轮、段落行首校验、content 空值归一、reasoning 保留、source 计数含参数、损坏 JSON 留痕与 legacy 合并、save_final 条件写、删 has_final 冗余形参; ③终步摘要状态通知与前端展示: chat_tasks 状态两列、task_final_summary 唤醒事件不落库防回放误弹、任务列表 SVG 徽标、失败提示收口本会话且页面可见时弹、登记返 None 回 skipped、重启清扫 pending 转 skipped、状态列默认空串、写回让位标 done; ④摘要模板与规格: loop 模板七段改五段、段数可变、spec 读取链统一校验构建、loop 兜底常量与 start 分叉、段名 Task Goals 改 Expired Task Goals(txt 可改、兜底冻结不随 txt 动); ⑤取消提示收口(删「正在取消任务」info 叠弹, 只保留成功/失败结果提示); ⑥文档 [26] 多轮订正、[27] 评估说明与 [28] 状态通知方案新增; ⑦测试夹具与生产 schema 对齐(conftest 补 owner 三列与 task_summary 及状态两列, 摘要假数据段名改运行时动态生成不绑死 txt); ⑧终步摘要通知判定收口(删单函数透传文件 finalSummaryNotify, 判定内联 ChatPage 的 task_final_summary 分支, KISS/YAGNI 行为不变)
 
 ### 1.18.11.1 新增功能
 [feat] feat:final_summary.py,agent_runner.py,stream_orchestrator.py,history_loader.py,storage.py,summary_prompt.py,start_step.py,agent_utils.py,react_loop.py,FUNCTIONS.md,[26]Final压缩摘要方案说明 final增量压缩全链路(四条件判定/三态证据源/两级feed/写回本任务行同步登记/start闭包复用同源加载/loop精简兜底/logger全链路留痕)+注释编辑历史清理 - 小欧-2026-12-15
@@ -19,6 +19,7 @@
 ### 1.18.11.3 重构与文档
 [refactor] refactor:summary_prompt.py,summary.py,settings_registry.py,compaction_summary_template_start.txt,compaction_summary_template_loop.txt,config.yaml.example,FUNCTIONS.md,[26]Final压缩摘要方案说明 spec读取链统一校验构建+段数可变/loop模板七改五段/注释准确性全量整改(段名字符集口径+loop键语义订正) - 小欧-2026-12-15
 [docs] docs:[27]opencli适配器是否需要callTextForTask的评估说明,[28]Final压缩摘要状态通知与前端展示方案 新增两份评估与方案文档入仓 - 小欧-2026-12-15
+[refactor] refactor:ChatPage/index.tsx,finalSummaryNotify.ts 删除单函数透传文件finalSummaryNotify判定内联task_final_summary分支(KISS/YAGNI行为不变) - 小欧-2026-12-16
 
 1.18.10
 发布时间: 2026-12-15 07:44:18 - OmniAgent-2026-12-15
