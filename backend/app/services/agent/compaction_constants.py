@@ -72,6 +72,7 @@
   2026-12-12 小欧 新增 TRIM_TRIGGER_MAX_TOKENS(=100000): 大窗口模型(1M/4M)触发线与出口封顶, 可由 tuning.trim.trigger_max_tokens 覆盖(范围 10000-1000000) — 小欧-2026-12-12
   2026-12-14 小欧 SUMMARY_FEED_MAX_CHARS 改名 SUMMARY_TOOL_CONTENT_MAX_CHARS (值不变、配置键不变); 新增 SUMMARY_PREFIX_PREVIOUS/CURRENT 摘要来源前缀常量自 start_step 迁入单一真源 — 小欧-2026-12-14
   2026-12-15 小欧 摘要来源标签改独占一行收尾(北京老陈定): SUMMARY_PREFIX_PREVIOUS/CURRENT 改以冒号空格加换行收尾(标签一行、正文下一行顶格), 渲染形态与旧常量加换行一致
+   2026-12-16 小欧 删除 TRIGGER_MAX_MSGS/USE_SUMMARY_MIN_CHARS 两个零消费常量: 对应备用函数 should_compact_now/use_tool_summary 已删(现役 _trim_signal/compress_long_tool_output 覆盖), 历史条目保留沿革
 """
 # ============================================================
 # A. 压缩/裁剪核心阈值(自 app/constants.py 第4节迁入, 2026-08-17) — 小健
@@ -187,12 +188,6 @@ SUMMARY_MIN_CHARS = 200  # 摘要正文最小字符数(过短一律弃用)
 #       False=全量喂, 保真但每次压缩多烧约 51689 tok。质量存疑时置 False 即刻回退。
 SUMMARY_PRUNE_TOOL_OUTPUT = True  # 默认开(北京老陈 2026-10-07 裁定接入)
 
-# ---- 触发(Trigger) ——————————————————————————————
-# 意义: TRIGGER_MAX_MSGS/大窗口模型下消息数兜底触发阈值(防超大窗口固定比例形同虚设)。
-# 默认值依据: 80 条消息为常规长对话合理上限(14.9.6 K1)。
-# 可选范围: 越小越易触发, 越大越宽松; 建议 50~150。
-TRIGGER_MAX_MSGS = 80  # 窗口触发备用消息数阈值(大窗口模型下消息数兜底触发, 14.9.6 K1)
-
 # ---- 冷却(Cooldown) ——————————————————————————————
 # 意义: COOLDOWN_ROUNDS/压缩后冷却轮次, 防连续轮次反复压缩抖动(尤其 C4 每次 1 次 LLM 调用)。
 # 默认值依据: 2 轮冷却足以避开连续触发又不延迟过度(14.9.6 K2)。2026-12-12 小欧 - 缺省 2→5(北京老陈裁定, 与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
@@ -216,13 +211,6 @@ SPLIT_TURN_MAX_ASSISTANT_CHARS = 4000  # 半轮劈分: 单条消息内容超此�
 #   (只够一行, 摘要 LLM 看不出这是什么); 1/4 与 1/2 分别占 25.4%/45.7%, 1/2 更等于 SUMMARY_TOOL_CONTENT_MAX_CHARS
 #   (摘要 feed 上限) → 压了等于没压。— 小欧-2026-10-31
 TOOL_SUMMARY_HEAD_CHARS = SPLIT_TURN_MAX_ASSISTANT_CHARS // 8  # 超长 tool 输出/参数保首段长度(=4000/8=500)
-
-# ---- 语义替换(use_tool_summary 门槛) ————————————————————
-# 意义: USE_SUMMARY_MIN_CHARS/tool 消息参与"换一行语义摘要"的最小 content 长度门槛。
-# 默认值依据: 300字≈161tok(CHARS_PER_TOKEN=1.86, 2026-10-31 实测值)。低于此长度的观察信息密度高(文件清单/命中数/行数细节),
-#   换成一行模板摘要 token 收益趋零而信息全失(三堂会审实测: 40~80字搜索/读取观察被换成十余字状态行)。
-# 可选范围: 200~800(过低重现信息灭失, 过高使替换通道大面积空转)。
-USE_SUMMARY_MIN_CHARS = 300  # use_tool_summary 最小参与长度门槛(三堂会审修复, 北京老陈定案 2026-10-29)
 
 # ---- FC 轮蒸馏(distill_fc_rounds) ————————————————————————
 # 意义: 把一整轮 FC(assistant 决策 + 全部 tool 结果)折叠成一条索引消息时的参与门槛与各段摘录长度。

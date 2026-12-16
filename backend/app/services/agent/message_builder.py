@@ -390,13 +390,13 @@ class MessageBuilder:
           同一轮的所有tool共用同一个assistant父消息。
         — 小欧 2026-07-12 — 小欧 2026-07-13 防御: 构造/序列化失败也兜底追加最小合法tool消息, 保证工具结果绝不丢失
         — 小健 2026-08-17 (14.9.6 C2 前置): 新增 summary 形参, 工具层 llm_data.summary 透传 stash 为 _summary,
-          供 compaction.use_tool_summary 复用(DRY); 内部标记由 prepare_messages_for_llm 与 _temp_* 同段剥离。
+          供 get_last_tool_summary 死循环纠偏读取; 内部标记由 prepare_messages_for_llm 与 _temp_* 同段剥离。
         """
         try:
             msg = ToolResultMessage(content=content, tool_call_id=tool_call_id)
             d = message_to_dict(msg)
             if summary:
-                d["_summary"] = summary          # 供 compaction.use_tool_summary 读取; 内部标记由 prepare_messages_for_llm 剥离
+                d["_summary"] = summary          # 供 get_last_tool_summary 读取; 内部标记由 prepare_messages_for_llm 剥离
             self.conversation_history.append(d)
             return msg
         except Exception as e:
@@ -408,7 +408,7 @@ class MessageBuilder:
                 "tool_call_id": tool_call_id,
             }
             if summary:
-                d["_summary"] = summary          # 兜底分支同步 stash, 防 use_tool_summary 空转
+                d["_summary"] = summary          # 兜底分支同步 stash, 供 get_last_tool_summary 读取
             self.conversation_history.append(d)
             return None
 

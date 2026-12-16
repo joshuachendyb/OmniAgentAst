@@ -68,7 +68,7 @@ from app.services.agent.message_builder import MessageBuilder
 def preserve_recent_budget(usable_tokens: int) -> int:
     """保尾 token 预算 = min(TAIL_TOKEN_MAX, max(TAIL_TOKEN_MIN, usable*TAIL_TOKEN_RATIO)) — 小健 2026-08-17
 
-    适用场景: 任何需要"保尾 token 预算"处的统一计算(如 split_history_window 算保尾窗口)。
+    适用场景: 任何需要"保尾 token 预算"处的统一计算(如 shrink_to_budget 算保尾窗口)。
     使用方法: 传可用预算 token 数, 返回夹取后的保尾预算。
     输入: usable_tokens 可用预算 token 数。
     输出: int 保尾预算, 范围 [TAIL_TOKEN_MIN=2000, TAIL_TOKEN_MAX=8000]。

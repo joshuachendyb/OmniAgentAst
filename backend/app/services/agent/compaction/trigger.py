@@ -10,47 +10,16 @@
 #   2026-10-25 23:29 小欧 删 CompactionTrigger 类(should_compact 死代码): 全仓零调用方(仅 __init__ 导出), 公式 context_limit×ratio 与 trim_history 新口径 budget_base×ratio 分叉留则埋雷; should_compact_now/CompactionCooldown 保留(预留能力, 不涉 TRIM_TRIGGER_RATIO 公式)
 #   2026-12-13 小欧 冷却初始状态订正(北京老陈令): _since_last 初始由 0 改 cooldown_rounds(出生即冷却完毕, 首次 allow()=True) + 新增 reset_ready(); 根因: 初始0 + 每 run 复位归零使新任务头5轮必被冷却短路, 注入超限(340K)也要等到第6轮调用前才首裁(DB 铁证 task-0505a92c) — 没裁剪过哪来的冷却 — 小欧-2026-12-13
 #   2026-12-13 小欧 P3 整改(北京老陈令): __init__ 改调 reset_ready() 消除哨值双写(DRY) + allow() 明示"先自增再严格大于"不变式锁住哨值耦合 — 小欧-2026-12-13
-"""compaction.trigger — 触发判定(窗口/冷却) — 小欧 2026-08-16 / 小健 2026-08-17
+#   2026-12-16 小欧 - 删除零生产调用备用函数 should_compact_now(触发判定现役 message_builder._trim_signal 已吸收其兜底且口径同源), 同步删 TRIGGER_MAX_MSGS 常量 — 小欧-2026-12-16
+"""compaction.trigger — 压缩冷却节流 — 小欧 2026-08-16 / 小健 2026-08-17
 
-职责(单一职责): 仅承载「是否该压缩」的判定(动态窗口触发 + 冷却节流), 不含任何压缩/裁剪执行逻辑。
-依据: [4] 14.9.3① / 14.9.6 K1/K2。
+职责(单一职责): 仅承载压缩冷却节流(K2); 动态窗口触发判定已由 message_builder._trim_signal 承担(见编辑历史), 不含任何压缩/裁剪执行逻辑。
+依据: [4] 14.9.6 K2。
 
-两个函数关系(CompactionTrigger 已删, 见编辑历史):
-  - should_compact_now: 大窗口下消息数兜底触发(K1), 供 compress_long_tool_output/keep_valuable_messages 补触发。
-  - CompactionCooldown: 压缩后冷却节流(K2), 防 C4 每轮烧 LLM; 与触发解耦(触发管"该不该", cooldown 管"刚压过没")。
+CompactionCooldown: 压缩后冷却节流, 防 C4 每轮烧 LLM; 与触发解耦(触发管"该不该", cooldown 管"刚压过没")。
 """
 
-from app.services.agent.compaction_constants import (
-    COOLDOWN_ROUNDS,
-    TRIGGER_MAX_MSGS,
-)
-
-# ---- should_compact_now: 动态窗口触发(14.9.6 K1) —————————————————————————
-
-
-# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
-def should_compact_now(current_tokens: int, context_length: int,
-                       reserve: int, msg_count: int,
-                       max_msgs: int = TRIGGER_MAX_MSGS) -> bool:
-    """动态窗口触发, 大窗口下消息数兜底 — 小欧 2026-08-16
-
-    【备用件说明】用途：超大窗口（如 900K）下固定比例阈值形同虚设时，用消息数兜底补触发压缩。概要逻辑：usable＝窗口−预留；当前 token 达 usable 或条数 ≥max_msgs（缺省 80）即 True。当前状态：无接线——现行信号在 message_builder._trim_signal（budget_base×ratio 口径＋条数上限 max_rounds×2+5，已吸收本函数的兜底思想）；启用须先统一口径，禁双公式并存（2026-10-25 删 CompactionTrigger 类同理），保留备用（2026-12-12 小欧补注）。
-
-    适用场景(备用): 超大上下文窗口模型(如 900K)下消息数兜底触发的预留实现, 当前无接线(2026-12-12 小欧订正旧“供补触发”误述) — 小欧-2026-12-12。
-    使用方法: 直接调用, 传窗口 token 数 + 消息数, 返回是否该压缩。
-    输入: current_tokens 当前 token 数; context_length 模型上限; reserve 输出预留;
-          msg_count 当前消息条数; max_msgs 消息数兜底阈值(默认 TRIGGER_MAX_MSGS=80)。
-    输出: bool —— True 需压缩。
-    前置条件: context_length > reserve。
-    2026-11-01 小欧 - 形参键名统一 context_limit → context_length — 小欧-2026-11-01
-    """
-    usable = context_length - reserve
-    if current_tokens >= usable:
-        return True
-    if msg_count >= max_msgs:        # 大窗口下消息数兜底触发, 防"不触发"
-        return True
-    return False
-
+from app.services.agent.compaction_constants import COOLDOWN_ROUNDS
 
 # ---- CompactionCooldown: 触发冷却节流(14.9.6 K2) ——————————————————————————
 

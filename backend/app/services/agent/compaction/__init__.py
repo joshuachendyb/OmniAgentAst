@@ -22,18 +22,18 @@
 #   2026-12-15 小欧 - 整改: __all__ 内 register_final_compaction 注释订正为终态落库成功后单点(原误指 react_loop 收尾) — 小欧-2026-12-15
 #   2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 新增同步前置 prepare_final_compaction_outcome(按子模块路径调用不统一导出, 调用方唯一为 agent_runner 落库后登记前); 登记签名收前置结果, execute 只剩生成与写回
+#   2026-12-16 小欧 - 清理 5 个零生产调用备用函数(should_compact_now/use_tool_summary/split_history_window/get_new_messages_since/inject_compressed_summary), 模块能力集现行描述同步; distill_fc_rounds 作为 final 选型否决但留用的轮级蒸馏能力保留 — 小欧-2026-12-16
 """compaction 压缩/裁剪模块 — 统一导出 — 小欧 2026-08-16 / 小健 2026-08-17
 
 模块能力集(目录树 + 归并总览):
-  - 触发判定: trigger.py      CompactionCooldown(should_compact_now 为【备用函数】, 不导出)
-  - 剪枝压缩: prune.py        clear_tool_outputs / compress_long_tool_output / prune_tool_output_keeping_tail(摘要降本, 已接入)(use_tool_observation / keep_valuable_messages 已接 final 三步 feed 经 final_summary 子模块路径调用, 不统一导出; use_tool_summary 为【备用函数】, 不导出)
+  - 触发判定: trigger.py      CompactionCooldown(动态窗口触发判定在 message_builder._trim_signal, 本模块只管冷却)
+  - 剪枝压缩: prune.py        clear_tool_outputs / compress_long_tool_output / prune_tool_output_keeping_tail(摘要降本, 已接入)(use_tool_observation / keep_valuable_messages 已接 final 三步 feed 经 final_summary 子模块路径调用, 不统一导出; distill_fc_rounds 轮级蒸馏为 final 选型否决的保留能力, 未接线不导出)
   - 语义摘要: summary.py      generate_summary_from_entire_history(整段历史一次压缩, 唯一接入主链路) / generate_merged_incremental_summary(增量并入旧摘要, 降本变体) / validate_summary_or_return_empty / estimate_summary_fed_messages_tokens / remove_leading_summary_source_labels(后三者子模块路径调用, 不统一导出)
   - Final压缩: final_summary.py register_final_compaction / execute_final_compaction(final 后异步压增量写回本任务行成锚点, 已接入 agent_runner 终态落库成功后登记; prepare_final_compaction_outcome / should_final_compact / assemble_final_delta 按子模块路径调用不统一导出) — 小欧-2026-12-15
   - 固定模板: summary_prompt  不再统一导出(模板真源在 summary_prompt 子模块, 2026-12-12 小欧订正) — 小欧-2026-12-12
   - 保尾切分: split_turn.py   preserve_recent_budget / find_tail_start / truncate_oversized_message
                               / truncate_tool_call_args(第3级: 截工具参数保首)
   - 装配修剪: assembler.py    remove_dangling_tool_calls / shrink_to_budget(阶梯循环收缩到预算) / normalize_persisted_messages(持久化归一, 子模块路径调用不统一导出)
-                              (split_history_window / get_new_messages_since / inject_compressed_summary 为【备用函数】, 不导出)
   - 专属常量: 见 ../compaction_constants.py(agent 层根, 压缩裁剪核心阈值权威定义; 迁出载体避免 __init__ 重链) — 小健 2026-08-17
 """
 from app.services.agent.compaction.assembler import (

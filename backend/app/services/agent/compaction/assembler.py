@@ -32,18 +32,17 @@
 #   2026-12-14 小欧 - 畸形收口补齐: remove_dangling 顶层非 dict 跳过、不可哈希 id 判畸形、合法调用中剥离畸形元素保 content 与完整调用, 半残同删不变; normalize 顶层非 dict 跳过; 头部职责与 docstring 补 normalize、final 共用改如实表述 — 小欧-2026-12-14
 #   2026-12-15 小欧 - drop_last_user 说明补 final 形态: final 段含本任务整轮, 本任务首条 user 同样必须保留, 与 start 同参数同理由 — 小欧-2026-12-15
 #   2026-12-15 小欧 - normalize 保留 assistant reasoning 字段 (loader 还原的决策轨迹不再被归一丢弃, 两分支同口径, 校验与剪孤儿不变)
-"""compaction.assembler — 装配适配(保尾区保留 + 压缩消息注入 + 配对修剪) — 小健 2026-08-17
+#   2026-12-16 小欧 - 删除三个零生产调用备用函数 split_history_window/get_new_messages_since/inject_compressed_summary(分别被 shrink_to_budget/load_anchor_delta/start_step._build_summary_injection 覆盖); docstring 职责同步收口 — 小欧-2026-12-16
+"""compaction.assembler — 装配适配(保尾区保留 + 阶梯裁剪 + 配对修剪) — 小健 2026-08-17
 
-职责(SRP): 仅承载「装配」四步:
-  - split_history_window: 按 tail_start 切出 {old_head, tail_part, absolute_tail_start}
-  - inject_compressed_summary: 用摘要 assistant 消息替换 old_head, 保 system + 摘要 + tail + 最新 task
+职责(SRP): 仅承载「装配」两步:
   - remove_dangling_tool_calls: FC 配对前置修剪
     + shrink_to_budget: 阶梯循环收缩到 token 预算(每级后复检, 达标即停, 全程零 LLM)
   - normalize_persisted_messages: 持久化消息归一(畸形 tool_calls 剥离 + 末尾剪孤儿, start 全量/增量与 final 共用) — 小欧-2026-12-14
-装配语义: tail_start 之后原样保留、之前被摘要覆盖; FC 配对修剪保完整。
+装配语义: 保尾边界由 find_tail_start 定, 保尾区原样保留; FC 配对修剪保完整。
 
-装配只编排注入/保留, 摘要生成归 summary; K3 复用既有 _trim_fc_pairs 思路(不重造);
-old_head 原样保留(不破坏原库), 摘要仅运行时回填(list 组合新列表, 不改入参);
+装配只做裁剪编排与消息归一, 摘要生成/回填归 summary 与 start_step; K3 复用既有 _trim_fc_pairs 思路(不重造);
+shrink_to_budget 新建列表不改入参元素;
 remove_dangling_tool_calls 与 keep_valuable_messages(C3 prune 删 tool)协同闭环保配对。
 
 2026-10-31 小欧 增 shrink_to_budget: 把"缩到预算"的阶梯循环收口为本模块公用函数(start 压缩前清洗的
@@ -58,7 +57,7 @@ remove_dangling_tool_calls 与 keep_valuable_messages(C3 prune 删 tool)协同�
 """
 # id 合法判据(可哈希且非空)用 — 小欧-2026-12-14
 from collections.abc import Hashable
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 from app.logger import logger
 from app.services.agent.agent_utils import (
@@ -74,69 +73,6 @@ from app.services.agent.compaction.split_turn import (
 from app.services.agent.compaction_constants import (
     TOOL_SUMMARY_HEAD_CHARS,
 )
-
-
-# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
-def split_history_window(messages: List[Dict], context_length: int,
-                         reserve: int) -> Tuple[List[Dict], List[Dict], int]:
-    """把历史切为 {old_head(待压缩), tail_part(保尾原样保留), absolute_tail_start} — 小健 2026-08-17
-
-    【备用件说明】用途：摘要压缩前按保尾预算切分“待压缩旧段＋保尾原文段”。概要逻辑：budget＝preserve_recent_budget(窗口−预留) → find_tail_start 定尾起点 → 返回 (旧段, 尾段, 起点)。当前状态：无接线——现行 start 压缩走全量/增量取数、loop 裁剪直用 find_tail_start；启用须先把旧预算口径与现行 trim_budget_base 对齐，防双口径（2026-12-12 小欧补注，保留备用）。
-
-    适用场景: 摘要压缩前, 把对话历史切成"待压缩旧段 + 保尾新区"。
-    使用方法: 对消息列表 + 模型上下文/预留调用, 返回三要素供后续注入摘要。
-    输入: messages 消息列表; context_length 模型上下文上限; reserve 输出预留 buffer。
-    输出: (old_head 待压缩段, tail_part 保尾段, absolute_tail_start 保尾起点下标)。
-    前置条件: context_length > reserve; messages 非空。
-    切分语义: 返回旧段与保尾起点 (tail_start 之后原样保留)。
-    2026-11-01 小欧 - 形参键名统一 context_limit → context_length — 小欧-2026-11-01
-    """
-    budget = preserve_recent_budget(max(1, context_length - reserve))
-    tail_start = find_tail_start(messages, budget)
-    old_head = messages[:tail_start]
-    tail_part = messages[tail_start:]
-    return old_head, tail_part, tail_start
-
-
-# 【备用函数】未接线（用途/概要逻辑见 docstring 首段）— 小欧-2026-12-12
-def get_new_messages_since(messages: List[Dict], last_tail_start: int) -> List[Dict]:
-    """提取 tail_start 之后的增量块(供 generate_merged_incremental_summary) — 小健 2026-08-17
-
-    【备用件说明】用途：增量摘要取数，取上次保尾起点之后的新增对话段喂 LLM。概要逻辑：单行切片 messages[last_tail_start:]，无独立逻辑。当前状态：无接线——现行 delta 取数在 DB 层按 uid 下界（history_loader 双边界取数）比内存下标切片更准；仅内存列表场景备用（2026-12-12 小欧补注，保留备用）。
-
-    适用场景: 增量摘要合并生成时, 取上次压缩之后新增的对话段喂 LLM(降本)。
-    使用方法: 传完整消息列表 + 上次保尾起点, 返回其后增量段。
-    输入: messages 消息列表; last_tail_start 上次保尾起点下标。
-    输出: messages[last_tail_start:] 增量块列表。
-    前置条件: 0 <= last_tail_start <= len(messages)。
-    增量切分: tail_start 之后的增量由 assembler 切分。
-    """
-    return messages[last_tail_start:]
-
-
-# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
-def inject_compressed_summary(messages: List[Dict], summary_text: str,
-                              tail_start: int, keep_tail: int = 1) -> List[Dict]:
-    """用摘要 assistant 消息替换 old_head, 保 system + 摘要 + tail + 最新 task — 小健 2026-08-17
-
-    【备用件说明】用途：摘要生成后的回填装配，端到端完成“压旧段→摘要顶替”。概要逻辑：system 段 + 摘要 assistant 消息 + 保尾最新 keep_tail 条（默认 1）；空摘要原样返回、不改动入参。当前状态：无接线——现行等价实现为 start_step._build_summary_injection（带尾部附件与 telemetry 同源，覆盖更全）；保留备用（2026-12-12 小欧补注）。
-
-    适用场景: 摘要生成后, 把待压缩旧段替换为摘要消息, 端到端完成压缩回填。
-    使用方法: 传原消息 + 摘要文本 + 保尾起点, 返回新列表(不改动入参 messages)。
-    输入: messages 消息列表; summary_text 摘要文本; tail_start 保尾起点; keep_tail 保尾最新条数(默认1)。
-    输出: 新列表 = system 段 + 摘要 assistant 消息 + 保尾最新 keep_tail 条。
-    前置条件: summary_text 非空(为空则原样返回 messages, 零退化)。
-    装配语义: tail_start 之后原样保留, 之前被摘要覆盖; 保留 system 段与最新任务消息。
-    不改动入参(messages)(不破坏原库)。
-    """
-    if not summary_text:
-        return messages
-    system_msgs = [m for m in messages[:tail_start] if m.get("role") == "system"]
-    tail_msgs = messages[tail_start:]
-    # 保最新 tail 条(通常为用户最新 task), 避免摘要顶掉最新输入
-    if len(tail_msgs) > keep_tail:
-        tail_msgs = tail_msgs[-keep_tail:]
-    return system_msgs + [{"role": "assistant", "content": summary_text}] + tail_msgs
 
 
 def remove_dangling_tool_calls(messages: List[Dict]) -> List[Dict]:

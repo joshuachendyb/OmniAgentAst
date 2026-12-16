@@ -47,16 +47,16 @@
 #   2026-12-14 小欧 - 两函数整改: use_tool_observation 改名 truncate_tool_results_to_observation_segment 并改末标记截断与不改入参浅拷贝, keep_valuable_messages 增 estimator 必填改同一把尺并返回浅拷贝, _msg_cost 改名 _message_token_cost 保留供蒸馏用 (配对/结构锚/时序逻辑不变, 调用方同步改)
 #   2026-12-14 小欧 - 函数名改回 use_tool_observation (截断长名不够顺口, 北京老陈定; 末标记截断与不改入参浅拷贝逻辑保留不变)
 #   2026-12-15 小欧 - _salient_tokens 改线性切分替代灾难回溯正则 (无空白无点号长串挂死根治, 命中语义同旧正则, 引用判定不变)
-"""compaction.prune — C3 剪枝压缩 + use_tool_summary + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
+#   2026-12-16 小欧 - 删除零生产调用备用函数 use_tool_summary(_summary 全库仅状态/计数行, 替换灭失正文; 插槽由 compress_long_tool_output 占据), 同步删 USE_SUMMARY_MIN_CHARS 常量与现行注释 — 小欧-2026-12-16
+"""compaction.prune — C3 剪枝压缩 + 观察收敛 + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
 函数关系见下行清单。
 
 函数关系:
   - clear_tool_outputs: 通用清零旧 tool output, 保留 tool_call 参数(零 LLM)。
-  - use_tool_summary: 复用工具层已 stash 的 `_summary` 做一行语义摘要(DRY 升级)。
   - use_tool_observation: tool 结果只留 llm_data 观察段(丢 data 详情段), 结构与 FC 配对不动, 不改入参元素。
-  - compress_long_tool_output: 通用字符串级摘要兜底(无 per-tool 模板, 依赖前置 stash `_summary` 缺位时回溯首段)。
+  - compress_long_tool_output: 通用字符串级摘要兜底(无 per-tool 模板, 直接保首段, 不依赖 stash 的 `_summary`)。
   - keep_valuable_messages: 按价值权重保留, 预算内先丢低价值 FC 轮(保真增强, FC 对原子不可拆)。
   - distill_fc_rounds: 指定 FC 轮区间内整轮折叠为索引消息(轮级蒸馏, 保留轮次语义, 不产生 dangling FC 对)。
 
@@ -86,7 +86,6 @@ from app.services.agent.compaction_constants import (
     SUMMARY_PREFIX_CURRENT,  # 2026-12-14 小欧 三审收口: 结构锚前缀走常量真源(原独立副本) — 小欧-2026-12-14
     SUMMARY_PREFIX_PREVIOUS,
     TOOL_SUMMARY_HEAD_CHARS,  # 2026-10-29 小欧: 原文摘要头部截长(魔法数字清账)
-    USE_SUMMARY_MIN_CHARS,  # 2026-10-29 小欧: use_tool_summary 最小参与长度门槛(修复)
     VALUE_SIGNAL_CONSTRAINT_BONUS,  # 2026-12-14 小欧 - 四路信号修正值 — 小欧-2026-12-14
     VALUE_SIGNAL_COST_PENALTY_CAP,
     VALUE_SIGNAL_ERROR_BONUS,
@@ -138,46 +137,6 @@ def clear_tool_outputs(messages: List[Dict]) -> tuple[List[Dict], int]:
     return pruned, released
 
 
-# ---- C3 策略实现: use_tool_summary(14.9.6 C2, DRY 升级) —————————————————————
-
-
-# 【备用函数】未接线（用途/概要逻辑/启用条件见 docstring 首段）— 小欧-2026-12-12
-def use_tool_summary(messages: List[Dict]) -> List[Dict]:
-    """用工具返回自带 summary 替换 tool content — 小欧 2026-08-16
-
-    【备用件说明】用途：工具已产出语义摘要（stash `_summary`）时，零 LLM 成本用一行摘要替换长 tool 输出。概要逻辑：content 长度 ≥USE_SUMMARY_MIN_CHARS 且 `_summary` 非空且更短才替换；替换前 stash 原长至 `_raw` 并标 `_compressed`，短小观察跳过。当前状态：无生产调用点——2026-10-30 接线实测撤销（全库现有 `_summary` 仅状态/计数行，替换会灭失正文）；启用条件：先坐实目标工具的 summary 含正文内容再接线，保留备用（2026-12-12 小欧补注）。
-
-    适用场景: 作为 compress_long_tool_output 的 DRY 升级替代; 当工具已返回 llm_data.summary 时优先用本法。
-    使用方法: 对消息列表调用, 原地替换 content 为 `[tool-summary] {_summary}`, 返回同一列表。
-    输入: messages 消息列表。
-    输出: 处理后的同一列表; 被替换的 tool 消息带 `_raw`(原 content) 与 `_compressed=True` 标记。
-    门槛(2026-10-29 修复): content 长度 ≥ USE_SUMMARY_MIN_CHARS 才参与替换——短小观察
-                   信息密度高(文件清单/命中数/行数), 换模板摘要得不偿失; 未达标原样跳过。
-    前置条件(必做): tool 消息构造时必须先 stash `_summary`(见 message_builder.add_tool_result 的 summary 形参);
-                   否则无 _summary 时函数空转安全(仅跳过不报错)。
-    依据本地真实代码: observation_formatter.py:603/627 已将 summary 拼进 content 文本, tool 消息字典本身只有
-    role/tool_call_id/content, 无独立 summary 字段 —— 复用已 stash 的 _summary(去臆测 msg["summary"])。
-    不写 per-tool 模板(DRY, 消除 14.3 指出的 C1 逐工具模板过度设计)。
-    ⚠ 当前无生产调用点(2026-10-30 小欧): trim_history 的语义替换已实测撤销——全库 llm_data.summary 均为一两行
-      状态/计数, 换掉后正文本轮不可见。保留本函数仅作"确实带正文摘要"的工具接入预备, 接线前须先坐实该工具
-      summary 含正文, 否则必然灭失信息。
-    """
-    for msg in messages:
-        if msg.get("role") == "tool" and not msg.get("_compressed"):
-            summ = msg.get("_summary")
-            raw = msg.get("content", "")
-            # 2026-10-29 小欧 - 修复: 增最小长度门槛——短小观察(文件清单/命中数/行数)信息密集,
-            #   换一行模板摘要 token 收益趋零而信息全失, 仅达门槛的长文本才参与; 门槛值归
-            #   compaction_constants.USE_SUMMARY_MIN_CHARS(权威常量域, 与其他压缩阈值同源) — 小欧-2026-10-29
-            if summ and raw and len(str(raw)) >= USE_SUMMARY_MIN_CHARS and len(str(raw)) > len(str(summ)):
-                # 2026-10-30 小欧 - _raw 保长守卫收口 MessageBuilder.keep_full_raw(DRY): 原内联
-                #   "已有更长 _raw 不覆盖"逻辑在本文件两处 + split_turn 一处重复, 统一走单点 — 小欧-2026-10-30
-                MessageBuilder.keep_full_raw(msg, raw)
-                msg["content"] = f"[tool-summary] {summ}"
-                msg["_compressed"] = True
-    return messages
-
-
 # ---- 观察段收敛: tool 结果只留 llm_data 渲染段(丢 data 详情) — 小欧-2026-12-14 ----
 
 # data 详情段的追加标记(与 observation_formatter.format_llm_observation 的拼接一一对应):
@@ -197,7 +156,7 @@ def use_tool_observation(messages: List[Dict]) -> tuple[List[Dict], int]:
     前置条件: 无; 无详情标记、content 非 str/空、切完不省 token 的消息原样保留(天然幂等)。
     截断点: 取最后一个详情标记(拼接详情段追加在观察段末尾), 正文前段偶现的同字样标题不误切。
     2026-12-14 小欧: data_text 是 LLM 与历史回放的唯一文本源, 故只切其尾部详情段、绝不整条删除;
-      与 use_tool_summary 的区别——后者只留一行 `_summary`, 本函数留整个 llm_data 渲染段
+      区别于一行式摘要(只留一行片段), 本函数保留整个 llm_data 渲染段
       (summary+action+status+metrics), 信息更全、压缩率更低; 两者互斥选用, 不叠加接线。 — 小欧-2026-12-14
     """
     released = 0
@@ -237,17 +196,15 @@ def compress_long_tool_output(messages: List[Dict],
                              protect_tokens: int = PRUNE_PROTECT_TOKENS) -> tuple[List[Dict], int]:
     """逐工具观测压缩：超长 tool 输出压缩为一行通用摘要 — 小健 2026-08-17
 
-    适用场景: use_tool_summary 的兜底——当工具未 stash `_summary` 时, 对超长 tool 输出做字符串级一行摘要。
+    适用场景: 超长 tool 输出的通用字符串级一行摘要兜底——不依赖工具 stash 的 `_summary`, 直接保首段。
     使用方法: 对消息列表调用, 返回 (新列表, 释放 token 估算); 默认受保护/最小释放阈值由常量控制。
     输入: messages 消息列表; min_release 最小需释放 token(默认 PRUNE_MINIMUM_TOKENS=20000);
           protect_tokens 受保护 token 阈值(默认 PRUNE_PROTECT_TOKENS=40000, 短输出不压缩防反向膨胀)。
     输出: (处理后的消息列表, 释放的 token 估算 int); 被压缩消息带 `_raw` 与 `_compressed=True` 标记。
     前置条件: 无; 只处理 role=tool 且未 `_compressed` 的消息, 已压缩/短输出自动跳过。
 
-    设计文档: compress_long_tool_output Tool-Summary + 14.9.6 C2(use_tool_summary 强推荐替代,
-    本函数为其兜底: 无 `_summary` 时仍可为长 tool 输出做字符串级摘要)。
-    相对于 use_tool_summary: 后者依赖工具层已 stash 的 `_summary`; 本函数不依赖, 直接用
-    内容首段 + 长度标记生成"一行摘要"(零 per-tool 模板, 去 14.7 指出的过度设计)。
+    设计文档: compress_long_tool_output Tool-Summary + 14.9.6 C2——不依赖工具层 stash 的 `_summary`,
+    直接用内容首段 + 长度标记生成"一行摘要"(零 per-tool 模板, 去 14.7 指出的过度设计)。
     """
     released = 0
     for msg in messages:
