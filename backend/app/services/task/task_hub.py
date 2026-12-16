@@ -53,6 +53,7 @@
 #   _sanitize 改条目表执法(名字/值逐项校验, 嵌套对条目 value); finish 删 event_extra 与 payload.update, result 为条目表;
 #   _ended_data 只出 {result, runtime} 两槽, 终态时间键统一 finished_at_iso; 孤儿终态同口径
 # 2026-12-16 小欧 - result 缺省按 kind 收敛(RESULT_DEFAULT_KEYS): delegate 无 ref, 不再因缺省塞 ref 被白名单剔除并记 error
+# 2026-12-16 小欧 - 条目校验收口 task_payload.validate_entry 单口(原两处内联同构校验删除, 逐项剔除口径不变)
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -98,7 +99,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     RUNTIME_PAYLOAD_TYPES,
     TERMINAL,
 )
-from app.services.task.task_payload import plain
+from app.services.task.task_payload import plain, validate_entry
 from app.utils.background_tasks import spawn_bg
 
 # 配额默认/僵尸上限/取消意图 TTL/指标环上限/心跳缺省下限均已收口至 task_constant(2026-12-13), 本模块导入复用
@@ -661,13 +662,10 @@ class TaskHub:
             if key not in allowed:
                 logger.error(f"[TaskHub] 结果条目含白名单外键已剔除 kind={kind} field={key}")
                 continue
-            if not isinstance(entry, dict) or "value" not in entry:
+            if not validate_entry(entry):
                 logger.error(f"[TaskHub] 结果条目非 {{name?, value}} 已剔除 kind={kind} field={key}")
                 continue
             name = entry.get("name")
-            if name is not None and (not isinstance(name, str) or not name):
-                logger.error(f"[TaskHub] 结果条目 name 非法已剔除 kind={kind} field={key} name={name!r}")
-                continue
             clean[key] = {"value": entry["value"], **({"name": name} if name is not None else {})}
         return clean
 
@@ -691,13 +689,10 @@ class TaskHub:
         for key, entry in payload.items():
             if key not in allowed:
                 continue
-            if not isinstance(entry, dict) or "value" not in entry:
+            if not validate_entry(entry):
                 logger.error(f"[TaskHub] 采样条目非 {{name?, value}} 已剔除 kind={kind} field={key}")
                 continue
             name = entry.get("name")
-            if name is not None and (not isinstance(name, str) or not name):
-                logger.error(f"[TaskHub] 采样条目 name 非法已剔除 kind={kind} field={key} name={name!r}")
-                continue
             if name is not None and key not in RUNTIME_DISPLAY_KEYS.get(kind, frozenset()):
                 logger.error(f"[TaskHub] 非展示项携带 name 已剔除 name kind={kind} field={key}")
                 name = None

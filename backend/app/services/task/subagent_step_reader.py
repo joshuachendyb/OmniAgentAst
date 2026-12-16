@@ -9,6 +9,7 @@
 #   rejected.tool_name 进链(全拦截轮不再漏计、部分拦截不再丢项); 运行期采样与终态建链同口径。
 # 2026-12-13 小欧 - 采样上限三常量收口至 task_constant 单源, 本模块改导入复用(采样逻辑不变)
 # 2026-12-14 小欧 - delegate 运行期采样改条目表(轮数/工具调用/工具链/当前动作/状态/产物), 逻辑字段名不变
+# 2026-12-16 小欧 - artifacts 条目补显示名「产出物」(与同表其余条目同规, 前端零映射取 name)
 """子智能体二级聚合与运行期采样(只读, 不改任何状态)。
 
 边界: 只从既有数据抽轻量聚合, 不落库、不取锁、不 await; 工具链数据源是持久化步骤,
@@ -163,7 +164,7 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
         }
         arts = artifacts_paths(sub_agent)
         if arts:
-            payload["artifacts"] = plain(arts)
+            payload["artifacts"] = field("产出物", arts)
         return payload
     except Exception as exc:
         logger.warning(f"[subagent_step_reader] 运行期采样失败: {exc!r}")

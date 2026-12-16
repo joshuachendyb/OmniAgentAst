@@ -681,10 +681,24 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `EVENT_FACT_KEYS` | 各业务事件 data 事实键精确白名单（总线校验与回放归一共用单源） | — | Dict[str, FrozenSet[str]] |
 | `PERSISTED_EVENT_TYPES` | 必落库事件集（由键集派生：全集减心跳） | — | frozenset |
 | `RUNTIME_PAYLOAD_KEYS` | 采样子形状按 kind 键白名单（与 GET 子模型断言守恒） | — | Dict[str, FrozenSet[str]] |
+| `RESULT_PAYLOAD_KEYS` / `RESULT_DEFAULT_KEYS` | 终态 result 槽按 kind 白名单 / 缺省条目键（缺省须为白名单子集，导入期 assert 守恒；delegate 缺省仅 summary 无 ref） | — | Dict[str, FrozenSet[str]] / Dict[str, Tuple[str, ...]] |
+| `RUNTIME_DISPLAY_KEYS` / `EVENT_CONTROL_KEYS` | 运行期允许带 name 的键（须为 runtime 白名单子集，assert 守恒）/ 控制面键（心跳节拍水位，总线校验放行、回放直通丢弃） | — | Dict[str, FrozenSet[str]] |
 | `TERMINAL` / `REASONS` | 任务终态/原因词表 | — | tuple |
 | `EVENT_STREAM_HEARTBEAT_S` | 事件流保活 ping 间隔（秒） | — | int |
 | `JOURNAL_PAGE_SIZE` | 双 Journal 回放分页大小 | — | int |
 | 私有实现组（`_KIND_DEFAULTS` 等） | Hub 配额/心跳、总线队列、HITL 节拍、孤儿上限、采样上限、取消文案（原各模块私有定义一并迁入） | — | — |
+
+### 3.16c 任务载荷条目单一口（`app/services/task/task_payload.py`）— 小欧-2026-12-16
+
+条目 `{name?: 非空 str, value}` 的唯一构造/校验口：后端组装中文名与顺序，前端按序渲染零映射。
+
+| 函数 | 功能 | 参数 | 返回值 |
+|---|---|---|---|
+| `field(name, value)` | 带显示名条目 | name: str, value: Any | Entry |
+| `plain(value)` | 无显示名条目（仅逻辑消费） | value: Any | Entry |
+| `validate_entry(entry)` | 单条目校验（Hub 逐项剔除执法共用） | entry: Any | bool |
+| `validate_entries(slot)` | 条目表校验（总线校验用） | slot: Any | bool |
+| `build_shell_outcome`（`shell_background.py`） | shell 终态单口：一次判定产出 {state, reason, result 条目表, notice_text}，退出码含义段内一次判定复用 | info, rc, outcome | Dict[str, Any] |
 
 ### 3.17 记忆系统（`app/services/memory/`）(2026-11-29 新增 §一期, 小欧 [63]; 2026-11-30 二期扩充; 2026-12-01 小欧 签名核对订正)
 

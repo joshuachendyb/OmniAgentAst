@@ -89,6 +89,7 @@
   2026-12-13 小欧 - 事件名与 delegate kind 收口至 task_constant 单源, 本模块改导入复用(委托登记逻辑不变)
   2026-12-14 小欧 - delegate label 改条目表(类型/描述/说明); 终态事实只进 result 条目(摘要/错误类型), 运行期计数与工具链归 runtime 采样, 不再经 event_extra 重复下发
  2026-12-16 小欧 - 终态 result 去掉 ref(delegate 无输出文件, 白名单不含 ref, 原空 ref 每次被剔除并记 error)
+ 2026-12-16 小欧 - _delegate_label 的 config 补 SubagentConfig 类型标注(与同文件执行入口同型) — 小欧-2026-12-16
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -494,7 +495,7 @@ async def handle_delegate_completion(
                 f"[subagent_runner] 异步委托 {delegate_id} 结果落库兜底失败: {save_error}")
 
 
-def _delegate_label(config, description: str, prompt: str) -> Dict[str, Any]:
+def _delegate_label(config: "SubagentConfig", description: str, prompt: str) -> Dict[str, Any]:
     """委托 started 的 label 条目表: 类型/描述/说明, 顺序由后端定, 前端零映射。"""
     return {
         "agent": field("类型", str(getattr(config, "agent_id", "") or "")),

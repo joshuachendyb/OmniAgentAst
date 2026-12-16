@@ -9,16 +9,18 @@
 # 2026-12-13 小欧 - 事实键白名单与分页大小收口至 task_constant 单源(原: 导入 event_bus 取键集、本模块自定 PAGE_SIZE), 归一逻辑不变
 # 2026-12-13 小欧 - 回放归一补存量旧帧字段改名(HITL kind→hitl_kind、started command→label): 改名单收口 task_constant.REPLAY_FIELD_RENAMES 表驱动, 新帧无旧键则幂等跳过 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 注明回放归一日落: 旧平铺帧仅存量兼容, 事件流水按 journal_retention_days(默认7天)清理, 2026-12-20 后旧行已清完须删除旧帧归一分支与 REPLAY_FIELD_RENAMES, 只留新帧白名单直通(保留期被调大则按配置重算删除日) — 小欧-2026-12-13
-# 2026-12-14 小欧 - 回放归一: result/runtime/label 旧帧平铺值逐项包条目; 改名落到事实键的字段回顶层; 顶层 exit_code 收进 result 槽
+# 2026-12-14 小欧 - 回放归一: result/runtime/label 旧帧平铺值逐项包条目; 改名落到事实键的字段回顶层; 顶层 exit_code 收进 result 槽 — 小欧-2026-12-14
+# 2026-12-16 小欧 - 回放 label 旧字符串包成 {text: 条目} 条目表与前端读口对齐(原少包一层致回放期标题丢失); _entry 复用 plain 单口并补类型 — 小欧-2026-12-16
 import json
 from datetime import datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.db import db
 from app.logger import logger
 from app.services.task.task_constant import (
     JOURNAL_PAGE_SIZE as PAGE_SIZE,  # 2026-12-13 小欧 - 分页大小单源收口至 task_constant
 )
+from app.services.task.task_payload import plain
 from app.utils.json_utils import (
     safe_json_dumps,  # 复用 SafeJSONEncoder: 裸 json.dumps 遇不可序列化值会整帧丢失
 )
@@ -47,11 +49,11 @@ async def append(event_id: int, session_id: Optional[str], event_type: str, payl
             f"type={event_type} session={session_id} (重复id/撞号, 请查单worker约束)")
 
 
-def _entry(value):
-    """旧帧平铺值→条目: 已是条目(带 value)原样, 否则 {value: 原值}(不猜显示名, name 缺省不占位)。"""
+def _entry(value: Any) -> Dict[str, Any]:
+    """旧帧平铺值→条目: 已是条目(带 value)原样, 否则 plain 包条目(不猜显示名, name 缺省不占位)。"""
     if isinstance(value, dict) and "value" in value:
         return value
-    return {"value": value}
+    return plain(value)
 
 
 def normalize_replayed_event(event_type: str, payload: dict) -> dict:
@@ -103,7 +105,7 @@ def normalize_replayed_event(event_type: str, payload: dict) -> dict:
         # 旧帧 label 是纯字符串, 新契约是条目表: 包成条目; 新帧条目表原样(幂等)
         label = content.get("label")
         if label is not None and not (isinstance(label, dict) and "value" in label):
-            content["label"] = _entry(label)
+            content["label"] = {"text": _entry(label)}
         data["payload"] = content if content else None
     return data
 

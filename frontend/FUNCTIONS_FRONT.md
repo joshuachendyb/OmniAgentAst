@@ -197,6 +197,7 @@
 |--------|------|------|--------|
 | `REASONING_EFFORTS` | 推理档位四值表单一真源（与后端 app/constants 同值）：设置页参数预设与聊天悬浮卡兜底共用，禁再手写字面量 — 小欧 2026-12-12 | 无（常量） | string[] |
 | `bgTaskTone` / `bgTaskColor` / `BG_STATE_LABEL` | 后台任务状态→tone/颜色/文案唯一映射：胶囊图标、悬浮浮层、工具行状态点三消费面共用（paused=已暂停/neutral）；`bgTaskTone(state, stale)` stale 优先 alert | state: string, stale?: boolean | Tone / string / Record |
+| `labelEntries` / `entryValue` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取条目 name — 小欧-2026-12-16 | entries / label | 各条目读视图 / boolean |
 
 ---
 

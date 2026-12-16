@@ -12,10 +12,11 @@
 // 编辑历史: 2026-12-14 小欧 - 耗时与后端 elapsed_s 校准: 偏差 ≤3s 本地秒拍不动, 超出才以后端值为锚外推(防时钟漂移/休眠累积误差); 终态用 finishedAt 精确区间不校准; 后端 elapsed_s 终态已冻结不再增长
 // 编辑历史: 2026-12-16 小欧 - 浮层改读条目表(label/result/runtime 按后端顺序渲染), 新增运行中任务的终止按钮(调后端 tool-cancel, 失败就地提示)
 // 编辑历史: 2026-12-16 小欧 - delegate 二级信息渲染拆至 bgDelegateSecondary.ts, 三级信息另立 bgDelegateTertiary.ts(浮层只做分区组装)
+// 编辑历史: 2026-12-16 小欧 - 三级预留文件与接线保留不删(北京老陈定案: 预留备注不许删除), 本轮整改不动三级 — 小欧-2026-12-16
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
- * 只显示这一条活: 一级 base 分区 + delegate 二级/三级分区(各自独立文件); shell 无二级(此区不渲染);
+ * 只显示这一条活: 一级 base 分区 + delegate 二级/三级分区(各自独立文件, 三级预留); shell 无二级(此区不渲染);
  * 耗时由开始/结束时间本地计算, 浮层打开期间每秒重算(不进 store、不发请求);
  * 术语统一用「代理任务」。
  *
@@ -290,7 +291,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       return rows.length ? [{ title: '命令明细', rows }] : undefined;
     }
     if (task.kind !== 'delegate') return undefined;
-    // delegate 二级/三级信息各自独立文件: 浮层只做分区组装, 后续加三级不挤进二级 — 小欧-2026-12-16
+    // delegate 二级/三级信息各自独立文件(三级为预留分区, 当前无数据恒不渲染): 浮层只做分区组装 — 小欧-2026-12-16
     return [
       delegateSecondarySection(task),
       delegateTertiarySection(task),

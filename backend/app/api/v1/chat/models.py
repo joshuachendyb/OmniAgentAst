@@ -22,6 +22,7 @@
 # 2026-12-14 小欧 - 后台任务载荷整改: 新增 BgTaskField 条目 {name?, value}, 子模型各字段改条目;
 #   payload 改统一两槽 BgTaskPayload{runtime, result}, runtime 按 kind 收严; 删 BgTaskResult(改条目表);
 #   快照 label 改条目表、result 改条目表; output_lines 正名 sampled_lines; delegate 删 summary(归 result)
+# 2026-12-16 小欧 - BgTaskItem 缺省 result 改按 kind 从 RESULT_DEFAULT_KEYS 派生(原恒塞 ref 与 delegate 无 ref 契约双源冲突) — 小欧-2026-12-16
 
 """
 models — 从 chat_router.py 拷出
@@ -43,6 +44,7 @@ from app.services.task.task_constant import (
     KIND_DELEGATE,
     KIND_SHELL,
     NESTED_RUNTIME_KEYS,
+    RESULT_DEFAULT_KEYS,
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
 )
@@ -167,8 +169,19 @@ class BgTaskItem(BaseModel):
     started_at_iso: str = Field(default="", description="开始时间(ISO)")
     finished_at_iso: Optional[str] = Field(default=None, description="终态时间(ISO), 未终态为 null")
     result: Dict[str, BgTaskField] = Field(
-        default_factory=lambda: {"ref": BgTaskField(), "summary": BgTaskField()},
-        description="终态结果条目表(运行期为缺省空条目)")
+        default_factory=dict,
+        description="终态结果条目表(缺省按 kind 从 RESULT_DEFAULT_KEYS 派生, delegate 无 ref)")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _result_by_kind(cls, value: Any) -> Any:
+        """缺省 result 按 kind 派生(单一真源 RESULT_DEFAULT_KEYS): delegate 只给 summary 不塞 ref — 小欧-2026-12-16。"""
+        if isinstance(value, dict) and "result" not in value:
+            data = dict(value)
+            keys = RESULT_DEFAULT_KEYS.get(str(data.get("kind") or ""), ("summary",))
+            data["result"] = {k: BgTaskField() for k in keys}
+            return data
+        return value
 
 
 class BgTaskRuntimeState(BaseModel):

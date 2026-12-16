@@ -17,6 +17,7 @@
 # 2026-12-15 小欧 - task_final_summary 移出落库集合: 事件仅唤醒、状态真源在 DB, 落库回放会误弹历史失败提示(与心跳同类只广播不入库)
 # 2026-12-16 小欧 - 新增 RUNTIME_DISPLAY_KEYS(运行期允许携带 name 的键, 其余 name 一律剔除)与 RESULT_PAYLOAD_KEYS(终态 result 槽按 kind 的键白名单)
 # 2026-12-16 小欧 - 增 RESULT_DEFAULT_KEYS(result 槽缺省条目按 kind): delegate 无 ref, 缺省不再塞 ref 触发白名单剔除
+# 2026-12-16 小欧 - 子集守恒导入期断言: RESULT_DEFAULT_KEYS/RUNTIME_DISPLAY_KEYS 漂出白名单时启动期大声失败
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -105,7 +106,7 @@ REPLAY_FIELD_RENAMES: Dict[str, Dict[str, Optional[str]]] = {
 #: 运行期允许携带展示名(name)的键: 其余键 name 一律剔除(名字只是展示标记, 不挂在逻辑字段上) — 小欧-2026-12-16
 RUNTIME_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
     KIND_SHELL: frozenset({"tail", "exit_code"}),
-    KIND_DELEGATE: frozenset({"llm_call_count", "tool_calls", "tool_chain", "current"}),
+    KIND_DELEGATE: frozenset({"llm_call_count", "tool_calls", "tool_chain", "current", "artifacts"}),
 }
 
 #: 终态 result 槽的键白名单(按 kind): result 是一次性终态事实, 只收设计矩阵列出的键。
@@ -124,6 +125,10 @@ RESULT_DEFAULT_KEYS: Dict[str, Tuple[str, ...]] = {
     KIND_SHELL: ("ref", "summary"),
     KIND_DELEGATE: ("summary",),
 }
+
+#: 子集守恒: 缺省键须在 result 白名单内、展示键须在 runtime 白名单内, 漂移在导入期大声失败 — 小欧-2026-12-16
+assert all(set(keys) <= RESULT_PAYLOAD_KEYS[kind] for kind, keys in RESULT_DEFAULT_KEYS.items())
+assert all(keys <= RUNTIME_PAYLOAD_KEYS[kind] for kind, keys in RUNTIME_DISPLAY_KEYS.items())
 
 #: 采样子形状的嵌套字段白名单(顶层键→子形状允许键集); Hub 递归净化与 models 子模型双保险 — 小欧-2026-12-13
 NESTED_RUNTIME_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {

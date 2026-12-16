@@ -70,6 +70,7 @@
 # 2026-12-13 小欧 - 全链路整改: 终态 finish 的 rc 改名 exit_code 与采样器同名单源(禁双名); _sample_shell_runtime 读文件 OSError 改返回 None(采样失败语义, Hub 保留上次快照不再被零值覆写) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名与 kind 字面量收口至 task_constant 单源(原本地 _KIND_SHELL 字面量删除, 改导入常量, 注入路径不变)
 # 2026-12-14 小欧 - 后台 shell 终态单口 build_shell_outcome: 五段摘要与 result 条目同源(ref/摘要/状态/详情/退出码含义/耗时/输出); 采样键 output_lines 正名 sampled_lines; label 改条目表; 取消收敛经 terminal_result 回填输出文件引用
+# 2026-12-16 小欧 - 退出码含义一次判定: _summary_segments 段内带出 meaning 供 build_shell_outcome 复用(原同纯函数算两遍)
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -663,6 +664,7 @@ def _summary_segments(info: dict, rc: int, outcome: str, facts: tuple) -> Dict[s
         "output": output,
         "extras": extras,
         "status": status,
+        "meaning": meaning,
     }
 
 
@@ -683,7 +685,7 @@ def build_shell_outcome(info: dict, rc: int, outcome: str) -> Dict[str, Any]:
     detail = _detail_text(info, rc, outcome, seg["status"], keylines)
     if detail:
         result["detail"] = field("详情", detail)
-    meaning = _exit_meaning(rc, outcome)
+    meaning = seg["meaning"]
     if meaning:
         result["exit_meaning"] = field("退出码含义", meaning)
     result["duration"] = field("耗时", seg["duration"])

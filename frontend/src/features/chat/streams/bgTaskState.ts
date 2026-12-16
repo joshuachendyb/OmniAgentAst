@@ -1,5 +1,6 @@
 // 编辑历史: 2026-12-12 小欧 - 新建: 后台任务状态→语义色/文案单一真源(供胶囊图标/浮层/工具行点共用), 收敛原三处各自编码; paused 纳入统一映射(已暂停/neutral 灰, 不再按运行中或原样上屏) — 小欧-2026-12-12
 // 编辑历史: 2026-12-16 小欧 - 新增载荷条目读口(entryValue/entryText/entriesText/entriesRows): label/result/runtime 均为后端组装的条目表, 前端只按序渲染 name+value, 零映射零猜测 — 小欧-2026-12-16
+// 编辑历史: 2026-12-16 小欧 - entriesEqual 改名+值深比判等(原只比值文本, name 变更与 1/"1" 型异值漏判); labelEntries 删字符串死分支(后端回放归一单源包表, 前端不再双读) — 小欧-2026-12-16
 import type { BgTaskEntries, BgTaskField } from '@/services/api/task.api';
 import { TONE_COLOR, type Tone } from '@/utils/tone';
 
@@ -37,10 +38,8 @@ export const BG_STATE_LABEL: Record<string, string> = {
   cancelled: '已取消',
 };
 
-/** label 归一为条目表: 旧帧纯字符串包成单条目(不猜显示名), 新帧条目表原样, 空值给空表 */
+/** label 归一为条目表: 新帧条目表原样, 空值给空表(旧字符串由后端回放归一单源包表, 前端不再双读) */
 export function labelEntries(label: unknown): BgTaskEntries {
-  if (typeof label === 'string')
-    return label ? { text: { value: label } } : {};
   if (label != null && typeof label === 'object') return label as BgTaskEntries;
   return {};
 }
@@ -83,7 +82,7 @@ export function entriesRows(
     .filter((r) => r.value);
 }
 
-/** 条目表判等(键集+逐条目值文本): sameViews 只据此判变, 不因对象重建而无谓重渲 */
+/** 条目表判等(键集+name+值深比): sameViews 只据此判变, 不因对象重建而无谓重渲 */
 export function entriesEqual(
   a: BgTaskEntries | null | undefined,
   b: BgTaskEntries | null | undefined
@@ -93,6 +92,10 @@ export function entriesEqual(
   const kb = Object.keys(b ?? {});
   if (ka.length !== kb.length) return false;
   return ka.every(
-    (k) => k in (b ?? {}) && entryText(a?.[k]) === entryText(b?.[k])
+    (k) =>
+      k in (b ?? {}) &&
+      a?.[k]?.name === b?.[k]?.name &&
+      JSON.stringify(a?.[k]?.value ?? null) ===
+        JSON.stringify(b?.[k]?.value ?? null)
   );
 }
