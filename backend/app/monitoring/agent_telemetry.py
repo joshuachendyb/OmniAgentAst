@@ -62,7 +62,7 @@
 # 2026-10-10 - 小欧 _inject_frame 空模板四键→五键(增 content_link_mode): 该键随双字段拆分一并入库,
 #   保持"未发首帧就发后续帧"时返回形状与"无注入"同形, 不靠调用方分支(DRY)。
 
-# 2026-10-26 小欧 三堂会审 DRY: _inj_count/_inj_tokens 抽取为 _get_injected_facts 方法(原两处重复 getattr+or 链)
+# 2026-10-26 小欧 三堂会审 DRY: _injected_count/_injected_tokens 抽取为 _get_injected_facts 方法(原两处重复 getattr+or 链)
 
 # 2026-10-26 小沈 - build_history_context_step 增顶层 content 构造(北京老陈令): 首帧算 content=userinput[10]+压缩情况
 #   (无历史/直接注入/压缩模型[provider/model] 三态), 存槽 _first_frame_content, 后续帧从槽读保持不变; 槽位随 telemetry 实例每任务新建(天然隔离)。 — 小沈-2026-10-26
@@ -74,6 +74,14 @@
 #   去重键/上限/规范化统一走 app/utils/artifacts.merge_artifacts(超限保留最新并告警), 删 _merge_artifacts。
 # 2026-11-21 20:27 小欧 - 修收集端 tool_name 过滤: 原推导式 `if not _a.get("tool_name")` 会把带非空
 #   tool_name 的条目整条丢弃(与"拷贝后注入"语义矛盾, dict() 覆盖本已足够); 删过滤, 无条件覆盖注入。
+# 2026-12-16 21:21 小欧 - 历史上下文情况文案二选一(北京老陈令): content_link_mode 只留「第N个link任务, 连续任务」;
+#   compressed 改成品句——本轮新摘要(_pending_chain_summary_cover=True)显压缩成功(压缩前/压缩后/压缩率三数同源实际注入量),
+#   其余(未触发/失败回退/复用往次摘要)显无压缩直接注入+实际注入tok; 落库 compress_saved_pct 同步改实际注入量作分子,
+#   删首帧整轮conv快照槽(原分子含系统提示冒充压缩后量, 复用路径分母为0必显0.0%);
+#   顶部行「* 压缩模型」标记同步只在本轮新摘要时加(关联修正, 原复用往次摘要也冒充本轮压缩);
+#   tok 数值改折算显示(北京老陈令): 复用 agent_utils.fmt_tok(≥1M折M/≥1K折K一位, <1000原值), 禁原始数字直显;
+#   变量命名三审归一(北京老陈令): 压缩前源量改 _before_compress_tokens(原名含compressed与压缩后量混淆)、
+#   压缩后量别名 _after_tokens 与 _before_tokens 配对、情况句字符串改 _situation_text、注入量统一全称 _injected_count/_injected_tokens, 名实对齐。
 """任务级遥测采集（独立模块，收敛全部监控状态/计算/产出）—— 小欧 2026-08-20
 
 设计定位（北京老陈 2026-08-20 指示：监控代码独立放 app/monitoring/）：
@@ -190,10 +198,6 @@ class TaskTelemetry:
             "injected_message_count": "", "injected_estimated_tokens": "",
             "compressed": "", "summary": "", "content_link_mode": "",
         }
-        # 2026-10-10 小欧[20] 审计 B2: 首帧 conv token 快照 —— 落库 compress_saved_pct 必须与
-        #   帧内展示同源(首帧口径)。原落库用终态快照喂同一公式, 终态含全部工具结果,
-        #   conv 远大于 inj → 百分比被夹逼成 0.0, 与前端显示的数对不上账。
-        self._first_frame_conv_tokens: Optional[int] = None
         # 2026-10-26 小沈: 首帧 content 存槽(userinput[10]+压缩情况), 后续帧从槽读保持不变
         self._first_frame_content: Optional[str] = None
         self._trim_count = 0
@@ -334,12 +338,13 @@ class TaskTelemetry:
         )
 
     @staticmethod
-    def _compress_pct(conv_tokens: int, inj_tokens: int) -> float:
-        """压缩率 —— (1 - 装入/注入)×100, 夹逼 ≥0, 1位小数([20] §3.6 沿用现状口径)
+    def _compress_pct(after_tokens: int, before_tokens: int) -> float:
+        """压缩率 —— (1 - 压缩后/压缩前)×100, 夹逼 ≥0, 1位小数
 
         2026-10-09 小欧: 帧内与落库两处共用, 单一真源防分叉(DRY); 分母为0返0.0。
+        2026-12-16 小欧: 分子定案实际注入估算(压缩后量), 分母压缩前源量; 禁再用整轮 conv 量冒充压缩后。
         """
-        return max(0.0, round((1 - conv_tokens / inj_tokens) * 100, 1)) if inj_tokens else 0.0
+        return max(0.0, round((1 - after_tokens / before_tokens) * 100, 1)) if before_tokens else 0.0
 
     def _get_injected_facts(self) -> tuple:
         """注入事实数(条数+token) —— 锚点路径优先读 start_step 算好的事实数, 老路 fallback 到 set_injected_context
@@ -352,13 +357,13 @@ class TaskTelemetry:
         _tokens = int(getattr(self.agent, "_injected_effective_tokens", 0) or _inj.get("estimated_tokens", 0) or 0)
         return _count, _tokens
 
-    def _get_compressed_source_tokens(self) -> int:
+    def _get_before_compress_tokens(self) -> int:
         """压缩率分母(原始内容 token) —— 仅压缩成功路径使用, 与显示用 _injected_effective_tokens 分离
 
         2026-10-26 小欧 三堂会审: BUG-6/BUG-7 语义拆分, 压缩率分母与前端展示/落库展示 token 不再共用字段。
         """
         _inj = self._injected_context or {}
-        return int(getattr(self.agent, "_compressed_source_tokens", 0) or _inj.get("estimated_tokens", 0) or 0)
+        return int(getattr(self.agent, "_before_compress_tokens", 0) or _inj.get("estimated_tokens", 0) or 0)
 
     def _build_history_context_frame(self, step: int, meta: Dict[str, Any]) -> Dict[str, Any]:
         """组装 history_context 整帧 —— conv/inject 双分组一次成型([20] §3.1.1)
@@ -366,10 +371,12 @@ class TaskTelemetry:
         2026-10-10 小欧: 顶层 content 拆进两个分组 —— conv.content / inject.content_link_mode,
           两段标题右侧各读各的(此前挤同一字段, 同一句在对话段与历史段显两遍); 顶层不再输出。
           禁 backward: 前端不做顶层回落读法。
-        2026-10-09 小欧: conv 实数只取一次复用于帧与压缩率; 两组互斥填充实(首帧 link 时 conv 全空);
+        2026-10-09 小欧: conv 实数只取一次供帧内 conv 段(压缩率分子自 2026-12-16 改实际注入量); 两组互斥填充实(首帧 link 时 conv 全空);
           inject 首帧定稿存槽、第2帧起复用; summary 只在压缩成功时非空; link 判据内联。
         """
         from app.services.agent.message_builder import MessageBuilder
+        # 2026-12-16 小欧: tok 折算复用 agent_utils.fmt_tok 单一真源(与前端 formatTokenK 同口径), 禁原始数字直显 — 北京老陈令
+        from app.services.agent.agent_utils import fmt_tok
         _mb = self.agent.message_builder
         _conv_count = len(_mb.conversation_history)
         _conv_tokens = MessageBuilder._estimate_tokens(_mb.conversation_history)
@@ -385,10 +392,10 @@ class TaskTelemetry:
         elif _linked:
             # link 首帧 conv/inject 互斥: 本帧身份归 inject 组, conv 侧全空
             _conv_content = ""
-            _link_mode_content = (f"第{meta.get('context_link_index') or 1}个link任务, "
-                                  f"连续任务,注入历史上下文")
+            # 2026-12-16 小欧: 身份文字只留「第N个link任务, 连续任务」(北京老陈令, 后接 compressed 成品句)
+            _link_mode_content = (f"第{meta.get('context_link_index') or 1}个续聊任务.")
         else:
-            _conv_content = "独立任务,无历史上下文注入"
+            _conv_content = "独立任务,不注入历史上下文"
             _link_mode_content = ""
         # conv 实填当且仅当非"首帧link任务"(§3.1.1.1 总原则: 两组互斥)
         if step == 0 and _linked:
@@ -402,30 +409,32 @@ class TaskTelemetry:
             }
 
         if step == 0:
-            # 首帧 conv token 定稿存槽, 供落库 compress_saved_pct 与帧内同源(审计 B2)
-            self._first_frame_conv_tokens = _conv_tokens
             if _linked:
-                _inj_count, _inj_tokens = self._get_injected_facts()
+                _injected_count, _injected_tokens = self._get_injected_facts()
                 _summary = str(getattr(self.agent, "_start_summary", "") or "").strip()
-                if not _inj_count:
-                    _compressed = "无历史上下文注入"
-                elif _summary:
-                    _compressed = f"本次注入历史信息压缩率= {self._compress_pct(_conv_tokens, self._get_compressed_source_tokens())}%"
-                elif getattr(self.agent, "_compact_attempted", False):
-                    # 尝试压缩却无摘要 = 失败/取消, 如实上报; 未触发则空串
-                    _compressed = "本次注入历史信息压缩失败"
+                if not _injected_count:
+                    _situation_text = "无历史上下文注入"
+                elif _summary and getattr(self.agent, "_pending_chain_summary_cover", None) is True:
+                    # 2026-12-16 小欧: 本轮真生成新摘要才标压缩成功(复用往次摘要时该信号为 None, 不冒充本轮压缩);
+                    #   压缩前=_before_compress_tokens, 压缩后=实际注入估算, 两者同源算压缩率 — 北京老陈令
+                    _before_tokens = self._get_before_compress_tokens()
+                    # 2026-12-16 小欧: _injected_tokens 在此即压缩后量(实际注入的压缩结果), 别名 _after_tokens 与 _before_tokens 配对三审归一 — 北京老陈令
+                    _after_tokens = _injected_tokens
+                    _situation_text = (
+                        f"历史上下文有压缩, 压缩前{fmt_tok(_before_tokens)}, "
+                        f"压缩后{fmt_tok(_after_tokens)}, "
+                        f"压缩率={self._compress_pct(_after_tokens, _before_tokens)}%"
+                    )
                 else:
-                    # 未超窗: 无情况文字(身份标识已归 content_link_mode, 此处只放压缩情况)
-                    _compressed = ""
+                    # 2026-12-16 小欧: 未触发压缩/压缩失败回退/复用往次摘要 —— 本任务无压缩, 按实际注入量直报; tok=后接折算值(fmt_tok自带tok后缀, removesuffix 防叠词)
+                    _situation_text = f"历史上下文无压缩;直接注入, 估算tok={fmt_tok(_injected_tokens).removesuffix('tok')}"
                 self._inject_frame = {
                     # 2026-10-10 小欧 身份标识归本组(「历史上下文」段右侧); 前缀生成时即带, 不事后拼
                     "content_link_mode": _link_mode_content,
-                    "injected_message_count": _inj_count,
-                    "injected_estimated_tokens": _inj_tokens,
-                    # compressed 只放上面四种互斥情况文字, 不含前缀。
-                    #   原 `_compressed if _compressed else ""` 三元冗余(YAGNI)已删 —— 四分支必为
-                    #   字符串且空串时两支同值, 直接取 _compressed
-                    "compressed": _compressed,
+                    "injected_message_count": _injected_count,
+                    "injected_estimated_tokens": _injected_tokens,
+                    # 2026-12-16 小欧: compressed 只放上面三种互斥成品句(后端生成整句, 前端原样渲染) — 北京老陈令
+                    "compressed": _situation_text,
                     "summary": _summary,
                 }
             else:
@@ -458,7 +467,8 @@ class TaskTelemetry:
             _user_preview = getattr(self.agent, "_user_input_preview", "") or ""
             _content = _user_preview
             _summary = getattr(self.agent, "_start_summary", "") or ""
-            if _summary:
+            # 2026-12-16 小欧: 「压缩模型」标记只认本轮新摘要(复用往次摘要无 _pending 信号, 不冒充本轮压缩) — 关联修正
+            if _summary and getattr(self.agent, "_pending_chain_summary_cover", None) is True:
                 _m = getattr(self.agent, "_task_llm_model", None) or getattr(getattr(self.agent, "llm_client", None), "llm_model", None)
                 _provider = getattr(_m, "provider", "") or ""
                 _model = getattr(_m, "model", "") or ""
@@ -510,7 +520,7 @@ class TaskTelemetry:
         # 2026-10-10 小欧[20]: 落库快照自取数字(不再调 build_context_overview, 该函数已随双分组改造删除)
         _snap_count = len(_mb.conversation_history) if _mb is not None else 0
         _snap_tokens = MessageBuilder._estimate_tokens(_mb.conversation_history) if _mb is not None else 0
-        _inj_count, _inj_tokens = self._get_injected_facts()
+        _injected_count, _injected_tokens = self._get_injected_facts()
         _snap_summary = str(getattr(_agent, "_start_summary", "") or "").strip()
         _llm_client = getattr(_agent, "llm_client", None)
         _meta = getattr(_agent, "_start_meta", None)
@@ -542,19 +552,18 @@ class TaskTelemetry:
             "context_message_count": _snap_count,
             "context_estimated_tokens": _snap_tokens,
             "context_truncated": 1 if self._trim_count > 0 else 0,   # B1修复(复核确认): 任务级裁剪判定, 原读末轮瞬时标志致"裁剪早于末轮则漏报" — 小欧 2026-08-20
-            "context_injected_message_count": _inj_count,
-            "context_injected_estimated_tokens": _inj_tokens,
+            "context_injected_message_count": _injected_count,
+            "context_injected_estimated_tokens": _injected_tokens,
             # 2026-10-08 小欧 context_injected_ratio → 拆两个语义明确的列(禁 backward 不留旧列别名)。
             #   落库列名须与 storage._cols 同步, 且老库须走 PRAGMA 幂等补列(见 storage.init_monitoring_db)。
             "context_compressed": 1 if _snap_summary else 0,
             # 2026-10-09 小欧[20]: DB 列仍要 float(表结构不可变)
-            #   2026-10-10 小欧[20] 审计 B2: 改用首帧 conv token —— 与帧内展示同源(可对账);
-            #   原用终态 _snap_tokens 致被 max(0.0)夹逼成 0.0, 与前端显示的压缩率对不上账
+            # 2026-12-16 小欧: 分子改实际注入估算(_injected_tokens) —— 与帧内 compressed 成品句同源可对账;
+            #   原首帧整轮 conv 量含系统提示冒充压缩后量, 本轮新摘要场景压缩率被系统性低估。
             "context_compress_saved_pct": (
                 self._compress_pct(
-                    self._first_frame_conv_tokens
-                    if self._first_frame_conv_tokens is not None else _snap_tokens,
-                    self._get_compressed_source_tokens(),
+                    _injected_tokens,
+                    self._get_before_compress_tokens(),
                 ) if _snap_summary else 0.0),
             "trim_count": self._trim_count,     # C1修复(复核确认): 原 on_trim 采集数据不进 finalize, 裁剪遥测死链路 — 小欧 2026-08-20
             "trim_tokens": self._trim_tokens,

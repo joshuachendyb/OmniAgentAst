@@ -454,9 +454,11 @@ export const bgTaskApi = {
   ): Promise<
     BgTaskApiEnvelope<{
       task_key: string;
+      state: string;
       matched: number;
-      requested: boolean;
-      already_terminal: boolean;
+      requested: number;
+      already_requested: number;
+      already_terminal: number;
     }>
   > =>
     api

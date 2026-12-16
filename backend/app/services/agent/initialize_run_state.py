@@ -43,6 +43,7 @@
 # 2026-11-29 小欧 - 补 _memory_msgs 每轮清零(记忆一期注入块, 与 _injected_history_msgs 同批复位防跨任务串味)
 # 2026-12-09 小欧 - 留存当前任务文本 agent._current_task_text(续跑/停滞提醒取数源, 防长会话扫历史首条串味) — 实测提醒串味修正
 # 2026-12-10 小欧 - 无进展/工具轮次与连续异常计数每任务清零补齐(_consecutive_reasoning_only/_consecutive_empty/_task_tool_rounds/_consecutive_retry_errors, 防agent跨任务复用残留) — 小欧-2026-12-10
+# 2026-12-16 小欧 - 变量命名三审归一(北京老陈令): 每轮清零的压缩前源量属性由 _compressed_source_tokens 改名 _before_compress_tokens, 与 telemetry 取数方法 _get_before_compress_tokens 名实对齐, 仅改名 — 小欧-2026-12-16
 """
 _initialize_run_state — 每次运行前初始化Agent状态
 
@@ -97,7 +98,7 @@ def initialize_run_state(
     agent._injected_effective_count = 0
     agent._injected_effective_tokens = 0
     agent._summary_tail_extras = None   # 2026-10-29 小欧: 新摘要注入附件同款清零(随 _pending_chain_summary_cover 三态) — 小欧-2026-10-29
-    agent._compressed_source_tokens = 0
+    agent._before_compress_tokens = 0
     # 【#42修复】更新tracker任务描述为实际task内容 — chendyg 2026-06-26
     if task and agent._task_tracker and agent.task_id:
         try:

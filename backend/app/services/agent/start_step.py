@@ -72,7 +72,7 @@
 #   清零 old_head 旧 tool 输出释放大头 token, 保尾原样; 接起闲置的 split_history_window — 小欧-2026-10-25
 
 # 2026-10-26 小欧 三堂会审修复: ① YAGNI删 _start_summary_anchor_task_id(全库0消费);
-#   ② 路径①补 emit_notice(与②③④一致); ③ DRY: telemetry _inj_count/_inj_tokens 抽取为 _get_injected_facts
+#   ② 路径①补 emit_notice(与②③④一致); ③ DRY: telemetry _injected_count/_injected_tokens 抽取为 _get_injected_facts
 #   ④ 路径③ count 改实际注入条数(1条新摘要), 原显示原始条数(1+len(delta))但实际只注入1条, 前端误导
 #   ⑤ 老路压缩成功路径补 _injected_effective_count=1(与 linked 路径③同口径), 防 telemetry fallback 成 len(previous_messages)
 
@@ -148,6 +148,7 @@
 # 2026-12-15 小欧 - 头部历史三段条目按日期挪位 (2026-10-07 修复条、2026-10-08 裁定条、2026-10-25 降级条各归其时序位置, 内容原样保留)
 # 2026-12-15 小欧 - 头部历史归位续: 2026-10-19 摘要进度播报条自 2026-10-08 与 2026-10-12 之间移至 2026-10-14 与 2026-10-24 之间 (内容原样保留)
 # 2026-12-15 小欧 - 摘要标签格式改常量自带换行收尾(北京老陈定): _prefix_summary 不再额外加换行, 两标签渲染形态不变(标签一行、正文下一行顶格)
+# 2026-12-16 小欧 - 变量命名三审归一(北京老陈令): _apply_injection_facts 写入的压缩前源量属性由 _compressed_source_tokens 改名 _before_compress_tokens(名实对齐: 值是压缩前源量, 原名含compressed与压缩后量混淆), 仅改名零逻辑变更 — 小欧-2026-12-16
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -261,13 +262,13 @@ def _apply_injection_facts(agent, summary: str, extras: Optional[Dict[str, Any]]
       防两处各写一份导致将来改口径漏一处。
     输入: agent; summary=带来源前缀的摘要文本; extras=_extract_summary_tail 结果;
           source_msgs=压缩率分母口径的源数组(增量=锚点摘要+delta, 老路=注入历史全量)。
-    输出: 无(写 _injected_effective_count / _injected_effective_tokens / _compressed_source_tokens)。
+    输出: 无(写 _injected_effective_count / _injected_effective_tokens / _before_compress_tokens)。
     """
     from app.services.agent.message_builder import MessageBuilder
     _inj = _build_summary_injection(summary, extras)
     agent._injected_effective_count = len(_inj)
     agent._injected_effective_tokens = MessageBuilder._estimate_tokens(_inj)
-    agent._compressed_source_tokens = MessageBuilder._estimate_tokens(source_msgs)
+    agent._before_compress_tokens = MessageBuilder._estimate_tokens(source_msgs)
 
 
 def _build_injected_msgs(agent) -> List[Dict[str, Any]]:

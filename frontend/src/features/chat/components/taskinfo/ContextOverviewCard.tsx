@@ -43,6 +43,9 @@
  * 编辑历史: 2026-12-12 小欧 - 删数据行重复渲染: inject_context.compressed(压缩率成品文字)此前在数据行
  *   末尾与段右侧各显一次, 删数据行那份, 只保留段右侧(content_link_mode 同排) — 小欧-2026-12-12
  * 编辑历史: 2026-12-13 小欧 - 已注入摘要标题与正文同行: 来源标签贴标题行后, 正文首段(Earlier Tasks)靠后端\n换行顶格; 配合 start_step._prefix_summary 加换行 — 小欧-2026-12-13
+ * 编辑历史: 2026-12-16 21:21 小欧 - 历史上下文情况文案改后端成品句直显(北京老陈令): 删前端自拼的跨任务注入数据行,
+ *   标题行只显后端 compressed 一句(二选一: 压缩成功三数/无压缩直接注入tok); 后端生成文案前端只渲染不合成。
+ *   两段标题行时间改只显 HH:MM:SS(formatTimeHMS), 浮层顶部加粗行保留完整日期时间 — 小欧-2026-12-16
  */
 import React, { useState } from 'react';
 import type { ContextOverviewFrame } from '@/types/sse';
@@ -53,7 +56,7 @@ import {
   type ContextState,
 } from './infoMaps';
 import { pickConv, pickInject } from '@/utils/contextFrame';
-import { formatTimestampSec } from '@/utils/time';
+import { formatTimeHMS, formatTimestampSec } from '@/utils/time';
 import { FloatingEntry } from './FloatingEntry';
 import { MetricItem } from './MetricItem';
 import {
@@ -154,6 +157,10 @@ export const ContextOverviewCard: React.FC<Props> = ({
   // 2026-11-18 小欧 - 时间戳统一走 utils/time 唯一出口: 后端给的是带微秒的裸 ISO 串
   //   (2026-11-17T20:10:12.288685), 直显与全站「YYYY-MM-DD HH:MM:SS」口径不一致 — 小欧-2026-11-18
   const timestampText = formatTimestampSec(overview?.timestamp);
+  // 2026-12-16 小欧: 两段标题行时间只显时分秒(北京老陈令); timestampText 空时不显, 不走 formatTimeHMS 的 '-' 兜底
+  const rawTimestamp = overview?.timestamp;
+  const timeOnlyText =
+    timestampText && rawTimestamp ? formatTimeHMS(rawTimestamp) : '';
   // 2026-10-10 小欧: 历史段状态点只表"有无注入"(有绿/无灰) —— 不解析 compressed 判失败(不拆成品)
 
   // 2026-10-04 小欧: 装入条数 + 估算 token + 占窗率 同行; 占窗率=估算 token / 窗口, 窗口缺失则不显
@@ -172,22 +179,7 @@ export const ContextOverviewCard: React.FC<Props> = ({
   const hasInjectInfo = Boolean(
     injectCount || injectTokens || linkModeText || compressedText || summary
   );
-  const injectPart = hasInjectInfo ? (
-    <div>
-      {injectCount ? (
-        <span>
-          跨任务注入 {injectCount} 条
-          {/* token 空位不合成 —— 否则渲染成"跨任务注入 5 条 · 估算Token约 (–)" */}
-          {typeof injectTokens === 'number' ? (
-            <span>
-              {' · 估算Token约 '}
-              {injectTokens.toLocaleString()} ({formatTokenK(injectTokens)})
-            </span>
-          ) : null}
-        </span>
-      ) : null}
-    </div>
-  ) : null;
+  // 2026-12-16 小欧: 跨任务注入数据行已删(北京老陈令) —— 注入量信息改由后端 compressed 成品句携带, 前端不再自拼第二行
   const convPart =
     count || tokens ? (
       <div>
@@ -295,21 +287,21 @@ export const ContextOverviewCard: React.FC<Props> = ({
             <>
               {/* 2026-10-10 小欧 本段身份标识读 conv 组 —— 与历史段各读各的, 不再显同一句 */}
               <SectionHead dotColor={Colors.PRIMARY} title="对话上下文">
-                {timestampText && (
+                {timeOnlyText && (
                   <span
                     style={{
                       color: Colors.TEXT.TERTIARY,
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {timestampText}
+                    {timeOnlyText}
                   </span>
                 )}
                 {convContentText && (
                   <span
                     style={{
                       color: Colors.TEXT.TERTIARY,
-                      marginLeft: timestampText ? Spacing.MD : 0,
+                      marginLeft: timeOnlyText ? Spacing.MD : 0,
                     }}
                   >
                     {convContentText}
@@ -363,16 +355,16 @@ export const ContextOverviewCard: React.FC<Props> = ({
                 minWidth: 0,
               }}
             >
-              {timestampText && (
+              {timeOnlyText && (
                 <span style={{ color: Colors.TEXT.TERTIARY }}>
-                  {timestampText}
+                  {timeOnlyText}
                 </span>
               )}
               {linkModeText && (
                 <span
                   style={{
                     color: Colors.TEXT.TERTIARY,
-                    marginLeft: timestampText ? Spacing.MD : 0,
+                    marginLeft: timeOnlyText ? Spacing.MD : 0,
                   }}
                 >
                   {linkModeText}
@@ -382,7 +374,7 @@ export const ContextOverviewCard: React.FC<Props> = ({
                 <span
                   style={{
                     color: Colors.TEXT.SECONDARY,
-                    marginLeft: linkModeText || timestampText ? Spacing.MD : 0,
+                    marginLeft: linkModeText || timeOnlyText ? Spacing.MD : 0,
                   }}
                 >
                   {compressedText}
@@ -390,10 +382,6 @@ export const ContextOverviewCard: React.FC<Props> = ({
               )}
             </div>
           </SectionHead>
-          {/* 2026-10-10 同对话段, 数据行起点与标题行右侧文字对齐; null 不渲染空 div */}
-          {injectPart && (
-            <div style={{ paddingLeft: HEAD_LABEL_WIDTH }}>{injectPart}</div>
-          )}
           {summary && ( // 2026-10-08 B: 全文显示, pre-wrap 保留换行, 不截断不折叠不滚动
             // 2026-10-10: 框通栏贴卡片左边, 框内文字顶到框左边线(paddingLeft:0)
             <div
