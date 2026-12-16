@@ -50,6 +50,7 @@
 #   2026-12-16 小欧 - 删除零生产调用备用函数 use_tool_summary(_summary 全库仅状态/计数行, 替换灭失正文; 插槽由 compress_long_tool_output 占据), 同步删 USE_SUMMARY_MIN_CHARS 常量与现行注释 — 小欧-2026-12-16
 #   2026-12-16 小欧 - compress_long_tool_output 摘要改保首+保尾(TOOL_SUMMARY_TAIL_CHARS 与保首同源 500): 治尾部报错堆栈/结论被首段摘要丢掉的问题; 短文本头尾重叠跳过防反向膨胀 — 小欧-2026-12-16
 #   2026-12-16 小欧 - compress_long_tool_output 出入口扩展: 新增 in_place/ignore_compressed 两可选关键字参(默认保持 start 原地改行为), 供 loop 三级渐进干净复用 — 小欧-2026-12-16
+#   2026-12-16 小欧 - compress_long_tool_output 缺省门槛改读配置(prune_protect/minimum 两键进设置页裁剪组, 非法值回落常量; 显式传参调用方不受影响) — 小欧-2026-12-16
 """compaction.prune — C3 剪枝压缩 + 观察收敛 + 价值优先保留 — 小欧 2026-08-16 / 小健 2026-08-17
 
 职责(单一职责): 仅承载「同一窗口内的消息级压缩/剪枝取舍与 FC 轮级折叠」, 不含触发判定(归 trigger)与语义摘要(归 summary)。
@@ -69,7 +70,9 @@ import json
 import logging
 import math
 import re
-from typing import Callable, Dict, List, Set
+from typing import Callable, Dict, List, Optional, Set
+
+from app.config import get_config
 
 # 2026-10-31 小欧: CHARS_PER_TOKEN 迁至 agent_utils(与 token 估算代码同址), 改从此处导入 — 小欧-2026-10-31
 from app.services.agent.agent_utils import (
@@ -195,8 +198,8 @@ def use_tool_observation(messages: List[Dict]) -> tuple[List[Dict], int]:
 
 
 def compress_long_tool_output(messages: List[Dict],
-                             min_release: int = PRUNE_MINIMUM_TOKENS,
-                             protect_tokens: int = PRUNE_PROTECT_TOKENS,
+                             min_release: Optional[int] = None,
+                             protect_tokens: Optional[int] = None,
                              *, in_place: bool = True,
                              ignore_compressed: bool = False) -> tuple[List[Dict], int]:
     """逐工具观测压缩：超长 tool 输出压缩为保首+保尾的一行摘要 — 小健 2026-08-17
@@ -204,8 +207,8 @@ def compress_long_tool_output(messages: List[Dict],
     适用场景: 超长 tool 输出的通用字符串级一行摘要兜底——不依赖工具 stash 的 `_summary`,
               保首段(目标/开头)+保尾段(报错堆栈/最终状态), 中段明示省略字数。
     使用方法: 对消息列表调用, 返回 (新列表, 释放 token 估算); 默认受保护/最小释放阈值由常量控制。
-    输入: messages 消息列表; min_release 最小需释放 token(默认 PRUNE_MINIMUM_TOKENS=20000);
-          protect_tokens 受保护 token 阈值(默认 PRUNE_PROTECT_TOKENS=40000, 短输出不压缩防反向膨胀);
+    输入: messages 消息列表; min_release 最小需释放 token(None 时读 tuning.trim.prune_minimum_tokens, 缺省常量 20000);
+          protect_tokens 受保护 token 阈值(None 时读 tuning.trim.prune_protect_tokens, 缺省常量 40000, 短输出不压缩防反向膨胀);
           in_place 是否原地改(默认 True=现行行为; False=逐条浅拷贝后改、返回新列表不改入参);
           ignore_compressed 是否忽略 `_compressed` 守卫(默认 False; 为真时已压过的长条继续压, 供观察段收敛后串联)。
     输出: (处理后的消息列表, 释放的 token 估算 int); 被压缩消息带 `_raw` 与 `_compressed=True` 标记。
@@ -215,6 +218,23 @@ def compress_long_tool_output(messages: List[Dict],
     直接用内容首段+尾段+中略字数生成"一行摘要"(零 per-tool 模板, 去 14.7 指出的过度设计)。
     2026-12-16 小欧 - 保尾理由: 报错堆栈/最终状态常在尾部, 只保首段的旧摘要会丢结论([25] 实测三方法均丢 AssertionError); 短文本头尾重叠会反向膨胀, 跳过不压。
     """
+    # 缺省门槛读配置(设置页可调, 非法值回落常量; 显式传参的调用方不受此键影响) — 小欧-2026-12-16
+    if min_release is None:
+        _raw_min = get_config().get('tuning.trim.prune_minimum_tokens', PRUNE_MINIMUM_TOKENS)
+        try:
+            if isinstance(_raw_min, bool):
+                raise ValueError("bool 非法最小释放")
+            min_release = int(_raw_min)
+        except (TypeError, ValueError):
+            min_release = PRUNE_MINIMUM_TOKENS
+    if protect_tokens is None:
+        _raw_prot = get_config().get('tuning.trim.prune_protect_tokens', PRUNE_PROTECT_TOKENS)
+        try:
+            if isinstance(_raw_prot, bool):
+                raise ValueError("bool 非法保护阈值")
+            protect_tokens = int(_raw_prot)
+        except (TypeError, ValueError):
+            protect_tokens = PRUNE_PROTECT_TOKENS
     released = 0
     out: List[Dict] = []
     for msg in messages:

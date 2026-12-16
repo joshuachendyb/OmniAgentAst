@@ -54,7 +54,7 @@ def estimate_tokens(messages: List[Dict]) -> int:
 
 def trim_history(messages: List[Dict], exit_budget: int,
                  keep_recent_rounds: int, trim_base_limit: int,
-                 *, progressive: bool = True) -> Tuple[List[Dict], bool]:
+                 *, progressive: bool = True, use_valuable: bool = True) -> Tuple[List[Dict], bool]:
     """循环删除最旧工具轮直到不高于出口预算, 保护区不动 — 小欧 2026-12-12
 
     适用场景: loop 裁剪的真删动作(由 MessageBuilder.trim_history 在信号触发且冷却放行后调用)。
@@ -62,7 +62,8 @@ def trim_history(messages: List[Dict], exit_budget: int,
     输入: messages 消息列表; exit_budget 出口预算 token 数(调用方按 min(触发阈值, 队列预算) 解析);
           keep_recent_rounds 最近 N 个 FC 工具轮的硬保护轮数;
           trim_base_limit 预算基准 token 数(粗估超过即真溢窗, 此时保护区再大也必须裁队列防 400);
-          progressive 是否先走三级渐进(默认 True; False 回退纯最旧删除)。
+          progressive 是否先走三级渐进(默认 True; False 回退纯最旧删除);
+          use_valuable 丢轮方法选择(默认 True=③价值丢轮; False=跳过③走④最旧删除; ①②不受影响)。
     输出: (新列表, did_trim); did_trim=False 表示原样保留(调用方可保留原历史且不复位冷却)。
     前置条件: 无; 空列表直接返回 ([], False)。
     渐进(默认 True, 守卫之后): 队列依次①切详情+截参数(不丢轮)②压 content(不丢轮)
@@ -113,7 +114,7 @@ def trim_history(messages: List[Dict], exit_budget: int,
             else:
                 # ③ 价值丢轮(budget=出口−头部, 保护区不计入, 统一尺; 成对保护做在函数内, 防悬空答复) — 小欧-2026-12-16
                 queue_budget = exit_budget - head_tokens
-                if queue_budget > 0:
+                if use_valuable and queue_budget > 0:
                     # 跨界对子判定: 队列末段用户在全量 working 中的段若最终答复落在保护区, 告知函数保护其 user — 小欧-2026-12-16
                     _boundary = False
                     _q_end = len(working) - len(protected)
