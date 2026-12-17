@@ -982,14 +982,17 @@ def _strip_quoted_content(command: str) -> str:
 
 
 def _find_bash() -> Optional[str]:
-    """查找可用bash解释器（Git Bash->bin/bash.exe, 其次PATH中的bash, 最后SHELL环境变量中找bash）— 小欧 2026-07-28"""
+    """查找可用bash解释器（Git Bash->bin/bash.exe, 其次PATH中的bash, 最后SHELL环境变量中找bash）— 小欧 2026-07-28
+    2026-12-17 小欧 - PATH 回落排除 WindowsApps WSL bash: WSL 实测 ping 等命令永久卡死(占死宿主后台槽),
+    路径/命令语义与 Windows 完全不同, 静默降级 WSL 即事故 — 小欧-2026-12-17"""
     git = shutil.which("git")
     if git:
         git_bash = os.path.join(os.path.dirname(os.path.dirname(git)), "bin", "bash.exe")
         if os.path.isfile(git_bash):
             return git_bash
     path_bash = shutil.which("bash")
-    if path_bash:
+    # WindowsApps\bash.exe 是 WSL 启动器非 Windows bash; 无 Git 机器宁可回落 SHELL/None 也不进 WSL
+    if path_bash and f"{os.sep}WindowsApps{os.sep}" not in path_bash:
         return path_bash
     shell_env = os.environ.get("SHELL")
     if shell_env and os.path.isfile(shell_env) and 'bash' in os.path.basename(shell_env).lower():

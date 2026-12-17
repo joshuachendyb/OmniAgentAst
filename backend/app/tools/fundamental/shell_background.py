@@ -71,6 +71,10 @@
 # 2026-12-13 小欧 - 事件名与 kind 字面量收口至 task_constant 单源(原本地 _KIND_SHELL 字面量删除, 改导入常量, 注入路径不变)
 # 2026-12-14 小欧 - 后台 shell 终态单口 build_shell_outcome: 五段摘要与 result 条目同源(ref/摘要/状态/详情/退出码含义/耗时/输出); 采样键 output_lines 正名 sampled_lines; label 改条目表; 取消收敛经 terminal_result 回填输出文件引用
 # 2026-12-16 小欧 - 退出码含义一次判定: _summary_segments 段内带出 meaning 供 build_shell_outcome 复用(原同纯函数算两遍)
+# 2026-12-17 小欧 - 采样条目补显示名(输出字节/输出行数 plain 改 field): 中文名由后端条目表单源组装, 前端浮层零映射只渲染(原前端硬编码标签违反两槽条目表守则) — 小欧-2026-12-17
+# 2026-12-17 小欧 - BugFix(真bug, S4实测): 输出文件解码恒 utf-8 replace, cmd.exe 按 OEM 代码页(GBK)写
+#   文件致中文全乱码(锟斤拷)且通知/采样/结果三路全坏; 新增 _decode_output_text 单点复用
+#   decode_text_normalized(与前台 proc_io 管道同源), 采样 tail 与通知 head/tail 三读口统一归口
 """
 S: shell_background — bash 工具后台执行支撑
 
@@ -100,6 +104,7 @@ from app.services.task.task_constant import KIND_SHELL as _KIND_SHELL
 from app.services.task.task_payload import field, plain
 from app.tools.tool_constants import ERR_SHELL_EXCEPTION, EXIT_CODE_MEANING
 from app.tools.tool_response import build_error, build_success
+from app.utils.text_codec import decode_text_normalized
 
 # ── 全局态 ──────────────────────────────────────────────
 _BG_REGISTRY: Dict[str, dict] = {}   # {shell_id: {bg_task_id, output_file, task_id, command, shell_type, outcome, started_at, t0_mono, timeout, notice_id, sem_released}}
@@ -830,7 +835,8 @@ def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
             output_file = str(info.get("output_file") or "")
             rc = info.get("returncode")
         payload: Dict[str, Any] = {
-            "output_bytes": plain(0), "sampled_lines": plain(0), "tail": plain(""),
+            "output_bytes": field("输出字节", 0), "sampled_lines": field("输出行数", 0),
+            "tail": field("尾部预览", ""),
             "truncated": plain(False),
             "exit_code": field("退出码", int(rc) if isinstance(rc, int) else None),
         }
@@ -841,10 +847,10 @@ def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
             with open(output_file, "rb") as fh:
                 fh.seek(max(0, size - _SAMPLE_TAIL_BYTES))
                 raw = fh.read(_SAMPLE_TAIL_BYTES)
-            text = raw.decode("utf-8", errors="replace")
-            payload["output_bytes"] = plain(size)
+            text = _decode_output_text(raw)
+            payload["output_bytes"] = field("输出字节", size)
             payload["truncated"] = plain(size > _SAMPLE_TAIL_BYTES)
-            payload["sampled_lines"] = plain(text.count("\n")
+            payload["sampled_lines"] = field("输出行数", text.count("\n")
                                             + (1 if text and not text.endswith("\n") else 0))
             payload["tail"] = field("尾部预览", text[-_SAMPLE_TAIL_CHARS:])
         except OSError:
@@ -853,6 +859,18 @@ def _sample_shell_runtime(shell_id: str) -> Optional[Dict[str, Any]]:
         return payload
     except Exception:
         return None
+
+
+def _decode_output_text(raw: bytes) -> str:
+    """输出文件文本解码单点: 探测归一(UTF-8 优先/GBK 回退), 前台管道同源 — 小欧-2026-12-17
+
+    cmd.exe 按 OEM 代码页(中文系统=GBK)写输出文件, 恒 utf-8 replace 解码必乱码(锟斤拷);
+    复用 decode_text_normalized(前台 proc_io 同一单源), bash/ps7 UTF-8 照常, cmd GBK 自动归一。
+    """
+    try:
+        return decode_text_normalized(raw)[0]
+    except Exception:
+        return raw.decode("utf-8", errors="replace")
 
 
 def _read_output_notice(path: str) -> Tuple[str, str, bool, Optional[int], bool, list]:
@@ -876,9 +894,9 @@ def _read_output_notice(path: str) -> Tuple[str, str, bool, Optional[int], bool,
         return "(输出文件读取失败)", "(输出文件读取失败)", False, None, False, []
 
     scan_truncated = len(raw_head) > _NOTICE_SCAN_MAX_BYTES
-    head_full = raw_head[:_NOTICE_SCAN_MAX_BYTES].decode("utf-8", errors="replace")
+    head_full = _decode_output_text(raw_head[:_NOTICE_SCAN_MAX_BYTES])
     head_text = head_full[:_NOTICE_HEAD_CHARS]  # 只返回展示用前300字符, 扫描/行数仍用 head_full
-    tail_text = raw_tail.decode("utf-8", errors="replace")
+    tail_text = _decode_output_text(raw_tail)
     tail = tail_text[-_NOTICE_TAIL_CHARS:]
     tail_truncated = len(tail_text) > _NOTICE_TAIL_CHARS
 
