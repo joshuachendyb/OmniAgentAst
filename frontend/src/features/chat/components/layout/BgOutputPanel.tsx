@@ -7,10 +7,12 @@
 // 编辑历史: 2026-12-13 小欧 - 全链路整改: 响应先验 success!==true 走错误可重试路径, 终态错误响应不再被当真值入缓存永不重拉 — 小欧-2026-12-13
 // 编辑历史: 2026-12-16 小欧 - 输出文本按两槽条目表取值: delegate 取 result.summary, shell 取 runtime.tail
 // 编辑历史: 2026-12-17 小欧 - H1 双源整改: 运行期输出单源读 store(心跳/拉取/终态采样三路已回写 runtimePayload), 不再另拉 GET /result 与浮层尾部预览双源双请求; 终态仍拉 /result 权威快照+LRU 缓存(终态定格, 心跳已停) — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 输出文件路径等宽独行可断行可选(长路径不撑破浮层), 复制钮纵向次行对齐行首, 删低信息量赘行 — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 会审整改L3: 修正两处"浮层尾部预览"过期口径(预览已删, 输出区为唯一读点); 输出等宽字体改引 FontFamily.MONO 令牌(去字面 monospace) — 小强-2026-12-17
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
- * 运行期单源读 store 心跳续刷的条目表(与浮层尾部预览同拍同值);
+ * 运行期单源读 store 心跳续刷的条目表(输出区唯一来源);
  * 终态按需拉输出端点(展开才拉、收起停) + LRU 缓存;
  * 不做进度百分比、不塞二级信息。只读展示, 不改任何状态。
  *
@@ -28,6 +30,7 @@ import { useBgTaskByKey } from '@/features/chat/streams/bgTasksStore'; // 2026-1
 import { entryValue } from '@/features/chat/streams/bgTaskState'; // 2026-12-17 小欧 - 条目表读口
 import {
   Colors,
+  FontFamily,
   FontSize,
   FontWeight,
   Radius,
@@ -120,7 +123,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
   }, [finished, liveTask]);
 
   // 终态输出: GET /result 权威快照(终态定格一次, 心跳已停) + LRU 缓存反复开关不重拉;
-  // 运行期不走此路(单源读 store, 不再与浮层尾部预览双源双请求) — 小欧-2026-12-17
+  // 运行期不走此路(单源读 store 心跳续刷; 浮层已无尾部预览第二读点) — 小欧-2026-12-17
   useEffect(() => {
     if (!open || !finished) {
       setLoaded(null);
@@ -164,11 +167,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
   if (!open) return null;
 
   // 终态重校验期间保留旧内容(不闪空), 失败/无数据时才回退提示 — 小欧 2026-12-12
-  const text = finished
-    ? data && !error
-      ? outputText(data)
-      : ''
-    : liveText;
+  const text = finished ? (data && !error ? outputText(data) : '') : liveText;
   const handleCopyPath = (): void => {
     if (!outputFile) return;
     const done = (ok: boolean): void => {
@@ -196,13 +195,29 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
       }}
     >
       {outputFile && (
-        <div style={{ color: Colors.TEXT.MUTED, marginBottom: 4 }}>
-          输出文件：{outputFile}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-start',
+            gap: Spacing.XS,
+            marginBottom: Spacing.XS,
+          }}
+        >
+          <span
+            style={{
+              color: Colors.TEXT.MUTED,
+              fontFamily: FontFamily.MONO,
+              overflowWrap: 'anywhere',
+              userSelect: 'text',
+            }}
+          >
+            输出文件：{outputFile}
+          </span>
           <button
             type="button"
             onClick={handleCopyPath}
             style={{
-              marginLeft: Spacing.SM,
               padding: `${Spacing.XS}px ${Spacing.SM}px`,
               background: 'none',
               border: 'none',
@@ -220,7 +235,6 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
                 ? '复制失败'
                 : '复制路径'}
           </button>
-          <div style={{ fontSize: FontSize.SECONDARY }}>完整输出见此文件。</div>
         </div>
       )}
       {finished && loading && data === undefined && (
@@ -255,15 +269,18 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
             margin: 0,
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            fontFamily: 'monospace',
+            fontFamily: FontFamily.MONO, // 2026-12-17 小强 - 与全站等宽字体令牌单源一致
           }}
         >
           {text}
         </pre>
       )}
-      {!loading && !error && !text && (finished ? data !== undefined : true) && (
-        <div style={{ color: Colors.TEXT.MUTED }}>（暂无输出）</div>
-      )}
+      {!loading &&
+        !error &&
+        !text &&
+        (finished ? data !== undefined : true) && (
+          <div style={{ color: Colors.TEXT.MUTED }}>（暂无输出）</div>
+        )}
     </div>
   );
 };

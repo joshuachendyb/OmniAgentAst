@@ -14,6 +14,8 @@
 // 编辑历史: 2026-12-11 小许 - 新增 dense: 去容器内边距, 供「图标本身即内容块」的胶囊(后台任务胶囊 24px 对齐发送钮) — 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - Popover 增指针切换(触屏可开, onPointerUp 透传)、hover 意图延迟 150ms、placement 可配(缺省 bottomLeft 防顶栏裁切) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二(交互模型统一): 悬停仅对鼠标指针生效(触屏不再被 hover 模拟与 focus 双重开合); 点击切换与点外关闭交 antd click trigger; 悬停延迟/移出延迟自管并可在进入浮层时取消; 删无调用方的 placement 与 onPointerUp(props YAGNI); tooltip 改可选(删哑值) — 小欧-2026-12-12
+// 编辑历史: 2026-12-17 小强 - 浮层弹出方向随锚点方位(可选 placement, 缺省 bottomLeft); dense 命中盒补 XS 内边距(32px) — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 会审整改L3: dense 内边距抽 PILL_DENSE_PADDING 常量(工具栏据此单源派生图标条预留高度), 修正 dense 注释(非"去内边距") — 小强-2026-12-17
 import React, {
   useEffect,
   useRef,
@@ -30,6 +32,9 @@ import {
   FontSize,
 } from '../../utils/stepStyles';
 import { PILL_TIP_ROOT_MAX_W } from './PillTip';
+
+/** 紧凑胶囊内边距: 图标 24 + 2×XS = 32px 命中盒(图标本体不缩) — 小强-2026-12-17 */
+export const PILL_DENSE_PADDING = Spacing.XS;
 
 /** 浮层白卡片: 根宽上限/内边距/描边/圆角, 三胶囊同一份 — 小欧-2026-11-03 */
 const TOOLTIP_PROPS: Pick<TooltipProps, 'color' | 'styles'> = {
@@ -82,13 +87,15 @@ interface PillShellProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLSpanElement>) => void;
   /** 有交互式浮层时表达可展开语义(不传=原行为) */
   ariaHaspopup?: boolean;
-  /** 紧凑: 去容器内边距(图标本身即内容块时用, 不传=原 4/8 内边距) */
+  /** 紧凑: 内边距收至 PILL_DENSE_PADDING(图标本体 24px 不缩, 命中盒 32px; 不传=原 4/8 内边距) */
   dense?: boolean;
   /** 交互式浮层分支(antd Popover 受控); 不传=纯展示胶囊维持 Tooltip 不变 */
   popover?: {
     open: boolean;
     content: ReactNode;
     onOpenChange?: (open: boolean) => void;
+    /** 弹出方位: 缺省 bottomLeft; 右侧锚定的图标群传 bottomRight 防出界 — 小强-2026-12-17 */
+    placement?: 'bottomLeft' | 'bottomRight';
   };
   children: ReactNode;
 }
@@ -152,7 +159,7 @@ export const PillShell: React.FC<PillShellProps> = ({
       aria-expanded={popover ? popover.open : undefined}
       style={{
         ...SHELL_STYLE,
-        padding: dense ? 0 : SHELL_STYLE.padding,
+        padding: dense ? `${PILL_DENSE_PADDING}px` : SHELL_STYLE.padding, // dense: XS 内边距扩命中盒至 32px(图标本体仍 24px) — 小强-2026-12-17
         cursor: busy ? 'default' : onClick || popover ? 'pointer' : 'help',
       }}
       onPointerEnter={(e) => {
@@ -183,7 +190,7 @@ export const PillShell: React.FC<PillShellProps> = ({
           </div>
         }
         trigger={['click']}
-        placement="bottomLeft"
+        placement={popover.placement ?? 'bottomLeft'}
         color={Colors.BG.PRIMARY}
         styles={{
           root: { maxWidth: PILL_TIP_ROOT_MAX_W },

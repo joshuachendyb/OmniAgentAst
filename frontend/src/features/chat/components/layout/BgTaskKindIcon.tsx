@@ -1,11 +1,15 @@
 // 编辑历史: 2026-12-11 小许 - 新建: 后台任务胶囊图标(24 满格实心色块 + 45% 白内框 + 白字形), shell/delegate 两型; 自 BgTaskIcon 抽出统一维护 - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - 组件归位本目录 layout/: 唯一消费方为 BgTaskIcon, 不再以共享组件名义置于 components 根 - 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - delegate 字形描边 2→2.4: 小屏上与 shell(2.6) 同档可辨 — 小欧-2026-12-12
+// 编辑历史: 2026-12-17 小强 - 会审整改L5: 导出 BG_TASK_BADGE_BOX(14px 角标盒单源, 状态角标与工具栏序号角标共用, 消除两处 LG+2 魔数) — 小强-2026-12-17
 import React from 'react';
-import { Colors, Radius } from '@/utils/stepStyles';
+import { Colors, Radius, Spacing } from '@/utils/stepStyles';
 
 /** 图标盒边长: 与输入框发送钮同规格(24 见方, 容器无内边距) */
 export const BG_TASK_ICON_BOX = 24;
+
+/** 角标盒边长: 状态角标(本文件 CSS)与序号角标(ChatToolbar)同规格单源, 高出图标边角可辨 — 小强-2026-12-17 */
+export const BG_TASK_BADGE_BOX = Spacing.LG + 2;
 
 /** 色块上的白色字形(复用主背景白, 不新增颜色令牌) */
 const GLYPH = Colors.BG.PRIMARY;

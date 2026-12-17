@@ -6,6 +6,8 @@
 // 编辑历史: 2026-12-12 小欧 - ok 状态点色收敛至 tone.ts 的 TONE_COLOR 单源(深绿), 本文件不再自带第二真源三元式 - 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 动作改原生 button(Enter/Space 与焦点样式原生可达, 内边距扩命中区); 键值行支持全文 title 提示(截断值可看全) — 小欧-2026-12-12
 // 编辑历史: 2026-12-17 小欧 - 键值行新增 pre 选项(whiteSpace: pre-line): 后台 shell 尾部预览等多行值保留换行, 不再被压平 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 标签列宽随最长标签自适应(48~88px, 中文12/西文7估算); 标题行长标题可断行状态点对齐首行; 分区标题加粗强色; 键值行加 XS 行距 — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 会审整改L1/L2/M2: 标签列宽每次渲染只算一次(原每行重扫); 估算改文本宽+XS 呼吸(去与 grid columnGap 双计的 MD), 注释改实(≥8 汉字仍折行); 删零生产者的 pre 字段与两处三元 — 小强-2026-12-17
 import React, { type CSSProperties } from 'react';
 import {
   Spacing,
@@ -25,7 +27,8 @@ export const PILL_TIP_MAX_W = 320;
 /** 浮层根宽上限: 内容宽+左右padding+描边; 三个胶囊共用同一算法 — 2026-11-02 小欧 */
 export const PILL_TIP_ROOT_MAX_W =
   PILL_TIP_MAX_W + Spacing.LG * 2 + BorderWidth.THIN * 2;
-const LABEL_COL_W = 56;
+const LABEL_COL_MIN_W = 48;
+const LABEL_COL_MAX_W = 88;
 const DOT_SIZE = 8;
 const LINE_HEIGHT = 1.6;
 
@@ -40,8 +43,6 @@ export interface PillTipRow {
   tone?: Exclude<Tone, 'neutral'>;
   /** 全文提示(值被截断时悬停看全, 如所属任务名/命令) — 小欧 2026-12-12 */
   title?: string;
-  /** 值保留换行渲染(whiteSpace: pre-line): 多行采样文本不压平 — 小欧-2026-12-17 */
-  pre?: boolean;
 }
 
 export interface PillTipItem {
@@ -60,6 +61,29 @@ export interface PillTipSection {
   title: string;
   rows: PillTipRow[];
 }
+
+/** 标签列宽随信息自适应: 按全部行最长标签估算(中文 12px/字、西文 7px/字)+XS 呼吸, 钳制 48~88; 48 保证短标签列不塌, 88 内 7 汉字不折行(≥8 汉字在内容上限宽内折行, 不硬撑破浮层) — 小强-2026-12-17 */
+const labelColumnWidth = (
+  rows: PillTipRow[] | undefined,
+  sections: PillTipSection[] | undefined
+): number => {
+  const labels = [
+    ...(rows ?? []).map((r) => r.label),
+    ...(sections ?? []).flatMap((s) => s.rows.map((r) => r.label)),
+  ];
+  const widest = labels.reduce(
+    (max, label) =>
+      Math.max(
+        max,
+        [...label].reduce((w, c) => w + (c.charCodeAt(0) > 255 ? 12 : 7), 0)
+      ),
+    0
+  );
+  return Math.min(
+    LABEL_COL_MAX_W,
+    Math.max(LABEL_COL_MIN_W, widest + Spacing.XS)
+  );
+};
 
 interface PillTipProps {
   tone: Tone;
@@ -91,77 +115,171 @@ export const PillTip: React.FC<PillTipProps> = ({
   items,
   sections,
   action,
-}) => (
-  <div
-    style={{
-      minWidth: `min(${TIP_MIN_W}px, calc(100vw - 32px))`,
-      maxWidth: PILL_TIP_MAX_W,
-    }}
-  >
-    {/* 标题行: 状态点与文案同一基线, 点色即状态语义 */}
-    <div style={{ display: 'flex', alignItems: 'center', gap: Spacing.SM }}>
-      <span
-        style={{
-          width: DOT_SIZE,
-          height: DOT_SIZE,
-          borderRadius: '50%',
-          background: TONE_COLOR[tone], // 2026-12-12 小欧 - 点色单源走 TONE_COLOR(ok 深绿在 tone.ts 收敛)
-          flex: '0 0 auto',
-        }}
-      />
-      <span
-        title={title}
-        style={{
-          fontSize: FontSize.PRIMARY,
-          fontWeight: FontWeight.BOLD,
-          color: Colors.TEXT.STRONG,
-          letterSpacing: 0.2,
-        }}
-      >
-        {title}
-      </span>
-    </div>
-
-    {subtitle && (
+}) => {
+  const labelWidth = labelColumnWidth(rows, sections);
+  return (
+    <div
+      style={{
+        minWidth: `min(${TIP_MIN_W}px, calc(100vw - 32px))`,
+        maxWidth: PILL_TIP_MAX_W,
+      }}
+    >
+      {/* 标题行: 状态点与文案同一基线, 点色即状态语义 */}
       <div
-        style={{
-          marginTop: Spacing.XS,
-          fontSize: FontSize.SECONDARY,
-          color: Colors.TEXT.PRIMARY,
-          lineHeight: LINE_HEIGHT,
-        }}
+        style={{ display: 'flex', alignItems: 'flex-start', gap: Spacing.SM }}
       >
-        {subtitle}
+        <span
+          style={{
+            width: DOT_SIZE,
+            height: DOT_SIZE,
+            borderRadius: '50%',
+            background: TONE_COLOR[tone], // 2026-12-12 小欧 - 点色单源走 TONE_COLOR(ok 深绿在 tone.ts 收敛)
+            flex: '0 0 auto',
+            marginTop: Spacing.XS, // 长标题折行时状态点与首行对齐(不随标题居中漂移) — 小强-2026-12-17
+          }}
+        />
+        <span
+          title={title}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            overflowWrap: 'anywhere', // 长任务名在窄浮层内断行不撑破根宽 — 小强-2026-12-17
+            fontSize: FontSize.PRIMARY,
+            fontWeight: FontWeight.BOLD,
+            color: Colors.TEXT.STRONG,
+            letterSpacing: 0.2,
+          }}
+        >
+          {title}
+        </span>
       </div>
-    )}
 
-    {!!rows?.length && (
-      <>
-        <div style={RULE_STYLE} />
-        {rows.map((row, idx) => {
-          // 2026-11-02 小欧 - 分组条: 只在组名变化时出现, 首组不加上边距(分隔线已隔开)
-          const showGroup = !!row.group && row.group !== rows[idx - 1]?.group;
-          return (
-            <React.Fragment key={`${row.label}-${idx}`}>
-              {showGroup && (
+      {subtitle && (
+        <div
+          style={{
+            marginTop: Spacing.XS,
+            fontSize: FontSize.SECONDARY,
+            color: Colors.TEXT.PRIMARY,
+            lineHeight: LINE_HEIGHT,
+          }}
+        >
+          {subtitle}
+        </div>
+      )}
+
+      {!!rows?.length && (
+        <>
+          <div style={RULE_STYLE} />
+          {rows.map((row, idx) => {
+            // 2026-11-02 小欧 - 分组条: 只在组名变化时出现, 首组不加上边距(分隔线已隔开)
+            const showGroup = !!row.group && row.group !== rows[idx - 1]?.group;
+            return (
+              <React.Fragment key={`${row.label}-${idx}`}>
+                {showGroup && (
+                  <div
+                    style={{
+                      marginTop: idx === 0 ? 0 : Spacing.MD,
+                      marginBottom: Spacing.XS / 2,
+                      fontSize: FontSize.SECONDARY,
+                      color: Colors.TEXT.MUTED,
+                      letterSpacing: 0.4,
+                    }}
+                  >
+                    {row.group}
+                  </div>
+                )}
                 <div
                   style={{
-                    marginTop: idx === 0 ? 0 : Spacing.MD,
-                    marginBottom: Spacing.XS / 2,
-                    fontSize: FontSize.SECONDARY,
-                    color: Colors.TEXT.MUTED,
-                    letterSpacing: 0.4,
+                    display: 'grid',
+                    gridTemplateColumns: `${labelWidth}px 1fr`,
+                    columnGap: Spacing.SM,
+                    alignItems: 'baseline',
+                    lineHeight: LINE_HEIGHT,
+                    marginTop: idx === 0 ? 0 : Spacing.XS, // 行距呼吸: 多行信息不成面墙 — 小强-2026-12-17
                   }}
                 >
-                  {row.group}
+                  <span style={LABEL_STYLE}>{row.label}</span>
+                  <span
+                    title={row.title}
+                    style={{
+                      fontSize: row.mono ? FontSize.CODE : FontSize.SECONDARY,
+                      fontFamily: row.mono ? FontFamily.MONO : undefined,
+                      color: row.tone
+                        ? TONE_COLOR[row.tone]
+                        : Colors.TEXT.STRONG,
+                      fontVariantNumeric: 'tabular-nums',
+                      overflowWrap: 'anywhere',
+                      userSelect: 'text',
+                    }}
+                  >
+                    {row.value}
+                  </span>
                 </div>
-              )}
+              </React.Fragment>
+            );
+          })}
+        </>
+      )}
+
+      {!!items?.length && (
+        <>
+          <div style={RULE_STYLE} />
+          {items.map((item, idx) => (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                gap: Spacing.SM,
+                lineHeight: LINE_HEIGHT,
+              }}
+            >
+              <span
+                style={{
+                  color: item.tone
+                    ? TONE_COLOR[item.tone]
+                    : Colors.TEXT.TERTIARY,
+                }}
+              >
+                •
+              </span>
+              <span
+                style={{
+                  fontSize: FontSize.SECONDARY,
+                  color: Colors.TEXT.PRIMARY,
+                }}
+              >
+                {item.text}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+
+      {!!sections?.length &&
+        sections.map((sec) => (
+          <React.Fragment key={sec.title}>
+            <div style={RULE_STYLE} />
+            <div
+              style={{
+                fontSize: FontSize.SECONDARY,
+                fontWeight: FontWeight.BOLD, // 分区标题加粗强色, 与行标签(常规 MUTED)拉开层级 — 小强-2026-12-17
+                color: Colors.TEXT.STRONG,
+                letterSpacing: 0.4,
+                marginBottom: Spacing.XS / 2,
+              }}
+            >
+              {sec.title}
+            </div>
+            {sec.rows.map((row, ridx) => (
               <div
+                key={`${row.label}-${ridx}`}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: `${LABEL_COL_W}px 1fr`,
+                  gridTemplateColumns: `${labelWidth}px 1fr`,
+                  columnGap: Spacing.SM,
                   alignItems: 'baseline',
                   lineHeight: LINE_HEIGHT,
+                  marginTop: ridx === 0 ? 0 : Spacing.XS,
                 }}
               >
                 <span style={LABEL_STYLE}>{row.label}</span>
@@ -174,125 +292,47 @@ export const PillTip: React.FC<PillTipProps> = ({
                     fontVariantNumeric: 'tabular-nums',
                     overflowWrap: 'anywhere',
                     userSelect: 'text',
-                    whiteSpace: row.pre ? 'pre-line' : undefined, // 2026-12-17 小欧 - 多行值保留换行
                   }}
                 >
                   {row.value}
                 </span>
               </div>
-            </React.Fragment>
-          );
-        })}
-      </>
-    )}
-
-    {!!items?.length && (
-      <>
-        <div style={RULE_STYLE} />
-        {items.map((item, idx) => (
-          <div
-            key={idx}
-            style={{
-              display: 'flex',
-              gap: Spacing.SM,
-              lineHeight: LINE_HEIGHT,
-            }}
-          >
-            <span
-              style={{
-                color: item.tone ? TONE_COLOR[item.tone] : Colors.TEXT.TERTIARY,
-              }}
-            >
-              •
-            </span>
-            <span
-              style={{
-                fontSize: FontSize.SECONDARY,
-                color: Colors.TEXT.PRIMARY,
-              }}
-            >
-              {item.text}
-            </span>
-          </div>
+            ))}
+          </React.Fragment>
         ))}
-      </>
-    )}
 
-    {!!sections?.length &&
-      sections.map((sec) => (
-        <React.Fragment key={sec.title}>
+      {action && (
+        <>
           <div style={RULE_STYLE} />
-          <div
+          <button
+            type="button"
+            aria-label={action.label}
+            onClick={(e) => {
+              e.stopPropagation();
+              action.onAction();
+            }}
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: Spacing.XS,
+              padding: `${Spacing.XS}px ${Spacing.SM}px`,
+              margin: `-${Spacing.XS}px -${Spacing.SM}px`,
+              background: 'none',
+              border: 'none',
+              borderRadius: Radius.SM,
+              fontFamily: 'inherit',
               fontSize: FontSize.SECONDARY,
-              color: Colors.TEXT.PRIMARY,
-              letterSpacing: 0.4,
-              marginBottom: Spacing.XS / 2,
+              fontWeight: FontWeight.MEDIUM,
+              // 2026-11-02 小欧 - 动作链接用 INFO(#096dd9, 白底5.05:1达AA), PRIMARY(#1677ff)仅4.10:1不达 — 小欧-2026-11-02
+              color: Colors.INFO,
+              cursor: 'pointer',
             }}
           >
-            {sec.title}
-          </div>
-          {sec.rows.map((row, ridx) => (
-            <div
-              key={`${row.label}-${ridx}`}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: `${LABEL_COL_W}px 1fr`,
-                alignItems: 'baseline',
-                lineHeight: LINE_HEIGHT,
-              }}
-            >
-              <span style={LABEL_STYLE}>{row.label}</span>
-              <span
-                title={row.title}
-                style={{
-                  fontSize: row.mono ? FontSize.CODE : FontSize.SECONDARY,
-                  fontFamily: row.mono ? FontFamily.MONO : undefined,
-                  color: row.tone ? TONE_COLOR[row.tone] : Colors.TEXT.STRONG,
-                  fontVariantNumeric: 'tabular-nums',
-                  overflowWrap: 'anywhere',
-                  userSelect: 'text',
-                  whiteSpace: row.pre ? 'pre-line' : undefined, // 2026-12-17 小欧 - 多行值保留换行
-                }}
-              >
-                {row.value}
-              </span>
-            </div>
-          ))}
-        </React.Fragment>
-      ))}
-
-    {action && (
-      <>
-        <div style={RULE_STYLE} />
-        <button
-          type="button"
-          aria-label={action.label}
-          onClick={(e) => {
-            e.stopPropagation();
-            action.onAction();
-          }}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: Spacing.XS,
-            padding: `${Spacing.XS}px ${Spacing.SM}px`,
-            margin: `-${Spacing.XS}px -${Spacing.SM}px`,
-            background: 'none',
-            border: 'none',
-            borderRadius: Radius.SM,
-            fontFamily: 'inherit',
-            fontSize: FontSize.SECONDARY,
-            fontWeight: FontWeight.MEDIUM,
-            // 2026-11-02 小欧 - 动作链接用 INFO(#096dd9, 白底5.05:1达AA), PRIMARY(#1677ff)仅4.10:1不达 — 小欧-2026-11-02
-            color: Colors.INFO,
-            cursor: 'pointer',
-          }}
-        >
-          {action.label}
-          <span aria-hidden>→</span>
-        </button>
-      </>
-    )}
-  </div>
-);
+            {action.label}
+            <span aria-hidden>→</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+};

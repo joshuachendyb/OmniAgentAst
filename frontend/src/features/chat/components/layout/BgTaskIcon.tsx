@@ -10,6 +10,8 @@
 // 编辑历史: 2026-12-16 小欧 - 无障碍文案的 label 经 entriesText 拼接
 // 编辑历史: 2026-12-17 小欧 - 秒拍改档位驱动(useFreshnessTier): 档变才 setState, N 图标不再每秒全量重渲, 暂停/失联/终态直接退订; 失联计时锚点回落 startedAt(与 sweepStale 同口径, 无首拍心跳不再恒显最新鲜); critical 预警改 WARNING 蓝紫、stale 经 tone 单源 ORANGE_RED(与浮层 alert 同色), 两档不再撞色; ICON_CSS 增 bg-icon-exit 淡出动画类(供工具栏终态移除退场) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 会审整改L4: 新鲜度档位收敛为两档(删 aging 档)——原三档中 aging(0.5~0.85)与 fresh 同色 INFO 视觉无差异属设计冗余, 删档后三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 图标群右锚定故浮层改 bottomRight 向左展开(防最右图标出界); 状态角标 12→14px 提可辨性; 补 :focus-visible 2px 环与全站同规格 — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 会审整改L5/观察①: 状态角标盒改引 BG_TASK_BADGE_BOX 单源; 浮层方位按图标右缘到视口左缘余量动态选(足则 bottomRight 向左, 否则 bottomLeft, antd autoAdjust 兜底) — 小强-2026-12-17
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -21,7 +23,7 @@
  * @author 小欧
  * @date 2026-12-07
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -30,7 +32,12 @@ import {
 } from '@ant-design/icons';
 
 import { PillShell } from '@/components/Layout/PillShell';
-import { BgTaskKindIcon, BG_TASK_ICON_BOX } from './BgTaskKindIcon'; // 2026-12-12 小欧 - 单一消费方组件归位 layout, 不再冒充共享组件
+import { PILL_TIP_ROOT_MAX_W } from '@/components/Layout/PillTip'; // 2026-12-17 小强 - 浮层最大宽单源, 方位按实际余量选
+import {
+  BgTaskKindIcon,
+  BG_TASK_BADGE_BOX,
+  BG_TASK_ICON_BOX,
+} from './BgTaskKindIcon'; // 2026-12-12 小欧 - 单一消费方组件归位 layout, 不再冒充共享组件
 import { BgHoverPopover } from './BgHoverPopover';
 import {
   BG_TERMINAL,
@@ -50,10 +57,11 @@ const ICON_CSS = `
 @keyframes bgIconPulse { 0% { transform: scale(.7); opacity: .65; } 100% { transform: scale(1.6); opacity: 0; } }
 .bg-icon-pulse { position: absolute; inset: 0; border-radius: ${Radius.LG}px; border: 1.5px solid currentColor; animation: bgIconPulse .9s ease-out forwards; pointer-events: none; }
 .bg-icon-color { position: relative; display: inline-flex; transition: color .8s, opacity .8s; }
-.bg-icon-badge { position: absolute; right: -${Spacing.XS}px; top: -${Spacing.XS}px; display: inline-flex; align-items: center; justify-content: center; width: ${Spacing.LG}px; height: ${Spacing.LG}px; border-radius: 50%; background: ${Colors.BG.PRIMARY}; font-size: ${FontSize.CAPTION}px; line-height: 1; }
+.bg-icon-badge { position: absolute; right: -${Spacing.XS}px; top: -${Spacing.XS}px; display: inline-flex; align-items: center; justify-content: center; width: ${BG_TASK_BADGE_BOX}px; height: ${BG_TASK_BADGE_BOX}px; border-radius: 50%; background: ${Colors.BG.PRIMARY}; font-size: ${FontSize.CAPTION}px; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { .bg-icon-pulse { animation: none; } .bg-icon-color { transition: none; } .bg-icon-exit { animation: none; } }
 @keyframes bgIconExit { from { opacity: 1; } to { opacity: 0; } }
 .bg-icon-exit { animation: bgIconExit .35s ease-out forwards; pointer-events: none; } /* 终态保留窗清理时工具栏淡出退场用 — 小欧-2026-12-17 */
+.bg-task-icon:focus-visible { outline: 2px solid ${Colors.INFO}; outline-offset: 2px; border-radius: ${Radius.SM}px; } /* 键盘焦点环与全站入口同规格 — 小强-2026-12-17 */
 `;
 const ICON_STYLE_ID = 'bg-icon-style';
 const injectIconStyle = (): void => {
@@ -169,6 +177,20 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 橘红告警。口径唯一 isEffectiveStale(暂停/终态不算) — 小欧 2026-12-12
   const stale = isEffectiveStale(task.state, task.stale);
 
+  // 浮层方位: 向左展开需图标右缘到视口左缘容得下浮层上限宽; 不足则向右展开, 极窄屏由 antd autoAdjust 兜底 — 小强-2026-12-17
+  const [placement, setPlacement] = useState<'bottomLeft' | 'bottomRight'>(
+    'bottomRight'
+  );
+  useLayoutEffect(() => {
+    if (!open) return;
+    const icon = document.querySelector(
+      `[data-testid="bg-task-icon"][data-task-key="${CSS.escape(task.taskKey)}"]`
+    );
+    if (!icon) return;
+    const fitsLeft = icon.getBoundingClientRect().right >= PILL_TIP_ROOT_MAX_W;
+    setPlacement(fitsLeft ? 'bottomRight' : 'bottomLeft');
+  }, [open, task.taskKey]);
+
   useEffect(() => {
     injectIconStyle();
   }, []);
@@ -274,6 +296,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       popover={{
         open,
         onOpenChange,
+        placement, // 按图标到视口左缘余量动态选向(默认右锚向左展开), 见上方 useState/useLayoutEffect — 小强-2026-12-17
         content: (
           <BgHoverPopover
             task={task}

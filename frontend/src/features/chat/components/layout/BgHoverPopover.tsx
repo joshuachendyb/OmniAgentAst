@@ -14,6 +14,8 @@
 // 编辑历史: 2026-12-16 小欧 - delegate 二级信息渲染拆至 bgDelegateSecondary.ts, 三级信息另立 bgDelegateTertiary.ts(浮层只做分区组装)
 // 编辑历史: 2026-12-16 小欧 - 三级预留文件与接线保留不删(北京老陈定案: 预留备注不许删除), 本轮整改不动三级 — 小欧-2026-12-16
 // 编辑历史: 2026-12-17 小欧 - 退出码只在命令明细区单显(状态行不再重复拼); 输出字节复用公用 formatBytes(裸数→人类可读); 尾部预览保留换行(按行截断, 不再压平成一行); 取消失败提示带错误细节; 运行期行标签改读后端条目 name(entryName 单源, 前端零硬编码) — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 尾部内容唯一归输出区(删命令明细区重复预览行, 明细只留元数据); 输出区删 180px 内滚动套改单滚动随内容高; 取消动作独立右置描边、失败信息块级独行 — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 会审整改观察②: 取消入口移至输出之后收尾(阅读动线先看输出、破坏性动作末位防误触) — 小强-2026-12-17
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -123,9 +125,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       await bgTaskApi.cancelBgTask(task.taskKey);
     } catch (e) {
       // 失败带细节: 后端 message 原样透出, 不再只剩通用提示 — 小欧-2026-12-17
-      setCancelError(
-        `取消失败: ${e instanceof Error ? e.message : String(e)}`
-      );
+      setCancelError(`取消失败: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setCancelBusy(false);
     }
@@ -269,25 +269,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
             // truncated=true 时行数仅采样段下界, 必须带标记不冒充精确值 — 小欧-2026-12-13
             value: truncated ? `≥${lines}（仅采样段）` : `${lines}`,
           });
-        const tailRaw = entryValue(st, 'tail');
-        const tailText = (typeof tailRaw === 'string' ? tailRaw : '')
-          .replace(/\r/g, '')
-          .trim();
-        if (tailText) {
-          // 保留换行: 前 3 行、每行超 80 字省略, 不再压平成一行 — 小欧-2026-12-17
-          const preview = tailText
-            .split('\n')
-            .slice(0, 3)
-            .map((ln) => (ln.length > 80 ? `${ln.slice(0, 80)}…` : ln))
-            .join('\n');
-          rows.push({
-            label: entryName(st, 'tail'),
-            value: preview,
-            mono: true,
-            title: tailText,
-            pre: true,
-          });
-        }
+        // tail 内容不在此重复预览: 下方输出区单源渲染同一 tail(限长), 明细区只留元数据 — 小强-2026-12-17
       }
       // 退出码唯一显示点: 命令明细区(状态行不再重复拼), 标签读条目 name 单源 — 小欧-2026-12-17
       if (typeof task.exitCode === 'number' && BG_TERMINAL.has(task.state))
@@ -341,41 +323,6 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
             : undefined
         }
       />
-      {/* 终止入口(仅运行中): 走后端按任务键取消, 不自造本地终态 */}
-      {!isTerminal && (
-        <div style={{ marginTop: Spacing.XS }}>
-          <button
-            type="button"
-            disabled={cancelBusy}
-            onClick={() => void requestCancel()}
-            style={{
-              padding: `${Spacing.XS}px ${Spacing.SM}px`,
-              background: 'none',
-              border: 'none',
-              borderRadius: Radius.SM,
-              fontFamily: 'inherit',
-              fontSize: FontSize.SECONDARY,
-              fontWeight: FontWeight.MEDIUM,
-              color: Colors.ERROR_TEXT,
-              cursor: cancelBusy ? 'default' : 'pointer',
-              opacity: cancelBusy ? 0.6 : 1,
-            }}
-          >
-            {cancelBusy ? '取消中…' : '取消'}
-          </button>
-          {cancelError && (
-            <span
-              style={{
-                marginLeft: Spacing.SM,
-                fontSize: FontSize.SECONDARY,
-                color: Colors.ERROR_TEXT,
-              }}
-            >
-              {cancelError}
-            </span>
-          )}
-        </div>
-      )}
       {open && (
         <div style={{ marginTop: Spacing.SM }}>
           <div
@@ -388,22 +335,55 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
           >
             输出
           </div>
-          <div
-            className="panel-scroll"
-            style={{ maxHeight: 180, overflowY: 'auto' }}
+          {/* 单滚动: 输出随内容高度, 由浮层外层统一封顶滚动(删 180px 内滚动套防双滚轮争抢) — 小强-2026-12-17 */}
+          <BgOutputPanel
+            taskKey={task.taskKey}
+            open={open}
+            finished={isTerminal}
+            outputFile={
+              task.kind === 'shell' &&
+              typeof entryValue(task.result, 'ref') === 'string'
+                ? (entryValue(task.result, 'ref') as string)
+                : undefined
+            }
+          />
+        </div>
+      )}
+      {/* 终止入口(仅运行中): 置于输出之后收尾, 阅读动线先看输出、破坏性动作末位防误触; 独立右置描边不撑乱布局 — 小强-2026-12-17 */}
+      {!isTerminal && (
+        <div style={{ marginTop: Spacing.SM, textAlign: 'right' }}>
+          <button
+            type="button"
+            disabled={cancelBusy}
+            onClick={() => void requestCancel()}
+            style={{
+              padding: `${Spacing.XS}px ${Spacing.SM}px`,
+              background: 'none',
+              border: `1px solid ${Colors.BORDER.LIGHT}`,
+              borderRadius: Radius.SM,
+              fontFamily: 'inherit',
+              fontSize: FontSize.SECONDARY,
+              fontWeight: FontWeight.MEDIUM,
+              color: Colors.ERROR_TEXT,
+              cursor: cancelBusy ? 'default' : 'pointer',
+              opacity: cancelBusy ? 0.6 : 1,
+            }}
           >
-            <BgOutputPanel
-              taskKey={task.taskKey}
-              open={open}
-              finished={isTerminal}
-              outputFile={
-                task.kind === 'shell' &&
-                typeof entryValue(task.result, 'ref') === 'string'
-                  ? (entryValue(task.result, 'ref') as string)
-                  : undefined
-              }
-            />
-          </div>
+            {cancelBusy ? '取消中…' : '取消'}
+          </button>
+          {cancelError && (
+            <div
+              style={{
+                marginTop: Spacing.XS,
+                textAlign: 'left',
+                overflowWrap: 'anywhere',
+                fontSize: FontSize.SECONDARY,
+                color: Colors.ERROR_TEXT,
+              }}
+            >
+              {cancelError}
+            </div>
+          )}
         </div>
       )}
     </div>

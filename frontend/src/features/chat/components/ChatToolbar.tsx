@@ -12,6 +12,8 @@
 // 编辑历史: 2026-12-13 小欧 - 新建会话按钮钉死最右(北京老陈令: 图标只准在按钮左侧向左生长, 按钮必须最右侧纹丝不动): 按钮加 marginLeft:auto 自身靠右, 不再借图标区 flex:1 顶着(无任务时图标区不渲染按钮即漂左) — 小欧-2026-12-13
 // 编辑历史: 2026-12-17 小欧 - 图标序列统一 startedAt 降序(终态瞬间不换位/序号不跳号); 终态移除 350ms 原位淡出退场(bg-icon-exit); 图标区可滚动时两端渐隐提示; 序号角标色改单源 bgTaskBadgeColor 随状态分档 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 会审整改M1/M2/L1/L2: 退场清理定时器独立依赖[exiting](原挂[tasks]被并发变化取消致 exiting 项 DOM 永久残留); 序号角标失联口径收口 isEffectiveStale(终态+stale 残留不再误显失联橘红, 与图标本体同色); 退场项改纯视觉快照(aria-hidden 灰化块, 键盘/读屏不可达); edgeFade 随 renderItems 增减重校验 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 图标区纵向 padding SM→MD 给脉冲环/角标留白防裁切; 序号角标 12→14px 高与状态角标同级可辨 — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 会审整改M1/L4/L5: 图标条纵向留白 MD→XS(去与 dense 内边距双重补偿)并用 ICON_STRIP_H 在外层恒预留防顶栏抖动; 序号角标落回命中盒边(右/下 0, 与状态角标同右缘)且尺寸引 BG_TASK_BADGE_BOX 单源 — 小强-2026-12-17
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -23,7 +25,12 @@ import { Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 
 import { BgTaskIcon } from './layout/BgTaskIcon';
-import { BgTaskKindIcon, BG_TASK_ICON_BOX } from './layout/BgTaskKindIcon';
+import {
+  BgTaskKindIcon,
+  BG_TASK_BADGE_BOX,
+  BG_TASK_ICON_BOX,
+} from './layout/BgTaskKindIcon';
+import { PILL_DENSE_PADDING } from '@/components/Layout/PillShell'; // 2026-12-17 小强 - dense 命中盒内边距单源
 import {
   BG_TERMINAL,
   isEffectiveStale,
@@ -33,6 +40,11 @@ import {
 } from '@/features/chat/streams/bgTasksStore';
 import { bgTaskBadgeColor } from '@/features/chat/streams/bgTaskState';
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
+
+/** 图标条高度预留: dense 命中盒(24+2×XS) + 上下 XS 留白 = 40px; 外层 minHeight 恒预留, 任务首现/末消时顶栏不抖动 — 小强-2026-12-17 */
+const ICON_HIT_BOX = BG_TASK_ICON_BOX + PILL_DENSE_PADDING * 2;
+const ICON_STRIP_PAD_Y = Spacing.XS;
+const ICON_STRIP_H = ICON_HIT_BOX + ICON_STRIP_PAD_Y * 2;
 
 /** 页面层浮层定位信号: taskKey + 递增序号 */
 export interface BgFloatSignal {
@@ -187,6 +199,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
         flex: 1,
         minWidth: 0,
         width: '100%',
+        minHeight: ICON_STRIP_H, // 恒预留图标条高: 无任务/首个任务出现/最后一个消失顶栏高度不抖动 — 小强-2026-12-17
       }}
     >
       {renderItems.length > 0 && (
@@ -210,7 +223,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
               overflowY: 'hidden',
               flex: 1,
               minWidth: 0,
-              padding: `${Spacing.SM}px ${Spacing.XS}px`,
+              padding: `${ICON_STRIP_PAD_Y}px ${Spacing.XS}px`, // XS 纵向留白: 脉冲环外溢约 7px + 角标防裁切, 与 ICON_STRIP_H 同源 — 小强-2026-12-17
             }}
           >
             {renderItems.map((it, i) => (
@@ -263,13 +276,13 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                         aria-hidden
                         style={{
                           position: 'absolute',
-                          bottom: -Spacing.XS,
-                          right: -Spacing.XS,
-                          minWidth: Spacing.LG,
+                          bottom: 0, // 盒对齐 32px 命中盒边(与状态角标同右缘), 不再外溢 4px 防裁切/漂移 — 小强-2026-12-17
+                          right: 0,
+                          minWidth: BG_TASK_BADGE_BOX,
                           padding: `0 ${Spacing.XS / 2}px`,
                           borderRadius: Radius.DEFAULT,
                           fontSize: FontSize.CAPTION,
-                          lineHeight: `${Spacing.LG}px`,
+                          lineHeight: `${BG_TASK_BADGE_BOX}px`,
                           textAlign: 'center',
                           color: Colors.BG.PRIMARY,
                           // 序号角标色随状态分档(单源); 失联口径收口 isEffectiveStale(终态+stale 残留不误显失联橘红, 与图标本体同色) — 小欧-2026-12-17
