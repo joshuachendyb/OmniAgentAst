@@ -2,10 +2,10 @@
 // 编辑历史: 2026-12-16 小欧 - 新增载荷条目读口(entryValue/entryText/entriesText/entriesRows): label/result/runtime 均为后端组装的条目表, 前端只按序渲染 name+value, 零映射零猜测 — 小欧-2026-12-16
 // 编辑历史: 2026-12-16 小欧 - entriesEqual 改名+值深比判等(原只比值文本, name 变更与 1/"1" 型异值漏判); labelEntries 删字符串死分支(后端回放归一单源包表, 前端不再双读) — 小欧-2026-12-16
 // 编辑历史: 2026-12-17 小欧 - 新增 bgTaskBadgeColor: 序号角标(白字小号)底色唯一真源, 用胶囊深档令牌保白字对比, 随状态分档不再恒蓝 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 会审整改M2: bgTaskBadgeColor 内部终态/暂停优先于 stale(与 isEffectiveStale 同口径, 防调用方裸传 stale 误显失联色); 调用方失联口径统一收口 isEffectiveStale — 小欧-2026-12-17
 import { Colors } from '@/utils/stepStyles'; // 2026-12-17 小欧 - 修正相对路径错误(原 './stepStyles' 指向不存在的 streams/stepStyles, 构建必炸)
 import type { BgTaskEntries, BgTaskField } from '@/services/api/task.api';
 import { TONE_COLOR, type Tone } from '@/utils/tone';
-
 
 /** 状态→tone 唯一映射: failed→error/completed→ok/stale→alert/paused 与 cancelled→neutral/running 与 started→info; stale 优先于运行态 — 小欧-2026-12-12 */
 export function bgTaskTone(state: string, stale?: boolean): Tone {
@@ -35,7 +35,8 @@ export function bgTaskColor(state: string, stale?: boolean): string {
 /** 序号角标底色(白字 10px 小号, 对比要求严于色块): 用胶囊深档令牌, 与图标色块同状态分档;
  *  stale 取 ACCENT_ORANGE 深橘红(白字 4.8:1), 不与浮层 alert 同值是刻意的——角标是文字不是图形 — 小欧-2026-12-17 */
 export function bgTaskBadgeColor(state: string, stale?: boolean): string {
-  if (stale) return Colors.ACCENT_ORANGE;
+  // 终态/暂停优先于 stale(与 isEffectiveStale 同口径): 终态残留 stale 或暂停无心跳都不算失联,
+  // 函数内先按状态分档、最后才判失联, 调用方裸传 stale 也不会误显失联色(本文件不反向依赖 store, 故就地收口) — 小欧-2026-12-17
   switch (state) {
     case 'completed':
       return Colors.PILL_SUCCESS;
@@ -45,8 +46,10 @@ export function bgTaskBadgeColor(state: string, stale?: boolean): string {
     case 'paused':
       return Colors.PILL_CANCELLED;
     default:
-      return Colors.INFO; // running/started 及未知非终态
+      break;
   }
+  if (stale) return Colors.ACCENT_ORANGE;
+  return Colors.INFO; // running/started 及未知非终态
 }
 
 /** 状态→文案唯一映射(running 的命令/代理分化由消费方按 kind 保留): paused=已暂停, 未知态不臆造文案 — 小欧-2026-12-12 */

@@ -11,6 +11,7 @@
 // 编辑历史: 2026-12-13 小欧 - 图标上下不居中根治(北京老陈令): 包图标 span 加 display:flex+alignItems:center, 让 PillShell 脱离行盒基线排布(inline-flex 按基线坐进父行盒, svg descent 使图标偏上)改走 flex 居中; 历次改内层 svg 不治本 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 新建会话按钮钉死最右(北京老陈令: 图标只准在按钮左侧向左生长, 按钮必须最右侧纹丝不动): 按钮加 marginLeft:auto 自身靠右, 不再借图标区 flex:1 顶着(无任务时图标区不渲染按钮即漂左) — 小欧-2026-12-13
 // 编辑历史: 2026-12-17 小欧 - 图标序列统一 startedAt 降序(终态瞬间不换位/序号不跳号); 终态移除 350ms 原位淡出退场(bg-icon-exit); 图标区可滚动时两端渐隐提示; 序号角标色改单源 bgTaskBadgeColor 随状态分档 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 会审整改M1/M2/L1/L2: 退场清理定时器独立依赖[exiting](原挂[tasks]被并发变化取消致 exiting 项 DOM 永久残留); 序号角标失联口径收口 isEffectiveStale(终态+stale 残留不再误显失联橘红, 与图标本体同色); 退场项改纯视觉快照(aria-hidden 灰化块, 键盘/读屏不可达); edgeFade 随 renderItems 增减重校验 — 小欧-2026-12-17
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -22,8 +23,10 @@ import { Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 
 import { BgTaskIcon } from './layout/BgTaskIcon';
+import { BgTaskKindIcon, BG_TASK_ICON_BOX } from './layout/BgTaskKindIcon';
 import {
   BG_TERMINAL,
+  isEffectiveStale,
   useBgTasks,
   useTerminalTasks,
   type BgTaskView,
@@ -109,6 +112,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
   // 只对"上一帧还在、本帧消失且原本就是终态"的项退场, 新任务诞生/活跃移除不误伤 — 小欧-2026-12-17
   const [exiting, setExiting] = useState<BgTaskView[]>([]);
   const prevTasksRef = useRef<BgTaskView[]>([]);
+  // 检测退场项只依赖任务序列; 清理定时器拆到下方独立 effect(原挂本处, 淡出窗口内任何并发任务变化都会 clearTimeout 取消清理, exiting 项 DOM 永久残留) — 小欧-2026-12-17
   useEffect(() => {
     const gone = prevTasksRef.current.filter(
       (p) =>
@@ -120,15 +124,14 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
       ...cur.filter((g) => !gone.some((x) => x.taskKey === g.taskKey)),
       ...gone,
     ]);
-    const timer = window.setTimeout(
-      () =>
-        setExiting((cur) =>
-          cur.filter((g) => !gone.some((x) => x.taskKey === g.taskKey))
-        ),
-      EXIT_FADE_MS
-    );
-    return () => window.clearTimeout(timer);
   }, [tasks]);
+
+  // 退场清理定时器只依赖 [exiting]: 窗口内新退场批次到达会重置窗口(动画 forwards 已定格视觉, 无感), 到点全清 — 小欧-2026-12-17
+  useEffect(() => {
+    if (exiting.length === 0) return;
+    const timer = window.setTimeout(() => setExiting([]), EXIT_FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, [exiting]);
 
   // 切换会话即清退场残留: 终态淡出不跨会话漏影 — 小欧-2026-12-17
   useEffect(() => {
@@ -172,7 +175,8 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
       el.removeEventListener('scroll', check);
       ro.disconnect();
     };
-  }, [tasks.length]);
+    // 重校验依赖含退场项(原只看 tasks.length, 淡出增减不触发重校验, 溢出渐隐状态失真) — 小欧-2026-12-17
+  }, [renderItems.length]);
 
   return (
     <div
@@ -223,42 +227,62 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                   marginLeft: i === 0 ? 'auto' : undefined,
                 }}
               >
-                <BgTaskIcon
-                  task={it.task}
-                  open={!it.exiting && openKey === it.task.taskKey}
-                  onOpenChange={(open) =>
-                    setOpenKey(open ? it.task.taskKey : null)
-                  }
-                  onLocate={onLocateBgTask}
-                  ownerTitle={
-                    it.task.ownerTaskId
-                      ? ownerTitleById.get(it.task.ownerTaskId)
-                      : undefined
-                  }
-                />
-                {!it.exiting && (kindCount.get(it.task.kind) ?? 0) > 1 && (
+                {it.exiting ? (
+                  // 退场项纯视觉快照: 不渲染交互组件(浮层/键盘焦点/aria 全不可达), 灰化色与 inactive 阶段一致 — 小欧-2026-12-17
                   <span
                     aria-hidden
                     style={{
-                      position: 'absolute',
-                      bottom: -Spacing.XS,
-                      right: -Spacing.XS,
-                      minWidth: Spacing.LG,
-                      padding: `0 ${Spacing.XS / 2}px`,
-                      borderRadius: Radius.DEFAULT,
-                      fontSize: FontSize.CAPTION,
-                      lineHeight: `${Spacing.LG}px`,
-                      textAlign: 'center',
-                      color: Colors.BG.PRIMARY,
-                      // 序号角标色随状态分档(单源), 不再恒蓝 — 小欧-2026-12-17
-                      background: bgTaskBadgeColor(
-                        it.task.state,
-                        it.task.stale
-                      ),
+                      width: BG_TASK_ICON_BOX,
+                      height: BG_TASK_ICON_BOX,
+                      display: 'flex',
+                      color: Colors.TEXT.WEAK,
                     }}
                   >
-                    {serialByKey.get(it.task.taskKey)}
+                    <BgTaskKindIcon
+                      kind={it.task.kind}
+                      color={Colors.TEXT.WEAK}
+                    />
                   </span>
+                ) : (
+                  <>
+                    <BgTaskIcon
+                      task={it.task}
+                      open={openKey === it.task.taskKey}
+                      onOpenChange={(open) =>
+                        setOpenKey(open ? it.task.taskKey : null)
+                      }
+                      onLocate={onLocateBgTask}
+                      ownerTitle={
+                        it.task.ownerTaskId
+                          ? ownerTitleById.get(it.task.ownerTaskId)
+                          : undefined
+                      }
+                    />
+                    {(kindCount.get(it.task.kind) ?? 0) > 1 && (
+                      <span
+                        aria-hidden
+                        style={{
+                          position: 'absolute',
+                          bottom: -Spacing.XS,
+                          right: -Spacing.XS,
+                          minWidth: Spacing.LG,
+                          padding: `0 ${Spacing.XS / 2}px`,
+                          borderRadius: Radius.DEFAULT,
+                          fontSize: FontSize.CAPTION,
+                          lineHeight: `${Spacing.LG}px`,
+                          textAlign: 'center',
+                          color: Colors.BG.PRIMARY,
+                          // 序号角标色随状态分档(单源); 失联口径收口 isEffectiveStale(终态+stale 残留不误显失联橘红, 与图标本体同色) — 小欧-2026-12-17
+                          background: bgTaskBadgeColor(
+                            it.task.state,
+                            isEffectiveStale(it.task.state, it.task.stale)
+                          ),
+                        }}
+                      >
+                        {serialByKey.get(it.task.taskKey)}
+                      </span>
+                    )}
+                  </>
                 )}
               </span>
             ))}

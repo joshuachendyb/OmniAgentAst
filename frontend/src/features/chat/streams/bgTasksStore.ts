@@ -36,7 +36,9 @@
  * 编辑历史: 2026-12-14 小欧 - elapsedS 增加接收时刻 elapsedAt(心跳/拉取/对账三路同口径保留), 供浮层以后端 elapsed_s 为锚校准本地计时; 仅新增字段, 不改既有判变与解包逻辑 — 小欧-2026-12-14
  * 编辑历史: 2026-12-16 小欧 - 载荷两槽条目表: applyRuntimePayload 解包 runtime/result, 逻辑读取取条目 value; label/result 改条目表并参与判等
  * 编辑历史: 2026-12-17 小欧 - 失联锚点回落: 无心跳任务以 startedAt 为锚参与 sweep 判定(started 后进程崩溃且 ended 丢失不再恒显最新鲜, 最长 60s 内可判失联); 终态保留窗清理抽公用 purgeExpiredTerminal 并入 sweepStale(5s 精度, 不再等 60s 周期对账); 未知任务收到事件/心跳 = started 丢失信号, 10s 节流立即对账补齐 — 小欧-2026-12-17
+ * 编辑历史: 2026-12-17 小欧 - 会审整改H1: recompute 通知条件扩展为"活跃变化||终态变化"(sameViews 双判)——原实现终态项增删(保留窗清理/对账重建)在活跃集合无变化时被 sameViews(current) 短路吞掉通知, useTerminalTasks/useBgTaskByKey 订阅者拿不到重取信号, 终态图标永久滞留、淡出退场失效; terminalCache 改 recompute 即时构建(不再 lazy 置 null) — 小欧-2026-12-17
  */
+
 import { useSyncExternalStore } from 'react';
 
 import {
@@ -44,11 +46,7 @@ import {
   type BgTaskEntries,
   type BgTaskItem,
 } from '@/services/api/task.api';
-import {
-  entriesEqual,
-  entryValue,
-  labelEntries,
-} from './bgTaskState';
+import { entriesEqual, entryValue, labelEntries } from './bgTaskState';
 import { isChannelHealthy, type LifecycleEvent } from './sessionEventsStore';
 
 /** 台账复合键: 后端事件/快照只给 task_id(本地 id)+kind, 前端按 kind+id 组内部键(与后端台账键同构) */
@@ -188,10 +186,14 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
   if (typeof toolCalls === 'number') next.toolCalls = toolCalls;
   const toolChain = entryValue(entries, 'tool_chain');
   if (Array.isArray(toolChain))
-    next.toolChain = toolChain.filter((t): t is string => typeof t === 'string');
+    next.toolChain = toolChain.filter(
+      (t): t is string => typeof t === 'string'
+    );
   const artifacts = entryValue(entries, 'artifacts');
   if (Array.isArray(artifacts))
-    next.artifacts = artifacts.filter((t): t is string => typeof t === 'string');
+    next.artifacts = artifacts.filter(
+      (t): t is string => typeof t === 'string'
+    );
   const status = entryValue(entries, 'status');
   if (typeof status === 'string') next.delegateStatus = status;
   const cur = entries.current?.value;
@@ -237,17 +239,21 @@ const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
       v.stale === b[i].stale
   );
 
-/** 活跃视图 = 非终态项；内容不变返回旧引用（useSyncExternalStore 不无谓重渲） */
+/** 活跃视图 = 非终态项；终态视图同步构建。通知条件 = 活跃变化 || 终态变化(sameViews 双判):
+ *  终态项增删(保留窗清理/对账重建)不改变活跃集合, 原实现被 sameViews(current) 短路吞掉通知,
+ *  useTerminalTasks/useBgTaskByKey 订阅者拿不到重取信号(终态图标滞留、淡出退场失效) — 小欧-2026-12-17 */
 function recompute(): void {
-  terminalCache = null;
-  const next = [...byKey.values()]
+  const nextActive = [...byKey.values()]
     .filter((v) => !isTerminal(v.state))
     .sort((a, b) =>
       a.startedAt === b.startedAt ? 0 : a.startedAt < b.startedAt ? 1 : -1
     );
-  if (sameViews(current, next)) return;
-  current = next;
-  listeners.forEach((fn) => fn());
+  const nextTerminal = [...byKey.values()].filter((v) => isTerminal(v.state));
+  const activeChanged = !sameViews(current, nextActive);
+  const terminalChanged = !sameViews(terminalCache ?? EMPTY, nextTerminal);
+  if (activeChanged) current = nextActive;
+  if (terminalChanged) terminalCache = nextTerminal;
+  if (activeChanged || terminalChanged) listeners.forEach((fn) => fn());
 }
 
 function remember(id: string): boolean {
@@ -493,7 +499,8 @@ export function sweepStale(): void {
     let stale = false;
     // 暂停任务无心跳, 不算失联, 同时清掉暂停前遗留的 stale — 小欧 2026-12-12
     if (v.state !== 'paused' && healthy) {
-      const anchor = v.lastBeatAt ?? (v.startedAt ? Date.parse(v.startedAt) : NaN);
+      const anchor =
+        v.lastBeatAt ?? (v.startedAt ? Date.parse(v.startedAt) : NaN);
       if (Number.isFinite(anchor)) {
         const intervalS = v.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
         stale = now - anchor > STALE_CYCLES * intervalS * 1000;
@@ -655,12 +662,10 @@ export function useBgTaskByKey(taskKey: string): BgTaskView | null {
 }
 
 /** 终态项消费口（非活动态灰化图标用, 只读）——
- *  从 byKey 里 state∈终态 的项构造; 保留窗外项已由 reconcile 清理。 */
+ *  快照由 recompute 即时构建并随"终态变化"通知刷新(保留窗外项由 purgeExpiredTerminal 清理) — 小欧-2026-12-17 */
 let terminalCache: BgTaskView[] | null = null;
 export function useTerminalTasks(): BgTaskView[] {
-  const getSnapshot = (): BgTaskView[] =>
-    terminalCache ??
-    (terminalCache = [...byKey.values()].filter((v) => isTerminal(v.state)));
+  const getSnapshot = (): BgTaskView[] => terminalCache ?? EMPTY;
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 

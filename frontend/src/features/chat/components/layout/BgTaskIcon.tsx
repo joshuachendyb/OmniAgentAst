@@ -9,6 +9,7 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 失联口径收口 isEffectiveStale(暂停/终态不算失联); 阶段着色抽 resolvePhaseColor 纯函数; 终态文案改引 BG_STATE_LABEL 单源(与浮层/工具行一致, 删本地副本); 删 void tick 哑表达式与 tooltip 哑值; 删 pointerup 切换(交互归 PillShell 统一模型) — 小欧-2026-12-12
 // 编辑历史: 2026-12-16 小欧 - 无障碍文案的 label 经 entriesText 拼接
 // 编辑历史: 2026-12-17 小欧 - 秒拍改档位驱动(useFreshnessTier): 档变才 setState, N 图标不再每秒全量重渲, 暂停/失联/终态直接退订; 失联计时锚点回落 startedAt(与 sweepStale 同口径, 无首拍心跳不再恒显最新鲜); critical 预警改 WARNING 蓝紫、stale 经 tone 单源 ORANGE_RED(与浮层 alert 同色), 两档不再撞色; ICON_CSS 增 bg-icon-exit 淡出动画类(供工具栏终态移除退场) — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 会审整改L4: 新鲜度档位收敛为两档(删 aging 档)——原三档中 aging(0.5~0.85)与 fresh 同色 INFO 视觉无差异属设计冗余, 删档后三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -74,12 +75,14 @@ const ensureTicker = (): void => {
   }, 1000);
 };
 
-/** 新鲜度三档(离散, 档间由 CSS transition 平滑): 比值=距锚点时长/(3×心跳间隔) — 小欧-2026-12-17 */
-type FreshTier = 'fresh' | 'aging' | 'critical';
+/** 新鲜度两档(离散, 档间由 CSS transition 平滑): 比值=距锚点时长/(3×心跳间隔);
+ *  原三档中 aging(0.5~0.85)与 fresh 同色(INFO), 视觉无差异属设计冗余, 删档收敛为两态,
+ *  三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17 */
+type FreshTier = 'fresh' | 'critical';
 const tierOf = (anchorMs: number | null, intervalS: number): FreshTier => {
   if (anchorMs == null) return 'fresh';
   const ratio = Math.min(1, (Date.now() - anchorMs) / (3 * intervalS * 1000));
-  return ratio < 0.5 ? 'fresh' : ratio < 0.85 ? 'aging' : 'critical';
+  return ratio < 0.85 ? 'fresh' : 'critical';
 };
 
 /** 档位驱动秒拍: 订阅共享秒拍但仅档位变化才 setState(同值跳过), N 图标常驻不再每秒全量重渲;
@@ -89,14 +92,19 @@ const useFreshnessTier = (
   anchorMs: number | null,
   intervalS: number
 ): FreshTier => {
-  const [tier, setTier] = useState<FreshTier>(() => tierOf(anchorMs, intervalS));
+  const [tier, setTier] = useState<FreshTier>(() =>
+    tierOf(anchorMs, intervalS)
+  );
   const argsRef = useRef({ anchorMs, intervalS });
   argsRef.current = { anchorMs, intervalS };
   useEffect(() => {
     if (!enabled) return;
     const sync = (): void => {
       setTier((prev) => {
-        const next = tierOf(argsRef.current.anchorMs, argsRef.current.intervalS);
+        const next = tierOf(
+          argsRef.current.anchorMs,
+          argsRef.current.intervalS
+        );
         return prev === next ? prev : next;
       });
     };

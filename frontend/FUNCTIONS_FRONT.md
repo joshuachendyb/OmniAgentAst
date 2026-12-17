@@ -197,7 +197,8 @@
 |--------|------|------|--------|
 | `REASONING_EFFORTS` | 推理档位四值表单一真源（与后端 app/constants 同值）：设置页参数预设与聊天悬浮卡兜底共用，禁再手写字面量 — 小欧 2026-12-12 | 无（常量） | string[] |
 | `bgTaskTone` / `bgTaskColor` / `BG_STATE_LABEL` | 后台任务状态→tone/颜色/文案唯一映射：胶囊图标、悬浮浮层、工具行状态点三消费面共用（paused=已暂停/neutral）；`bgTaskTone(state, stale)` stale 优先 alert | state: string, stale?: boolean | Tone / string / Record |
-| `labelEntries` / `entryValue` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取条目 name — 小欧-2026-12-16 | entries / label | 各条目读视图 / boolean |
+| `bgTaskBadgeColor` | 序号角标底色唯一真源（白字小号用胶囊深档令牌保对比）：内部终态/暂停优先于 stale，失联才取 ACCENT_ORANGE，调用方仍应经 `isEffectiveStale` 收口口径 — 小欧-2026-12-17 | state: string, stale?: boolean | string |
+| `labelEntries` / `entryValue` / `entryName` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entryName` 取条目显示名（name 缺省用键名）；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取条目 name — 小欧-2026-12-16 | entries / label | 各条目读视图 / boolean |
 
 ---
 
@@ -458,3 +459,4 @@ const myIsCapsDirty = (a: string[], b: string[]) =>
 | v1.20 | 2026-12-02 22:24:46 | 新增 §六 memory 特征层，登记 `MemoryContentCell`（`features/memory/components/MemoryContentCell.tsx`）：记忆内容单元格完整折行、不省略、`STRONG` 色，候选队列/条目表两表共用，消除两处重复 span 渲染（DRY）；原 §六 使用示例及 6.1/6.2 顺延为 §七/7.1/7.2 | 小欧 |
 | v1.21 | 2026-12-11 | §三 新登记 `BgTaskKindIcon`（`components/BgTaskKindIcon/`）：后台任务胶囊图标（24 满格实心色块 + 45% 白内框 + 白字形，shell/delegate 两型），自 `BgTaskIcon` 抽出统一维护；同目录 `BG_TASK_ICON_BOX`(24) 为图标盒边长唯一出处 | 小许 |
 | v1.22 | 2026-12-12 10:04:00 | §1.14 新登记推理档位四值表单源 `REASONING_EFFORTS` 与后台任务状态单源 `bgTaskTone/bgTaskColor/BG_STATE_LABEL`（胶囊/浮层/工具行三消费面共用，paused=已暂停） | 小欧 |
+| v1.23 | 2026-12-17 | §1.14 补登 `bgTaskBadgeColor`（序号角标底色单源，终态/暂停优先于 stale）与 `entryName`（条目显示名读口） | 小欧 |
