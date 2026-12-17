@@ -8,18 +8,19 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 触屏 pointerup 切换浮层/定位先关浮层/终态 aria 报成败与任务名/取消减号角标区别于 paused/色块走 PILL 深档与 ACCENT_ORANGE 达对比/脉冲 scale1.6/终态退订秒拍 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 失联口径收口 isEffectiveStale(暂停/终态不算失联); 阶段着色抽 resolvePhaseColor 纯函数; 终态文案改引 BG_STATE_LABEL 单源(与浮层/工具行一致, 删本地副本); 删 void tick 哑表达式与 tooltip 哑值; 删 pointerup 切换(交互归 PillShell 统一模型) — 小欧-2026-12-12
 // 编辑历史: 2026-12-16 小欧 - 无障碍文案的 label 经 entriesText 拼接
+// 编辑历史: 2026-12-17 小欧 - 秒拍改档位驱动(useFreshnessTier): 档变才 setState, N 图标不再每秒全量重渲, 暂停/失联/终态直接退订; 失联计时锚点回落 startedAt(与 sweepStale 同口径, 无首拍心跳不再恒显最新鲜); critical 预警改 WARNING 蓝紫、stale 经 tone 单源 ORANGE_RED(与浮层 alert 同色), 两档不再撞色; ICON_CSS 增 bg-icon-exit 淡出动画类(供工具栏终态移除退场) — 小欧-2026-12-17
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
  * 纯图标无文字; 图标由 BgTaskKindIcon 绘制(24×24 满格实心色块 + 内描边, shell/delegate 白字形);
  * 主语义两态: active(心跳驱动脉冲+新鲜度渐变) / inactive(灰化静态保留), 终态另有 holding 过渡(按成败分色高亮 15 秒);
  * hover/focus 出单条浮层(受控, 父层管理开合); click/Enter 激活(二期接抽屉, 一期不传);
- * 不做 opacity 淡出, 灰化图标由 store 终态保留窗自然清理。
+ * 图标本体不做 opacity 淡出, 终态移除的 350ms 淡出退场由工具栏用 bg-icon-exit 类承接。
  *
  * @author 小欧
  * @date 2026-12-07
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -49,7 +50,9 @@ const ICON_CSS = `
 .bg-icon-pulse { position: absolute; inset: 0; border-radius: ${Radius.LG}px; border: 1.5px solid currentColor; animation: bgIconPulse .9s ease-out forwards; pointer-events: none; }
 .bg-icon-color { position: relative; display: inline-flex; transition: color .8s, opacity .8s; }
 .bg-icon-badge { position: absolute; right: -${Spacing.XS}px; top: -${Spacing.XS}px; display: inline-flex; align-items: center; justify-content: center; width: ${Spacing.LG}px; height: ${Spacing.LG}px; border-radius: 50%; background: ${Colors.BG.PRIMARY}; font-size: ${FontSize.CAPTION}px; line-height: 1; }
-@media (prefers-reduced-motion: reduce) { .bg-icon-pulse { animation: none; } .bg-icon-color { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bg-icon-pulse { animation: none; } .bg-icon-color { transition: none; } .bg-icon-exit { animation: none; } }
+@keyframes bgIconExit { from { opacity: 1; } to { opacity: 0; } }
+.bg-icon-exit { animation: bgIconExit .35s ease-out forwards; pointer-events: none; } /* 终态保留窗清理时工具栏淡出退场用 — 小欧-2026-12-17 */
 `;
 const ICON_STYLE_ID = 'bg-icon-style';
 const injectIconStyle = (): void => {
@@ -64,30 +67,57 @@ const injectIconStyle = (): void => {
 // 模块级共享 1s 秒拍: 全站一个 interval, 所有图标订阅, 避免 N 图标 N 定时器
 const tickListeners = new Set<() => void>();
 let tickTimer: number | null = null;
-let tickValue = 0;
 const ensureTicker = (): void => {
   if (tickTimer !== null) return;
   tickTimer = window.setInterval(() => {
-    tickValue += 1;
     tickListeners.forEach((fn) => fn());
   }, 1000);
 };
-const useSecondTick = (enabled: boolean): number => {
-  const [tick, setTick] = useState(tickValue);
+
+/** 新鲜度三档(离散, 档间由 CSS transition 平滑): 比值=距锚点时长/(3×心跳间隔) — 小欧-2026-12-17 */
+type FreshTier = 'fresh' | 'aging' | 'critical';
+const tierOf = (anchorMs: number | null, intervalS: number): FreshTier => {
+  if (anchorMs == null) return 'fresh';
+  const ratio = Math.min(1, (Date.now() - anchorMs) / (3 * intervalS * 1000));
+  return ratio < 0.5 ? 'fresh' : ratio < 0.85 ? 'aging' : 'critical';
+};
+
+/** 档位驱动秒拍: 订阅共享秒拍但仅档位变化才 setState(同值跳过), N 图标常驻不再每秒全量重渲;
+ *  锚点/间隔变化(心跳到达)立即重算不等下一拍; enabled=false(暂停/失联/终态色固定)直接不订阅 — 小欧-2026-12-17 */
+const useFreshnessTier = (
+  enabled: boolean,
+  anchorMs: number | null,
+  intervalS: number
+): FreshTier => {
+  const [tier, setTier] = useState<FreshTier>(() => tierOf(anchorMs, intervalS));
+  const argsRef = useRef({ anchorMs, intervalS });
+  argsRef.current = { anchorMs, intervalS };
   useEffect(() => {
     if (!enabled) return;
+    const sync = (): void => {
+      setTier((prev) => {
+        const next = tierOf(argsRef.current.anchorMs, argsRef.current.intervalS);
+        return prev === next ? prev : next;
+      });
+    };
+    sync();
     ensureTicker();
-    const fn = (): void => setTick(tickValue);
-    tickListeners.add(fn);
+    tickListeners.add(sync);
     return () => {
-      tickListeners.delete(fn);
+      tickListeners.delete(sync);
       if (tickListeners.size === 0 && tickTimer !== null) {
         window.clearInterval(tickTimer);
         tickTimer = null;
       }
     };
   }, [enabled]);
-  return tick;
+  useEffect(() => {
+    setTier((prev) => {
+      const next = tierOf(anchorMs, intervalS);
+      return prev === next ? prev : next;
+    });
+  }, [anchorMs, intervalS]);
+  return tier;
 };
 
 type IconPhase = 'active' | 'holding' | 'inactive';
@@ -105,7 +135,8 @@ function resolvePhaseColor(
     if (state === 'cancelled') return Colors.PILL_CANCELLED;
     return bgTaskColor(state);
   }
-  return flags.stale ? Colors.ACCENT_ORANGE : flags.activeColor;
+  // 失联色经 tone 单源(bgTaskColor(state,true)=ORANGE_RED), 与浮层 alert 点/角标同色, 不再本地硬编码第二真源 — 小欧-2026-12-17
+  return flags.stale ? bgTaskColor(state, true) : flags.activeColor;
 }
 
 interface BgTaskIconProps {
@@ -127,9 +158,8 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
 }) => {
   const isTerminal = BG_TERMINAL.has(task.state);
   const isPaused = task.state === 'paused'; // 2026-12-12 小欧 - 已暂停单列: 非终态但不按运行中(灰静态/不脉冲/aria 已暂停)
-  // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 琥珀橙告警。口径唯一 isEffectiveStale(暂停/终态不算) — 小欧 2026-12-12
+  // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 橘红告警。口径唯一 isEffectiveStale(暂停/终态不算) — 小欧 2026-12-12
   const stale = isEffectiveStale(task.state, task.stale);
-  useSecondTick(!isTerminal); // 终态无需秒拍(退订省顶栏周期重渲), 非终态订阅共享秒拍触发 ratio 重算
 
   useEffect(() => {
     injectIconStyle();
@@ -154,15 +184,22 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       setPulseKey((k) => k + 1);
   }, [task.lastBeatAt, isTerminal, isPaused, task.stale]);
 
-  // 新鲜度档位: 每秒随 tick 重算, 离散档 + CSS transition 平滑, 不产生非令牌色;
-  // 不做 opacity 降透明(会跌破非文字 3:1), critical 仅换色
+  // 新鲜度档位: 档变才重渲(不再每秒全量重算), 离散档 + CSS transition 平滑, 不产生非令牌色;
+  // 不做 opacity 降透明(会跌破非文字 3:1), critical 仅换色。
+  // 失联计时锚点 = lastBeatAt ?? startedAt(与 sweepStale 同口径): 无首拍心跳的任务不再恒显最新鲜 — 小欧-2026-12-17
   const intervalS = task.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
-  const ratio = Math.min(
-    1,
-    (Date.now() - (task.lastBeatAt ?? Date.now())) / (3 * intervalS * 1000)
+  const anchorMs =
+    task.lastBeatAt ??
+    (Number.isFinite(Date.parse(task.startedAt))
+      ? Date.parse(task.startedAt)
+      : null);
+  // 暂停/失联/终态色固定不订阅秒拍; critical=WARNING 蓝紫预警(心跳迟滞), 与 stale 橘红分档不再撞色 — 小欧-2026-12-17
+  const tier = useFreshnessTier(
+    !isTerminal && !isPaused && !stale,
+    anchorMs,
+    intervalS
   );
-  const tier = ratio < 0.5 ? 'fresh' : ratio < 0.85 ? 'aging' : 'critical';
-  const activeColor = tier === 'critical' ? Colors.ACCENT_ORANGE : Colors.INFO;
+  const activeColor = tier === 'critical' ? Colors.WARNING : Colors.INFO;
 
   // 三阶段着色(状态色单源, 图标块白字形走深档达对比): 决策全部收在 resolvePhaseColor — 小欧 2026-12-12
   const phaseColor = resolvePhaseColor(task.state, phase, {
@@ -283,7 +320,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         {stale && (
           <ExclamationCircleFilled
             className="bg-icon-badge"
-            style={{ color: Colors.ACCENT_ORANGE }}
+            style={{ color: bgTaskColor(task.state, true) }} // 失联角标与色块/浮层 alert 同源色 — 小欧-2026-12-17
             aria-hidden
           />
         )}

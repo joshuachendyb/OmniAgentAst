@@ -10,21 +10,25 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 同 kind 序号改一趟遍历预计算(原逐图标 slice+filter 为 O(n²)) — 小欧-2026-12-12
 // 编辑历史: 2026-12-13 小欧 - 图标上下不居中根治(北京老陈令): 包图标 span 加 display:flex+alignItems:center, 让 PillShell 脱离行盒基线排布(inline-flex 按基线坐进父行盒, svg descent 使图标偏上)改走 flex 居中; 历次改内层 svg 不治本 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 新建会话按钮钉死最右(北京老陈令: 图标只准在按钮左侧向左生长, 按钮必须最右侧纹丝不动): 按钮加 marginLeft:auto 自身靠右, 不再借图标区 flex:1 顶着(无任务时图标区不渲染按钮即漂左) — 小欧-2026-12-13
+// 编辑历史: 2026-12-17 小欧 - 图标序列统一 startedAt 降序(终态瞬间不换位/序号不跳号); 终态移除 350ms 原位淡出退场(bg-icon-exit); 图标区可滚动时两端渐隐提示; 序号角标色改单源 bgTaskBadgeColor 随状态分档 — 小欧-2026-12-17
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
  * @author 小欧
  * @date 2026-08-26
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 
 import { BgTaskIcon } from './layout/BgTaskIcon';
 import {
+  BG_TERMINAL,
   useBgTasks,
   useTerminalTasks,
+  type BgTaskView,
 } from '@/features/chat/streams/bgTasksStore';
+import { bgTaskBadgeColor } from '@/features/chat/streams/bgTaskState';
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 
 /** 页面层浮层定位信号: taskKey + 递增序号 */
@@ -41,6 +45,18 @@ interface ChatToolbarProps {
   /** 会话任务列表(取发起任务名, 把后台任务的 ownerTaskId 关联到可读名称) */
   ownerTasks?: { task_id: string; user_input: string }[];
 }
+
+/** 图标序列统一排序: startedAt 降序(新→旧), 缺失排最后; 活跃段与终态段同序,
+ *  终态瞬间图标不换位、serialByKey 序号不跳号 — 小欧-2026-12-17 */
+const byStartedDesc = (a: BgTaskView, b: BgTaskView): number => {
+  if (a.startedAt === b.startedAt) return 0;
+  if (!a.startedAt) return 1;
+  if (!b.startedAt) return -1;
+  return a.startedAt < b.startedAt ? 1 : -1;
+};
+
+/** 终态移除淡出退场时长(ms), 与 bg-icon-exit 动画时长一致 — 小欧-2026-12-17 */
+const EXIT_FADE_MS = 350;
 
 const ChatToolbar: React.FC<ChatToolbarProps> = ({
   onNewSession,
@@ -59,13 +75,16 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
   const tasks = React.useMemo(
     () =>
       sessionId
-        ? [...activeTasks, ...terminalTasks].filter(
-            (t) =>
-              t.sessionId === sessionId ||
-              (t.sessionId == null &&
-                t.ownerTaskId != null &&
-                ownerTitleById.has(t.ownerTaskId))
-          )
+        ? [...activeTasks, ...terminalTasks]
+            .filter(
+              (t) =>
+                t.sessionId === sessionId ||
+                (t.sessionId == null &&
+                  t.ownerTaskId != null &&
+                  ownerTitleById.has(t.ownerTaskId))
+            )
+            // 活跃+终态统一 startedAt 降序: 终态瞬间不换位、序号不跳号(原拼接数组两段异序) — 小欧-2026-12-17
+            .sort(byStartedDesc)
         : [],
     [activeTasks, terminalTasks, sessionId, ownerTitleById]
   );
@@ -86,6 +105,75 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
     if (bgFloatSignal) setOpenKey(bgFloatSignal.taskKey);
   }, [bgFloatSignal]);
 
+  // 终态移除淡出退场: store 保留窗清理(sweepStale 5s 精度)删终态项时, 图标以 350ms 原位淡出代替瞬间消失;
+  // 只对"上一帧还在、本帧消失且原本就是终态"的项退场, 新任务诞生/活跃移除不误伤 — 小欧-2026-12-17
+  const [exiting, setExiting] = useState<BgTaskView[]>([]);
+  const prevTasksRef = useRef<BgTaskView[]>([]);
+  useEffect(() => {
+    const gone = prevTasksRef.current.filter(
+      (p) =>
+        BG_TERMINAL.has(p.state) && !tasks.some((t) => t.taskKey === p.taskKey)
+    );
+    prevTasksRef.current = tasks;
+    if (gone.length === 0) return;
+    setExiting((cur) => [
+      ...cur.filter((g) => !gone.some((x) => x.taskKey === g.taskKey)),
+      ...gone,
+    ]);
+    const timer = window.setTimeout(
+      () =>
+        setExiting((cur) =>
+          cur.filter((g) => !gone.some((x) => x.taskKey === g.taskKey))
+        ),
+      EXIT_FADE_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [tasks]);
+
+  // 切换会话即清退场残留: 终态淡出不跨会话漏影 — 小欧-2026-12-17
+  useEffect(() => {
+    setExiting([]);
+  }, [sessionId]);
+
+  // 渲染序列 = 真实任务 + 淡出退场项(原位), 统一 startedAt 降序: 退场图标不换位 — 小欧-2026-12-17
+  const renderItems = React.useMemo(() => {
+    const items = tasks.map((t) => ({ task: t, exiting: false }));
+    if (exiting.length === 0) return items;
+    const liveKeys = new Set(tasks.map((t) => t.taskKey));
+    return [
+      ...items,
+      ...exiting
+        .filter((t) => !liveKeys.has(t.taskKey))
+        .map((t) => ({ task: t, exiting: true })),
+    ].sort((a, b) => byStartedDesc(a.task, b.task));
+  }, [tasks, exiting]);
+
+  // 图标区溢出渐隐提示: 可滚动时两端蒙层提示还有图标, 滚到位即隐; 图标增减(长度变化)与容器尺寸变化都重校验 — 小欧-2026-12-17
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [edgeFade, setEdgeFade] = useState({ left: false, right: false });
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const check = (): void => {
+      const overflow = el.scrollWidth - el.clientWidth > 1;
+      const next = {
+        left: overflow && el.scrollLeft > 1,
+        right: overflow && el.scrollLeft < el.scrollWidth - el.clientWidth - 1,
+      };
+      setEdgeFade((prev) =>
+        prev.left === next.left && prev.right === next.right ? prev : next
+      );
+    };
+    check();
+    el.addEventListener('scroll', check, { passive: true });
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('scroll', check);
+      ro.disconnect();
+    };
+  }, [tasks.length]);
+
   return (
     <div
       style={{
@@ -97,64 +185,113 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
         width: '100%',
       }}
     >
-      {tasks.length > 0 && (
+      {renderItems.length > 0 && (
         <div
-          className="panel-scroll"
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: Spacing.MD,
-            overflowX: 'auto',
-            overflowY: 'hidden',
+            position: 'relative',
             flex: 1,
             minWidth: 0,
-            padding: `${Spacing.SM}px ${Spacing.XS}px`,
+            display: 'flex',
+            alignItems: 'stretch',
           }}
         >
-          {tasks.map((t, i) => (
-            <span
-              key={t.taskKey}
+          <div
+            ref={scrollRef}
+            className="panel-scroll"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: Spacing.MD,
+              overflowX: 'auto',
+              overflowY: 'hidden',
+              flex: 1,
+              minWidth: 0,
+              padding: `${Spacing.SM}px ${Spacing.XS}px`,
+            }}
+          >
+            {renderItems.map((it, i) => (
+              <span
+                key={it.exiting ? `exit-${it.task.taskKey}` : it.task.taskKey}
+                className={it.exiting ? 'bg-icon-exit' : undefined}
+                style={{
+                  position: 'relative',
+                  flexShrink: 0,
+                  // 2026-12-13 小欧 - display:flex 让 PillShell 脱离行盒基线排布改走 alignItems:center 居中 (根因: PillShell inline-flex 按基线进父行盒, svg descent 使图标视觉偏上; 历次改内层无效 — 北京老陈令) — 小欧-2026-12-13
+                  display: 'flex',
+                  alignItems: 'center',
+                  // 首图标自动左距: 图标群贴靠右侧新建会话按钮向左填充; 超宽时自动边距归零、横向滚动不丢左侧图标 — 小欧 2026-12-12
+                  marginLeft: i === 0 ? 'auto' : undefined,
+                }}
+              >
+                <BgTaskIcon
+                  task={it.task}
+                  open={!it.exiting && openKey === it.task.taskKey}
+                  onOpenChange={(open) =>
+                    setOpenKey(open ? it.task.taskKey : null)
+                  }
+                  onLocate={onLocateBgTask}
+                  ownerTitle={
+                    it.task.ownerTaskId
+                      ? ownerTitleById.get(it.task.ownerTaskId)
+                      : undefined
+                  }
+                />
+                {!it.exiting && (kindCount.get(it.task.kind) ?? 0) > 1 && (
+                  <span
+                    aria-hidden
+                    style={{
+                      position: 'absolute',
+                      bottom: -Spacing.XS,
+                      right: -Spacing.XS,
+                      minWidth: Spacing.LG,
+                      padding: `0 ${Spacing.XS / 2}px`,
+                      borderRadius: Radius.DEFAULT,
+                      fontSize: FontSize.CAPTION,
+                      lineHeight: `${Spacing.LG}px`,
+                      textAlign: 'center',
+                      color: Colors.BG.PRIMARY,
+                      // 序号角标色随状态分档(单源), 不再恒蓝 — 小欧-2026-12-17
+                      background: bgTaskBadgeColor(
+                        it.task.state,
+                        it.task.stale
+                      ),
+                    }}
+                  >
+                    {serialByKey.get(it.task.taskKey)}
+                  </span>
+                )}
+              </span>
+            ))}
+          </div>
+          {/* 溢出渐隐提示: 两端蒙层示意还有图标可滚, 滚到头即隐 — 小欧-2026-12-17 */}
+          {edgeFade.left && (
+            <div
+              aria-hidden
               style={{
-                position: 'relative',
-                flexShrink: 0,
-                // 2026-12-13 小欧 - display:flex 让 PillShell 脱离行盒基线排布改走 alignItems:center 居中 (根因: PillShell inline-flex 按基线进父行盒, svg descent 使图标视觉偏上; 历次改内层无效 — 北京老陈令) — 小欧-2026-12-13
-                display: 'flex',
-                alignItems: 'center',
-                // 首图标自动左距: 图标群贴靠右侧新建会话按钮向左填充; 超宽时自动边距归零、横向滚动不丢左侧图标 — 小欧 2026-12-12
-                marginLeft: i === 0 ? 'auto' : undefined,
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: 0,
+                width: Spacing.LG,
+                pointerEvents: 'none',
+                background: `linear-gradient(to right, ${Colors.BG.PRIMARY}, transparent)`,
               }}
-            >
-              <BgTaskIcon
-                task={t}
-                open={openKey === t.taskKey}
-                onOpenChange={(open) => setOpenKey(open ? t.taskKey : null)}
-                onLocate={onLocateBgTask}
-                ownerTitle={
-                  t.ownerTaskId ? ownerTitleById.get(t.ownerTaskId) : undefined
-                }
-              />
-              {(kindCount.get(t.kind) ?? 0) > 1 && (
-                <span
-                  aria-hidden
-                  style={{
-                    position: 'absolute',
-                    bottom: -Spacing.XS,
-                    right: -Spacing.XS,
-                    minWidth: Spacing.LG,
-                    padding: `0 ${Spacing.XS / 2}px`,
-                    borderRadius: Radius.DEFAULT,
-                    fontSize: FontSize.CAPTION,
-                    lineHeight: `${Spacing.LG}px`,
-                    textAlign: 'center',
-                    color: Colors.BG.PRIMARY,
-                    background: Colors.INFO,
-                  }}
-                >
-                  {serialByKey.get(t.taskKey)}
-                </span>
-              )}
-            </span>
-          ))}
+            />
+          )}
+          {edgeFade.right && (
+            <div
+              aria-hidden
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                right: 0,
+                width: Spacing.LG,
+                pointerEvents: 'none',
+                background: `linear-gradient(to left, ${Colors.BG.PRIMARY}, transparent)`,
+              }}
+            />
+          )}
         </div>
       )}
       <Button

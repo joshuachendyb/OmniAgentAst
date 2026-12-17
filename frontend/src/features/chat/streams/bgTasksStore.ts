@@ -20,7 +20,7 @@
  * 编辑历史: 2026-12-07 小欧 - state 以事件事实为准: 开始事件已携带后端 state, 前端不再默认 'running' 猜;
  *   开始事件缺 state 视为契约违约不建视图, 其余事件缺则沿用旧值
  * 编辑历史: 2026-12-07 小欧 - 补运行期心跳消费: applyHeartbeat 落 hb_seq/elapsed_s/payload/最近心跳时刻,
- *   收到即清 stale; sweepStale 在通道健康时按 K 拍缺失标 stale(通道断不误标), reconcile 重建自然清标;
+ *   收到即清 stale; sweepStale 在通道健康时按 K 拍缺失标 stale(通道断不误标), reconcile 重建沿用旧视图 stale 标记;
  *   BgTaskView 增运行期字段供图标灰化与浮层读取
  * 编辑历史: 2026-12-07 小欧 - 失联阈值改用事件下发的 heartbeat_interval_s(start/心跳/current 均带),
  *   配置热更后随下一拍即时校正, 不再硬编码 20s
@@ -35,6 +35,7 @@
  * 编辑历史: 2026-12-13 小欧 - 全链路整改: 重复 started 不冲视图(已有视图直接忽略); 心跳 hb_seq 单调守卫+终态不消费心跳; refreshCurrent 新鲜帧补 lastBeatAt/清 stale; shell exit_code 承接至视图 exitCode(运行期 payload 与终态 payload 同口径); 未知 kind 事件记 warn 留痕不静默吞 — 小欧-2026-12-13
  * 编辑历史: 2026-12-14 小欧 - elapsedS 增加接收时刻 elapsedAt(心跳/拉取/对账三路同口径保留), 供浮层以后端 elapsed_s 为锚校准本地计时; 仅新增字段, 不改既有判变与解包逻辑 — 小欧-2026-12-14
  * 编辑历史: 2026-12-16 小欧 - 载荷两槽条目表: applyRuntimePayload 解包 runtime/result, 逻辑读取取条目 value; label/result 改条目表并参与判等
+ * 编辑历史: 2026-12-17 小欧 - 失联锚点回落: 无心跳任务以 startedAt 为锚参与 sweep 判定(started 后进程崩溃且 ended 丢失不再恒显最新鲜, 最长 60s 内可判失联); 终态保留窗清理抽公用 purgeExpiredTerminal 并入 sweepStale(5s 精度, 不再等 60s 周期对账); 未知任务收到事件/心跳 = started 丢失信号, 10s 节流立即对账补齐 — 小欧-2026-12-17
  */
 import { useSyncExternalStore } from 'react';
 
@@ -113,6 +114,16 @@ let lastReconcileAt = 0;
 const PERIODIC_RECONCILE_MS = 60_000;
 /** 快照失败重试已排队去重(按会话槽) */
 const retryScheduled = new Set<string>();
+
+/** started 丢失信号对账节流时刻(ms): 未知任务收到事件/心跳触发立即对账, 10s 节流防事件风暴打爆快照口 — 小欧-2026-12-17 */
+let lastMissedStartReconcileAt = 0;
+/** started 丢失信号: 不等 60s 周期对账, 立即拉快照补齐台账(图标/序号尽快收敛) — 小欧-2026-12-17 */
+function reconcileForMissedStart(): void {
+  const now = Date.now();
+  if (now - lastMissedStartReconcileAt < 10_000) return;
+  lastMissedStartReconcileAt = now;
+  void reconcile();
+}
 function flushEventBufferIfIdle(): void {
   if (bufferDepth > 0 || inflight.size > 0 || !eventBuffer) return;
   const buffered = eventBuffer;
@@ -329,7 +340,9 @@ export function applyEvent(ev: LifecycleEvent): void {
   } else {
     // 图标只在 task_started 诞生(开始态是静态锚点)。status_changed/ended 落到未知任务,
     //   说明 task_started 在允许丢的事件通道里被丢了: 此处绝不新建占位——否则凭空冒出一个
-    //   无 label 的幽灵图标, 违背"只改状态、不新建"。真相交给快照对账兜底(task_ended 触发 reconcile)。
+    //   无 label 的幽灵图标, 违背"只改状态、不新建"。同时把未知事件视为 started 丢失信号
+    //   立即触发对账(10s 节流), 台账尽快补齐, 不等 60s 周期兜底 — 小欧-2026-12-17
+    reconcileForMissedStart();
     return;
   }
   recompute();
@@ -363,7 +376,12 @@ export function applyHeartbeat(ev: LifecycleEvent): void {
   const hbSeq = typeof d.hb_seq === 'number' ? d.hb_seq : null;
   if (hbSeq === null || !remember(`${taskKey}:hb:${hbSeq}`)) return;
   const existing = byKey.get(taskKey);
-  if (!existing) return;
+  if (!existing) {
+    // shell/delegate 心跳落到未知任务 = started 丢失信号: 立即对账补齐(10s 节流), 图标尽快诞生 — 小欧-2026-12-17
+    if (kindRaw === 'shell' || kindRaw === 'delegate')
+      reconcileForMissedStart();
+    return;
+  }
   // 单调守卫: 迟到/乱序旧拍(hb_seq 不增)不回退遥测; 终态视图不再消费心跳 — 小欧-2026-12-13
   if (isTerminal(existing.state)) return;
   if (existing.hbSeq != null && hbSeq <= existing.hbSeq) return;
@@ -445,8 +463,27 @@ export function isEffectiveStale(state: string, stale?: boolean): boolean {
   return stale === true && state !== 'paused' && !isTerminal(state);
 }
 
+/** 终态保留窗清理(唯一口径): 删除 finishedAt 超窗或不可用的终态项, 返回是否删过。
+ *  reconcile 落地后与 sweepStale 巡检共用, 保留窗到期最迟 5s 内收敛(不再等 60s 周期对账) — 小欧-2026-12-17 */
+function purgeExpiredTerminal(): boolean {
+  const cutoff = Date.now() - TERMINAL_RETENTION_MS;
+  let removed = false;
+  for (const [k, v] of byKey) {
+    if (!isTerminal(v.state)) continue;
+    const end = v.finishedAt ? Date.parse(v.finishedAt) : NaN;
+    // 无有限时间戳的终态项直接删(重建/事件路径均已补戳, 此处仅兜不可用项防永久驻留) — 小欧-2026-12-11
+    if (!Number.isFinite(end) || end < cutoff) {
+      byKey.delete(k);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
 /** 失联 sweep（壳层定时驱动）：通道健康时，运行中且超过 K 拍无心跳 → stale；
- *  通道断时清所有 stale（不误标），真相交给重连对账。 */
+ *  通道断时清所有 stale（不误标），真相交给重连对账。
+ *  失联计时锚点 = lastBeatAt ?? startedAt(与 BgTaskIcon 新鲜度同口径): 从未收到首拍心跳的
+ *  任务不再被视为"恒新鲜"——started 后超过 K 拍间隔同样判失联, 进程崩溃丢 ended 的场景最长 K拍×间隔内可被察觉 — 小欧-2026-12-17 */
 export function sweepStale(): void {
   const healthy = isChannelHealthy();
   const now = Date.now();
@@ -455,15 +492,20 @@ export function sweepStale(): void {
     if (isTerminal(v.state)) continue;
     let stale = false;
     // 暂停任务无心跳, 不算失联, 同时清掉暂停前遗留的 stale — 小欧 2026-12-12
-    if (v.state !== 'paused' && healthy && v.lastBeatAt !== undefined) {
-      const intervalS = v.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
-      stale = now - v.lastBeatAt > STALE_CYCLES * intervalS * 1000;
+    if (v.state !== 'paused' && healthy) {
+      const anchor = v.lastBeatAt ?? (v.startedAt ? Date.parse(v.startedAt) : NaN);
+      if (Number.isFinite(anchor)) {
+        const intervalS = v.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
+        stale = now - anchor > STALE_CYCLES * intervalS * 1000;
+      }
     }
     if (stale !== !!v.stale) {
       byKey.set(k, { ...v, stale });
       changed = true;
     }
   }
+  // 终态保留窗到点即刻清理(5s 精度), 图标淡出退场由工具栏承接, 不再等 60s 周期对账 — 小欧-2026-12-17
+  if (purgeExpiredTerminal()) changed = true;
   if (changed) recompute();
   // 周期自愈对账(统一兜底): 溢出丢帧/started 丢失/快照失败在 60s 内由下一次周期快照收口, 不必等终态或重连 — 小欧 2026-12-11
   if (now - lastReconcileAt > PERIODIC_RECONCILE_MS) {
@@ -568,20 +610,14 @@ export function reconcile(sessionId?: string): Promise<void> {
           runtimePayload: oldView?.runtimePayload,
           heartbeatIntervalS: oldView?.heartbeatIntervalS,
           stale: oldView?.stale,
-          // 无旧视图绝不补今刻 lastBeatAt: 从未收到心跳的任务保持 undefined, sweep 不标失联也不冒充存活 — 小欧-2026-12-13
+          // 无旧视图不补今刻 lastBeatAt: 从未收到心跳的任务保持 undefined,
+          // sweep 以 startedAt 为锚参与失联判定(不冒充存活也不永久免检) — 小欧-2026-12-17
           lastBeatAt: oldView?.lastBeatAt,
         });
       }
-      // 2026-12-08 小欧 终态清理改为按 finishedAt 保留窗: 原条件全量对账(sessionId===undefined)恒真,
-      //   会把刚由快照重建的终态项全部删除 → 终态图标/aria 播报/8s 淡出即时消失。保留窗内保留,
-      //   窗外才清, 既保既有语义又防 byKey 无界增长。
-      const cutoff = Date.now() - TERMINAL_RETENTION_MS;
-      for (const [k, v] of byKey) {
-        if (!isTerminal(v.state)) continue;
-        const end = v.finishedAt ? Date.parse(v.finishedAt) : NaN;
-        // 无有限时间戳的终态项直接删(重建/事件路径均已补戳, 此处仅兜不可用项防永久驻留) — 小欧 2026-12-11
-        if (!Number.isFinite(end) || end < cutoff) byKey.delete(k);
-      }
+      // 终态保留窗清理(公用口径, 与 sweepStale 同源): 窗外终态项删除, 窗内保留(保图标/aria/淡出);
+      // 语义与 2026-12-08 保留窗整改一致, 抽公用消双份 — 小欧-2026-12-17
+      purgeExpiredTerminal();
       recompute();
     })
     .catch((e) => {

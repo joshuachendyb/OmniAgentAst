@@ -13,6 +13,7 @@
 // 编辑历史: 2026-12-16 小欧 - 浮层改读条目表(label/result/runtime 按后端顺序渲染), 新增运行中任务的终止按钮(调后端 tool-cancel, 失败就地提示)
 // 编辑历史: 2026-12-16 小欧 - delegate 二级信息渲染拆至 bgDelegateSecondary.ts, 三级信息另立 bgDelegateTertiary.ts(浮层只做分区组装)
 // 编辑历史: 2026-12-16 小欧 - 三级预留文件与接线保留不删(北京老陈定案: 预留备注不许删除), 本轮整改不动三级 — 小欧-2026-12-16
+// 编辑历史: 2026-12-17 小欧 - 退出码只在命令明细区单显(状态行不再重复拼); 输出字节复用公用 formatBytes(裸数→人类可读); 尾部预览保留换行(按行截断, 不再压平成一行); 取消失败提示带错误细节; 运行期行标签改读后端条目 name(entryName 单源, 前端零硬编码) — 小欧-2026-12-17
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -44,9 +45,11 @@ import {
   bgTaskTone,
   entriesRows,
   entriesText,
+  entryName,
   entryValue,
 } from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源; 2026-12-16 - 条目表读口
 import { bgTaskApi } from '@/services/api/task.api';
+import { formatBytes } from '@/utils/format'; // 2026-12-17 小欧 - 输出字节复用公用函数(裸数→人类可读)
 import {
   Colors,
   FontSize,
@@ -118,8 +121,11 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     setCancelError('');
     try {
       await bgTaskApi.cancelBgTask(task.taskKey);
-    } catch {
-      setCancelError('取消失败, 请重试');
+    } catch (e) {
+      // 失败带细节: 后端 message 原样透出, 不再只剩通用提示 — 小欧-2026-12-17
+      setCancelError(
+        `取消失败: ${e instanceof Error ? e.message : String(e)}`
+      );
     } finally {
       setCancelBusy(false);
     }
@@ -173,13 +179,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   const reasonText = task.reason
     ? (REASON_TEXT[task.reason] ?? task.reason)
     : '';
-  // shell 失败拼真退出码: 状态行="失败 · 退出码 3"(exitCode 为 null 不拼, 禁臆造) — 小欧-2026-12-13
-  const exitCodeText =
-    task.kind === 'shell' &&
-    task.state === 'failed' &&
-    typeof task.exitCode === 'number'
-      ? `退出码 ${task.exitCode}`
-      : '';
+  // shell 失败的退出码只在命令明细区单显(原状态行与明细行重复显示) — 小欧-2026-12-17
 
   const baseRows = useMemo<PillTipRow[]>(() => {
     // 行序(北京老陈 2026-12-12 定): 状态 → 所属任务(截断20字) → 开始时间 → label → 耗时;
@@ -197,9 +197,8 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
     const rows: PillTipRow[] = [
       {
         label: '状态',
-        value: [stateText, reasonText, exitCodeText]
-          .filter(Boolean)
-          .join(' · '),
+        // 退出码不在此拼(命令明细区单显, 原两处重复) — 小欧-2026-12-17
+        value: [stateText, reasonText].filter(Boolean).join(' · '),
       },
       {
         label: '所属任务',
@@ -245,15 +244,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       }
     }
     return rows;
-  }, [
-    task,
-    stateText,
-    reasonText,
-    exitCodeText,
-    isTerminal,
-    nowMs,
-    ownerTitle,
-  ]);
+  }, [task, stateText, reasonText, isTerminal, nowMs, ownerTitle]);
 
   const sections = useMemo<PillTipSection[] | undefined>(() => {
     if (task.kind === 'shell') {
@@ -262,32 +253,48 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       const st = rp && 'tail' in rp ? rp : null;
       const rows: PillTipRow[] = [];
       if (st) {
+        // 行标签读后端条目 name 单源(前端零硬编码) — 小欧-2026-12-17
         const bytes = entryValue(st, 'output_bytes');
         if (typeof bytes === 'number')
-          rows.push({ label: '输出字节', value: `${bytes}` });
+          rows.push({
+            label: entryName(st, 'output_bytes'),
+            value: formatBytes(bytes), // 人类可读(公用函数), 全文提示保留精确字节数 — 小欧-2026-12-17
+            title: `${bytes} B`,
+          });
         const lines = entryValue(st, 'sampled_lines');
         const truncated = entryValue(st, 'truncated') === true;
         if (typeof lines === 'number')
           rows.push({
-            label: '输出行数',
+            label: entryName(st, 'sampled_lines'),
             // truncated=true 时行数仅采样段下界, 必须带标记不冒充精确值 — 小欧-2026-12-13
             value: truncated ? `≥${lines}（仅采样段）` : `${lines}`,
           });
         const tailRaw = entryValue(st, 'tail');
         const tailText = (typeof tailRaw === 'string' ? tailRaw : '')
-          .replace(/\s+/g, ' ')
+          .replace(/\r/g, '')
           .trim();
-        if (tailText)
+        if (tailText) {
+          // 保留换行: 前 3 行、每行超 80 字省略, 不再压平成一行 — 小欧-2026-12-17
+          const preview = tailText
+            .split('\n')
+            .slice(0, 3)
+            .map((ln) => (ln.length > 80 ? `${ln.slice(0, 80)}…` : ln))
+            .join('\n');
           rows.push({
-            label: '尾部预览',
-            value:
-              tailText.length > 80 ? `${tailText.slice(0, 80)}…` : tailText,
+            label: entryName(st, 'tail'),
+            value: preview,
             mono: true,
             title: tailText,
+            pre: true,
           });
+        }
       }
+      // 退出码唯一显示点: 命令明细区(状态行不再重复拼), 标签读条目 name 单源 — 小欧-2026-12-17
       if (typeof task.exitCode === 'number' && BG_TERMINAL.has(task.state))
-        rows.push({ label: '退出码', value: `${task.exitCode}` });
+        rows.push({
+          label: rp ? entryName(rp, 'exit_code') : '退出码',
+          value: `${task.exitCode}`,
+        });
       return rows.length ? [{ title: '命令明细', rows }] : undefined;
     }
     if (task.kind !== 'delegate') return undefined;

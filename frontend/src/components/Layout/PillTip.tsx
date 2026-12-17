@@ -5,6 +5,7 @@
 // 编辑历史: 2026-12-11 小许 - UI 审查整改: minWidth 用 min() 防极窄屏撑破; 分组小标题 TERTIARY(2.85:1)→MUTED(5.74:1); ok 状态点改 PILL_SUCCESS 深绿(2.27→5.59:1) - 小许-2026-12-11
 // 编辑历史: 2026-12-12 小欧 - ok 状态点色收敛至 tone.ts 的 TONE_COLOR 单源(深绿), 本文件不再自带第二真源三元式 - 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 动作改原生 button(Enter/Space 与焦点样式原生可达, 内边距扩命中区); 键值行支持全文 title 提示(截断值可看全) — 小欧-2026-12-12
+// 编辑历史: 2026-12-17 小欧 - 键值行新增 pre 选项(whiteSpace: pre-line): 后台 shell 尾部预览等多行值保留换行, 不再被压平 — 小欧-2026-12-17
 import React, { type CSSProperties } from 'react';
 import {
   Spacing,
@@ -39,6 +40,8 @@ export interface PillTipRow {
   tone?: Exclude<Tone, 'neutral'>;
   /** 全文提示(值被截断时悬停看全, 如所属任务名/命令) — 小欧 2026-12-12 */
   title?: string;
+  /** 值保留换行渲染(whiteSpace: pre-line): 多行采样文本不压平 — 小欧-2026-12-17 */
+  pre?: boolean;
 }
 
 export interface PillTipItem {
@@ -171,6 +174,7 @@ export const PillTip: React.FC<PillTipProps> = ({
                     fontVariantNumeric: 'tabular-nums',
                     overflowWrap: 'anywhere',
                     userSelect: 'text',
+                    whiteSpace: row.pre ? 'pre-line' : undefined, // 2026-12-17 小欧 - 多行值保留换行
                   }}
                 >
                   {row.value}
@@ -248,6 +252,7 @@ export const PillTip: React.FC<PillTipProps> = ({
                   fontVariantNumeric: 'tabular-nums',
                   overflowWrap: 'anywhere',
                   userSelect: 'text',
+                  whiteSpace: row.pre ? 'pre-line' : undefined, // 2026-12-17 小欧 - 多行值保留换行
                 }}
               >
                 {row.value}

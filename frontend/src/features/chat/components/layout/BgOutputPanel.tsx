@@ -6,22 +6,26 @@
 // 编辑历史: 2026-12-13 小欧 - 加载态三态判别(undefined 未加载/null 无台账/对象有台账)修无台账空白与终态 null 不入缓存; 已加载值按 taskKey 隔离防切换串显 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 全链路整改: 响应先验 success!==true 走错误可重试路径, 终态错误响应不再被当真值入缓存永不重拉 — 小欧-2026-12-13
 // 编辑历史: 2026-12-16 小欧 - 输出文本按两槽条目表取值: delegate 取 result.summary, shell 取 runtime.tail
+// 编辑历史: 2026-12-17 小欧 - H1 双源整改: 运行期输出单源读 store(心跳/拉取/终态采样三路已回写 runtimePayload), 不再另拉 GET /result 与浮层尾部预览双源双请求; 终态仍拉 /result 权威快照+LRU 缓存(终态定格, 心跳已停) — 小欧-2026-12-17
 /**
  * BgOutputPanel - 后台任务展开态输出面板
  *
- * 按需拉输出端点(展开才拉、收起停), 只展示输出尾部采样;
+ * 运行期单源读 store 心跳续刷的条目表(与浮层尾部预览同拍同值);
+ * 终态按需拉输出端点(展开才拉、收起停) + LRU 缓存;
  * 不做进度百分比、不塞二级信息。只读展示, 不改任何状态。
  *
  * @author 小欧
  * @date 2026-12-07
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   bgTaskApi,
   type BgTaskResultResponse,
   type BgTaskRuntimeState,
 } from '@/services/api/task.api';
+import { useBgTaskByKey } from '@/features/chat/streams/bgTasksStore'; // 2026-12-17 小欧 - 运行期单条订阅单源
+import { entryValue } from '@/features/chat/streams/bgTaskState'; // 2026-12-17 小欧 - 条目表读口
 import {
   Colors,
   FontSize,
@@ -83,7 +87,9 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
   open,
   finished,
 }) => {
-  // 三态判别: loaded=null 未加载; loaded.value=null 无台账; 对象=有台账。
+  // 运行期单源: 订阅 store 单条视图(心跳 20s 续刷/拉取/终态采样三路已回写同口径), 与浮层尾部预览同拍同值 — 小欧-2026-12-17
+  const liveTask = useBgTaskByKey(taskKey);
+  // 三态判别: loaded=null 未加载; loaded.value=null 无台账; 对象=有台账(仅终态路径)。
   // 已加载值按 taskKey 隔离: 切换任务时旧值不串显(派生 data 为 undefined) — 小欧 2026-12-13
   const [loaded, setLoaded] = useState<{
     taskKey: string;
@@ -103,14 +109,26 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
     []
   );
 
+  // 运行期输出单源: store 条目表(shell 取 runtime.tail 限长, delegate 取 result.summary 运行期通常为空)
+  // 注: 必须无条件调用(hooks 规则), 故置于提前 return 之前 — 小欧-2026-12-17
+  const liveText = useMemo(() => {
+    if (finished || !liveTask) return '';
+    const tail = entryValue(liveTask.runtimePayload, 'tail');
+    if (typeof tail === 'string' && tail) return clipOutput(tail);
+    const summary = entryValue(liveTask.result, 'summary');
+    return typeof summary === 'string' ? summary : '';
+  }, [finished, liveTask]);
+
+  // 终态输出: GET /result 权威快照(终态定格一次, 心跳已停) + LRU 缓存反复开关不重拉;
+  // 运行期不走此路(单源读 store, 不再与浮层尾部预览双源双请求) — 小欧-2026-12-17
   useEffect(() => {
-    if (!open) {
+    if (!open || !finished) {
       setLoaded(null);
       setError(null);
       setLoading(false);
       return;
     }
-    if (finished && terminalOutputCache.has(taskKey)) {
+    if (terminalOutputCache.has(taskKey)) {
       // 缓存值含无台账 null: 以 .has 判命中, null 也是终态真值不再重拉 — 小欧 2026-12-13
       const cached = terminalOutputCache.get(taskKey) ?? null;
       rememberTerminalOutput(taskKey, cached);
@@ -129,7 +147,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
         // 先验外壳: success!==true 视为失败走重试, 绝不把错误响应 data 当真值渲染/入终态缓存 — 小欧-2026-12-13
         if (!res?.success) throw new Error(res?.message || '输出读取失败');
         setLoaded({ taskKey, value: res.data });
-        if (finished) rememberTerminalOutput(taskKey, res.data);
+        rememberTerminalOutput(taskKey, res.data);
       })
       .catch((e: unknown) => {
         if (!cancelled)
@@ -146,7 +164,11 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
   if (!open) return null;
 
   // 终态重校验期间保留旧内容(不闪空), 失败/无数据时才回退提示 — 小欧 2026-12-12
-  const text = data && !error ? outputText(data) : '';
+  const text = finished
+    ? data && !error
+      ? outputText(data)
+      : ''
+    : liveText;
   const handleCopyPath = (): void => {
     if (!outputFile) return;
     const done = (ok: boolean): void => {
@@ -201,7 +223,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
           <div style={{ fontSize: FontSize.SECONDARY }}>完整输出见此文件。</div>
         </div>
       )}
-      {loading && data === undefined && (
+      {finished && loading && data === undefined && (
         <div style={{ color: Colors.TEXT.MUTED }}>读取输出…</div>
       )}
       {error && (
@@ -239,7 +261,7 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
           {text}
         </pre>
       )}
-      {!loading && !error && data !== undefined && !text && (
+      {!loading && !error && !text && (finished ? data !== undefined : true) && (
         <div style={{ color: Colors.TEXT.MUTED }}>（暂无输出）</div>
       )}
     </div>
