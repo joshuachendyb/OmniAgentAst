@@ -197,7 +197,9 @@
 |--------|------|------|--------|
 | `REASONING_EFFORTS` | 推理档位四值表单一真源（与后端 app/constants 同值）：设置页参数预设与聊天悬浮卡兜底共用，禁再手写字面量 — 小欧 2026-12-12 | 无（常量） | string[] |
 | `bgTaskTone` / `bgTaskColor` / `BG_STATE_LABEL` | 后台任务状态→tone/颜色/文案唯一映射：胶囊图标、悬浮浮层、工具行状态点三消费面共用（paused=已暂停/neutral）；`bgTaskTone(state, stale)` stale 优先 alert | state: string, stale?: boolean | Tone / string / Record |
-| `bgTaskBadgeColor` | 序号角标底色唯一真源（白字小号用胶囊深档令牌保对比）：内部终态/暂停优先于 stale，失联才取 ACCENT_ORANGE，调用方仍应经 `isEffectiveStale` 收口口径 — 小欧-2026-12-17 | state: string, stale?: boolean | string |
+| `bgTaskBadgeColor` | 序号角标底色唯一真源（白字小号用胶囊深档令牌保对比）：内部终态/暂停优先于 stale，失联取 ACCENT_ORANGE，迟滞 critical 档取 WARNING（与图标色块同档），调用方仍应经 `isEffectiveStale` 收口口径 — 小欧-2026-12-17 | state: string, stale?: boolean, critical?: boolean | string |
+| `bgTaskFreshAnchorMs` / `freshTierOf` / `FRESH_CRITICAL_RATIO` / `BgFreshTier` | 新鲜度体系单源：锚点 lastBeatAt??startedAt（与失联判定同口径）；档位唯一算术（比值=距锚点时长/(STALE_CYCLES×心跳间隔)，≥0.85 进 critical 取 WARNING 蓝紫）；图标色块与序号角标共用，防两处各自推导不同步 — 小欧-2026-12-17 | task / anchorMs,intervalS,nowMs? | number? / BgFreshTier |
+| `STALE_CYCLES` / `ARIA_SUMMARY_MAX` / `subscribeFreshTick` | 常量与秒拍单源：STALE_CYCLES=3 失联判定拍数（store sweep 与迟滞分母共用）；ARIA_SUMMARY_MAX=80 读屏摘要上限（图标 aria 与浮层 dialog aria 共用）；subscribeFreshTick 共享 1s 秒拍（全站单 interval，图标档位与序号角标同拍同相订阅，末订阅者退订即停表） — 小欧-2026-12-17 | 常量 / fn | 常量 / 退订函数 |te: string, stale?: boolean | string |
 | `labelEntries` / `entryValue` / `entryName` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entryName` 取条目显示名（name 缺省用键名）；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取条目 name — 小欧-2026-12-16 | entries / label | 各条目读视图 / boolean |
 
 ---
@@ -460,3 +462,4 @@ const myIsCapsDirty = (a: string[], b: string[]) =>
 | v1.21 | 2026-12-11 | §三 新登记 `BgTaskKindIcon`（`components/BgTaskKindIcon/`）：后台任务胶囊图标（24 满格实心色块 + 45% 白内框 + 白字形，shell/delegate 两型），自 `BgTaskIcon` 抽出统一维护；同目录 `BG_TASK_ICON_BOX`(24) 为图标盒边长唯一出处 | 小许 |
 | v1.22 | 2026-12-12 10:04:00 | §1.14 新登记推理档位四值表单源 `REASONING_EFFORTS` 与后台任务状态单源 `bgTaskTone/bgTaskColor/BG_STATE_LABEL`（胶囊/浮层/工具行三消费面共用，paused=已暂停） | 小欧 |
 | v1.23 | 2026-12-17 | §1.14 补登 `bgTaskBadgeColor`（序号角标底色单源，终态/暂停优先于 stale）与 `entryName`（条目显示名读口） | 小欧 |
+| v1.24 | 2026-12-17 | §1.14 补登新鲜度体系单源（`bgTaskFreshAnchorMs`/`freshTierOf`/`FRESH_CRITICAL_RATIO`/`BgFreshTier`/`STALE_CYCLES`/`ARIA_SUMMARY_MAX`/`subscribeFreshTick`），`bgTaskBadgeColor` 签名补 critical 档 | 小欧 |

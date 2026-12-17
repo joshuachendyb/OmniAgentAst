@@ -2,6 +2,7 @@
 // 2026-12-16 小欧 - 新建: 从 BgHoverPopover 拆出 delegate 二级信息(代理明细)渲染, 浮层只做分区组装;
 //   三级信息另立 bgDelegateTertiary.ts, 二级/三级各自独立文件, 后续加三级不挤进二级。
 // 2026-12-16 小欧 - 值只读 store 解包字段(task.llmCallCount 等单一读口), 显示名取后端条目 name(缺省回落同名文案), 删 runtimePayload 二次读值 — 小欧-2026-12-16
+// 2026-12-17 小欧 - 工具链/产出物行补 title 全文(折叠或换行后仍可悬停看全量) — 小欧-2026-12-17
 /**
  * bgDelegateSecondary - delegate 二级信息(代理明细)分区渲染。
  *
@@ -54,6 +55,7 @@ export function delegateSecondarySection(
       label: nameOf('tool_chain', '工具链'),
       value: rest > 0 ? `${shown} → …还有 ${rest} 项` : shown,
       mono: true,
+      title: task.toolChain.join(' → '),
     });
   }
   if (task.artifacts?.length)
@@ -61,6 +63,7 @@ export function delegateSecondarySection(
       label: nameOf('artifacts', '产出物'),
       value: task.artifacts.join('、'),
       mono: true,
+      title: task.artifacts.join('、'),
     });
   return rows.length ? { title: '代理明细', rows } : undefined;
 }

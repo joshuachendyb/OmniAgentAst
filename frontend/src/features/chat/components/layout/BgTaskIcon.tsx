@@ -12,6 +12,9 @@
 // 编辑历史: 2026-12-17 小欧 - 会审整改L4: 新鲜度档位收敛为两档(删 aging 档)——原三档中 aging(0.5~0.85)与 fresh 同色 INFO 视觉无差异属设计冗余, 删档后三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 图标群右锚定故浮层改 bottomRight 向左展开(防最右图标出界); 状态角标 12→14px 提可辨性; 补 :focus-visible 2px 环与全站同规格 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 会审整改L5/观察①: 状态角标盒改引 BG_TASK_BADGE_BOX 单源; 浮层方位按图标右缘到视口左缘余量动态选(足则 bottomRight 向左, 否则 bottomLeft, antd autoAdjust 兜底) — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 新鲜度档位/锚点改引 bgTaskState 单源(与序号角标同档); aria-label 摘要上限 80 字截断(防长命令读屏冗长, 全文由浮层承载) — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 修正档位重算调用名 tierOf→freshTierOf(单源函数名), 恢复类型检查 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1/P3/P4: 删本地 FreshTier 类型改引 BgFreshTier 单源; 秒拍机制改订阅 bgTaskState.subscribeFreshTick 共享单源(与工具栏序号角标同拍同相); aria 摘要 80 字改引 ARIA_SUMMARY_MAX 单源 — 小欧-2026-12-17
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -23,7 +26,7 @@
  * @author 小欧
  * @date 2026-12-07
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -46,10 +49,15 @@ import {
   type BgTaskView,
 } from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源 + 有效失联口径
 import {
+  ARIA_SUMMARY_MAX,
   BG_STATE_LABEL,
   bgTaskColor,
+  bgTaskFreshAnchorMs,
+  type BgFreshTier,
   entriesText,
-} from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态色/文案单源
+  freshTierOf,
+  subscribeFreshTick,
+} from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态色/文案单源; 2026-12-17 - 档位/锚点/秒拍/aria 上限同引单源
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 const HOLDING_MS = 15000;
 
@@ -73,66 +81,27 @@ const injectIconStyle = (): void => {
   document.head.appendChild(el);
 };
 
-// 模块级共享 1s 秒拍: 全站一个 interval, 所有图标订阅, 避免 N 图标 N 定时器
-const tickListeners = new Set<() => void>();
-let tickTimer: number | null = null;
-const ensureTicker = (): void => {
-  if (tickTimer !== null) return;
-  tickTimer = window.setInterval(() => {
-    tickListeners.forEach((fn) => fn());
-  }, 1000);
-};
-
-/** 新鲜度两档(离散, 档间由 CSS transition 平滑): 比值=距锚点时长/(3×心跳间隔);
- *  原三档中 aging(0.5~0.85)与 fresh 同色(INFO), 视觉无差异属设计冗余, 删档收敛为两态,
- *  三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17 */
-type FreshTier = 'fresh' | 'critical';
-const tierOf = (anchorMs: number | null, intervalS: number): FreshTier => {
-  if (anchorMs == null) return 'fresh';
-  const ratio = Math.min(1, (Date.now() - anchorMs) / (3 * intervalS * 1000));
-  return ratio < 0.85 ? 'fresh' : 'critical';
-};
-
-/** 档位驱动秒拍: 订阅共享秒拍但仅档位变化才 setState(同值跳过), N 图标常驻不再每秒全量重渲;
+/** 档位驱动秒拍: 订阅 bgTaskState 共享秒拍但仅档位变化才 setState(同值跳过), N 图标常驻不再每秒全量重渲;
  *  锚点/间隔变化(心跳到达)立即重算不等下一拍; enabled=false(暂停/失联/终态色固定)直接不订阅 — 小欧-2026-12-17 */
 const useFreshnessTier = (
   enabled: boolean,
   anchorMs: number | null,
   intervalS: number
-): FreshTier => {
-  const [tier, setTier] = useState<FreshTier>(() =>
-    tierOf(anchorMs, intervalS)
+): BgFreshTier => {
+  const [tier, setTier] = useState<BgFreshTier>(() =>
+    freshTierOf(anchorMs, intervalS)
   );
-  const argsRef = useRef({ anchorMs, intervalS });
-  argsRef.current = { anchorMs, intervalS };
   useEffect(() => {
-    if (!enabled) return;
     const sync = (): void => {
       setTier((prev) => {
-        const next = tierOf(
-          argsRef.current.anchorMs,
-          argsRef.current.intervalS
-        );
+        const next = freshTierOf(anchorMs, intervalS);
         return prev === next ? prev : next;
       });
     };
     sync();
-    ensureTicker();
-    tickListeners.add(sync);
-    return () => {
-      tickListeners.delete(sync);
-      if (tickListeners.size === 0 && tickTimer !== null) {
-        window.clearInterval(tickTimer);
-        tickTimer = null;
-      }
-    };
-  }, [enabled]);
-  useEffect(() => {
-    setTier((prev) => {
-      const next = tierOf(anchorMs, intervalS);
-      return prev === next ? prev : next;
-    });
-  }, [anchorMs, intervalS]);
+    if (!enabled) return;
+    return subscribeFreshTick(sync);
+  }, [enabled, anchorMs, intervalS]);
   return tier;
 };
 
@@ -218,11 +187,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   // 不做 opacity 降透明(会跌破非文字 3:1), critical 仅换色。
   // 失联计时锚点 = lastBeatAt ?? startedAt(与 sweepStale 同口径): 无首拍心跳的任务不再恒显最新鲜 — 小欧-2026-12-17
   const intervalS = task.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S;
-  const anchorMs =
-    task.lastBeatAt ??
-    (Number.isFinite(Date.parse(task.startedAt))
-      ? Date.parse(task.startedAt)
-      : null);
+  const anchorMs = bgTaskFreshAnchorMs(task);
   // 暂停/失联/终态色固定不订阅秒拍; critical=WARNING 蓝紫预警(心跳迟滞), 与 stale 橘红分档不再撞色 — 小欧-2026-12-17
   const tier = useFreshnessTier(
     !isTerminal && !isPaused && !stale,
@@ -267,6 +232,11 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
     ) : null;
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
   const labelText = entriesText(task.label);
+  // aria-label 摘要上限(单源 ARIA_SUMMARY_MAX): 长命令/长 prompt 不把读屏播报拖成整段, 全文由浮层承载 — 小欧-2026-12-17
+  const ariaLabelText =
+    labelText.length > ARIA_SUMMARY_MAX
+      ? `${labelText.slice(0, ARIA_SUMMARY_MAX)}…`
+      : labelText;
   // 终态文案单源(与浮层/工具行同口径): 不再本地手写三分支 — 小欧 2026-12-12
   const terminalText = BG_STATE_LABEL[task.state] ?? '已结束';
   // 浮层内 Esc: 关闭并把焦点送回触发图标 — 小欧 2026-12-12
@@ -284,12 +254,12 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       role="button"
       ariaLabel={
         isTerminal
-          ? `${kindLabel}${terminalText}：${labelText}`
+          ? `${kindLabel}${terminalText}：${ariaLabelText}`
           : isPaused
-            ? `${kindLabel}已暂停：${labelText}` // 2026-12-12 小欧 - paused 报已暂停, 不再误报运行中
+            ? `${kindLabel}已暂停：${ariaLabelText}` // 2026-12-12 小欧 - paused 报已暂停, 不再误报运行中
             : stale
-              ? `${kindLabel}疑似失联：${labelText}`
-              : `${kindLabel}运行中：${labelText}`
+              ? `${kindLabel}疑似失联：${ariaLabelText}`
+              : `${kindLabel}运行中：${ariaLabelText}`
       }
       ariaHaspopup
       dense

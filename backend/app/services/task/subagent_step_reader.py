@@ -10,6 +10,7 @@
 # 2026-12-13 小欧 - 采样上限三常量收口至 task_constant 单源, 本模块改导入复用(采样逻辑不变)
 # 2026-12-14 小欧 - delegate 运行期采样改条目表(轮数/工具调用/工具链/当前动作/状态/产物), 逻辑字段名不变
 # 2026-12-16 小欧 - artifacts 条目补显示名「产出物」(与同表其余条目同规, 前端零映射取 name)
+# 2026-12-17 小欧 - status 采样取枚举 value(原 str(AgentStatus.X) 上报 "AgentStatus.X" 裸枚举名)
 """子智能体二级聚合与运行期采样(只读, 不改任何状态)。
 
 边界: 只从既有数据抽轻量聚合, 不落库、不取锁、不 await; 工具链数据源是持久化步骤,
@@ -155,12 +156,15 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
                 cur["last"] = {"type": stype, "tool": tool,
                                "summary": summary[:_CURRENT_SUMMARY_MAX]}
         cur["i"] = i
+        # 2026-12-17 小欧 - 状态取枚举 value, 避免 str(AgentStatus.X) 变成 "AgentStatus.X" 裸枚举名上报前端
+        raw_status = getattr(sub_agent, "status", "") or ""
+        status = getattr(raw_status, "value", raw_status)
         payload: Dict[str, Any] = {
             "llm_call_count": field("LLM轮数", int(getattr(sub_agent, "llm_call_count", 0) or 0)),
             "tool_calls": field("工具调用", len(chain)),
             "tool_chain": field("工具链", chain[-_TOOL_CHAIN_MAX:]),
             "current": field("当前动作", cur.get("last")),
-            "status": plain(str(getattr(sub_agent, "status", "") or "")),
+            "status": plain(str(status)),
         }
         arts = artifacts_paths(sub_agent)
         if arts:

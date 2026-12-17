@@ -16,6 +16,8 @@
 // 编辑历史: 2026-12-17 小欧 - 退出码只在命令明细区单显(状态行不再重复拼); 输出字节复用公用 formatBytes(裸数→人类可读); 尾部预览保留换行(按行截断, 不再压平成一行); 取消失败提示带错误细节; 运行期行标签改读后端条目 name(entryName 单源, 前端零硬编码) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 尾部内容唯一归输出区(删命令明细区重复预览行, 明细只留元数据); 输出区删 180px 内滚动套改单滚动随内容高; 取消动作独立右置描边、失败信息块级独行 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 会审整改观察②: 取消入口移至输出之后收尾(阅读动线先看输出、破坏性动作末位防误触) — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 7 节整改: delegateStatus 映射中文; delegate 基础行摘要截断+title 全文(输出区承载全文); delegate 非终态不渲染输出区; delegate label 行走正文字体(等宽仅 shell); 工具链/产出物补 title 全文; 标题优先 agent、aria-label 截 80 字; 输出区标题对齐 PillTip 分区标题 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P4: 读屏摘要上限改引 ARIA_SUMMARY_MAX 单源(删本地 ARIA_LABEL_MAX 副本, 与 BgTaskIcon 同口径) — 小欧-2026-12-17
 /**
  * BgHoverPopover - 单条后台任务浮层(不是同类清单)
  *
@@ -43,13 +45,14 @@ import {
   type BgTaskView,
 } from '@/features/chat/streams/bgTasksStore'; // 2026-12-12 小欧 - 终态集单源 + 有效失联口径; 打开拉取走 store 单飞口
 import {
+  ARIA_SUMMARY_MAX,
   BG_STATE_LABEL,
   bgTaskTone,
   entriesRows,
   entriesText,
   entryName,
   entryValue,
-} from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源; 2026-12-16 - 条目表读口
+} from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源; 2026-12-16 - 条目表读口; 2026-12-17 - aria 摘要上限单源
 import { bgTaskApi } from '@/services/api/task.api';
 import { formatBytes } from '@/utils/format'; // 2026-12-17 小欧 - 输出字节复用公用函数(裸数→人类可读)
 import {
@@ -69,6 +72,23 @@ const REASON_TEXT: Record<string, string> = {
 
 /** 后端 elapsed_s 校准阈值: 偏差在此内本地计时不动, 超出才以后端为锚 */
 const ELAPSED_CALIBRATE_THRESHOLD_MS = 3000;
+
+/** delegate 子任务状态→中文(后端下发 AgentStatus.value); 未知原样不臆造 — 小欧-2026-12-17 */
+const DELEGATE_STATUS_LABEL: Record<string, string> = {
+  idle: '空闲',
+  thinking: '思考中',
+  executing: '执行中',
+  completed: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+  retrying: '重试中',
+  suspended: '已暂停',
+};
+
+/** 基础行摘要短显上限: 全文由输出区承载, 防同句在两处重复占行 — 小欧-2026-12-17 */
+const SUMMARY_SHORT_MAX = 60;
+/** 浮层标题上限(读屏摘要上限 ARIA_SUMMARY_MAX 引 bgTaskState 单源) — 小欧-2026-12-17 */
+const POP_TITLE_MAX = 36;
 
 /** 耗时(ms): 运行期本地 startedAt→now; 有后端 elapsed_s 且偏差超阈值时改用后端锚点外推。
  *  终态用 finishedAt 精确区间, 不校准。 */
@@ -164,13 +184,16 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       ? Math.max(0, Math.floor((nowMs - task.lastBeatAt) / 1000))
       : null;
   // delegate 子任务状态只作提示附在状态行尾, 不单独成行; 与外层 state 一致时不显(避免重复) — 小欧-2026-12-13
-  const delegateStatusText =
+  const rawDelegateStatus =
     task.kind === 'delegate' &&
     typeof task.delegateStatus === 'string' &&
     task.delegateStatus &&
     task.delegateStatus !== task.state
-      ? ` · 子任务${task.delegateStatus}`
+      ? task.delegateStatus
       : '';
+  const delegateStatusText = rawDelegateStatus
+    ? ` · 子任务${DELEGATE_STATUS_LABEL[rawDelegateStatus] ?? rawDelegateStatus}`
+    : '';
   const stateText = stale
     ? staleSeconds != null
       ? `疑似失联（已 ${staleSeconds}s 无心跳）`
@@ -215,7 +238,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
         rows.push({
           label: r.label,
           value: r.value,
-          mono: true,
+          mono: task.kind === 'shell', // delegate 自然语言条目走正文, 等宽仅 shell — 小欧-2026-12-17
           title: r.value,
         });
     } else {
@@ -236,10 +259,16 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
         rows.push({ label: '输出结果', value: dir || '—', mono: !!dir });
       } else {
         const summary = entryValue(task.result, 'summary');
+        const full =
+          typeof summary === 'string' && summary ? summary : '（无结果摘要）';
+        const short =
+          full.length > SUMMARY_SHORT_MAX
+            ? `${full.slice(0, SUMMARY_SHORT_MAX)}…`
+            : full;
         rows.push({
           label: '输出结果',
-          value:
-            typeof summary === 'string' && summary ? summary : '（无结果摘要）',
+          value: short,
+          title: full, // 全文由输出区承载, 基础行只做短摘要+悬停提示 — 小欧-2026-12-17
         });
       }
     }
@@ -289,11 +318,23 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
 
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
   const labelText = entriesText(task.label);
-  const popTitle = labelText
-    ? labelText.length > 36
-      ? `${labelText.slice(0, 36)}…`
-      : labelText
+  // 标题优先短标识(agent), 无则回落整串; 读屏摘要上限 80 字, 全文由浮层承载 — 小欧-2026-12-17
+  const agentRaw =
+    task.kind === 'delegate' ? entryValue(task.label, 'agent') : undefined;
+  const titleBase =
+    typeof agentRaw === 'string' && agentRaw.trim()
+      ? agentRaw.trim()
+      : labelText;
+  const popTitle = titleBase
+    ? titleBase.length > POP_TITLE_MAX
+      ? `${titleBase.slice(0, POP_TITLE_MAX)}…`
+      : titleBase
     : kindLabel;
+  const ariaLabelBase = labelText || kindLabel;
+  const ariaLabelText =
+    ariaLabelBase.length > ARIA_SUMMARY_MAX
+      ? `${ariaLabelBase.slice(0, ARIA_SUMMARY_MAX)}…`
+      : ariaLabelBase;
 
   return (
     <div
@@ -301,7 +342,7 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       tabIndex={-1}
       className="panel-scroll"
       role="dialog"
-      aria-label={`后台任务详情：${labelText || kindLabel}`}
+      aria-label={`后台任务详情：${ariaLabelText}`}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose?.();
       }}
@@ -323,13 +364,15 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
             : undefined
         }
       />
-      {open && (
+      {/* delegate 非终态无摘要也无 tail: 不渲染输出区, 消「（暂无输出）」低价值占位; shell 运行期有 tail 照旧 — 小欧-2026-12-17 */}
+      {open && (task.kind !== 'delegate' || isTerminal) && (
         <div style={{ marginTop: Spacing.SM }}>
           <div
             style={{
               fontSize: FontSize.SECONDARY,
               fontWeight: FontWeight.BOLD,
-              color: Colors.TEXT.MUTED,
+              color: Colors.TEXT.STRONG,
+              letterSpacing: 0.4,
               marginBottom: Spacing.XS,
             }}
           >

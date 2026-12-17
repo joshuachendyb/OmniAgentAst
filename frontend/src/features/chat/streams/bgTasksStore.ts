@@ -37,6 +37,7 @@
  * 编辑历史: 2026-12-16 小欧 - 载荷两槽条目表: applyRuntimePayload 解包 runtime/result, 逻辑读取取条目 value; label/result 改条目表并参与判等
  * 编辑历史: 2026-12-17 小欧 - 失联锚点回落: 无心跳任务以 startedAt 为锚参与 sweep 判定(started 后进程崩溃且 ended 丢失不再恒显最新鲜, 最长 60s 内可判失联); 终态保留窗清理抽公用 purgeExpiredTerminal 并入 sweepStale(5s 精度, 不再等 60s 周期对账); 未知任务收到事件/心跳 = started 丢失信号, 10s 节流立即对账补齐 — 小欧-2026-12-17
  * 编辑历史: 2026-12-17 小欧 - 会审整改H1: recompute 通知条件扩展为"活跃变化||终态变化"(sameViews 双判)——原实现终态项增删(保留窗清理/对账重建)在活跃集合无变化时被 sameViews(current) 短路吞掉通知, useTerminalTasks/useBgTaskByKey 订阅者拿不到重取信号, 终态图标永久滞留、淡出退场失效; terminalCache 改 recompute 即时构建(不再 lazy 置 null) — 小欧-2026-12-17
+ * 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P5: STALE_CYCLES 失联拍数改引 bgTaskState 单源(与新鲜度迟滞阈值分母共用, 删本地硬编码副本) — 小欧-2026-12-17
  */
 
 import { useSyncExternalStore } from 'react';
@@ -46,7 +47,12 @@ import {
   type BgTaskEntries,
   type BgTaskItem,
 } from '@/services/api/task.api';
-import { entriesEqual, entryValue, labelEntries } from './bgTaskState';
+import {
+  entriesEqual,
+  entryValue,
+  labelEntries,
+  STALE_CYCLES,
+} from './bgTaskState';
 import { isChannelHealthy, type LifecycleEvent } from './sessionEventsStore';
 
 /** 台账复合键: 后端事件/快照只给 task_id(本地 id)+kind, 前端按 kind+id 组内部键(与后端台账键同构) */
@@ -148,9 +154,8 @@ const SEEN_MAX = 512;
 /** 疑似失联判定阈值 = 心跳间隔 × 容忍拍数。
  *  间隔改由事件下发的 heartbeat_interval_s 决定(start/心跳/current 均带, 后端配置唯一真源),
  *  前端据实校正并随配置热更即时生效; 事件未带时回落代码缺省 20s(与后端 _heartbeat_interval 一致)。
- *  连续 3 拍未收到心跳才判疑似失联, 避免单拍丢失/网络抖动误报。 */
+ *  连续 STALE_CYCLES(=3) 拍未收到心跳才判疑似失联(拍数单源 bgTaskState, 与新鲜度迟滞分母共用), 避免单拍丢失/网络抖动误报。 */
 export const DEFAULT_HEARTBEAT_INTERVAL_S = 20; // 2026-12-11 小许 - 导出供 BgTaskIcon 复用(仅导出, 值/逻辑不变) - 小许-2026-12-11
-const STALE_CYCLES = 3;
 /** 终态项在 store 的保留窗(ms): 覆盖图标 holding 窗(15s)与 aria 播报; 窗外由对账清理, 防 byKey 无界增长 — 小欧 2026-12-11 会审订正(原注 8s 淡出已随图标三阶段改版失效) */
 const TERMINAL_RETENTION_MS = 60_000;
 

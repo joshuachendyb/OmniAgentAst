@@ -14,6 +14,8 @@
 // 编辑历史: 2026-12-17 小欧 - 会审整改M1/M2/L1/L2: 退场清理定时器独立依赖[exiting](原挂[tasks]被并发变化取消致 exiting 项 DOM 永久残留); 序号角标失联口径收口 isEffectiveStale(终态+stale 残留不再误显失联橘红, 与图标本体同色); 退场项改纯视觉快照(aria-hidden 灰化块, 键盘/读屏不可达); edgeFade 随 renderItems 增减重校验 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 图标区纵向 padding SM→MD 给脉冲环/角标留白防裁切; 序号角标 12→14px 高与状态角标同级可辨 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 会审整改M1/L4/L5: 图标条纵向留白 MD→XS(去与 dense 内边距双重补偿)并用 ICON_STRIP_H 在外层恒预留防顶栏抖动; 序号角标落回命中盒边(右/下 0, 与状态角标同右缘)且尺寸引 BG_TASK_BADGE_BOX 单源 — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 序号角标传迟滞档: 与图标色块共用 freshTierOf/bgTaskFreshAnchorMs(迟滞档同取 WARNING), 消除蓝紫块配蓝号角标 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1: 序号角标迟滞档补重算驱动——原 render 时一次性 freshTierOf 求值无 tick, 任务迟滞(store 无变化不重渲)时角标滞留 INFO 蓝、图标已切 WARNING 蓝紫, 旧疾以时间差残留; 改订阅与图标同一共享秒拍(subscribeFreshTick), 档位集合变化才 setState, 同拍同相消不同步窗口 — 小欧-2026-12-17
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -33,12 +35,18 @@ import {
 import { PILL_DENSE_PADDING } from '@/components/Layout/PillShell'; // 2026-12-17 小强 - dense 命中盒内边距单源
 import {
   BG_TERMINAL,
+  DEFAULT_HEARTBEAT_INTERVAL_S,
   isEffectiveStale,
   useBgTasks,
   useTerminalTasks,
   type BgTaskView,
 } from '@/features/chat/streams/bgTasksStore';
-import { bgTaskBadgeColor } from '@/features/chat/streams/bgTaskState';
+import {
+  bgTaskBadgeColor,
+  bgTaskFreshAnchorMs,
+  freshTierOf,
+  subscribeFreshTick,
+} from '@/features/chat/streams/bgTaskState';
 import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 
 /** 图标条高度预留: dense 命中盒(24+2×XS) + 上下 XS 留白 = 40px; 外层 minHeight 恒预留, 任务首现/末消时顶栏不抖动 — 小强-2026-12-17 */
@@ -162,6 +170,45 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
         .map((t) => ({ task: t, exiting: true })),
     ].sort((a, b) => byStartedDesc(a.task, b.task));
   }, [tasks, exiting]);
+
+  // 迟滞档角标重算驱动(三堂会审 P1): 订阅与图标本体同一共享秒拍(同拍同相, 消秒级不同步窗口),
+  //  仅档位集合变化才 setState(不引入每秒全量重渲); 无运行中目标时不订阅 — 小欧-2026-12-17
+  const [criticalKeys, setCriticalKeys] = useState<ReadonlySet<string>>(
+    () => new Set<string>()
+  );
+  useEffect(() => {
+    const hasFreshTarget = renderItems.some(
+      (it) =>
+        !it.exiting &&
+        !BG_TERMINAL.has(it.task.state) &&
+        it.task.state !== 'paused' &&
+        !isEffectiveStale(it.task.state, it.task.stale)
+    );
+    const sync = (): void => {
+      const next = new Set<string>();
+      for (const it of renderItems) {
+        if (it.exiting) continue;
+        const t = it.task;
+        if (BG_TERMINAL.has(t.state) || t.state === 'paused') continue;
+        if (isEffectiveStale(t.state, t.stale)) continue;
+        if (
+          freshTierOf(
+            bgTaskFreshAnchorMs(t),
+            t.heartbeatIntervalS ?? DEFAULT_HEARTBEAT_INTERVAL_S
+          ) === 'critical'
+        )
+          next.add(t.taskKey);
+      }
+      setCriticalKeys((prev) => {
+        if (prev.size === next.size && [...next].every((k) => prev.has(k)))
+          return prev;
+        return next;
+      });
+    };
+    sync();
+    if (!hasFreshTarget) return;
+    return subscribeFreshTick(sync);
+  }, [renderItems]);
 
   // 图标区溢出渐隐提示: 可滚动时两端蒙层提示还有图标, 滚到位即隐; 图标增减(长度变化)与容器尺寸变化都重校验 — 小欧-2026-12-17
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -288,7 +335,8 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                           // 序号角标色随状态分档(单源); 失联口径收口 isEffectiveStale(终态+stale 残留不误显失联橘红, 与图标本体同色) — 小欧-2026-12-17
                           background: bgTaskBadgeColor(
                             it.task.state,
-                            isEffectiveStale(it.task.state, it.task.stale)
+                            isEffectiveStale(it.task.state, it.task.stale),
+                            criticalKeys.has(it.task.taskKey)
                           ),
                         }}
                       >
