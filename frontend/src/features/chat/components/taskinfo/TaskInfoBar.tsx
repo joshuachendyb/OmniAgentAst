@@ -123,7 +123,7 @@ import {
   executionApi,
   type TaskDetail,
 } from '../../../../services/api/task.api';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { Colors, FontSize, FontWeight, Spacing } from '@/utils/stepStyles'; // 硬码数字全令牌化
 import { Gap, LineHeight } from '@/theme/spacing';
 import { formatTimeHMS, formatDurationHMS, parseTimeSafe } from '@/utils/time'; // 3.6 时间轴 HH:MM:SS; 2026-09-18 耗时时分秒 — 小欧-2026-09-18; 2026-11-13 商量: 实时秒表服务器时钟锚解析 — 商量-2026-11-13

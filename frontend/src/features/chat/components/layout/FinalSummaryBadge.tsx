@@ -2,7 +2,7 @@
 // 编辑历史: 2026-12-16 小欧 - status prop 空值由 null 收口为空串(与后端默认 '' 单源, 修 task.api 类型变更后的 TS2322) — 小欧-2026-12-16
 import React from 'react';
 import { Tooltip } from 'antd';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { Colors } from '@/utils/stepStyles';
 import type { FinalSummaryStatus } from '@/services/api/task.api';
 

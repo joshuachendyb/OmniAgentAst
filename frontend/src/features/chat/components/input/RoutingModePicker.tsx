@@ -17,7 +17,7 @@
  */
 import React from 'react';
 import { Select, Tooltip } from 'antd';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { FontWeight } from '@/utils/stepStyles';
 import { Gap, LineHeight } from '@/theme/spacing';
 import type { RoutingMode } from '@/types/chat';

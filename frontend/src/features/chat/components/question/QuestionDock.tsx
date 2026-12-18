@@ -29,7 +29,7 @@ import { Button } from 'antd';
 
 import type { QuestionDockController } from '@/features/chat/hooks/useQuestionDock';
 // 2026-11-18 商量 - 共享件归位: 倒计时环迁至 components/CountdownRing(具名导出), 授权弹窗与本浮层同一份实现
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { CountdownRing } from '@/components/CountdownRing';
 import { PanelCard, PanelChip, PanelIconButton } from '@/components/PanelCard';
 import { CONTROL_HEIGHT } from '@/theme/controlScale';

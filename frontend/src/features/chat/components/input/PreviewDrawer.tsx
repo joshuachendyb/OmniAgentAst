@@ -17,7 +17,7 @@ import {
   attachmentApi,
   type AttachmentRecord,
 } from '@/services/api/attachment.api';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { formatBytes } from '@/utils/format';
 import { formatRelativeTime } from '@/utils/time';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';

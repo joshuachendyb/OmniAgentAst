@@ -16,7 +16,7 @@ import {
   Spacing,
 } from '@/utils/stepStyles';
 import type { RecentInput } from '../../utils/recentInputs';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { Gap } from '@/theme/spacing';
 import { CONTROL_HEIGHT_SM } from '@/theme/controlScale';
 

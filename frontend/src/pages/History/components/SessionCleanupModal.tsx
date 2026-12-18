@@ -7,7 +7,7 @@ import {
   type SessionCleanupMode,
   type SessionCleanupPreview,
 } from '@/services/api/session.api';
-import { HISTORY_POPOVER } from '@/pages/History/constants/popoverSizes';
+import { HISTORY_POPOVER } from '@/pages/History/constants/historyPopoverSizes';
 import { handleError, showSuccess } from '@/services/error/handler';
 
 const DAY_OPTIONS = [7, 10, 30, 90];

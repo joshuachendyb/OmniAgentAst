@@ -57,7 +57,7 @@ import {
 } from './infoMaps';
 import { pickConv, pickInject } from '@/utils/contextFrame';
 import { formatTimeHMS, formatTimestampSec } from '@/utils/time';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { FloatingEntry } from './FloatingEntry';
 import { MetricItem } from './MetricItem';
 import {

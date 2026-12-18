@@ -118,7 +118,7 @@ import {
   MAX_BATCH,
   attachmentRules,
 } from '@/features/refs/uploadAttachment';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { quoteFile } from '@/features/refs/quote';
 import { getLocalCapability, importLocal } from '@/features/refs/localImport';
 import {

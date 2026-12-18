@@ -19,7 +19,7 @@ import {
   FontSize,
   Radius,
 } from '@/utils/stepStyles';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { Gap, LineHeight } from '@/theme/spacing';
 import { CONTROL_PADDING } from '@/theme/controlScale';
 

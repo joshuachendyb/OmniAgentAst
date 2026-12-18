@@ -3,7 +3,7 @@
 // 2026-11-11 小欧 - 注释勘误: VerdictBadge caption "输出能力"→"输入能力"(输入验证行结论词) — 小欧-2026-11-11
 import React from 'react';
 import { Button, Tooltip } from 'antd';
-import { SETTINGS_POPOVER } from '@/features/settings2/constants/popoverSizes';
+import { SETTINGS_POPOVER } from '@/features/settings2/constants/settingsPopoverSizes';
 import { Spacing } from '@/utils/stepStyles';
 import { settingsRowStyle, settingsControl } from '@/theme/settingsTokens';
 import type { MediaProbe, ProbeLastRec } from '@/services/api/model.api';

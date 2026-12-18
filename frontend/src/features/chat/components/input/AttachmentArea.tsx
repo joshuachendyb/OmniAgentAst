@@ -23,7 +23,7 @@ import React, { useEffect, useState } from 'react';
 import { Button, Tooltip } from 'antd';
 import { PaperClipOutlined } from '@ant-design/icons';
 
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { attachmentRules } from '@/features/refs/uploadAttachment';
 import { loadCapabilities } from '@/services/api/attachment.api';
 import {

@@ -22,7 +22,7 @@
 import { CloseOutlined, CheckOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import {
   PanelCard,
   PanelChip,

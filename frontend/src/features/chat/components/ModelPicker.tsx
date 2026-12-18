@@ -65,7 +65,7 @@ import {
   Radius,
   Spacing,
 } from '../../../utils/stepStyles';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { CONTROL_PADDING } from '../../../theme/controlScale';
 import { Gap, LineHeight } from '../../../theme/spacing';
 import { switchSessionModel } from '../utils/switchSessionModel';

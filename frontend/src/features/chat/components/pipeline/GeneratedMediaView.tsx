@@ -20,7 +20,7 @@
  */
 import React from 'react';
 
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { useAttachmentBlob } from '@/features/chat/hooks/useAttachmentBlob';
 import {
   Colors,

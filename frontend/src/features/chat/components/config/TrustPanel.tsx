@@ -50,7 +50,7 @@ import {
   Size,
   Spacing,
 } from '@/utils/stepStyles';
-import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { Gap, LineHeight } from '@/theme/spacing';
 import { CONTROL_HEIGHT_SM } from '@/theme/controlScale';
 import { FloatingEntry } from '../taskinfo/FloatingEntry';
