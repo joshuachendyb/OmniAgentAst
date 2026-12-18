@@ -37,6 +37,7 @@
 // 编辑历史: 2026-11-21 小欧 - 产物行按后端契约 form(file/dir/url) 分派: 远程产物点击开外链、
 //   目录产物跳文件页外部目录树、本地文件维持引用/存为附件; 类型标签改用后端 type(不再从 name 切后缀),
 //   只有本地文件才判失效 —— 修公网产物与解压目录在抽屉里恒显「源文件已不存在」。
+// 编辑历史: 2026-12-19 小欧 - 左栏宽 176→120 并归 CHAT_POPOVER.FILE_DRAWER_NAV_W: 标签最长 5 字实际需 ~96px, 收窄后右栏列表多 56px 不再挤截断 — 小欧-2026-12-19
 
 /**
  * FileDrawer —— 「附件」唯一面板（一个动作：把文件放进本轮；一个仓库：合集）
@@ -1556,7 +1557,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
           {/* 左栏：来源 + 收藏 + 合集仓库 */}
           <div
             style={{
-              width: 176,
+              width: CHAT_POPOVER.FILE_DRAWER_NAV_W,
               flexShrink: 0,
               borderRight: `1px solid ${Colors.BORDER.LIGHT}`,
               paddingRight: Spacing.XS,
