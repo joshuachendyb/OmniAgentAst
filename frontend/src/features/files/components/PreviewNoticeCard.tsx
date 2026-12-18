@@ -30,6 +30,7 @@ import {
   Radius,
   Spacing,
 } from '@/utils/stepStyles';
+import { FILES_POPOVER } from '@/features/files/constants/filesPopoverSizes';
 import { chatTokens } from '@/theme/tokens';
 import { ErrorType, showMessage } from '@/services/error/handler';
 
@@ -134,7 +135,7 @@ export const PreviewNoticeCard: React.FC<PreviewNoticeCardProps> = ({
         role="alert"
         style={{
           width: '100%',
-          maxWidth: 560,
+          maxWidth: FILES_POPOVER.NOTICE_MAX_W,
           display: 'flex',
           flexDirection: 'column',
           gap: Spacing.MD,
