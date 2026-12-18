@@ -121,8 +121,8 @@ import {
   FontWeight,
   Spacing,
   stepMargin,
-  Size,
 } from '@/utils/stepStyles';
+import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { ToolWaitingIcon } from '@/components/WaitingIcons'; // 2026-09-13 小欧: ToolWaitingIcon 从内联提取为独立控件 — 小欧-2026-09-13
 import { WaitTimerText } from '@/components/WaitingIcons/waitTimerText'; // 2026-11-03 小欧: 首行右端文字数码计时(表盘只留顶栏) — 小欧-2026-11-03
 import type { ClockSignals } from '@/types/sse'; // 2026-09-17 小欧 实施: 钟面信号类型 — 小欧-2026-09-17
@@ -213,11 +213,11 @@ const PARAMS_CARD_STYLE: React.CSSProperties = {
   // 2026-10-13 小欧 - 北京老陈定案: 面板宽改为**按内容收缩**, 上限 720(同日 23:20 由 640 加宽)。
   //   原固定 640 时, 短参数(如 6 个短键)只用到 ~450px, 右侧空 30% 视觉重心偏左。
   //   fit-content = min(内容宽, 可用宽); 上限取 min(720, 视口-32) 一次表达两个约束;
-  //   下限走 Size.PARAMS_PANEL_MIN_W(2026-10-13 23:20 由 320 抬至 460, 标题 nowrap + 三标签所需),
+  //   下限走 CHAT_POPOVER.PARAMS_PANEL_MIN_W(别名指向 Size.PARAMS_PANEL_MIN_W, 由 320 抬至 460, 标题 nowrap + 三标签所需),
   //   且用 min(令牌, 100vw-32) 收敛 —— CSS 中 min-width 优先于 max-width, 固定值会在窄视口撑破。
   width: 'fit-content',
-  minWidth: `min(${Size.PARAMS_PANEL_MIN_W}px, calc(100vw - 32px))`,
-  maxWidth: `min(${Size.PARAMS_PANEL_MAX_W}px, calc(100vw - 32px))`,
+  minWidth: `min(${CHAT_POPOVER.PARAMS_PANEL_MIN_W}px, calc(100vw - 32px))`,
+  maxWidth: `min(${CHAT_POPOVER.PARAMS_PANEL_MAX_W}px, calc(100vw - 32px))`,
   // 2026-10-13 小欧 - 归零卡片自身内距, 避免与卡片底/边框/圆角嵌套成"框中框"。
   // ⚠️ 2026-10-14 小欧 订正: 此处**去不掉** .ant-popover-inner 的 12px(外层元素), 残留 24px
   //   外壳开销由 ParamsPanel 的 maxHeight 扣除(calc(100vh - 58px))。

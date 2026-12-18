@@ -136,7 +136,7 @@ const TIP_ROW_LABEL_STYLE: React.CSSProperties = {
 // 缺省推理档位(缺省/低/中/高), 与后端 DEFAULT_PARAM_OPTIONS.reasoning_effort 同源 — 小欧 2026-12-11 增缺省哨兵
 // 推理深度仅两层: 模型层(model_params.reasoning_effort) > 缺省层(本表), 模型层未设即按缺省 — 小欧-2026-11-16
 // 悬浮信息卡最小宽度(px): 保证四行标签+值不折行(标签列60px容纳"输入模态/窗口上限/当前推理"4字) — 小欧-2026-11-20
-const TIP_CARD_MIN_W = 260;
+const TIP_CARD_MIN_W = CHAT_POPOVER.MODEL_TIP_MIN_W;
 // 标签列宽(px): 4字标签(输入模态/输出模态/窗口上限/当前推理)在12px字号下需≥48px, 留余量取60 — 小欧-2026-11-20
 const TIP_LABEL_COL_W = 60;
 const DEFAULT_EFFORT_OPTIONS = REASONING_EFFORTS; // 2026-12-12 小欧 - 改引四值表单源, 与设置页预设共用

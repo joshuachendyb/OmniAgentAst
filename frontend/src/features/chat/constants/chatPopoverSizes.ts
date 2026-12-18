@@ -5,7 +5,7 @@
  * 源: ContextOverviewCard / QuestionDock / BgBasePopover / FileDrawer / PreviewDrawer / ModelPicker /
  *   InputHistoryPanel / ShortcutHelp / RoutingModePicker / GeneratedMediaView / TaskInfoBar / ScheduleCard / TrustPanel。
  */
-import { FontSize } from '@/utils/stepStyles';
+import { FontSize, Size } from '@/utils/stepStyles';
 
 export const CHAT_POPOVER = {
   /** 上下文概览浮层宽(原 ContextOverviewCard width:560) — 摘要 2048 字符需宽栏 */
@@ -28,6 +28,8 @@ export const CHAT_POPOVER = {
   PREVIEW_MEDIA_H_VH: 60,
   /** 模型元信息 Tooltip 最大宽(原 ModelPicker 360) */
   MODEL_TIP_MAX_W: 360,
+  /** 模型悬浮信息卡最小宽(原 ModelPicker TIP_CARD_MIN_W=260, 四行标签值不折行所需) — 小欧-2026-12-19 收口 */
+  MODEL_TIP_MIN_W: 260,
   /** 总结状态 Tooltip 最大宽(原 FinalSummaryBadge 240) */
   SUMMARY_TIP_MAX_W: 240,
   /** 附件/路由说明 Tooltip 最大宽(原 AttachmentArea/RoutingModePicker 280) */
@@ -44,4 +46,8 @@ export const CHAT_POPOVER = {
   SCHEDULE_CARD_W: 30 * FontSize.SECONDARY,
   /** 信任清单浮层宽(原 TrustPanel CARD_W=32×字号≈384) */
   TRUST_CARD_W: 32 * FontSize.SECONDARY,
+  /** 参数浮层最小宽 — 别名指向全站令牌 Size.PARAMS_PANEL_MIN_W(460), 让本页宽度单入口可查 */
+  PARAMS_PANEL_MIN_W: Size.PARAMS_PANEL_MIN_W,
+  /** 参数浮层最大宽 — 别名指向全站令牌 Size.PARAMS_PANEL_MAX_W(720) */
+  PARAMS_PANEL_MAX_W: Size.PARAMS_PANEL_MAX_W,
 } as const;
