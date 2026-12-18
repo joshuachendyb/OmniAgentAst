@@ -54,10 +54,63 @@
 /* 编辑历史: 2026-11-18 小欧 - .popover-viewport-centered 横向也接管(left:50% + translate(-50%,-50%)),
  *   并加 max-width 兜窄视口: 原横向交回 rc-trigger, 卡片宽于按钮到视口边缘的距离时整卡被推出视口
  *   (实测首行时间戳跑到屏幕外); 两处调用方都已关箭头, 不存在"箭头指按钮"的横向约束 — 小欧-2026-11-18 */
+/* 编辑历史: 2026-12-19 小欧 - 全局 toast(message)位置/宽度规范: 新增 --toast-top/--toast-max-w 两令牌 + .ant-message 覆盖,
+ *   统一错误/警告提示弹出框距顶 24px、最大宽 480px(与中档浮层同宽, 长文案不撑满视口) — 小欧-2026-12-19 */
 :root {
   --font-mono:
     'Sarasa Mono SC', 'Sarasa Mono TC', 'Cascadia Mono', Consolas, Menlo,
     monospace;
+  /* toast 令牌 --toast-top/--toast-max-w 由 main.tsx 从 stepStyles.Size 注入(唯一真源在 TS, 此处只留位不写值) — 小欧 2026-12-19 */
+}
+
+/* ============================================================
+   全局 toast(message)弹出框规范 — 小欧 2026-12-19
+   分工: 时长/同屏数量在 services/error/handler.ts UI_CONFIG;
+        位置/宽度在 stepStyles.Size(TOAST_TOP/MAX_W) 经 main.tsx 注入变量;
+        本块把 antd message 的库默认规格全部换成项目设计令牌(不拿库默认当标准)。
+   antd 默认被覆盖项: top=8px(过贴顶) / 文字色=antD colorText / 圆角=8px / 阴影=antD boxShadow /
+        图标色=antD 五档 / 通知区 padding=8px / 字号=antD fontSizeLG / textAlign:center。
+   ============================================================ */
+.ant-message {
+  top: var(--toast-top);
+}
+.ant-message .ant-message-notice {
+  padding: 8px; /* = Spacing.MD, 通知区上下留白 */
+}
+.ant-message .ant-message-notice-wrapper {
+  text-align: left; /* antd 默认 center, 长文案左对齐才符合阅读习惯 */
+}
+.ant-message .ant-message-notice-content {
+  max-width: var(--toast-max-w);
+  padding: 10px 16px; /* 纵向贴合行高、横向 Spacing.XL, 替 antd 动态 contentPadding */
+  background: #ffffff; /* = Colors.BG.PRIMARY */
+  border: 1px solid #f0f0f0; /* = Colors.BORDER.LIGHT, 白底浅框与页面浅卡片同语言 */
+  border-radius: 6px; /* = Radius.DEFAULT, 替 antd borderRadiusLG=8 */
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.12),
+    0 6px 16px rgba(0, 0, 0, 0.08); /* 两层柔和阴影, 替 antd 默认重阴影 */
+  color: #595959; /* = Colors.TEXT.PRIMARY */
+  font-size: 14px; /* = FontSize.PRIMARY, 替 antd fontSizeLG=18 */
+  line-height: 20px; /* 字号+6, 项目行高节奏 */
+  white-space: normal;
+  word-break: break-word;
+}
+.ant-message .ant-message-notice-content .anticon {
+  margin-right: 8px; /* = Spacing.MD, 替 antd marginXS=8 同值但显式 */
+  font-size: 16px; /* icon 与 14px 文字协调, 替 antd fontSizeLG=18 */
+}
+.ant-message .ant-message-success .anticon {
+  color: #52c41a; /* = Colors.SUCCESS */
+}
+.ant-message .ant-message-error .anticon {
+  color: #ff4d4f; /* = Colors.ERROR */
+}
+.ant-message .ant-message-warning .anticon {
+  color: #fa8c16; /* = Colors.WARNING_BRIGHT(亮警告, 白底醒目且不刺眼) */
+}
+.ant-message .ant-message-info .anticon,
+.ant-message .ant-message-loading .anticon {
+  color: #096dd9; /* = Colors.INFO */
 }
 
 /* 全局样式：仅保留盒模型，不覆盖 AntD reset.css（避免全站 Card/Settings 被击穿） */

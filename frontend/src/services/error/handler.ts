@@ -43,7 +43,8 @@ import * as ErrorHandlerSelf from './handler';
 // ============================================
 
 /**
- * UI显示配置
+ * UI显示配置(时长/同屏数量)。toast 的位置/宽度规范在 index.css 的 .ant-message 覆盖(--toast-top/--toast-max-w),
+ * 两处分工: 本表管"显示多久/几条", CSS 管"在哪/多宽" — 小欧 2026-12-19
  */
 export const UI_CONFIG = {
   error: { duration: 5, maxCount: 1 },

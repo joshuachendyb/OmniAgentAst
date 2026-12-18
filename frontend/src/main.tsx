@@ -36,7 +36,7 @@ import './index.css';
 import { setTransportConfig } from './features/chat/streams/chatStreamTransport';
 import { registerSW } from './features/chat/services/pushSubscribe';
 import { API_BASE_URL } from './services/api/client';
-import { Colors } from './utils/stepStyles';
+import { Colors, Size } from './utils/stepStyles';
 import { useAppearancePrefs } from './hooks/useAppearancePrefs';
 // 控件规格唯一真源(文档[32]): 控件高三档 + 圆角三档全部显式下发,
 // 不下发即等于让 antd 用 0.75×/1.25× 派生 21/35 这类非 4px 网格值。
@@ -80,6 +80,17 @@ const RootTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     </ConfigProvider>
   );
 };
+
+// 2026-12-19 小欧 - toast 位置/宽度令牌注入 CSS 变量: index.css 的 .ant-message 覆盖消费这些变量,
+// 令牌值唯一真源在 stepStyles.Size, CSS 不写死(避免双真源) — 小欧-2026-12-19
+document.documentElement.style.setProperty(
+  '--toast-top',
+  `${Size.TOAST_TOP}px`
+);
+document.documentElement.style.setProperty(
+  '--toast-max-w',
+  `${Size.TOAST_MAX_W}px`
+);
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
