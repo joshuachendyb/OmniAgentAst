@@ -118,6 +118,7 @@ import {
   MAX_BATCH,
   attachmentRules,
 } from '@/features/refs/uploadAttachment';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { quoteFile } from '@/features/refs/quote';
 import { getLocalCapability, importLocal } from '@/features/refs/localImport';
 import {
@@ -1497,7 +1498,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
     <Drawer
       open={open}
       onClose={onClose}
-      width={720}
+      width={CHAT_POPOVER.FILE_DRAWER_W}
       title={
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           附件
@@ -1605,7 +1606,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
                 {`合集 ${packs.length}/${packLimits.max_packs}`}
               </div>
             )}
-            <div className="panel-scroll" style={{ maxHeight: 220, overflowY: 'auto' }}>
+            <div className="panel-scroll" style={{ maxHeight: CHAT_POPOVER.FILE_DRAWER_SCROLL_H, overflowY: 'auto' }}>
               {packs.length === 0 ? (
                 <div style={{ ...metaStyle, padding: '2px 10px' }}>
                   暂无合集
@@ -1891,7 +1892,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
               </div>
             )}
 
-            <div className="panel-scroll" style={{ maxHeight: 440, overflowY: 'auto' }}>
+            <div className="panel-scroll" style={{ maxHeight: CHAT_POPOVER.FILE_DRAWER_SCROLL_H_LG, overflowY: 'auto' }}>
               {renderRows()}
             </div>
           </div>

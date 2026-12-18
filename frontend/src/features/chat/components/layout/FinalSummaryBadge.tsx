@@ -2,6 +2,7 @@
 // 编辑历史: 2026-12-16 小欧 - status prop 空值由 null 收口为空串(与后端默认 '' 单源, 修 task.api 类型变更后的 TS2322) — 小欧-2026-12-16
 import React from 'react';
 import { Tooltip } from 'antd';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { Colors } from '@/utils/stepStyles';
 import type { FinalSummaryStatus } from '@/services/api/task.api';
 
@@ -82,7 +83,7 @@ export function FinalSummaryBadge({ status, errorMessage }: FinalSummaryBadgePro
             fontSize: 12,
             opacity: 0.85,
             marginTop: 2,
-            maxWidth: 240,
+            maxWidth: CHAT_POPOVER.SUMMARY_TIP_MAX_W,
             wordBreak: 'break-word',
           }}
         >

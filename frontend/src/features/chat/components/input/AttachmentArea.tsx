@@ -23,6 +23,7 @@ import React, { useEffect, useState } from 'react';
 import { Button, Tooltip } from 'antd';
 import { PaperClipOutlined } from '@ant-design/icons';
 
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { attachmentRules } from '@/features/refs/uploadAttachment';
 import { loadCapabilities } from '@/services/api/attachment.api';
 import {
@@ -79,7 +80,7 @@ const AttachmentArea: React.FC<AttachmentAreaProps> = ({
     <>
       <Tooltip
         title={
-          <div style={{ maxWidth: 280 }}>
+          <div style={{ maxWidth: CHAT_POPOVER.TIP_MAX_W }}>
             <div>
               添加文件到本轮（本会话附件 / 本会话产物 / 他会话附件 / 项目文件 /
               后端电脑 / 收藏）

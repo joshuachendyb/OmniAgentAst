@@ -50,11 +50,12 @@ import {
   Size,
   Spacing,
 } from '@/utils/stepStyles';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { Gap, LineHeight } from '@/theme/spacing';
 import { CONTROL_HEIGHT_SM } from '@/theme/controlScale';
 import { FloatingEntry } from '../taskinfo/FloatingEntry';
 
-const CARD_W = 32 * FontSize.SECONDARY; // 32 汉字宽 ≈ 384px
+const CARD_W = CHAT_POPOVER.TRUST_CARD_W; // 32 汉字宽 ≈ 384px
 
 /**
  * 撤销 ✕ 的站位宽(= 控件小档盒宽 24)。

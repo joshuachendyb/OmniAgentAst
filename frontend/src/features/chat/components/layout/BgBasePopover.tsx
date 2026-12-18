@@ -55,6 +55,7 @@ import {
   entryName,
   entryValue,
 } from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源; 2026-12-16 - 条目表读口; 2026-12-17 - aria 摘要上限单源
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { bgTaskApi } from '@/services/api/task.api';
 import { formatBytes } from '@/utils/format'; // 2026-12-17 小欧 - 输出字节复用公用函数(裸数→人类可读)
 import {
@@ -350,8 +351,8 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
         if (e.key === 'Escape') onClose?.();
       }}
       style={{
-        maxWidth: 'min(320px, calc(100vw - 32px))',
-        maxHeight: 'min(70vh, 520px)',
+        maxWidth: `min(${CHAT_POPOVER.BG_TASK_MAX_W}px, calc(100vw - 32px))`,
+        maxHeight: `min(${CHAT_POPOVER.BG_TASK_MAX_H_VH}vh, ${CHAT_POPOVER.BG_TASK_MAX_H_PX}px)`,
         overflowY: 'auto',
       }}
     >

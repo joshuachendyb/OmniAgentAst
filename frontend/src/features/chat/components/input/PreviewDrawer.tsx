@@ -17,6 +17,7 @@ import {
   attachmentApi,
   type AttachmentRecord,
 } from '@/services/api/attachment.api';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { formatBytes } from '@/utils/format';
 import { formatRelativeTime } from '@/utils/time';
 import { Colors, FontSize, Spacing } from '@/utils/stepStyles';
@@ -155,7 +156,7 @@ const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
           alt={record.original_name}
           style={{
             maxWidth: '100%',
-            maxHeight: '60vh',
+            maxHeight: `${CHAT_POPOVER.PREVIEW_MEDIA_H_VH}vh`,
             display: 'block',
             margin: '0 auto',
           }}
@@ -172,7 +173,7 @@ const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
         <iframe
           title={record.original_name}
           src={blobUrl}
-          style={{ width: '100%', height: '60vh', border: 'none' }}
+          style={{ width: '100%', height: `${CHAT_POPOVER.PREVIEW_MEDIA_H_VH}vh`, border: 'none' }}
         />
       ) : (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="预览不可用" />
@@ -194,7 +195,7 @@ const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
               fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
               whiteSpace: 'pre-wrap',
               wordBreak: 'break-word',
-              maxHeight: '60vh',
+              maxHeight: `${CHAT_POPOVER.PREVIEW_MEDIA_H_VH}vh`,
               overflow: 'auto',
             }}
           >
@@ -242,7 +243,7 @@ const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
     <Drawer
       open={!!record}
       onClose={onClose}
-      width={560}
+      width={CHAT_POPOVER.PREVIEW_DRAWER_W}
       title={record?.original_name ?? '预览'}
       footer={
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

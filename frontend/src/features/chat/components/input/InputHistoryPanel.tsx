@@ -16,6 +16,7 @@ import {
   Spacing,
 } from '@/utils/stepStyles';
 import type { RecentInput } from '../../utils/recentInputs';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { Gap } from '@/theme/spacing';
 import { CONTROL_HEIGHT_SM } from '@/theme/controlScale';
 
@@ -28,8 +29,8 @@ interface InputHistoryPanelProps {
 }
 
 // 面板宽 360px: 容纳最长常用的单行命令且不撑破窄屏; 高 360px: 约 8 条, 再多交给内部滚动
-const PANEL_W = 360;
-const PANEL_MAX_H = 360;
+const PANEL_W = CHAT_POPOVER.INPUT_HISTORY_PANEL_W;
+const PANEL_MAX_H = CHAT_POPOVER.INPUT_HISTORY_PANEL_MAX_H;
 
 const sectionHead: React.CSSProperties = {
   display: 'flex',

@@ -22,6 +22,7 @@
 import { CloseOutlined, CheckOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import {
   PanelCard,
   PanelChip,
@@ -44,7 +45,7 @@ import {
 
 import { FloatingEntry } from './FloatingEntry';
 
-const CARD_W = 30 * FontSize.SECONDARY; // 30 汉字宽 ≈ 360px
+const CARD_W = CHAT_POPOVER.SCHEDULE_CARD_W; // 30 汉字宽 ≈ 360px
 
 interface ScheduleCardProps {
   /** 2026-11-19 小欧: schedule notice 写入 store 的清单(TaskInfoBar 传 store.scheduleList) */

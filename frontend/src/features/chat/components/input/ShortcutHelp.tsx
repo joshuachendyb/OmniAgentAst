@@ -19,6 +19,7 @@ import {
   FontSize,
   Radius,
 } from '@/utils/stepStyles';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { Gap, LineHeight } from '@/theme/spacing';
 import { CONTROL_PADDING } from '@/theme/controlScale';
 
@@ -64,8 +65,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
 ];
 
 // 面板宽/限高: 与历史输入面板同规格(360), 组多时内部滚动, 浮层不撑破窄屏
-const PANEL_W = 360;
-const PANEL_MAX_H = 360;
+const PANEL_W = CHAT_POPOVER.INPUT_HISTORY_PANEL_W;
+const PANEL_MAX_H = CHAT_POPOVER.INPUT_HISTORY_PANEL_MAX_H;
 
 const kbdStyle: CSSProperties = {
   flexShrink: 0,

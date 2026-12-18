@@ -65,6 +65,7 @@ import {
   Radius,
   Spacing,
 } from '../../../utils/stepStyles';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { CONTROL_PADDING } from '../../../theme/controlScale';
 import { Gap, LineHeight } from '../../../theme/spacing';
 import { switchSessionModel } from '../utils/switchSessionModel';
@@ -433,7 +434,7 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
           '跟随全局模型'
         )
       }
-      styles={{ body: { maxWidth: 360 } }}
+      styles={{ body: { maxWidth: CHAT_POPOVER.MODEL_TIP_MAX_W } }}
     >
       <Select
         size="small"
@@ -467,7 +468,7 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
               }
               placement="rightTop"
               mouseEnterDelay={0.25}
-              styles={{ body: { maxWidth: 360 } }}
+              styles={{ body: { maxWidth: CHAT_POPOVER.MODEL_TIP_MAX_W } }}
             >
               <span style={{ display: 'block', width: '100%' }}>
                 {option.label}

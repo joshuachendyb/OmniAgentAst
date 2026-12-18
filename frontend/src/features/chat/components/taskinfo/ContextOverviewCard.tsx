@@ -57,6 +57,7 @@ import {
 } from './infoMaps';
 import { pickConv, pickInject } from '@/utils/contextFrame';
 import { formatTimeHMS, formatTimestampSec } from '@/utils/time';
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { FloatingEntry } from './FloatingEntry';
 import { MetricItem } from './MetricItem';
 import {
@@ -231,7 +232,7 @@ export const ContextOverviewCard: React.FC<Props> = ({
       cardStyle={{
         // 2026-10-08 小欧 320→560: 摘要全文可达 2048 字符(六段 Markdown), 320px 窄栏会挤成细长条。
         // 横向只放宽宽让每行可读, 不随内容变宽(width 定值 + maxWidth 兜视口)。
-        width: 560,
+        width: CHAT_POPOVER.CONTEXT_CARD_W,
         maxWidth: '90vw',
         // 2026-10-14 小欧 - 高度由内容定但封顶不超屏; 超出走内部滚动(本卡片无固定头部,
         //   故滚动容器是卡片自身)。58 = 留白32 + antd inner padding 24 + 边框2; 少了 26 会被上下切。

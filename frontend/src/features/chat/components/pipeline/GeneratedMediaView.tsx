@@ -20,6 +20,7 @@
  */
 import React from 'react';
 
+import { CHAT_POPOVER } from '@/features/chat/constants/popoverSizes';
 import { useAttachmentBlob } from '@/features/chat/hooks/useAttachmentBlob';
 import {
   Colors,
@@ -30,7 +31,7 @@ import {
 } from '@/utils/stepStyles';
 
 /** 浮层内媒体最大高度: 面板已限 maxHeight(100vh-58), 视频按原始高度会顶掉头部 */
-const MEDIA_MAX_H = 360;
+const MEDIA_MAX_H = CHAT_POPOVER.MEDIA_MAX_H;
 
 const REMOTE_RE = /^https?:\/\//i;
 
