@@ -1,9 +1,10 @@
 // 编辑历史: 2026-12-15 小欧 - 新建位置一终步摘要状态徽标: 纯内联 SVG 图标 + Tooltip, 宽窄屏统一只显图标; pending 旋转/系统减少动态时静态, done/failed 无动效 — 小欧-2026-12-15
 // 编辑历史: 2026-12-16 小欧 - status prop 空值由 null 收口为空串(与后端默认 '' 单源, 修 task.api 类型变更后的 TS2322) — 小欧-2026-12-16
+// 编辑历史: 2026-12-19 小欧 - Tooltip 浮层两处裸字号 12 归 FontSize.SECONDARY 令牌(浮层字体规范收口, 值不变) — 小欧-2026-12-19
 import React from 'react';
 import { Tooltip } from 'antd';
 import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
-import { Colors } from '@/utils/stepStyles';
+import { Colors, FontSize } from '@/utils/stepStyles';
 import type { FinalSummaryStatus } from '@/services/api/task.api';
 
 interface FinalSummaryBadgeProps {
@@ -38,7 +39,13 @@ const BADGE_SPEC: Record<'pending' | 'done' | 'failed', BadgeSpec> = {
     color: Colors.INFO,
     icon: (
       <svg {...SVG_PROPS}>
-        <circle className="final-summary-badge__ring" cx="8" cy="8" r="6" strokeDasharray="28 10" />
+        <circle
+          className="final-summary-badge__ring"
+          cx="8"
+          cy="8"
+          r="6"
+          strokeDasharray="28 10"
+        />
       </svg>
     ),
   },
@@ -67,20 +74,26 @@ const BADGE_SPEC: Record<'pending' | 'done' | 'failed', BadgeSpec> = {
   },
 };
 
-export function FinalSummaryBadge({ status, errorMessage }: FinalSummaryBadgeProps) {
-  if (status !== 'pending' && status !== 'done' && status !== 'failed') return null;
+export function FinalSummaryBadge({
+  status,
+  errorMessage,
+}: FinalSummaryBadgeProps) {
+  if (status !== 'pending' && status !== 'done' && status !== 'failed')
+    return null;
   const spec = BADGE_SPEC[status];
   const reason = status === 'failed' ? (errorMessage ?? '').trim() : '';
   const tooltip = (
     <div>
       <div>{spec.label}</div>
       {spec.detail ? (
-        <div style={{ fontSize: 12, opacity: 0.85 }}>{spec.detail}</div>
+        <div style={{ fontSize: FontSize.SECONDARY, opacity: 0.85 }}>
+          {spec.detail}
+        </div>
       ) : null}
       {reason ? (
         <div
           style={{
-            fontSize: 12,
+            fontSize: FontSize.SECONDARY,
             opacity: 0.85,
             marginTop: 2,
             maxWidth: CHAT_POPOVER.SUMMARY_TIP_MAX_W,
