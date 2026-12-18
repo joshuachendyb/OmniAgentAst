@@ -56,6 +56,8 @@
  *   (实测首行时间戳跑到屏幕外); 两处调用方都已关箭头, 不存在"箭头指按钮"的横向约束 — 小欧-2026-11-18 */
 /* 编辑历史: 2026-12-19 小欧 - 全局 toast(message)位置/宽度规范: 新增 --toast-top/--toast-max-w 两令牌 + .ant-message 覆盖,
  *   统一错误/警告提示弹出框距顶 24px、最大宽 480px(与中档浮层同宽, 长文案不撑满视口) — 小欧-2026-12-19 */
+/* 编辑历史: 2026-12-19 小欧 - 三堂会审整改 toast 覆盖: 选择器加 body 前缀提特异性(antd cssinjs 后注入, 同特异性平局会输)、
+ *   padding 目标由 notice 改 wrapper(antd padding 在 wrapper 上, 误打 notice 会叠双层)、变量加兜底值 — 小欧-2026-12-19 */
 :root {
   --font-mono:
     'Sarasa Mono SC', 'Sarasa Mono TC', 'Cascadia Mono', Consolas, Menlo,
@@ -71,17 +73,15 @@
    antd 默认被覆盖项: top=8px(过贴顶) / 文字色=antD colorText / 圆角=8px / 阴影=antD boxShadow /
         图标色=antD 五档 / 通知区 padding=8px / 字号=antD fontSizeLG / textAlign:center。
    ============================================================ */
-.ant-message {
-  top: var(--toast-top);
+body .ant-message {
+  top: var(--toast-top, 24px);
 }
-.ant-message .ant-message-notice {
-  padding: 8px; /* = Spacing.MD, 通知区上下留白 */
-}
-.ant-message .ant-message-notice-wrapper {
+body .ant-message .ant-message-notice-wrapper {
+  padding: 8px; /* = Spacing.MD, 通知区上下留白(antd padding 在 wrapper 上, 不打 notice 防双层) */
   text-align: left; /* antd 默认 center, 长文案左对齐才符合阅读习惯 */
 }
-.ant-message .ant-message-notice-content {
-  max-width: var(--toast-max-w);
+body .ant-message .ant-message-notice-content {
+  max-width: var(--toast-max-w, 320px);
   padding: 10px 16px; /* 纵向贴合行高、横向 Spacing.XL, 替 antd 动态 contentPadding */
   background: #ffffff; /* = Colors.BG.PRIMARY */
   border: 1px solid #f0f0f0; /* = Colors.BORDER.LIGHT, 白底浅框与页面浅卡片同语言 */
@@ -95,21 +95,21 @@
   white-space: normal;
   word-break: break-word;
 }
-.ant-message .ant-message-notice-content .anticon {
+body .ant-message .ant-message-notice-content .anticon {
   margin-right: 8px; /* = Spacing.MD, 替 antd marginXS=8 同值但显式 */
   font-size: 16px; /* icon 与 14px 文字协调, 替 antd fontSizeLG=18 */
 }
-.ant-message .ant-message-success .anticon {
+body .ant-message .ant-message-success .anticon {
   color: #52c41a; /* = Colors.SUCCESS */
 }
-.ant-message .ant-message-error .anticon {
+body .ant-message .ant-message-error .anticon {
   color: #ff4d4f; /* = Colors.ERROR */
 }
-.ant-message .ant-message-warning .anticon {
+body .ant-message .ant-message-warning .anticon {
   color: #fa8c16; /* = Colors.WARNING_BRIGHT(亮警告, 白底醒目且不刺眼) */
 }
-.ant-message .ant-message-info .anticon,
-.ant-message .ant-message-loading .anticon {
+body .ant-message .ant-message-info .anticon,
+body .ant-message .ant-message-loading .anticon {
   color: #096dd9; /* = Colors.INFO */
 }
 
