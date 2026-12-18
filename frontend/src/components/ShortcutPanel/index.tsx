@@ -14,6 +14,7 @@
 import React from 'react';
 import { Modal, List, Tag, Button } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
+import { COMMON_POPOVER } from '@/components/constants/commonPopoverSizes';
 
 interface ShortcutPanelProps {
   visible: boolean;
@@ -47,7 +48,7 @@ export const ShortcutPanel: React.FC<ShortcutPanelProps> = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={600}
+      width={COMMON_POPOVER.SHORTCUT_PANEL_W}
     >
       <List
         dataSource={shortcuts}

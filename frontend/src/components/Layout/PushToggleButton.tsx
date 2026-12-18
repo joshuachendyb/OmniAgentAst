@@ -7,6 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Checkbox, Popover, Switch, Typography } from 'antd';
 import { BellFilled, BellOutlined } from '@ant-design/icons';
+import { COMMON_POPOVER } from '@/components/constants/commonPopoverSizes';
 import { Gap, LineHeight } from '@/theme/spacing';
 import { Colors, FontSize } from '@/utils/stepStyles';
 // 瘦扁开关(40x18)与设置页同一规格, 样式收口在 theme/thinSwitch.css(.thin-switch 作用域)
@@ -79,7 +80,7 @@ const PushToggleButton: React.FC = () => {
     <div
       className="thin-switch"
       style={{
-        width: 240,
+        width: COMMON_POPOVER.PUSH_TOGGLE_W,
         display: 'flex',
         flexDirection: 'column',
         gap: Gap.SECTION,
