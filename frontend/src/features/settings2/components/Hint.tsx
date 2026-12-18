@@ -2,6 +2,7 @@
 // 编辑历史: 2026-11-13 商量 - 字重归位: 硬编码 fontWeight 600 → FontWeight.BOLD, import 同步补 FontWeight — 商量-2026-11-13
 import React from 'react';
 import { Tooltip } from 'antd';
+import { SETTINGS_POPOVER } from '@/features/settings2/constants/popoverSizes';
 import { Colors, FontSize, FontWeight } from '@/utils/stepStyles';
 import { settingsLabelStyle } from '@/theme/settingsTokens';
 
@@ -28,7 +29,7 @@ export const TipContent: React.FC<{
   title?: string;
   maxWidth?: number;
   children: React.ReactNode;
-}> = ({ title, maxWidth = 440, children }) => (
+}> = ({ title, maxWidth = SETTINGS_POPOVER.HINT_MAX_W, children }) => (
   <div style={{ fontSize: FontSize.SECONDARY, lineHeight: 1.8, maxWidth }}>
     {title && <div style={{ fontWeight: FontWeight.BOLD }}>{title}</div>}
     {children}
