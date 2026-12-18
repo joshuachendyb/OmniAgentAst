@@ -66,7 +66,7 @@
 /* ============================================================
    全局 toast(message)弹出框规范 — 小欧 2026-12-19
    分工: 时长/同屏数量在 services/error/handler.ts UI_CONFIG;
-        位置/宽度在 stepStyles.Size(TOAST_TOP/MAX_W) 经 main.tsx 注入变量;
+        位置/宽度在 stepStyles.Size(TOAST_TOP=24/MAX_W=320) 经 main.tsx 注入变量;
         本块把 antd message 的库默认规格全部换成项目设计令牌(不拿库默认当标准)。
    antd 默认被覆盖项: top=8px(过贴顶) / 文字色=antD colorText / 圆角=8px / 阴影=antD boxShadow /
         图标色=antD 五档 / 通知区 padding=8px / 字号=antD fontSizeLG / textAlign:center。
