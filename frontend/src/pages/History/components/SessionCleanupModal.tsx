@@ -7,6 +7,7 @@ import {
   type SessionCleanupMode,
   type SessionCleanupPreview,
 } from '@/services/api/session.api';
+import { HISTORY_POPOVER } from '@/pages/History/constants/popoverSizes';
 import { handleError, showSuccess } from '@/services/error/handler';
 
 const DAY_OPTIONS = [7, 10, 30, 90];
@@ -94,7 +95,7 @@ export const SessionCleanupModal = ({
       }}
       onOk={() => void execute()}
       onCancel={onCancel}
-      width={560}
+      width={HISTORY_POPOVER.CLEANUP_MODAL_W}
     >
       <Typography.Paragraph type="secondary">
         {isInvalid
@@ -112,7 +113,7 @@ export const SessionCleanupModal = ({
                 value: d,
                 label: `${d} 天前`,
               }))}
-              style={{ width: 140 }}
+              style={{ width: HISTORY_POPOVER.CLEANUP_BTN_W }}
             />
           </div>
         </div>
