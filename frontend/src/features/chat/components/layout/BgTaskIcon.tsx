@@ -15,6 +15,7 @@
 // 编辑历史: 2026-12-17 小欧 - 新鲜度档位/锚点改引 bgTaskState 单源(与序号角标同档); aria-label 摘要上限 80 字截断(防长命令读屏冗长, 全文由浮层承载) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 修正档位重算调用名 tierOf→freshTierOf(单源函数名), 恢复类型检查 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1/P3/P4: 删本地 FreshTier 类型改引 BgFreshTier 单源; 秒拍机制改订阅 bgTaskState.subscribeFreshTick 共享单源(与工具栏序号角标同拍同相); aria 摘要 80 字改引 ARIA_SUMMARY_MAX 单源 — 小欧-2026-12-17
+// 编辑历史: 2026-12-18 小欧 - 浮层组件改名引用同步 BgHoverPopover → BgBasePopover(按级命名与二级/三级对应) — 小欧-2026-12-18
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -41,7 +42,7 @@ import {
   BG_TASK_BADGE_BOX,
   BG_TASK_ICON_BOX,
 } from './BgTaskKindIcon'; // 2026-12-12 小欧 - 单一消费方组件归位 layout, 不再冒充共享组件
-import { BgHoverPopover } from './BgHoverPopover';
+import { BgBasePopover } from './BgBasePopover';
 import {
   BG_TERMINAL,
   DEFAULT_HEARTBEAT_INTERVAL_S,
@@ -268,7 +269,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         onOpenChange,
         placement, // 按图标到视口左缘余量动态选向(默认右锚向左展开), 见上方 useState/useLayoutEffect — 小强-2026-12-17
         content: (
-          <BgHoverPopover
+          <BgBasePopover
             task={task}
             onLocate={
               onLocate

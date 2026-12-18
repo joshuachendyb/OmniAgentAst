@@ -23,6 +23,7 @@
 #   payload 改统一两槽 BgTaskPayload{runtime, result}, runtime 按 kind 收严; 删 BgTaskResult(改条目表);
 #   快照 label 改条目表、result 改条目表; output_lines 正名 sampled_lines; delegate 删 summary(归 result)
 # 2026-12-16 小欧 - BgTaskItem 缺省 result 改按 kind 从 RESULT_DEFAULT_KEYS 派生(原恒塞 ref 与 delegate 无 ref 契约双源冲突) — 小欧-2026-12-16
+# 2026-12-18 小欧 - 订正 BgTaskPayload 与 delegate 子模型三处描述(两端点 result 可见性、artifacts/current 缺省口径; 仅注释与字段描述, 模型不变) — 小欧-2026-12-18
 
 """
 models — 从 chat_router.py 拷出
@@ -132,8 +133,8 @@ class BgTaskDelegatePayload(BaseModel):
     llm_call_count: BgTaskField = Field(default_factory=BgTaskField, description="LLM 调用次数")
     tool_calls: BgTaskField = Field(default_factory=BgTaskField, description="工具调用次数")
     tool_chain: BgTaskField = Field(default_factory=BgTaskField, description="工具链(去重保序)")
-    current: BgTaskField = Field(default_factory=BgTaskField, description="当前动作, 无为 null")
-    artifacts: BgTaskField = Field(default_factory=BgTaskField, description="产物路径, 无则为 null")
+    current: BgTaskField = Field(default_factory=BgTaskField, description="当前动作条目; 无新步骤时条目在、value 为 null")
+    artifacts: BgTaskField = Field(default_factory=BgTaskField, description="产物路径条目; 采样源无产出时无此键, GET 子模型补缺省空条目(value=None)")
     status: BgTaskField = Field(default_factory=BgTaskField, description="子智能体状态串")
 
 
@@ -148,13 +149,13 @@ assert (set(BgTaskDelegateCurrent.model_fields)
 
 
 class BgTaskPayload(BaseModel):
-    """统一载荷两槽: runtime(流式采样, 可 null)与 result(一次性终态, 运行期为 null)。"""
+    """统一载荷两槽: runtime(流式采样, 可 null)与 result(一次性终态条目表)。result 可见性按端点: /current 无此键(→None), /result 运行期为缺省空条目、终态为真值。"""
     model_config = ConfigDict(extra="forbid")
 
     runtime: Optional[Union[BgTaskShellPayload, BgTaskDelegatePayload]] = Field(
         default=None, description="按 kind 判别的运行采样条目表; 采不到为 null")
     result: Optional[Dict[str, BgTaskField]] = Field(
-        default=None, description="终态结果条目表; 运行期为 null")
+        default=None, description="终态结果条目表; /current 无此键, /result 运行期为缺省空条目")
 
 
 class BgTaskItem(BaseModel):

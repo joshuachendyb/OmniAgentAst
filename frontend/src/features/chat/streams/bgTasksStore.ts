@@ -38,6 +38,7 @@
  * 编辑历史: 2026-12-17 小欧 - 失联锚点回落: 无心跳任务以 startedAt 为锚参与 sweep 判定(started 后进程崩溃且 ended 丢失不再恒显最新鲜, 最长 60s 内可判失联); 终态保留窗清理抽公用 purgeExpiredTerminal 并入 sweepStale(5s 精度, 不再等 60s 周期对账); 未知任务收到事件/心跳 = started 丢失信号, 10s 节流立即对账补齐 — 小欧-2026-12-17
  * 编辑历史: 2026-12-17 小欧 - 会审整改H1: recompute 通知条件扩展为"活跃变化||终态变化"(sameViews 双判)——原实现终态项增删(保留窗清理/对账重建)在活跃集合无变化时被 sameViews(current) 短路吞掉通知, useTerminalTasks/useBgTaskByKey 订阅者拿不到重取信号, 终态图标永久滞留、淡出退场失效; terminalCache 改 recompute 即时构建(不再 lazy 置 null) — 小欧-2026-12-17
  * 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P5: STALE_CYCLES 失联拍数改引 bgTaskState 单源(与新鲜度迟滞阈值分母共用, 删本地硬编码副本) — 小欧-2026-12-17
+ * 编辑历史: 2026-12-18 小欧 - 订正三处二级注释(六项三路同口径承接、二级随帧与 /current 给; 仅注释, 逻辑不变) — 小欧-2026-12-18
  */
 
 import { useSyncExternalStore } from 'react';
@@ -72,8 +73,8 @@ export interface BgTaskView {
   /** 结果条目表: ref 定位符(shell 输出文件) / summary 一句话摘要(delegate 结论) 等 */
   result: BgTaskEntries;
   finishedAt: string | null;
-  /** 二级六项承接字段(仅 delegate): 前三项终态事件给(toolChain/artifacts 快照不带),
-   *  toolCalls/current/delegateStatus 随心跳 payload 与终态采样共用解包口(见 applyRuntimePayload) */
+  /** 二级六项承接字段(仅 delegate): 六项均经 applyRuntimePayload 单一解包口承接
+   *  (心跳 payload / /current 响应 / 终态采样三路同口径, 快照不带此六项, 对账时旧值留存回填) — 小欧-2026-12-18 */
   llmCallCount?: number;
   toolChain?: string[];
   artifacts?: string[];
@@ -530,7 +531,7 @@ export function sweepStale(): void {
  * 快照对账（按范围整体替换，不是累加）。
  * 传 sessionId 时只替换该会话范围（其他会话的增量项保留），不传则全量替换。
  * 单飞按会话分槽：不同会话并发对账互不吞并。
- * 替换时保留旧项二级(二级只随 task_ended 事件给, 快照没有)与运行期遥测；
+ * 替换时保留旧项二级(二级随心跳帧/终态帧与 /current 给, 快照没有)与运行期遥测；
  * 对账在途的增量事件先缓冲、落地后重放，不被清表吞掉 — 小欧 2026-12-11
  */
 export function reconcile(sessionId?: string): Promise<void> {
@@ -554,7 +555,7 @@ export function reconcile(sessionId?: string): Promise<void> {
           '[bgTasks] 快照响应形状不合法, 已拒绝应用(保留现有增量)'
         );
       }
-      // 先按内部复合键留存旧项二级(二级只随事件给, 快照没有), 再清会话范围;
+      // 先按内部复合键留存旧项二级(二级随帧与 /current 给, 快照没有), 再清会话范围;
       // 若先清后读, 旧项已被删除, 重连后浮层二级必丢。
       // 同批留存旧视图全量: 重建时保遥测(hbSeq/elapsed/payload/心跳间隔)并以落地时刻补 lastBeatAt, 防重连后巡检空窗 — 小欧 2026-12-11
       const oldViews = new Map(byKey);

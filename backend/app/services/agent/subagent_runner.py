@@ -90,6 +90,7 @@
   2026-12-14 小欧 - delegate label 改条目表(类型/描述/说明); 终态事实只进 result 条目(摘要/错误类型), 运行期计数与工具链归 runtime 采样, 不再经 event_extra 重复下发
  2026-12-16 小欧 - 终态 result 去掉 ref(delegate 无输出文件, 白名单不含 ref, 原空 ref 每次被剔除并记 error)
  2026-12-16 小欧 - _delegate_label 的 config 补 SubagentConfig 类型标注(与同文件执行入口同型) — 小欧-2026-12-16
+  2026-12-18 小欧 - 订正后台委托三处过期注释(event_extra 已删、result 变量用途; 现行 error_type 进 result 条目; 仅注释, 逻辑不变) — 小欧-2026-12-18
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -527,12 +528,12 @@ async def _execute_background_delegate(
 
     async def _background_task():
         nonlocal _result_summary
-        # 2026-12-06 17:53 小欧 - 结束端 base 齐备: reason 只落 Hub 白名单, 细分 error_type 保真经 event_extra 送前端
+        # 2026-12-18 小欧订正 - 结束端: reason 只落 Hub 白名单词表, 细分 error_type 经 finish 的 result 条目送前端(event_extra 已于 2026-12-14 整改删除) — 小欧-2026-12-18
         _error_type = ""
         _outcome_kind = "success"
         _reason = ""
         outcome = ""
-        result: Dict[str, Any] = {}       # 二级三样经它带出(错误路径为空, 不造假)
+        result: Dict[str, Any] = {}       # _execute_delegate 返回值(正文/错误字段): 仅供下方组装 summary/error_type; 运行期计数与工具链走 sample 回调采样, 不经此变量
         try:
             result = await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
                                              description=description, model=model,
@@ -551,7 +552,7 @@ async def _execute_background_delegate(
                 _outcome_kind = "success"
             else:
                 _outcome_kind = "failed"
-                # 2026-12-06 17:53 小欧 - 细分 error_type 保真送前端(task_ended 的 event_extra), 不让业务错误类型污染 Hub 治理字段
+                # 2026-12-18 小欧订正 - 细分 error_type 进 result 条目保真送前端(result.error_type), 不让业务错误类型污染 Hub 治理字段 reason — 小欧-2026-12-18
                 _error_type = str(result.get("error_type") or result.get("reason") or "error")
                 _reason = "timeout" if _error_type == "timeout" else "error"
             # 异步委托完成后同样记父账；记账失败不阻断 inbox 通知

@@ -54,6 +54,7 @@
 #   _ended_data 只出 {result, runtime} 两槽, 终态时间键统一 finished_at_iso; 孤儿终态同口径
 # 2026-12-16 小欧 - result 缺省按 kind 收敛(RESULT_DEFAULT_KEYS): delegate 无 ref, 不再因缺省塞 ref 被白名单剔除并记 error
 # 2026-12-16 小欧 - 条目校验收口 task_payload.validate_entry 单口(原两处内联同构校验删除, 逐项剔除口径不变)
+# 2026-12-18 小欧 - 订正 _runtime_state docstring 一句(采样失败保留最近快照而非给 None; 仅注释, 逻辑不变) — 小欧-2026-12-18
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -734,7 +735,7 @@ class TaskHub:
     def _runtime_state(self, rec: TaskRecord) -> Dict[str, Any]:
         """统一运行态快照: 恒定外壳 + 单一 payload(判别键=kind)。
 
-        payload 由 adapter 注册的采样回调给; 无回调或采样失败给 None, 不造假。
+        payload 由 adapter 注册的采样回调给; 无回调时恒 None; 采样失败/返回 None 时不覆盖最近快照(保留 rec.runtime_payload), 从未成功才为 None, 不造假。
         最近快照保留在台账上, 终态后单条只读口仍能返回终态快照。
         """
         payload = None

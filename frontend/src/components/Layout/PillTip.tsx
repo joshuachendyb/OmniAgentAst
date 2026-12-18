@@ -8,7 +8,8 @@
 // 编辑历史: 2026-12-17 小欧 - 键值行新增 pre 选项(whiteSpace: pre-line): 后台 shell 尾部预览等多行值保留换行, 不再被压平 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 标签列宽随最长标签自适应(48~88px, 中文12/西文7估算); 标题行长标题可断行状态点对齐首行; 分区标题加粗强色; 键值行加 XS 行距 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 会审整改L1/L2/M2: 标签列宽每次渲染只算一次(原每行重扫); 估算改文本宽+XS 呼吸(去与 grid columnGap 双计的 MD), 注释改实(≥8 汉字仍折行); 删零生产者的 pre 字段与两处三元 — 小强-2026-12-17
-import React, { type CSSProperties } from 'react';
+// 编辑历史: 2026-12-18 小欧 - 新增可选 titleAction 标题行右侧插槽(缺省不渲染, 供浮层首行右侧放工具停止钮) — 小欧-2026-12-18
+import React, { type CSSProperties, type ReactNode } from 'react';
 import {
   Spacing,
   FontSize,
@@ -88,6 +89,8 @@ const labelColumnWidth = (
 interface PillTipProps {
   tone: Tone;
   title: string;
+  /** 标题行右侧插槽(渲染在状态点+标题同一行末尾); 不传=原行为 — 小欧-2026-12-18 */
+  titleAction?: ReactNode;
   subtitle?: string;
   rows?: PillTipRow[];
   items?: PillTipItem[];
@@ -110,6 +113,7 @@ const LABEL_STYLE: CSSProperties = {
 export const PillTip: React.FC<PillTipProps> = ({
   tone,
   title,
+  titleAction,
   subtitle,
   rows,
   items,
@@ -152,6 +156,7 @@ export const PillTip: React.FC<PillTipProps> = ({
         >
           {title}
         </span>
+        {titleAction && <span style={{ flex: '0 0 auto' }}>{titleAction}</span>}
       </div>
 
       {subtitle && (

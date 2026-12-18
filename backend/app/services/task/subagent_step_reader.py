@@ -11,6 +11,7 @@
 # 2026-12-14 小欧 - delegate 运行期采样改条目表(轮数/工具调用/工具链/当前动作/状态/产物), 逻辑字段名不变
 # 2026-12-16 小欧 - artifacts 条目补显示名「产出物」(与同表其余条目同规, 前端零映射取 name)
 # 2026-12-17 小欧 - status 采样取枚举 value(原 str(AgentStatus.X) 上报 "AgentStatus.X" 裸枚举名)
+# 2026-12-18 小欧 - 订正 docstring 一句后果表述(采样返回 None 时调用方保留最近快照, 非「前端不画二级区」; 逻辑不变) — 小欧-2026-12-18
 """子智能体二级聚合与运行期采样(只读, 不改任何状态)。
 
 边界: 只从既有数据抽轻量聚合, 不落库、不取锁、不 await; 工具链数据源是持久化步骤,
@@ -116,7 +117,7 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
 
     由 adapter 经台账采样回调注册, 心跳循环与单条只读口共用;
     cursor 是增量游标({"i","seen","chain","last"}), 只处理新增步骤, 不每拍全扫;
-    子智能体为 None(已回收/终态)或异常时返回 None, 前端不画二级区、不造假。
+    子智能体为 None(尚未建出/已回收)或异常时返回 None, 调用方(_runtime_state)保留最近成功快照、不造假。
 
     链=尝试集: action(预览或 canonical)与 rejected(拦截/拒绝/超时)同纳入, 按
     (步号, 工具名) 有序去重——同一步预览先到、canonical 后到为执行子集、rejected

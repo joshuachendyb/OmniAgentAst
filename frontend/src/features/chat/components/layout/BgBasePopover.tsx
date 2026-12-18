@@ -18,10 +18,12 @@
 // 编辑历史: 2026-12-17 小强 - 会审整改观察②: 取消入口移至输出之后收尾(阅读动线先看输出、破坏性动作末位防误触) — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 7 节整改: delegateStatus 映射中文; delegate 基础行摘要截断+title 全文(输出区承载全文); delegate 非终态不渲染输出区; delegate label 行走正文字体(等宽仅 shell); 工具链/产出物补 title 全文; 标题优先 agent、aria-label 截 80 字; 输出区标题对齐 PillTip 分区标题 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P4: 读屏摘要上限改引 ARIA_SUMMARY_MAX 单源(删本地 ARIA_LABEL_MAX 副本, 与 BgTaskIcon 同口径) — 小欧-2026-12-17
+// 编辑历史: 2026-12-18 小欧 - 工具停止钮改名「停止」并自浮层底部移至第一行右侧(经 PillTip titleAction 插槽); 中文术语统一「工具停止」以区别对话框的会话取消 — 小欧-2026-12-18
+// 编辑历史: 2026-12-18 小欧 - 文件/组件改名 BgHoverPopover → BgBasePopover(与 bgDelegateSecondary/bgDelegateTertiary 按级命名对应; 本文件是 base 一级主渲染兼分区组装) — 小欧-2026-12-18
 /**
- * BgHoverPopover - 单条后台任务浮层(不是同类清单)
+ * BgBasePopover - 单条后台任务浮层(不是同类清单; base 一级信息主渲染 + 二级/三级分区组装; 原名 BgHoverPopover)
  *
- * 只显示这一条活: 一级 base 分区 + delegate 二级/三级分区(各自独立文件, 三级预留); shell 无二级(此区不渲染);
+ * 只显示这一条活: 一级 base 分区(含 shell 命令明细) + delegate 二级/三级分区(各自独立文件, 三级预留); shell 无二级(此区不渲染) — 小欧-2026-12-18 补明命令明细归一级;
  * 耗时由开始/结束时间本地计算, 浮层打开期间每秒重算(不进 store、不发请求);
  * 术语统一用「代理任务」。
  *
@@ -114,7 +116,7 @@ function formatDuration(ms: number): string {
   return `${sec}s`;
 }
 
-interface BgHoverPopoverProps {
+interface BgBasePopoverProps {
   task: BgTaskView;
   /** 浮层开合(与图标同源; 控制输出面板是否拉取) */
   open: boolean;
@@ -125,7 +127,7 @@ interface BgHoverPopoverProps {
   ownerTitle?: string;
 }
 
-export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
+export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
   task,
   open,
   onLocate,
@@ -135,19 +137,20 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
   const isTerminal = BG_TERMINAL.has(task.state);
   const rootRef = useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  // 取消走后端终止端点(按任务键): 终态不渲染、请求在途禁用; 失败只就地提示不弹全局 — 小欧-2026-12-16
-  const [cancelBusy, setCancelBusy] = useState(false);
-  const [cancelError, setCancelError] = useState('');
-  const requestCancel = async (): Promise<void> => {
-    setCancelBusy(true);
-    setCancelError('');
+  // 工具停止走后端 tool-cancel 端点(按任务键只停这一个后台工具, 不碰对话框的会话取消):
+  // 终态不渲染、请求在途禁用; 失败只就地提示不弹全局 — 小欧-2026-12-18
+  const [stopBusy, setStopBusy] = useState(false);
+  const [stopError, setStopError] = useState('');
+  const requestStop = async (): Promise<void> => {
+    setStopBusy(true);
+    setStopError('');
     try {
       await bgTaskApi.cancelBgTask(task.taskKey);
     } catch (e) {
       // 失败带细节: 后端 message 原样透出, 不再只剩通用提示 — 小欧-2026-12-17
-      setCancelError(`取消失败: ${e instanceof Error ? e.message : String(e)}`);
+      setStopError(`停止失败: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setCancelBusy(false);
+      setStopBusy(false);
     }
   };
   // 秒拍仅在浮层打开且非终态时运行(关闭即停, 不再后台每秒重渲), 重开先对齐当前时刻 — 小欧 2026-12-12
@@ -355,6 +358,31 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
       <PillTip
         tone={bgTaskTone(task.state, stale)} // 2026-12-12 小欧 - tone 走 bgTaskState 单源(paused=neutral, 有效失联才 alert)
         title={popTitle}
+        titleAction={
+          !isTerminal ? (
+            <button
+              type="button"
+              disabled={stopBusy}
+              aria-label="停止此后台工具"
+              title="停止此后台工具（不影响当前对话）"
+              onClick={() => void requestStop()}
+              style={{
+                padding: `${Spacing.XS}px ${Spacing.SM}px`,
+                background: 'none',
+                border: `1px solid ${Colors.BORDER.LIGHT}`,
+                borderRadius: Radius.SM,
+                fontFamily: 'inherit',
+                fontSize: FontSize.SECONDARY,
+                fontWeight: FontWeight.MEDIUM,
+                color: Colors.ERROR_TEXT,
+                cursor: stopBusy ? 'default' : 'pointer',
+                opacity: stopBusy ? 0.6 : 1,
+              }}
+            >
+              {stopBusy ? '停止中…' : '停止'}
+            </button>
+          ) : undefined
+        }
         subtitle={kindLabel}
         rows={baseRows}
         sections={sections}
@@ -364,6 +392,18 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
             : undefined
         }
       />
+      {stopError && (
+        <div
+          style={{
+            marginTop: Spacing.XS,
+            overflowWrap: 'anywhere',
+            fontSize: FontSize.SECONDARY,
+            color: Colors.ERROR_TEXT,
+          }}
+        >
+          {stopError}
+        </div>
+      )}
       {/* delegate 非终态无摘要也无 tail: 不渲染输出区, 消「（暂无输出）」低价值占位; shell 运行期有 tail 照旧 — 小欧-2026-12-17 */}
       {open && (task.kind !== 'delegate' || isTerminal) && (
         <div style={{ marginTop: Spacing.SM }}>
@@ -390,43 +430,6 @@ export const BgHoverPopover: React.FC<BgHoverPopoverProps> = ({
                 : undefined
             }
           />
-        </div>
-      )}
-      {/* 终止入口(仅运行中): 置于输出之后收尾, 阅读动线先看输出、破坏性动作末位防误触; 独立右置描边不撑乱布局 — 小强-2026-12-17 */}
-      {!isTerminal && (
-        <div style={{ marginTop: Spacing.SM, textAlign: 'right' }}>
-          <button
-            type="button"
-            disabled={cancelBusy}
-            onClick={() => void requestCancel()}
-            style={{
-              padding: `${Spacing.XS}px ${Spacing.SM}px`,
-              background: 'none',
-              border: `1px solid ${Colors.BORDER.LIGHT}`,
-              borderRadius: Radius.SM,
-              fontFamily: 'inherit',
-              fontSize: FontSize.SECONDARY,
-              fontWeight: FontWeight.MEDIUM,
-              color: Colors.ERROR_TEXT,
-              cursor: cancelBusy ? 'default' : 'pointer',
-              opacity: cancelBusy ? 0.6 : 1,
-            }}
-          >
-            {cancelBusy ? '取消中…' : '取消'}
-          </button>
-          {cancelError && (
-            <div
-              style={{
-                marginTop: Spacing.XS,
-                textAlign: 'left',
-                overflowWrap: 'anywhere',
-                fontSize: FontSize.SECONDARY,
-                color: Colors.ERROR_TEXT,
-              }}
-            >
-              {cancelError}
-            </div>
-          )}
         </div>
       )}
     </div>
