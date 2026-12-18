@@ -2,6 +2,7 @@
 //   成功/失败文案由父组件按后端 change_type/reason 如实提示, 弹窗只负责收集字段与校验非空。
 import React, { useEffect } from 'react';
 import { Form, Input, Modal } from 'antd';
+import { MEMORY_POPOVER } from '@/features/memory/constants/memoryPopoverSizes';
 import type { MemoryItem } from '@/services/api/memory.api';
 
 export interface MemoryEditValues {
@@ -46,7 +47,7 @@ export const MemoryEditModal: React.FC<Props> = ({
       confirmLoading={submitting}
       onCancel={onCancel}
       onOk={() => form.submit()}
-      width={640}
+      width={MEMORY_POPOVER.EDIT_MODAL_W}
     >
       <Form form={form} layout="vertical" preserve={false} onFinish={onSubmit}>
         <Form.Item
