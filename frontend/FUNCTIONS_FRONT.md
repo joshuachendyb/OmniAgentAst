@@ -207,7 +207,7 @@
 
 | 文件 | 导出名 | 功能 |
 |------|--------|------|
-| `features/chat/constants/chatPopoverSizes.ts` | `CHAT_TIER` / `CHAT_POPOVER` | 会话页浮层宽度五档（T200=280/T300=360/T400=460/T500=560/T700=720，百位为档名不代表数值）与各浮层/面板宽高；`QUESTION_CARD_W=520` 为与 HITL 同宽定案例外（脱档，改宽须双改）；`FILE_DRAWER_NAV_W=189`（W=105+14K，K=6） |
+| `features/chat/constants/chatPopoverSizes.ts` | `CHAT_TIER` / `CHAT_POPOVER` | 会话页浮层宽度五档（T200=280/T300=360/T400=460/T500=560/T700=720，百位为档名不代表数值）与各浮层/面板宽高；`QUESTION_CARD_W=520` 为与 HITL 同宽定案例外（脱档，改宽须双改）；`FILE_DRAWER_NAV_W=120`（NAV 标签定宽；合集名/收藏行超长由省略号截断、title 悬停兜底） |
 | `features/settings2/constants/settingsPopoverSizes.ts` | `SETTINGS_POPOVER` | 设置页 Tip 宽（440/380） |
 | `pages/History/constants/historyPopoverSizes.ts` | `HISTORY_POPOVER` | 历史页清理弹窗宽 560/按钮宽 140 |
 | `features/memory/constants/memoryPopoverSizes.ts` | `MEMORY_POPOVER` | 记忆页编辑弹窗宽 640（详情抽屉仍走 memoryTokens） |
