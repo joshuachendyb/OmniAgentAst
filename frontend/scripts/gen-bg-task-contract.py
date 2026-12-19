@@ -66,6 +66,9 @@ def main() -> int:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
         if current != text:
             print(f"[gen-bg-task-contract] 过期: {OUT.relative_to(REPO)} 与真源不一致, 请重跑生成")
+            print("[gen-bg-task-contract] 依赖常量: KINDS/RUNTIME_PAYLOAD_KEYS/RUNTIME_DISPLAY_KEYS/"
+                  "RESULT_PAYLOAD_KEYS/RESULT_DEFAULT_KEYS/RESULT_DEFAULT_NAMES/PUBLIC_TASK_ITEM_KEYS"
+                  " (见 task_constant.py 顶部生成依赖注释)")
             return 1
         print("[gen-bg-task-contract] 最新, 无差异")
         return 0

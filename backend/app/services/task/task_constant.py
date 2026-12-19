@@ -29,6 +29,16 @@ services.task.task_constant — 任务域事件与形状常量单一真源 — �
 """
 from typing import Dict, FrozenSet, Optional, Tuple
 
+# ── 前端契约生成依赖(改下列常量须重跑生成) ──────────────────────────────
+# 消费方: frontend/scripts/gen-bg-task-contract.py → bgTaskContract.generated.ts(前端运行期对账)。
+# 特征是"跨语言契约形状": 键集/键序/键→显示名映射。以下 7 个常量参与生成:
+#   KINDS / RUNTIME_PAYLOAD_KEYS / RUNTIME_DISPLAY_KEYS / RESULT_PAYLOAD_KEYS /
+#   RESULT_DEFAULT_KEYS / RESULT_DEFAULT_NAMES / PUBLIC_TASK_ITEM_KEYS
+# 触发条件: 任一常量的增键/删键/改名/键序变化(元组顺序), 或新增同类契约常量。
+# 不触发: 时间、配额、心跳、队列、事件名、状态词表等其余常量的取值调整。
+# 执行: cd frontend; npm run gen:contract   (校验: npm run gen:contract:check, 过期退码 1)
+# 新增契约常量时: 同步 gen-bg-task-contract.py 的读取清单与本注释。 — 小欧 2026-12-19
+
 #: 任务 kind —— 与前端 kind 字面量、task_key 前缀同源
 KIND_CHAT = "chat"
 KIND_SHELL = "shell"
