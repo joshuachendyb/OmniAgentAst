@@ -19,6 +19,7 @@
 #   2026-12-15 小欧 - 终步摘要状态落库 mark_final_summary_status(skipped/pending/done/failed 写 chat_tasks 真源并播报 task_final_summary 唤醒); prepare 增结果版 prepare_final_compaction_outcome 区分跳过与异常失败
 #   2026-12-15 小欧 - 三审清理: 删零生产调用的 prepare_final_compaction 包装(只保留 outcome 版单入口, 禁 backward); 写回让位(已有锚点)改标 done 不误报失败, 行不存在才标 failed
 #   2026-12-19 小欧 - final 触发 tok 判定与 loop 裁剪同线(北京老陈定): should_final_compact 删 trigger_max_tokens 形参增 ctx 必填, 判定改用 trim_trigger_line 唯一真源; 调用处 _ctx 单点定义, 判定日志改打有效触发线与 ctx; linked/FC保活轮条件不变
+#   2026-12-19 小欧 - 判定单点求值: should 改收调用方以 trim_trigger_line 算好的 trigger_line 必填回归纯判定(删函数内重复读配置, 日志线与判定线恒同源), 线非正时打留证日志不改变判定; 第3级目标线改复用已定义的 _ctx; 文档串中 100K 旧述改有效触发线表述 — 小欧-2026-12-19
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
@@ -136,9 +137,9 @@ def _final_outcome(agent) -> str:
 
 
 def should_final_compact(*, linked: bool, fc_rounds: int, delta_tokens: int,
-                         keep_rounds: int, ctx: int) -> bool:
-    """触发判定(纯函数, 双阈值合取): linked 且 FC轮数>保活轮 且 增量估算>有效触发线(trim_trigger_line 唯一真源, 与 loop 裁剪同线) — 小欧 2026-12-15; FinalStep 三态证据已在 prepare 同步前置校验, 本函数不重复形参"""
-    return bool(linked and fc_rounds > keep_rounds and delta_tokens > trim_trigger_line(ctx))
+                         keep_rounds: int, trigger_line: int) -> bool:
+    """触发判定(纯函数, 双阈值合取): linked 且 FC轮数>保活轮 且 增量估算>传入有效触发线(调用方以 trim_trigger_line 唯一真源单点求值后传入, 与 loop 裁剪同线) — 小欧 2026-12-15; 2026-12-19 小欧改收 trigger_line 必填回归纯判定; FinalStep 三态证据已在 prepare 同步前置校验, 本函数不重复形参"""
+    return bool(linked and fc_rounds > keep_rounds and delta_tokens > trigger_line)
 
 
 def _delta_fc_rounds(delta: List[Dict]) -> int:
@@ -187,7 +188,7 @@ class _ClientOverride:
 
 
 def prepare_final_compaction_outcome(agent) -> Tuple[Optional[Tuple[str, List[Dict], int]], str]:
-    """调用 LLM 前同步前置(北京老陈定: final 落库完成后、后台启用前由收尾段同步执行): 三态门 → 组装 → 统计判定(能压才继续, 100K 触发线) → 超窗 FC 处理(第一级切详情→参数截断→第三级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口)。任一门不通过返 (None, "")(留痕跳过, 不建后台任务); 通过返回 ((旧摘要, 处理后消息, 处理后 token), "") 供后台执行段消费; 自身异常自兜底返 (None, 归因) 并留痕 — 小欧-2026-12-15"""
+    """调用 LLM 前同步前置(北京老陈定: final 落库完成后、后台启用前由收尾段同步执行): 三态门 → 组装 → 统计判定(能压才继续, 有效触发线) → 超窗 FC 处理(第一级切详情→参数截断→第三级按价值丢轮, 每级后复算 token 对裸窗口 ctx 打 log, 末级预算恒低于窗口)。任一门不通过返 (None, "")(留痕跳过, 不建后台任务); 通过返回 ((旧摘要, 处理后消息, 处理后 token), "") 供后台执行段消费; 自身异常自兜底返 (None, 归因) 并留痕 — 小欧-2026-12-15"""
     _tid = getattr(agent, "task_id", "") or ""
     try:
         _outcome = _final_outcome(agent)
@@ -203,13 +204,15 @@ def prepare_final_compaction_outcome(agent) -> Tuple[Optional[Tuple[str, List[Di
         _tokens = MessageBuilder._estimate_tokens(delta)
         _keep = get_protected_rounds_from_config()
         _linked = meta.get("context_link_mode") == "linked"
-        # 判断组装后的 conv 的 token 是否达到压缩标准: linked 且 FC 轮数大于保护轮数且 token 大于有效触发线(与 loop 裁剪同线)
+        # 判断组装后的 conv 的 token 是否达到压缩标准: linked 且 FC 轮数大于保护轮数且 token 大于有效触发线(与 loop 裁剪同线) — 小欧-2026-12-19
         _ctx = int(agent.message_builder.MAX_CONTEXT_TOKENS)
         _line = trim_trigger_line(_ctx)
+        if _line <= 0:
+            logger.warning(f"[final_summary] 触发线非正(task={_tid}, outcome={_outcome}): line={_line} ctx={_ctx}, 小窗口下 tok 条件对非空增量恒成立, 判定实质只剩 linked 与保活轮两条件")
         if not should_final_compact(
                 linked=_linked,
                 fc_rounds=_rounds, delta_tokens=_tokens,
-                keep_rounds=_keep, ctx=_ctx):
+                keep_rounds=_keep, trigger_line=_line):
             logger.info(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): 判定未达标 "
                         f"linked={_linked} rounds={_rounds}(须>{_keep}) tokens={_tokens}(须>{_line}) ctx={_ctx} delta条数={len(delta)}")
             return None, ""
@@ -219,7 +222,7 @@ def prepare_final_compaction_outcome(agent) -> Tuple[Optional[Tuple[str, List[Di
         # 第一级 use_tool_observation 切详情段 →
         # 第二级参数截断级 truncate_tool_call_args 截巨型参数保轮次 →
         # 第三级 keep_valuable_messages 按价值丢轮;
-        #   每级后复算 token 对判定线打 log; 判定线恒用裸窗口 ctx(北京老陈定: ctx 就是窗口本身, 不乘调节系数, 也不用 100K——100K 只在上方触发判定出现); 第三级预算=trim 目标线恒低于窗口, 处理后必然收敛到窗口线下, 才交后台调 LLM。
+        #   每级后复算 token 对判定线打 log; 判定线恒用裸窗口 ctx(北京老陈定: ctx 就是窗口本身, 不乘调节系数, 也不用触发线上限——有效触发线只在上方触发判定出现); 第三级预算=trim 目标线恒低于窗口, 处理后必然收敛到窗口线下, 才交后台调 LLM。
         summary_fed_messages = delta
         _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
         logger.info(f"[final_summary] 组装后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} ctx线={_ctx}")
@@ -232,7 +235,7 @@ def prepare_final_compaction_outcome(agent) -> Tuple[Optional[Tuple[str, List[Di
             _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
             logger.info(f"[final_summary] 第2级:参数截断后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} ctx线={_ctx}")
         if _cur > _ctx:
-            _target = get_loop_trim_trigger_threshold(int(agent.message_builder.MAX_CONTEXT_TOKENS))
+            _target = get_loop_trim_trigger_threshold(_ctx)
             summary_fed_messages = keep_valuable_messages(summary_fed_messages, _target, estimate_summary_fed_messages_tokens)
             _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
             logger.info(f"[final_summary] 第3级:按价值丢轮后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} 目标线={_target}(<ctx线{_ctx})")

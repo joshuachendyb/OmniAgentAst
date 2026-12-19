@@ -31,6 +31,7 @@
 #   2026-12-14 小欧 - 参数 ctx 统一改名 context_window_tokens (compress_summary_threshold/trim_budget_base/trim_trigger_line/trim_exit_budget/trim_queue_budget, 全仓无 ctx= 关键字调用实测, 逻辑不变)
 #   2026-12-14 小欧 - get_protected_rounds_from_config 自 split_turn 迁入 (配置取值归阈值域, 逻辑不变, 调用方同步改)
 #   2026-12-15 小欧 - 新增 get_trim_trigger_max_tokens(触发线上限单源读数): trim_trigger_line/trim_exit_budget 两处内联读数收口改调本函数, final 压缩判定共用同一门槛值
+#   2026-12-19 小欧 - 登记订正: trim_trigger_line 适用场景补 final 压缩判定消费方(原「唯一消费方」过期), get_trim_trigger_max_tokens 关联逻辑注明 final 经 trim_trigger_line 间接共用, 并补入 __all__ 与公开登记对齐; 阈值数值口径不变 — 小欧-2026-12-19
 
 """services.agent.agent_utils — agent 域公用函数收口 — 小欧 2026-10-31
 
@@ -138,7 +139,7 @@ def get_trim_trigger_max_tokens() -> int:
 
     使用方法: 直接调用取当前有效上限值。
     输出: int, 运行时配置值(缺省 100000)。
-    关联逻辑: trim_trigger_line/trim_exit_budget 与 final 压缩判定共用本函数, 同一门槛单源防漂移。 — 小欧 2026-12-15
+    关联逻辑: trim_trigger_line/trim_exit_budget 与 final 压缩判定(经 trim_trigger_line)共用本函数, 同一门槛单源防漂移。 — 小欧 2026-12-15
     """
     _raw = get_config().get('tuning.trim.trigger_max_tokens', TRIM_TRIGGER_MAX_TOKENS)  # 小欧 2026-12-15 - 非法值兜底常量(防配置写错毒死触发判定)
     try:
@@ -153,7 +154,7 @@ def get_trim_trigger_max_tokens() -> int:
 def trim_trigger_line(context_window_tokens: int) -> int:
     """loop 有效触发线: min(裁剪触发阈值, 触发线上限) — 小欧 2026-12-12
 
-    适用场景: MessageBuilder._trim_signal 的绝对值触发判定(唯一消费方)。
+    适用场景: MessageBuilder._trim_signal 的绝对值触发判定与 final 压缩触发判定(compaction.final_summary)。
     使用方法: 传运行时上下文窗口 token 数, 返回封顶后的触发线 token 数。
     输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
     输出: min(get_loop_trim_trigger_threshold(context_window_tokens), tuning.trim.trigger_max_tokens)。
@@ -253,5 +254,5 @@ def fmt_tok(n: int) -> str:
 
 __all__ = ["estimate_tokens", "compress_summary_threshold",
            "trim_budget_base", "get_loop_trim_trigger_threshold", "trim_trigger_line", "trim_queue_budget",
-           "trim_exit_budget",
+           "trim_exit_budget", "get_trim_trigger_max_tokens",
            "get_summary_overwindow_threshold", "get_protected_rounds_from_config", "fmt_tok"]
