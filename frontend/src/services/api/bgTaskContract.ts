@@ -1,5 +1,7 @@
 // 编辑历史: 2026-12-19 小欧 - 新建: 后台任务线缆契约的前端镜像与运行期对账(未知键/缺必键只告警不破坏, 按签名去重防刷屏);
 //   键集真源在后端 task_constant.py(RUNTIME_PAYLOAD_KEYS/RUNTIME_DISPLAY_KEYS), 后端改键此处必须同步 — 小欧-2026-12-19
+// 编辑历史: 2026-12-19 小欧 - 镜像改为消费生成物 bgTaskContract.generated.ts(真源后端常量, 脚本 gen-bg-task-contract.py),
+//   本文件不再手写键表, 只留运行期对账逻辑与采样器行为备注 — 小欧-2026-12-19
 
 /**
  * 后台任务契约对账(bgTaskContract) — 小欧 2026-12-19
@@ -8,42 +10,22 @@
  * 前端 TS 类型编译后即消失(运行时不检查), 后端改键而前端漏改时编译不报错。本模块在承接边界
  * 做运行期对账, 让漂移在第一次真实数据到达时大声可见, 而不是静默吞掉。
  *
+ * 键表来源: bgTaskContract.generated.ts 由 frontend/scripts/gen-bg-task-contract.py 从
+ * backend/app/services/task/task_constant.py 生成(禁止手改生成物)。
+ *
  * 口径: 只 console.warn 永不抛错(不因契约漂移打断用户操作); 同一签名只报一次。
  */
 import type { BgTaskEntries, BgTaskItem } from './task.api';
+import {
+  PUBLIC_TASK_ITEM_KEYS,
+  RUNTIME_KEYS,
+} from './bgTaskContract.generated';
 
-/** 与后端 task_constant.RUNTIME_PAYLOAD_KEYS 对齐的镜像(单点): 后端增删键必须同步此表 */
-const RUNTIME_KEYS: Record<'shell' | 'delegate', readonly string[]> = {
-  shell: ['output_bytes', 'sampled_lines', 'tail', 'truncated', 'exit_code'],
-  delegate: [
-    'llm_call_count',
-    'tool_calls',
-    'tool_chain',
-    'current',
-    'artifacts',
-    'status',
-  ],
-};
-
-/** 有值才下发的可缺省键(采样器省略, GET 子模型才补缺省空条目) */
+/** 有值才下发的可缺省键(采样器行为, 非常量可表达): delegate 无产出时省略 artifacts, GET 子模型才补缺省空条目 */
 const RUNTIME_OPTIONAL_KEYS: Record<'shell' | 'delegate', readonly string[]> = {
   shell: [],
   delegate: ['artifacts'],
 };
-
-/** 与后端 TaskRecord.to_public_dict 公开投影白名单对齐(BgTaskItem 全部字段) */
-const TASK_ITEM_KEYS = [
-  'task_id',
-  'kind',
-  'owner_task_id',
-  'session_id',
-  'label',
-  'state',
-  'reason',
-  'started_at_iso',
-  'finished_at_iso',
-  'result',
-] as const;
 
 const reported = new Set<string>();
 
@@ -61,12 +43,11 @@ export function checkRuntimePayload(
   kind: 'shell' | 'delegate',
   entries: BgTaskEntries
 ): void {
-  const allowed = new Set(RUNTIME_KEYS[kind]);
-  const optional = new Set(RUNTIME_OPTIONAL_KEYS[kind]);
+  const expected: readonly string[] = RUNTIME_KEYS[kind];
+  const allowed = new Set<string>(expected);
+  const optional = new Set<string>(RUNTIME_OPTIONAL_KEYS[kind]);
   const unknown = Object.keys(entries).filter((k) => !allowed.has(k));
-  const missing = RUNTIME_KEYS[kind].filter(
-    (k) => !(k in entries) && !optional.has(k)
-  );
+  const missing = expected.filter((k) => !(k in entries) && !optional.has(k));
   if (unknown.length)
     warnOnce(
       `runtime:${kind}:unknown:${unknown.join(',')}`,
@@ -81,9 +62,9 @@ export function checkRuntimePayload(
 
 /** 快照项公开投影对账: 字段集应与后端 to_public_dict 白名单逐字一致 */
 export function checkTaskItem(item: BgTaskItem): void {
-  const allowed = new Set<string>(TASK_ITEM_KEYS);
+  const allowed = new Set<string>(PUBLIC_TASK_ITEM_KEYS);
   const unknown = Object.keys(item).filter((k) => !allowed.has(k));
-  const missing = TASK_ITEM_KEYS.filter((k) => !(k in item));
+  const missing = PUBLIC_TASK_ITEM_KEYS.filter((k) => !(k in item));
   if (unknown.length)
     warnOnce(
       `item:unknown:${item.kind}:${unknown.join(',')}`,

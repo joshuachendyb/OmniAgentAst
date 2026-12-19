@@ -99,6 +99,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     RUNTIME_DISPLAY_KEYS,
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
+    PUBLIC_TASK_ITEM_KEYS,
     TERMINAL,
 )
 from app.services.task.task_payload import field as payload_field, validate_entry
@@ -159,9 +160,10 @@ class TaskRecord:
         """公开投影(白名单): 只出前端快照消费的恒定字段, 内部/治理字段一律不出。
 
         标识统一为 task_id(本地 id, 无 kind 前缀); task_key 仅作台账/路由内部键, 不对外暴露。
-        白名单单一来源: 新增展示字段在此显式加行, 禁黑名单外泄(started_at/finished_at/deadline 等)。
+        白名单单一来源: PUBLIC_TASK_ITEM_KEYS(task_constant, 前端契约生成同源), 禁黑名单外泄
+        (started_at/finished_at/deadline 等)。
         """
-        return {
+        values: Dict[str, Any] = {
             "task_id": self.local_id,
             "kind": self.kind,
             "owner_task_id": self.owner_task_id,
@@ -173,6 +175,7 @@ class TaskRecord:
             "finished_at_iso": self.finished_at_iso,
             "result": {k: dict(v) for k, v in self.result.items()},
         }
+        return {key: values[key] for key in PUBLIC_TASK_ITEM_KEYS}
 
 
 class TaskHub:

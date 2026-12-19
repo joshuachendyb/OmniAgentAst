@@ -18,6 +18,8 @@
 # 2026-12-16 小欧 - 新增 RUNTIME_DISPLAY_KEYS(运行期允许携带 name 的键, 其余 name 一律剔除)与 RESULT_PAYLOAD_KEYS(终态 result 槽按 kind 的键白名单)
 # 2026-12-16 小欧 - 增 RESULT_DEFAULT_KEYS(result 槽缺省条目按 kind): delegate 无 ref, 缺省不再塞 ref 触发白名单剔除
 # 2026-12-16 小欧 - 子集守恒导入期断言: RESULT_DEFAULT_KEYS/RUNTIME_DISPLAY_KEYS 漂出白名单时启动期大声失败
+# 2026-12-19 小欧 - 新增 RESULT_DEFAULT_NAMES(result 缺省条目中文名单源)与 PUBLIC_TASK_ITEM_KEYS(公开投影白名单
+#   唯一真源, TaskRecord.to_public_dict 按此输出); 二者随前端契约生成脚本导出, 消除前端手抄镜像
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -133,6 +135,13 @@ RESULT_DEFAULT_NAMES: Dict[str, str] = {
     "summary": "摘要",
 }
 
+#: 公开投影白名单(TaskRecord.to_public_dict 的输出键与顺序唯一真源): 前端快照契约由此生成,
+#: 内部/治理字段(started_at/finished_at/deadline/cancel/handle 等)永不入内。 — 小欧-2026-12-19
+PUBLIC_TASK_ITEM_KEYS: Tuple[str, ...] = (
+    "task_id", "kind", "owner_task_id", "session_id", "label", "state",
+    "reason", "started_at_iso", "finished_at_iso", "result",
+)
+
 #: 子集守恒: 缺省键须在 result 白名单内、展示键须在 runtime 白名单内, 漂移在导入期大声失败 — 小欧-2026-12-16
 assert all(set(keys) <= RESULT_PAYLOAD_KEYS[kind] for kind, keys in RESULT_DEFAULT_KEYS.items())
 assert all(keys <= RUNTIME_PAYLOAD_KEYS[kind] for kind, keys in RUNTIME_DISPLAY_KEYS.items())
@@ -219,6 +228,7 @@ __all__ = [
     "TERMINAL", "REASONS", "RUNTIME_PAYLOAD_KEYS",
     "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",
     "RUNTIME_DISPLAY_KEYS", "RESULT_PAYLOAD_KEYS", "RESULT_DEFAULT_KEYS",
+    "RESULT_DEFAULT_NAMES", "PUBLIC_TASK_ITEM_KEYS",
     "EVENT_STREAM_HEARTBEAT_S", "JOURNAL_PAGE_SIZE",
     "SUMMARY_TEXT",
     "CANCEL_SOURCE_TERMINAL_TEXT",

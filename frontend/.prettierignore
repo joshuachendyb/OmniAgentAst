@@ -23,4 +23,7 @@ e2e_front_lib/.auth-state.json
 src/tests/fixtures
 scripts/*.html
 *.md
+# 2026-12-19 小欧 - 生成物不参与格式门禁: 由 frontend/scripts/gen-bg-task-contract.py 从后端真源产出,
+#   手改格式会被下次生成覆盖并与 --check 不一致
+src/services/api/bgTaskContract.generated.ts
 test-results
