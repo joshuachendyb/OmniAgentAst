@@ -126,6 +126,13 @@ RESULT_DEFAULT_KEYS: Dict[str, Tuple[str, ...]] = {
     KIND_DELEGATE: ("summary",),
 }
 
+#: result 缺省条目的中文显示名(键→名, 与生产者 field() 命名同源: shell ref="输出文件"/summary="摘要",
+#: delegate summary="摘要"); 未列键沿用键名, 前端不再回退英文。消费方 task_hub._default_result 单点。 — 小欧-2026-12-19
+RESULT_DEFAULT_NAMES: Dict[str, str] = {
+    "ref": "输出文件",
+    "summary": "摘要",
+}
+
 #: 子集守恒: 缺省键须在 result 白名单内、展示键须在 runtime 白名单内, 漂移在导入期大声失败 — 小欧-2026-12-16
 assert all(set(keys) <= RESULT_PAYLOAD_KEYS[kind] for kind, keys in RESULT_DEFAULT_KEYS.items())
 assert all(keys <= RUNTIME_PAYLOAD_KEYS[kind] for kind, keys in RUNTIME_DISPLAY_KEYS.items())

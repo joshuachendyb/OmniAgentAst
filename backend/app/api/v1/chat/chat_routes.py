@@ -378,7 +378,8 @@ def get_bg_task_result(task_key: str):
     """展开态结果采样(/current 的展开兄弟): 与 current 同口径返回运行态对象(data), 禁平摊 payload 字段。
 
     终态并列 payload.result(取台账条目表, 与 task_ended.payload.result 同形); 运行期与 /current 相同。
-    delegate 摘要缺条目时补空摘要; 不重复注入 status(runtime 已有)。只读, 无台账 data=None。"""
+    缺省条目中文名由 task_hub._default_result 按 RESULT_DEFAULT_NAMES 单源给出, 本端点不再补名。
+    不重复注入 status(runtime 已有)。只读, 无台账 data=None。"""
     from app.services.task.task_hub import hub
     from app.utils.response_utils import api_success
     state = hub.current(task_key)
@@ -387,8 +388,6 @@ def get_bg_task_result(task_key: str):
     rec = hub.describe(task_key) or {}
     payload = dict(state.get("payload") or {})
     result = dict(rec.get("result") or {})
-    if state.get("kind") == "delegate":
-        result.setdefault("summary", {"name": "摘要", "value": ""})
     payload["result"] = result
     state = {**state, "payload": payload}
     return api_success(data=state)

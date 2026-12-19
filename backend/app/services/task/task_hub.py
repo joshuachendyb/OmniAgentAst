@@ -94,21 +94,23 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     NESTED_RUNTIME_KEYS,
     REASONS,
     RESULT_DEFAULT_KEYS,
+    RESULT_DEFAULT_NAMES,
     RESULT_PAYLOAD_KEYS,
     RUNTIME_DISPLAY_KEYS,
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
     TERMINAL,
 )
-from app.services.task.task_payload import plain, validate_entry
+from app.services.task.task_payload import field as payload_field, validate_entry
 from app.utils.background_tasks import spawn_bg
 
 # 配额默认/僵尸上限/取消意图 TTL/指标环上限/心跳缺省下限均已收口至 task_constant(2026-12-13), 本模块导入复用
 
 
 def _default_result(kind: str) -> Dict[str, Any]:
-    """登记/终态 result 槽缺省条目: 按 kind 只给白名单内有意义的键, 空串占位(无机器值)。"""
-    return {key: plain("") for key in RESULT_DEFAULT_KEYS.get(kind, ("summary",))}
+    """登记/终态 result 槽缺省条目: 按 kind 只给白名单内有意义的键, 空串占位(无机器值), 中文名走 RESULT_DEFAULT_NAMES 单源。"""
+    return {key: payload_field(RESULT_DEFAULT_NAMES.get(key, key), "")
+            for key in RESULT_DEFAULT_KEYS.get(kind, ("summary",))}
 
 
 @dataclass
