@@ -3,8 +3,8 @@
 **创建时间**: 2026-09-23 14:19:12
 **编写人**: 小欧
 **维护人**: 小欧
-**最后更新时间**: 2026-12-02 22:24:46
-**最近更新**: 2026-12-02 22:24:46 小欧 新增 §六 memory 特征层，登记 MemoryContentCell（两表内容列复用）；原 §六/§6.1/§6.2 顺延为 §七/§7.1/§7.2
+**最后更新时间**: 2026-12-19 16:37:50
+**最近更新**: 2026-12-19 16:37:50 小欧 补登 toast 令牌组与页面浮层尺寸常量族（Size.TOAST_*、CHAT_TIER/CHAT_POPOVER、各页 *PopoverSizes、HITL_TOKENS），settingsModalWidth 改四档；订正 FontSize/FontFamily 陈旧登记
 
 ---
 
@@ -53,11 +53,12 @@
 |--------|------|------|--------|
 | `Colors` | 色板唯一源（TEXT 五档灰/BG/BORDER/PRIMARY/ERROR_BG 等）；禁硬编码色值 | — | 对象 |
 | `Spacing` | 间距唯一源（XS=4/SM=6/MD=8/LG=12/XL=16）；禁裸数字间距 | — | 对象 |
-| `FontSize` | 字号两档（PRIMARY=14/SECONDARY=12/SMALL=11）；禁 13 等中间档 | — | 对象 |
+| `FontSize` | 字号档（TITLE=20/HEADING=18/SUBHEAD=16/PRIMARY=14/SECONDARY=12/SMALL=11/CAPTION=10/CODE=12）；禁 13 等中间档 | — | 对象 |
 | `FontWeight` | 字重（BOLD/REGULAR 等） | — | 对象 |
 | `Radius` | 圆角（SM=4/LG=8 等） | — | 对象 |
 | `BorderWidth` | 边框宽度 | — | 对象 |
-| `FontFamily` | 等宽字体族（MONO，代码/路径/技术文本；收敛目标，存量 5 处待统一）— 小欧 2026-10-05 | — | 对象 |
+| `FontFamily` | 等宽字体族（MONO 指向 CSS 变量 `--font-mono`，字体栈内容唯一真源在 index.css `:root`；2026-10-22 已收敛完成） | — | 对象 |
+| `Size` | 尺寸令牌组（浮层/面板宽高与全局 toast：`TOAST_TOP=24`/`TOAST_MAX_W=320`/`TOAST_SHADOW`/`TOAST_LINE_HEIGHT=20`/`TOAST_PAD_BLOCK=10` 等；`--toast-*` CSS 变量唯一真源，index.css 只消费变量） | — | 对象 |
 | `stepMargin` | 步骤间距（compact 区分） | compact: boolean | string |
 | `isValidStepType` / `getAllStepTypes` | 步骤类型守卫/全量 | stepType | boolean / StepType[] |
 | `getStepLabel` / `getStepPriority` / `getStepLayout` | 步骤标签/优先级/布局 | stepType | string / StepPriority / LayoutMode |
@@ -74,7 +75,7 @@
 | `settingsSpacing` | 设置页间距（复用 Spacing + pagePadding=16/rowHeight=44/labelWidth=180） | — | 对象 |
 | `settingsRadius` | 设置页圆角（复用 Radius） | — | 对象 |
 | `settingsControl` | 控件宽度族（inputWidth 等统一 180；apiKeyWidth/baseUrlWidth=360；actionBtnWidth=120[65]） | — | 对象 |
-| `settingsModalWidth` | 弹窗宽度三档（confirm=480/form=520/display=800） | — | 对象 |
+| `settingsModalWidth` | 弹窗宽度四档（confirm=480/form=520/workspace=640/display=800；workspace 唯一消费方 SessionWorkspacePanel.tsx:509） | — | 对象 |
 | `settingsRowStyle` | 行容器样式单点（SettingRow/ProviderConfig/ModelParams/AddParamForm 四处复用） | — | CSSProperties |
 | `settingsLabelStyle` | 行 label 样式单点（宽 180/14 号/常规字重） | — | CSSProperties |
 | `settingsRowLayout` | 行布局常量（display/align/minHeight/labelWidth） | — | 对象 |
@@ -202,6 +203,17 @@
 | `STALE_CYCLES` / `ARIA_SUMMARY_MAX` / `subscribeFreshTick` | 常量与秒拍单源：STALE_CYCLES=3 失联判定拍数（store sweep 与迟滞分母共用）；ARIA_SUMMARY_MAX=80 读屏摘要上限（图标 aria 与浮层 dialog aria 共用）；subscribeFreshTick 共享 1s 秒拍（全站单 interval，图标档位与序号角标同拍同相订阅，末订阅者退订即停表） — 小欧-2026-12-17 | 常量 / fn | 常量 / 退订函数 |te: string, stale?: boolean | string |
 | `labelEntries` / `entryValue` / `entryName` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entryName` 取条目显示名（name 缺省用键名）；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取条目 name — 小欧-2026-12-16 | entries / label | 各条目读视图 / boolean |
 
+### 1.15 页面浮层尺寸常量族（按页面归拢，各域唯一出处）
+
+| 文件 | 导出名 | 功能 |
+|------|--------|------|
+| `features/chat/constants/chatPopoverSizes.ts` | `CHAT_TIER` / `CHAT_POPOVER` | 会话页浮层宽度五档（T200=280/T300=360/T400=460/T500=560/T700=720，百位为档名不代表数值）与各浮层/面板宽高；`QUESTION_CARD_W=520` 为与 HITL 同宽定案例外（脱档，改宽须双改）；`FILE_DRAWER_NAV_W=189`（W=105+14K，K=6） |
+| `features/settings2/constants/settingsPopoverSizes.ts` | `SETTINGS_POPOVER` | 设置页 Tip 宽（440/380） |
+| `pages/History/constants/historyPopoverSizes.ts` | `HISTORY_POPOVER` | 历史页清理弹窗宽 560/按钮宽 140 |
+| `features/memory/constants/memoryPopoverSizes.ts` | `MEMORY_POPOVER` | 记忆页编辑弹窗宽 640（详情抽屉仍走 memoryTokens） |
+| `features/files/constants/filesPopoverSizes.ts` | `FILES_POPOVER` | 文件页说明卡最大宽 560 |
+| `components/constants/commonPopoverSizes.ts` | `COMMON_POPOVER` | 全局组件浮层（快捷指令弹窗 600/通知面板 240） |
+
 ---
 
 ## 二、服务层（src/services/）
@@ -286,7 +298,7 @@
 | `ShortcutPanel` | 快捷指令面板 | ShortcutPanel/ |
 | `Layout` | 布局壳 | Layout/ |
 | `HealthCheck` | 健康检查 | HealthCheck/ |
-| `AuthorizationModal` | 授权弹窗 | AuthorizationModal/ |
+| `AuthorizationModal` | 授权弹窗（宽度 520 由 `HITL_TOKENS.MODAL_WIDTH` 单源，与问询浮层 `CHAT_POPOVER.QUESTION_CARD_W` 同宽定案） | AuthorizationModal/ |
 | `CountdownRing` | 倒计时环（自绘 SVG：`<circle>` + strokeDasharray 算弧长，中心数字+「秒」绝对定位压在环心）。直径/环宽/字色/字重全取本项目令牌，不用 UI 库的 `size/strokeWidth/format` 派生；环色三档 主色→将到点橙→临近红（≤3s 数字同步脉冲）；盒子尺寸即直径，行内不需贴边补偿。HITL 授权弹窗（44）与 question 问询浮层（40）共用，只按直径分叉 — 商量 2026-11-18 | CountdownRing/ |
 | `PanelCard` / `PanelChip` / `PanelRow` / `PanelEmpty` / `PanelIconButton` | 浮层卡片视觉壳族（计划/信任/问询三块浮层共用一套卡片语言）：`PanelCard` 壳（头部 title/meta/actions + 可选 subheader + 内容区 + 脚注，`raised` 自绘边框投影、`plain` 挂在 Popover 内不叠框）+ `PanelChip` 计数胶囊（`tone` 取 `ChipTone` 四档 `primary`/`warning`/`danger`/`default`，底色与字色由档位映射本项目语义色，不接受色名或色值）+ `PanelRow` 列表行（传 `onClick` 才是可点行，`hoverable` 给「行不可点但行内有悬停操作」的浅档底色；**行距唯一归属**是它自己的上下内距，调用方不得再叠 gap）+ `PanelEmpty` 空态文案 + `PanelIconButton` 纯图标按钮（自绘 `<button>`+`forwardRef`，盒高取控件小档 24，悬停底/焦点环走本项目色值，不用 UI 库按钮的缺省派生）。只收敛**视觉**，业务由调用方注入 — 商量 2026-11-18 | PanelCard/ |
 
@@ -463,3 +475,4 @@ const myIsCapsDirty = (a: string[], b: string[]) =>
 | v1.22 | 2026-12-12 10:04:00 | §1.14 新登记推理档位四值表单源 `REASONING_EFFORTS` 与后台任务状态单源 `bgTaskTone/bgTaskColor/BG_STATE_LABEL`（胶囊/浮层/工具行三消费面共用，paused=已暂停） | 小欧 |
 | v1.23 | 2026-12-17 | §1.14 补登 `bgTaskBadgeColor`（序号角标底色单源，终态/暂停优先于 stale）与 `entryName`（条目显示名读口） | 小欧 |
 | v1.24 | 2026-12-17 | §1.14 补登新鲜度体系单源（`bgTaskFreshAnchorMs`/`freshTierOf`/`FRESH_CRITICAL_RATIO`/`BgFreshTier`/`STALE_CYCLES`/`ARIA_SUMMARY_MAX`/`subscribeFreshTick`），`bgTaskBadgeColor` 签名补 critical 档 | 小欧 |
+| v1.25 | 2026-12-19 16:37:50 | 补登 toast 令牌组（`Size.TOAST_TOP/MAX_W/SHADOW/LINE_HEIGHT/PAD_BLOCK`，`--toast-*` CSS 变量唯一真源）与 §1.15 页面浮层尺寸常量族（`CHAT_TIER`/`CHAT_POPOVER`、`SETTINGS_POPOVER`、`HISTORY_POPOVER`、`MEMORY_POPOVER`、`FILES_POPOVER`、`COMMON_POPOVER`）；`settingsModalWidth` 改四档（含 workspace=640）；`AuthorizationModal` 补 `HITL_TOKENS`；订正 `FontSize`/`FontFamily` 陈旧登记 | 小欧 |

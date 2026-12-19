@@ -39,7 +39,6 @@ const MODE_DESC: Record<RoutingMode, string> = {
 // 宽度与小号「附件」按钮视觉等宽: Select 文本 28 + 箭头 12 + 内距 7×2 + 边框 2 ≈ 66
 const PICKER_W = 66;
 // 浮层内容限宽(px): 与同区「附件」提示卡同口径, 避免长短不一的 tip 宽度
-const TIP_MAX_W = CHAT_POPOVER.TIP_MAX_W;
 
 interface RoutingModePickerProps {
   value: RoutingMode;
@@ -57,7 +56,7 @@ export function RoutingModePicker({
   const modeTip = (
     <div
       style={{
-        maxWidth: TIP_MAX_W,
+        maxWidth: CHAT_POPOVER.TIP_MAX_W,
         display: 'flex',
         flexDirection: 'column',
         gap: Gap.STACK,

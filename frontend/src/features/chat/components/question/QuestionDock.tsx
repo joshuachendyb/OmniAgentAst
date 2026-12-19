@@ -45,12 +45,10 @@ import { QuestionCustomInput } from './QuestionCustomInput';
 import { QuestionOption } from './QuestionOption';
 
 /**
- * 浮层宽度 —— 500 档(CHAT_TIER.T500=560, 2026-12-19 宽度分档归拢; 原 520 与 HITL 同宽的产品定宽随本次归档调整):
- * 问询与授权同属「停下来问人一句」面板族, 500 档内与长文本浮层同宽, 选项描述少折一行。
+ * 浮层宽度直引 CHAT_POPOVER.QUESTION_CARD_W(520 与 HITL 同宽定案, 脱档例外; 见常量表注释)。
  * 浮层不得通栏: 原实现跟着输入行 left:0/right:0 拉满整个会话列(实测 826), 宽屏下读成一条横幅,
- * 选项行被拉长后失去节奏; 窄视口由 90vw 兜底收缩。 — 商量 2026-11-18 / 小欧 2026-12-19 订正
+ * 选项行被拉长后失去节奏; 窄视口由 90vw 兜底收缩。 — 商量 2026-11-18
  */
-const CARD_W = CHAT_POPOVER.QUESTION_CARD_W;
 
 interface QuestionDockProps {
   controller: QuestionDockController;
@@ -323,7 +321,7 @@ export function QuestionDock({ controller }: QuestionDockProps) {
       className="question-dock"
       tabIndex={0}
       // 宽度只在本层收敛(锚点容器仍是整行), 卡片左缘与输入框左缘同一轴线
-      style={{ width: CARD_W, maxWidth: '90vw' }}
+      style={{ width: CHAT_POPOVER.QUESTION_CARD_W, maxWidth: '90vw' }}
       onKeyDown={minimized ? undefined : handleKeyDown}
     >
       {card}

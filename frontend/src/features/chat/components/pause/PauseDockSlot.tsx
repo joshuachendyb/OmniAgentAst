@@ -1,5 +1,5 @@
 // 2026-11-19 小欧 - 人工暂停小浮层: 明确"用户点了暂停按钮"并计时, 停靠 taskinfo 徽条上方
-// 设计: 与 question/授权浮层同族(停下来等人), 但只是一条紧凑小条(非 520 大卡), 不阻断操作;
+// 设计: 与 question/授权浮层同族(停下来等人), 但只是一条紧凑小条(非问询/授权的 520 大卡), 不阻断操作;
 //   显示条件 = agent 真挂起(status=paused) 且 无 HITL/question 弹窗(hasPendingInteraction=false) → 必是手动暂停。
 //   倒计时读 paused 帧的 backend_timeout(后端 config 单一真源), 与 question/授权浮层同范式。
 import React, { useEffect, useMemo, useRef, useState } from 'react';

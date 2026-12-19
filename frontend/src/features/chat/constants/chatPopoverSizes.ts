@@ -2,33 +2,33 @@
 // 编辑历史: 2026-12-19 小欧 - 宽度分档: 新增 CHAT_TIER 六档(280/360/460/560/640/720), 各字段改引用档位;
 //   数值变化四处: 总结240→280、后台320→360、事件480→460、信任384→360, 问询520→560(500档)
 // 编辑历史: 2026-12-19 小欧 - 新增 FILE_DRAWER_NAV_W(120): 附件抽屉左栏宽由 176 收窄(标签实际需 ~96px) — 小欧-2026-12-19
+// 编辑历史: 2026-12-19 小欧 - 档位收口: 删 T600(五档在用)、QUESTION_CARD_W 直写 520 与 HITL 同宽脱档、FILE_DRAWER_NAV_W 120→189(W=105+14K,K=6, 收藏行与合集行固定件已计入)、删 PARAMS_PANEL_MIN_W/MAX_W 两字段(参数浮层宽改直读 CHAT_TIER.T400/T700) — 小欧-2026-12-19
 /**
  * 会话页浮层/面板尺寸常量 —— 本页所有 popover/drawer/面板的宽高集中于此, 禁止各组件再写裸数字或局部常量。
- * 宽度按 CHAT_TIER 六档归拢(见下), 高度字段保持收集前原值; 最小宽下限(260)为例外不进档。
+ * 宽度按 CHAT_TIER 五档归拢(见下), 高度字段保持收集前原值; 最小宽下限(260)为例外不进档。
  * 源: ContextOverviewCard / QuestionDock / BgBasePopover / FileDrawer / PreviewDrawer / ModelPicker /
  *   InputHistoryPanel / ShortcutHelp / RoutingModePicker / GeneratedMediaView / TaskInfoBar / ScheduleCard / TrustPanel。
  */
 import { Size } from '@/utils/stepStyles';
 
 /**
- * 宽度档位(按百位命名, 值是该档代表宽) — 小欧 2026-12-19
+ * 宽度档位(按百位命名, 值是该档代表宽; 五档在用) — 小欧 2026-12-19
  * 选档原则: 取成员上限不低于现状(除 ±40 以内可接受收敛); 400/700 档与全站 Size 参数令牌同源。
- * 200档=短Tooltip / 300档=清单键值行 / 400档=事件句与参数下限 / 500档=长文本与媒体 / 600档=预留宽媒体双列 / 700档=抽屉与参数上限。
+ * 200档=短Tooltip / 300档=清单键值行 / 400档=事件句与参数下限 / 500档=长文本与媒体 / 700档=抽屉与参数上限。
  */
 export const CHAT_TIER = {
   T200: 280,
   T300: 360,
   T400: Size.PARAMS_PANEL_MIN_W, // 460, 实测下限与档位同值, 单源
   T500: 560,
-  T600: 640,
   T700: Size.PARAMS_PANEL_MAX_W, // 720, 实测上限与档位同值, 单源
 } as const;
 
 export const CHAT_POPOVER = {
   /** 上下文概览浮层宽(500档) — 摘要 2048 字符需宽栏 */
   CONTEXT_CARD_W: CHAT_TIER.T500,
-  /** 问询面板宽(500档; 原 520 与 HITL 同宽, 本次归档后 560) */
-  QUESTION_CARD_W: CHAT_TIER.T500,
+  /** 问询面板宽 520 直写(与 HITLModalShell.MODAL_WIDTH 同宽定案, 脱档例外, 改宽须双改) */
+  QUESTION_CARD_W: 520,
   /** 后台任务详情浮层最大宽(300档; 原 320) */
   BG_TASK_MAX_W: CHAT_TIER.T300,
   /** 后台任务详情浮层最大高(原 BgBasePopover min(70vh,520px)) */
@@ -36,8 +36,8 @@ export const CHAT_POPOVER = {
   BG_TASK_MAX_H_PX: 520,
   /** 附件抽屉宽(700档) */
   FILE_DRAWER_W: CHAT_TIER.T700,
-  /** 附件抽屉左栏宽(由 176 收窄; 标签最长 5 字≈70px+内边距 22px, 120px 含呼吸位, 长合集名省略号兜底) */
-  FILE_DRAWER_NAV_W: 120,
+  /** 附件抽屉左栏宽 189(公式 W=105+14K, K=6; 收藏行与合集行固定件已计入, 长合集名省略号+title 兜底) */
+  FILE_DRAWER_NAV_W: 189,
   /** 附件抽屉内容滚动区高(原 maxHeight:220/440) */
   FILE_DRAWER_SCROLL_H: 220,
   FILE_DRAWER_SCROLL_H_LG: 440,
@@ -63,10 +63,6 @@ export const CHAT_POPOVER = {
   EVENT_CARD_W: CHAT_TIER.T400,
   /** 执行计划浮层宽(300档; 原 30×字号≈360) */
   SCHEDULE_CARD_W: CHAT_TIER.T300,
-  /** 信任清单浮层宽(300档; 原 32×字号≈384) */
+  /** 信任清单浮层宽(300档) */
   TRUST_CARD_W: CHAT_TIER.T300,
-  /** 参数浮层最小宽(400档, 与全站 Size.PARAMS_PANEL_MIN_W 同源同值) */
-  PARAMS_PANEL_MIN_W: CHAT_TIER.T400,
-  /** 参数浮层最大宽(700档, 与全站 Size.PARAMS_PANEL_MAX_W 同源同值) */
-  PARAMS_PANEL_MAX_W: CHAT_TIER.T700,
 } as const;

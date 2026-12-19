@@ -156,7 +156,6 @@ import { ContextOverviewCard } from './ContextOverviewCard';
 //   2026-10-29 小欧 - 位2与事件浮层宽度拆分(原共用 LIVE_META_MAX_W): 位2截断恢复 20 汉字宽(240px);
 //   事件浮层独立用 EVENT_CARD_W=40 汉字宽(480px) + 文本折行不截断, 两处各管各的 — 小欧-2026-10-29
 const LIVE_META_MAX_W = 19 * FontSize.SECONDARY; // 位3动态状态截断: 19 汉字宽 ≈ 228px — 商量-2026-11-24
-const EVENT_CARD_W = CHAT_POPOVER.EVENT_CARD_W; // 事件浮层宽: 40 汉字宽 ≈ 480px
 
 // 2026-10-04 小欧: 分隔点与轮/步两段共用样式(DRY, 原为 5 份逐字重复的对象字面量);
 //   点用淡蓝 BORDER.ACCENT(明显但不抢, 避开绿=成功/红=失败语义色), 字符取真圆点"•"、字号 SECONDARY,
@@ -647,7 +646,7 @@ const TaskInfoBar: React.FC<TaskInfoBarProps> = ({
             placement="topRight"
             cardId="taskinfo-events-card"
             ariaLabel="事件序列"
-            cardStyle={{ width: EVENT_CARD_W, maxWidth: '90vw' }}
+            cardStyle={{ width: CHAT_POPOVER.EVENT_CARD_W, maxWidth: '90vw' }}
             content={eventsTimeline} // 6.5.3.10 移入: role="log" + aria-live + maxHeight 40vh 内滚
           >
             <span style={{ fontSize: FontSize.CAPTION }}>

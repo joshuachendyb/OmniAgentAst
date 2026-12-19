@@ -45,8 +45,6 @@ import {
 
 import { FloatingEntry } from './FloatingEntry';
 
-const CARD_W = CHAT_POPOVER.SCHEDULE_CARD_W; // 30 汉字宽 ≈ 360px
-
 interface ScheduleCardProps {
   /** 2026-11-19 小欧: schedule notice 写入 store 的清单(TaskInfoBar 传 store.scheduleList) */
   list: ScheduleItem[] | null;
@@ -241,7 +239,7 @@ export function ScheduleCard({ list, compact }: ScheduleCardProps) {
       placement="topLeft"
       cardId="taskinfo-schedule-card"
       ariaLabel="执行计划"
-      cardStyle={{ width: CARD_W, maxWidth: '90vw' }}
+      cardStyle={{ width: CHAT_POPOVER.SCHEDULE_CARD_W, maxWidth: '90vw' }}
       content={content}
     >
       <span

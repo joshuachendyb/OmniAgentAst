@@ -29,8 +29,6 @@ interface InputHistoryPanelProps {
 }
 
 // 面板宽 360px: 容纳最长常用的单行命令且不撑破窄屏; 高 360px: 约 8 条, 再多交给内部滚动
-const PANEL_W = CHAT_POPOVER.INPUT_HISTORY_PANEL_W;
-const PANEL_MAX_H = CHAT_POPOVER.INPUT_HISTORY_PANEL_MAX_H;
 
 const sectionHead: React.CSSProperties = {
   display: 'flex',
@@ -85,8 +83,8 @@ const InputHistoryPanel: React.FC<InputHistoryPanelProps> = ({
     <div
       className="panel-scroll"
       style={{
-        width: PANEL_W,
-        maxHeight: PANEL_MAX_H,
+        width: CHAT_POPOVER.INPUT_HISTORY_PANEL_W,
+        maxHeight: CHAT_POPOVER.INPUT_HISTORY_PANEL_MAX_H,
         overflowY: 'auto',
         // 两个分组(草稿/最近提交)之间的距离由父容器 gap 唯一承担
         display: 'flex',

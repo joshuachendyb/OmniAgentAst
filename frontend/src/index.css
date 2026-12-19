@@ -58,59 +58,78 @@
  *   统一错误/警告提示弹出框距顶 24px、最大宽 480px(与中档浮层同宽, 长文案不撑满视口) — 小欧-2026-12-19 */
 /* 编辑历史: 2026-12-19 小欧 - 三堂会审整改 toast 覆盖: 选择器加 body 前缀提特异性(antd cssinjs 后注入, 同特异性平局会输)、
  *   padding 目标由 notice 改 wrapper(antd padding 在 wrapper 上, 误打 notice 会叠双层)、变量加兜底值 — 小欧-2026-12-19 */
+/* 编辑历史: 2026-12-19 小欧 - toast 覆盖全量变量化: wrapper 去 text-align 改 content 左对齐(居中卡片内文本左对齐); top/最大宽/背景/边框/圆角/双层阴影/文字色/字号/行高/两层 padding/图标 margin 与字号/四档图标色全部改消费 --toast-* 变量(去 fallback, 值由 main.tsx 注入, 唯一真源 stepStyles); 覆盖清单注释改如实列举被覆盖项与沿用 antd 的继承项 — 小欧-2026-12-19 */
 :root {
   --font-mono:
     'Sarasa Mono SC', 'Sarasa Mono TC', 'Cascadia Mono', Consolas, Menlo,
     monospace;
-  /* toast 令牌 --toast-top/--toast-max-w 由 main.tsx 从 stepStyles.Size 注入(唯一真源在 TS, 此处只留位不写值) — 小欧 2026-12-19 */
+  /* toast 令牌 --toast-* 全组由 main.tsx 从 stepStyles 注入(唯一真源在 TS, CSS 只消费不写值) — 小欧 2026-12-19 */
 }
 
 /* ============================================================
    全局 toast(message)弹出框规范 — 小欧 2026-12-19
-   分工: 时长/同屏数量在 services/error/handler.ts UI_CONFIG;
-        位置/宽度在 stepStyles.Size(TOAST_TOP=24/MAX_W=320) 经 main.tsx 注入变量;
-        本块把 antd message 的库默认规格全部换成项目设计令牌(不拿库默认当标准)。
-   antd 默认被覆盖项: top=8px(过贴顶) / 文字色=antD colorText / 圆角=8px / 阴影=antD boxShadow /
-        图标色=antD 五档 / 通知区 padding=8px / 字号=antD fontSizeLG / textAlign:center。
+   分工: 同屏数量 maxCount=3 由 main.tsx 的 AntdApp message 配置与 bridge.ts 静态实例
+        各配一次(同一份全局数); 时长在 services/error/handler.ts UI_CONFIG 按长派生;
+        本块位置/宽度/外观全部消费 --toast-* 变量(值唯一真源 stepStyles, 经 main.tsx 注入)。
+   本块覆盖(库默认规格全部换项目令牌): top / max-width / wrapper padding /
+        content padding(纵10横16) / 背景 / 边框 / 圆角 / 双层阴影 / 文字色 / 字号 / 行高 /
+        文本左对齐(content text-align:left) / 图标 margin 与字号 / 四档图标色。
+   沿用 antd 不覆盖: holder 定位与居中机制 / pointer-events / 入场动画。
+        (居中由 holder 机制承担, 本块只左对齐卡片内文本, 不动卡片居中。)
+   不支持 pure-panel 变体(pure 面板结构不同, 本块选择器不命中)。
    ============================================================ */
 body .ant-message {
-  top: var(--toast-top, 24px);
+  top: var(--toast-top);
 }
 body .ant-message .ant-message-notice-wrapper {
-  padding: 8px; /* = Spacing.MD, 通知区上下留白(antd padding 在 wrapper 上, 不打 notice 防双层) */
-  text-align: left; /* antd 默认 center, 长文案左对齐才符合阅读习惯 */
+  padding: var(
+    --toast-wrapper-pad
+  ); /* = Spacing.MD, 通知区留白(antd padding 在 wrapper 上, 不打 notice 防双层) */
 }
 body .ant-message .ant-message-notice-content {
-  max-width: var(--toast-max-w, 320px);
-  padding: 10px 16px; /* 纵向贴合行高、横向 Spacing.XL, 替 antd 动态 contentPadding */
-  background: #ffffff; /* = Colors.BG.PRIMARY */
-  border: 1px solid #f0f0f0; /* = Colors.BORDER.LIGHT, 白底浅框与页面浅卡片同语言 */
-  border-radius: 6px; /* = Radius.DEFAULT, 替 antd borderRadiusLG=8 */
-  box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.12),
-    0 6px 16px rgba(0, 0, 0, 0.08); /* 两层柔和阴影, 替 antd 默认重阴影 */
-  color: #595959; /* = Colors.TEXT.PRIMARY */
-  font-size: 14px; /* = FontSize.PRIMARY, 替 antd fontSizeLG=18 */
-  line-height: 20px; /* 字号+6, 项目行高节奏 */
+  max-width: var(--toast-max-w);
+  padding: var(--toast-pad-block) var(--toast-pad-inline); /* 纵向贴合行高(TOAST_PAD_BLOCK)、横向 Spacing.XL, 替 antd 动态 contentPadding */
+  background: var(--toast-bg); /* = Colors.BG.PRIMARY */
+  border: var(--toast-border-w) solid var(--toast-border); /* = BorderWidth.THIN + Colors.BORDER.LIGHT, 白底浅框与页面浅卡片同语言 */
+  border-radius: var(
+    --toast-radius
+  ); /* = Radius.DEFAULT, 替 antd borderRadiusLG=8 */
+  box-shadow: var(
+    --toast-shadow
+  ); /* 双层柔和阴影 Size.TOAST_SHADOW, 替 antd 默认重阴影 */
+  color: var(--toast-color); /* = Colors.TEXT.PRIMARY */
+  font-size: var(
+    --toast-font-size
+  ); /* = FontSize.PRIMARY, 替 antd fontSizeLG=16 */
+  line-height: var(
+    --toast-line-height
+  ); /* = Size.TOAST_LINE_HEIGHT, 字号+6 项目行高节奏 */
+  text-align: left; /* 居中卡片内文本左对齐(antd 默认 center, 长文案左对齐才符合阅读习惯) */
   white-space: normal;
   word-break: break-word;
 }
 body .ant-message .ant-message-notice-content .anticon {
-  margin-right: 8px; /* = Spacing.MD, 替 antd marginXS=8 同值但显式 */
-  font-size: 16px; /* icon 与 14px 文字协调, 替 antd fontSizeLG=18 */
+  margin-right: var(
+    --toast-icon-margin
+  ); /* = Spacing.MD, 替 antd marginXS=8 同值但显式归令牌 */
+  font-size: var(
+    --toast-icon-size
+  ); /* = FontSize.SUBHEAD, icon 与 14px 文字协调, 替 antd fontSizeLG=16 */
 }
 body .ant-message .ant-message-success .anticon {
-  color: #52c41a; /* = Colors.SUCCESS */
+  color: var(--toast-icon-success); /* = Colors.SUCCESS */
 }
 body .ant-message .ant-message-error .anticon {
-  color: #ff4d4f; /* = Colors.ERROR */
+  color: var(--toast-icon-error); /* = Colors.ERROR */
 }
 body .ant-message .ant-message-warning .anticon {
-  color: #fa8c16; /* = Colors.WARNING_BRIGHT(亮警告, 白底醒目且不刺眼) */
+  color: var(
+    --toast-icon-warning
+  ); /* = Colors.WARNING_BRIGHT(亮警告, 白底醒目且不刺眼) */
 }
 body .ant-message .ant-message-info .anticon,
 body .ant-message .ant-message-loading .anticon {
-  color: #096dd9; /* = Colors.INFO */
+  color: var(--toast-icon-info); /* = Colors.INFO */
 }
 
 /* 全局样式：仅保留盒模型，不覆盖 AntD reset.css（避免全站 Card/Settings 被击穿） */

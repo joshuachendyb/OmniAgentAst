@@ -19,6 +19,7 @@
 // 2026-11-22 商量 - 方案B 折行: 信任路径原单行省略号(nowrap+ellipsis)仍会截掉长路径尾部,
 //   用户反馈无法辨认完整路径; 改允许折行(去 nowrap/overflow/textOverflow, 加 wordBreak:break-all),
 //   任意长路径完整多行展示; PanelRow 为 flex-start + 撤销 ✕ 绝对定位垂直居中, 多行折行布局兼容 — 商量-2026-11-22
+// 编辑历史: 2026-12-19 小欧 - 浮层宽删本地别名改直引 CHAT_POPOVER.TRUST_CARD_W(判语义档位, 不写像素近似数) — 小欧-2026-12-19
 /**
  * TrustPanel - 会话信任清单入口(集成于 TaskInfoBar 右组)
  *
@@ -54,8 +55,6 @@ import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { Gap, LineHeight } from '@/theme/spacing';
 import { CONTROL_HEIGHT_SM } from '@/theme/controlScale';
 import { FloatingEntry } from '../taskinfo/FloatingEntry';
-
-const CARD_W = CHAT_POPOVER.TRUST_CARD_W; // 32 汉字宽 ≈ 384px
 
 /**
  * 撤销 ✕ 的站位宽(= 控件小档盒宽 24)。
@@ -151,7 +150,7 @@ const TrustPanel: React.FC<TrustPanelProps> = ({ sessionId, compact }) => {
       placement="topRight"
       cardId="taskinfo-trust-card"
       ariaLabel="会话信任清单"
-      cardStyle={{ width: CARD_W, maxWidth: '90vw' }}
+      cardStyle={{ width: CHAT_POPOVER.TRUST_CARD_W, maxWidth: '90vw' }}
       content={
         <PanelCard
           title="会话信任"

@@ -22,7 +22,8 @@
 //   现瘦扁样式收口为共享样式 theme/thinSwitch.css(.thin-switch 作用域, 设置页/弹窗/通知面板共用), 规格数值以该
 //   CSS 为唯一真源, 令牌已无引用即死代码, 依 YAGNI 删除, 消除"令牌数值 vs CSS 数值"双份记账 — 商量-2026-11-29
 // 2026-12-19 小欧 - settingsModalWidth.workspace 720→640: 事项工作区弹窗过宽(实测路径只占左半, 右侧大片空白),
-//   收窄至 600 档代表值, 路径仍约 70 字符/行, 超长靠折行完整显示 — 小欧-2026-12-19
+//   按路径列实际宽推导: 内容宽 592 − 动作列 104 − 列间距 8 = 路径列 480px, mono 14 西文约 68 字符/行、
+//   CJK 约 34 字符/行, 中文路径靠折行完整显示(不截断) — 小欧-2026-12-19
 import {
   Spacing,
   Radius,
@@ -82,7 +83,8 @@ export const settingsModalWidth = {
   confirm: 480,
   form: 520,
   // 2026-12-19 小欧 - 工作区面板档 720→640: 实测常用路径只占左半宽, 右侧空白压迫且不提供信息;
-  //   640 内容宽约 592 → mono 14 约 70 字符/行, 常见路径仍单行, 超长靠行内折行完整显示。 — 小欧-2026-12-19
+  //   640 内容宽 592 → 路径列 480(扣动作列 104 与列间距 8) → mono 14 西文约 68 字符/行、
+  //   CJK 约 34 字符/行, 中文路径靠行内折行完整显示(不截断)。 — 小欧-2026-12-19
   workspace: 640,
   display: 800,
 } as const;
@@ -93,7 +95,7 @@ export const settingsRowLayout = {
   display: 'flex',
   alignItems: 'center',
   minHeight: settingsSpacing.rowHeight, // 44
-  labelWidth: settingsSpacing.labelWidth, // 132
+  labelWidth: settingsSpacing.labelWidth, // 180
 } as const;
 
 // 2026-09-22 小欧 - DRY：行容器样式单点收口（SettingRow/ProviderConfig/ModelParams 三处复用，改样式只改这一处）

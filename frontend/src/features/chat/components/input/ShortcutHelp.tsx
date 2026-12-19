@@ -65,8 +65,6 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
 ];
 
 // 面板宽/限高: 与历史输入面板同规格(360), 组多时内部滚动, 浮层不撑破窄屏
-const PANEL_W = CHAT_POPOVER.INPUT_HISTORY_PANEL_W;
-const PANEL_MAX_H = CHAT_POPOVER.INPUT_HISTORY_PANEL_MAX_H;
 
 const kbdStyle: CSSProperties = {
   flexShrink: 0,
@@ -89,8 +87,8 @@ const ShortcutHelp: React.FC = () => {
     <div
       className="panel-scroll"
       style={{
-        width: PANEL_W,
-        maxHeight: PANEL_MAX_H,
+        width: CHAT_POPOVER.INPUT_HISTORY_PANEL_W,
+        maxHeight: CHAT_POPOVER.INPUT_HISTORY_PANEL_MAX_H,
         overflowY: 'auto',
         // 分组之间的距离由父容器 gap 唯一承担
         display: 'flex',

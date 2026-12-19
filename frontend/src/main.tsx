@@ -22,6 +22,7 @@
 //      留着即死代码 + 双真源。规范见文档[32]。
 // 编辑历史: 2026-11-13 小欧 - 复核: Tooltip 色值归令牌(裸 '#ffffff'/'#595959' →
 //   Colors.BG.PRIMARY/Colors.TEXT.PRIMARY, 同像素零视觉差)。 — 小欧-2026-11-13
+// 编辑历史: 2026-12-19 小欧 - toast 令牌注入扩展为全部 --toast-* 变量(值取 stepStyles 现成令牌与 Size 三项), 并入根元素存在性守卫内与 createRoot 同守卫(时序仍先于 render); AntdApp 增 message maxCount=3 全局同屏数(top 不走配置仍走 CSS 变量, 避免双头) — 小欧-2026-12-19
 import React, { useMemo } from 'react';
 import ReactDOM from 'react-dom/client';
 import { App as AntdApp, ConfigProvider } from 'antd';
@@ -36,7 +37,14 @@ import './index.css';
 import { setTransportConfig } from './features/chat/streams/chatStreamTransport';
 import { registerSW } from './features/chat/services/pushSubscribe';
 import { API_BASE_URL } from './services/api/client';
-import { Colors, Size } from './utils/stepStyles';
+import {
+  BorderWidth,
+  Colors,
+  FontSize,
+  Radius,
+  Size,
+  Spacing,
+} from './utils/stepStyles';
 import { useAppearancePrefs } from './hooks/useAppearancePrefs';
 // 控件规格唯一真源(文档[32]): 控件高三档 + 圆角三档全部显式下发,
 // 不下发即等于让 antd 用 0.75×/1.25× 派生 21/35 这类非 4px 网格值。
@@ -81,23 +89,38 @@ const RootTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 };
 
-// 2026-12-19 小欧 - toast 位置/宽度令牌注入 CSS 变量: index.css 的 .ant-message 覆盖消费这些变量,
-// 令牌值唯一真源在 stepStyles.Size, CSS 不写死(避免双真源) — 小欧-2026-12-19
-document.documentElement.style.setProperty(
-  '--toast-top',
-  `${Size.TOAST_TOP}px`
-);
-document.documentElement.style.setProperty(
-  '--toast-max-w',
-  `${Size.TOAST_MAX_W}px`
-);
-
 const rootElement = document.getElementById('root');
 if (rootElement) {
+  // toast 令牌分工: 本处把 stepStyles 令牌(Colors/Radius/FontSize/Spacing/BorderWidth
+  // 与 Size 的 TOAST_* 三项)注入为全部 --toast-* CSS 变量，index.css 只消费变量、
+  // 不在本处之外另写数值；唯一真源在 stepStyles，改值只改令牌一处。
+  // 注: 必须注入 documentElement 而非 #root —— antd 静态回落实例的 message holder
+  // 挂在 document.body 下, 不在 #root 子树内, 挂 #root 变量传不到静态 toast — 小欧 2026-12-19
+  const toastStyle = document.documentElement.style;
+  toastStyle.setProperty('--toast-top', `${Size.TOAST_TOP}px`);
+  toastStyle.setProperty('--toast-max-w', `${Size.TOAST_MAX_W}px`);
+  toastStyle.setProperty('--toast-bg', Colors.BG.PRIMARY);
+  toastStyle.setProperty('--toast-border-w', `${BorderWidth.THIN}px`);
+  toastStyle.setProperty('--toast-border', Colors.BORDER.LIGHT);
+  toastStyle.setProperty('--toast-radius', `${Radius.DEFAULT}px`);
+  toastStyle.setProperty('--toast-shadow', Size.TOAST_SHADOW);
+  toastStyle.setProperty('--toast-color', Colors.TEXT.PRIMARY);
+  toastStyle.setProperty('--toast-font-size', `${FontSize.PRIMARY}px`);
+  toastStyle.setProperty('--toast-line-height', `${Size.TOAST_LINE_HEIGHT}px`);
+  toastStyle.setProperty('--toast-pad-block', `${Size.TOAST_PAD_BLOCK}px`);
+  toastStyle.setProperty('--toast-pad-inline', `${Spacing.XL}px`);
+  toastStyle.setProperty('--toast-wrapper-pad', `${Spacing.MD}px`);
+  toastStyle.setProperty('--toast-icon-margin', `${Spacing.MD}px`);
+  toastStyle.setProperty('--toast-icon-size', `${FontSize.SUBHEAD}px`);
+  toastStyle.setProperty('--toast-icon-success', Colors.SUCCESS);
+  toastStyle.setProperty('--toast-icon-error', Colors.ERROR);
+  toastStyle.setProperty('--toast-icon-warning', Colors.WARNING_BRIGHT);
+  toastStyle.setProperty('--toast-icon-info', Colors.INFO);
+
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <RootTheme>
-        <AntdApp>
+        <AntdApp message={{ maxCount: 3 }}>
           <App />
         </AntdApp>
       </RootTheme>

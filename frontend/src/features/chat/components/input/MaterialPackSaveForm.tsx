@@ -8,6 +8,7 @@
 // 编辑历史: 2026-11-07 小欧 注释清理: 去除修复序号/评审引用等过期标识, 注释语义不变 — 小欧-2026-11-07
 // 编辑历史: 2026-11-10 小欧 重构: 限额改由父组件注入(消本地 MAX_ITEMS 双真源), 新增「用途」备注;
 //   默认名改空并按用途强引导(取代「合集-日期」无意义批量名), 达上限时入口置灰并提示 — 小欧-2026-11-10
+// 编辑历史: 2026-12-19 小欧 - 合集名长度前端预校验: 按父组件透传的 limits.max_name 补 Input maxLength 与超长预校验(走既有 showMessage 警告通道, 文案含上限字符数), 上限仍由后端下发单一真源 — 小欧-2026-12-19
 /**
  * MaterialPackSaveForm - 「新建合集」表单
  *
@@ -59,6 +60,13 @@ const MaterialPackSaveForm: React.FC<MaterialPackSaveFormProps> = ({
     const name = formName.trim();
     if (!name) {
       showMessage(ErrorType.WARNING, '请填写合集名称（建议按用途命名）');
+      return;
+    }
+    if (limits && name.length > limits.max_name) {
+      showMessage(
+        ErrorType.WARNING,
+        `合集名最多 ${limits.max_name} 个字符，当前 ${name.length} 个`
+      );
       return;
     }
     if (refs.length === 0) {
@@ -124,6 +132,7 @@ const MaterialPackSaveForm: React.FC<MaterialPackSaveFormProps> = ({
         <Space direction="vertical" size={Spacing.XS} style={{ width: '100%' }}>
           <Input
             autoFocus
+            maxLength={limits?.max_name}
             placeholder="合集名称（必填，如：周报素材）"
             value={formName}
             onChange={(e) => setFormName(e.target.value)}

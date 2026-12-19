@@ -38,6 +38,7 @@
 //   目录产物跳文件页外部目录树、本地文件维持引用/存为附件; 类型标签改用后端 type(不再从 name 切后缀),
 //   只有本地文件才判失效 —— 修公网产物与解压目录在抽屉里恒显「源文件已不存在」。
 // 编辑历史: 2026-12-19 小欧 - 左栏宽 176→120 并归 CHAT_POPOVER.FILE_DRAWER_NAV_W: 标签最长 5 字实际需 ~96px, 收窄后右栏列表多 56px 不再挤截断 — 小欧-2026-12-19
+// 编辑历史: 2026-12-19 小欧 - 左栏截断兜底: 合集名与收藏行补 title 全文悬停(窄栏下长名只显省略号); 重命名 Input 按在域 packLimits.max_name 补 maxLength(后端下发限额, 前端不硬编码字符数) — 小欧-2026-12-19
 
 /**
  * FileDrawer —— 「附件」唯一面板（一个动作：把文件放进本轮；一个仓库：合集）
@@ -1587,6 +1588,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
             </div>
             <div
               style={navItemStyle(source === 'fav')}
+              title={favLabel}
               onClick={() => {
                 setSource('fav');
                 setActivePack(null);
@@ -1607,7 +1609,13 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
                 {`合集 ${packs.length}/${packLimits.max_packs}`}
               </div>
             )}
-            <div className="panel-scroll" style={{ maxHeight: CHAT_POPOVER.FILE_DRAWER_SCROLL_H, overflowY: 'auto' }}>
+            <div
+              className="panel-scroll"
+              style={{
+                maxHeight: CHAT_POPOVER.FILE_DRAWER_SCROLL_H,
+                overflowY: 'auto',
+              }}
+            >
               {packs.length === 0 ? (
                 <div style={{ ...metaStyle, padding: '2px 10px' }}>
                   暂无合集
@@ -1632,6 +1640,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
                   >
                     <FolderOpenOutlined />
                     <span
+                      title={p.name}
                       style={{
                         flex: 1,
                         minWidth: 0,
@@ -1893,7 +1902,13 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
               </div>
             )}
 
-            <div className="panel-scroll" style={{ maxHeight: CHAT_POPOVER.FILE_DRAWER_SCROLL_H_LG, overflowY: 'auto' }}>
+            <div
+              className="panel-scroll"
+              style={{
+                maxHeight: CHAT_POPOVER.FILE_DRAWER_SCROLL_H_LG,
+                overflowY: 'auto',
+              }}
+            >
               {renderRows()}
             </div>
           </div>
@@ -1911,6 +1926,7 @@ const FileDrawer: React.FC<FileDrawerProps> = ({
         <Input
           value={packNameValue}
           autoFocus
+          maxLength={packLimits?.max_name}
           onChange={(e) => setPackNameValue(e.target.value)}
           onPressEnter={() => void doRenamePack()}
         />

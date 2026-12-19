@@ -25,6 +25,7 @@
 // 编辑历史: 2026-11-06 小欧 - 三堂会审(DRY): 新增 errorCodeOf 业务错误码唯一提取(信封 data.error.code),
 //   供 localImport 复用(原手动三层解构且读错信封路径 data.code) — 小欧-2026-11-06
 // 编辑历史: 2026-12-15 小欧 - 新增 ErrorType.FINAL_SUMMARY_FAILED(critical, 终步摘要生成失败固定文案) — 小欧-2026-12-15
+// 编辑历史: 2026-12-19 小欧 - toast 时长收口: UI_CONFIG 删 maxCount 五项与 loading 死字段(同屏数归全局 maxCount=3), 增 maxDuration 四档(error15/warning10/info10/success8); 新增 deriveToastDuration 按字符宽单位派生行数再派生时长(字符串才派生, 非字符串用 base), showMessage 三口/showSuccess/SSE 重试直调统一走派生, showSuccess 与 SSE 重试补 key 与点击关闭 — 小欧-2026-12-19
 /**
  * 统一错误处理中心：分类、提示风格、重试、错误去重。
  *
@@ -43,16 +44,34 @@ import * as ErrorHandlerSelf from './handler';
 // ============================================
 
 /**
- * UI显示配置(时长/同屏数量)。toast 的位置/宽度规范在 index.css 的 .ant-message 覆盖(--toast-top/--toast-max-w),
- * 两处分工: 本表管"显示多久/几条", CSS 管"在哪/多宽" — 小欧 2026-12-19
+ * UI显示配置(时长)。同屏数量由全局 maxCount=3 配置(main.tsx 的 AntdApp message 配置 +
+ * bridge.ts 静态实例各配一次，同一份数)；toast 位置/宽度/外观在 index.css 消费 --toast-* 变量
+ * (值唯一真源 stepStyles)。本表只管"显示多久"，时长按文案长度派生，
+ * 上限 error 15s / warning 10s / info 10s / success 8s — 小欧 2026-12-19
  */
 export const UI_CONFIG = {
-  error: { duration: 5, maxCount: 1 },
-  warning: { duration: 3, maxCount: 3 },
-  success: { duration: 2, maxCount: 1 },
-  info: { duration: 3, maxCount: 3 },
-  loading: { duration: 0, maxCount: 1 },
+  error: { duration: 5, maxDuration: 15 },
+  warning: { duration: 3, maxDuration: 10 },
+  success: { duration: 2, maxDuration: 8 },
+  info: { duration: 3, maxDuration: 10 },
 } as const;
+
+/**
+ * toast 时长按文案长度派生：字符宽单位(CJK 码点>255 计 1、ASCII 计 0.5) →
+ * 行数=max(1,ceil(units/18)) → clamp(base+(lines-1)*1.5, base, maxDuration)。
+ * 仅字符串内容派生，ReactNode 等非字符串跳过用 base。
+ */
+const deriveToastDuration = (
+  content: unknown,
+  base: number,
+  maxDuration: number
+): number => {
+  if (typeof content !== 'string') return base;
+  let units = 0;
+  for (const ch of content) units += ch.charCodeAt(0) > 255 ? 1 : 0.5;
+  const lines = Math.max(1, Math.ceil(units / 18));
+  return Math.min(maxDuration, Math.max(base, base + (lines - 1) * 1.5));
+};
 
 // ============================================
 // 错误类型枚举 - 53种错误类型
@@ -914,7 +933,11 @@ export function showMessage(
     case 'critical':
       getMessage().error({
         content: displayMessage,
-        duration: UI_CONFIG.error.duration,
+        duration: deriveToastDuration(
+          displayMessage,
+          UI_CONFIG.error.duration,
+          UI_CONFIG.error.maxDuration
+        ),
         key: `eh-${errorType}`,
         onClick: () => getMessage().destroy(`eh-${errorType}`),
       });
@@ -922,7 +945,11 @@ export function showMessage(
     case 'warning':
       getMessage().warning({
         content: displayMessage,
-        duration: UI_CONFIG.warning.duration,
+        duration: deriveToastDuration(
+          displayMessage,
+          UI_CONFIG.warning.duration,
+          UI_CONFIG.warning.maxDuration
+        ),
         key: `eh-${errorType}`,
         onClick: () => getMessage().destroy(`eh-${errorType}`),
       });
@@ -931,7 +958,11 @@ export function showMessage(
       if (displayMessage) {
         getMessage().info({
           content: displayMessage,
-          duration: UI_CONFIG.info.duration,
+          duration: deriveToastDuration(
+            displayMessage,
+            UI_CONFIG.info.duration,
+            UI_CONFIG.info.maxDuration
+          ),
           key: `eh-${errorType}`,
           onClick: () => getMessage().destroy(`eh-${errorType}`),
         });
@@ -947,7 +978,13 @@ export function showMessage(
 export function showSuccess(msg: string = '操作成功'): void {
   getMessage().success({
     content: msg,
-    duration: UI_CONFIG.success.duration,
+    duration: deriveToastDuration(
+      msg,
+      UI_CONFIG.success.duration,
+      UI_CONFIG.success.maxDuration
+    ),
+    key: 'eh-success',
+    onClick: () => getMessage().destroy('eh-success'),
   });
 }
 
@@ -1365,7 +1402,16 @@ export function handleSSEError(
     // 2026-08-27 小欧 修复: 无onReconnect时不展示"正在重试"误导文案(实际不会重连)
     if (context.onReconnect) {
       const retryMessage = `正在重试 (${context.reconnectAttempts + 1}/${maxRetries})...`;
-      getMessage().warning(retryMessage);
+      getMessage().warning({
+        content: retryMessage,
+        duration: deriveToastDuration(
+          retryMessage,
+          UI_CONFIG.warning.duration,
+          UI_CONFIG.warning.maxDuration
+        ),
+        key: 'eh-sse-retry',
+        onClick: () => getMessage().destroy('eh-sse-retry'),
+      });
 
       const delay =
         config.retryDelay *
