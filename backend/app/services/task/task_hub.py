@@ -735,8 +735,9 @@ class TaskHub:
     def _runtime_state(self, rec: TaskRecord) -> Dict[str, Any]:
         """统一运行态快照: 恒定外壳 + 单一 payload(判别键=kind)。
 
-        payload 由 adapter 注册的采样回调给; 无回调时恒 None; 采样失败/返回 None 时不覆盖最近快照(保留 rec.runtime_payload), 从未成功才为 None, 不造假。
-        最近快照保留在台账上, 终态后单条只读口仍能返回终态快照。
+        payload 由 adapter 注册的采样回调给, 恒为 {runtime: 最近合法采样或 None} 外壳(仅登记了采样形状的 kind);
+        无回调/采样失败/从未成功时 runtime 为 None, 不造假; 最近成功快照保留在台账上, 终态后单条只读口仍能返回终态快照。
+        未登记采样形状的 kind(chat)整个 payload 为 None, 不造假空槽。
         """
         payload = None
         if rec.sample is not None:

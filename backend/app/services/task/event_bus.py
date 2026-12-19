@@ -21,6 +21,7 @@
 # 2026-12-13 小欧 - 事件名/事实键白名单/必落库集合/保活间隔/队列标记常量收口至 task_constant 单源, 本模块改导入复用(校验逻辑不变)
 # 2026-12-13 小欧 - publish_for_task 形参 payload 改名 extra(实际语义=并入 data 顶层的额外键, HITL 传 {"payload":{...}} 得内容子槽), 消形参名与内容子槽撞义 — 小欧-2026-12-13
 # 2026-12-14 小欧 - 信封校验: 事实键须齐全且不超事实+控制面键(心跳可带 hb_seq); task_ended payload 严格 result/runtime 两槽并校验条目表, 心跳 payload 只允许 runtime
+# 2026-12-19 小欧 - 信封校验补 started/status_changed 槽白名单: started payload 只允许 label 且须为条目表, status_changed payload 必须为空(前端不消费); 原只有 ended/心跳受槽校验, 契约宽于消费面即漂移入口
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -57,6 +58,8 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名�
     EVENT_TASK_ENDED,
     EVENT_TASK_FINAL_SUMMARY,
     EVENT_TASK_HEARTBEAT,
+    EVENT_TASK_STARTED,
+    EVENT_TASK_STATUS_CHANGED,
     FINAL_SUMMARY_STATUSES,
     PERSISTED_EVENT_TYPES,
 )
@@ -85,8 +88,11 @@ def assert_single_worker() -> None:
 
 def validate_event_envelope(event_type: str, data: Any) -> bool:
     """统一信封执法: 业务事件事实键齐全且不超事实+控制面键, payload 为 None/dict;
-    task_ended 的 payload 只含 result/runtime 两子槽且均为条目表; 心跳 payload 只含 runtime。
-    未知事件类型只要求 data 为 dict 且 payload 键(若有)形状合法。 — 小欧-2026-12-14"""
+    task_started 的 payload 只含 label 子槽且为条目表; task_status_changed 的 payload 必须为空
+    (状态变化无附加内容, 前端不消费); task_ended 的 payload 只含 result/runtime 两子槽且均为条目表;
+    心跳 payload 只含 runtime。未知事件类型只要求 data 为 dict 且 payload 键(若有)形状合法。 — 小欧-2026-12-14
+    2026-12-19 小欧 - 补 started/status_changed 槽白名单: 此前仅 ended/心跳受执法, started 可夹带任意
+    子槽而前端只消费 label, status_changed 载荷前端完全不消费, 契约宽于消费面即漂移入口。"""
     if not isinstance(data, dict):
         return False
     fact_keys = EVENT_FACT_KEYS.get(event_type)
@@ -101,6 +107,15 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
         return False
     if event_type == EVENT_TASK_FINAL_SUMMARY:
         if data.get("status") not in FINAL_SUMMARY_STATUSES:
+            return False
+    if event_type == EVENT_TASK_STARTED:
+        if payload is not None:
+            if set(payload.keys()) - {"label"}:
+                return False
+            if payload.get("label") is not None and not validate_entries(payload["label"]):
+                return False
+    if event_type == EVENT_TASK_STATUS_CHANGED:
+        if payload:
             return False
     if event_type == EVENT_TASK_HEARTBEAT:
         if payload is not None:
