@@ -49,6 +49,10 @@ import {
   type BgTaskItem,
 } from '@/services/api/task.api';
 import {
+  checkRuntimePayload,
+  checkTaskItem,
+} from '@/services/api/bgTaskContract';
+import {
   entriesEqual,
   entryValue,
   labelEntries,
@@ -178,6 +182,7 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
   if (rt == null || typeof rt !== 'object') return;
   const entries = rt as BgTaskEntries;
   next.runtimePayload = entries;
+  checkRuntimePayload(next.kind, entries);
   if (next.kind === 'shell') {
     // shell 退出码同口径承接: 运行期恒 null 不覆盖, 终态真值落视图供浮层失败文案
     const ec = entryValue(entries, 'exit_code');
@@ -592,6 +597,7 @@ export function reconcile(sessionId?: string): Promise<void> {
       }
       for (const it of (r.data?.items ?? []) as BgTaskItem[]) {
         if (it.kind !== 'shell' && it.kind !== 'delegate') continue;
+        checkTaskItem(it);
         const key = taskKeyOf(it.kind, it.task_id);
         const old = oldLevel2.get(key);
         const oldView = oldViews.get(key);
