@@ -277,7 +277,10 @@ export function adaptTaskDetail(raw: {
   if (!usage && taskAcc) usage = taskAcc;
   const fsRaw = t.final_summary_status;
   const finalSummaryStatus: FinalSummaryStatus | '' =
-    fsRaw === 'pending' || fsRaw === 'done' || fsRaw === 'skipped' || fsRaw === 'failed'
+    fsRaw === 'pending' ||
+    fsRaw === 'done' ||
+    fsRaw === 'skipped' ||
+    fsRaw === 'failed'
       ? fsRaw
       : '';
   const toolStats: Record<string, number> = {};
@@ -394,7 +397,8 @@ export interface BgTaskRuntimePayloadDelegate {
   tool_calls: BgTaskField;
   tool_chain: BgTaskField;
   current: BgTaskField;
-  artifacts: BgTaskField;
+  /** 采样源无产出时不发此键(GET 子模型才补缺省空条目), 承接侧须容忍缺失 */
+  artifacts?: BgTaskField;
   status: BgTaskField;
 }
 
