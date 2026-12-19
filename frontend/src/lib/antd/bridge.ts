@@ -7,8 +7,11 @@ import {
   notification as staticNotification,
 } from 'antd';
 
+import { Size } from '@/utils/stepStyles';
+
 // 全局同屏数只配一次(模块级单次执行): 静态回落与上下文实例同口径, 不在此处重复调用
-staticMessage.config({ maxCount: 3 });
+// top 必须走 message 配置: holder 的 top 是 antd 内联样式, CSS 覆盖无效; 值取 Size.TOAST_TOP 单源
+staticMessage.config({ top: Size.TOAST_TOP, maxCount: 3 });
 
 type AppInstances = ReturnType<typeof App.useApp>;
 type MessageInstance = AppInstances['message'];

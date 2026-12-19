@@ -97,7 +97,6 @@ if (rootElement) {
   // 注: 必须注入 documentElement 而非 #root —— antd 静态回落实例的 message holder
   // 挂在 document.body 下, 不在 #root 子树内, 挂 #root 变量传不到静态 toast — 小欧 2026-12-19
   const toastStyle = document.documentElement.style;
-  toastStyle.setProperty('--toast-top', `${Size.TOAST_TOP}px`);
   toastStyle.setProperty('--toast-max-w', `${Size.TOAST_MAX_W}px`);
   toastStyle.setProperty('--toast-bg', Colors.BG.PRIMARY);
   toastStyle.setProperty('--toast-border-w', `${BorderWidth.THIN}px`);
@@ -120,7 +119,7 @@ if (rootElement) {
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <RootTheme>
-        <AntdApp message={{ maxCount: 3 }}>
+        <AntdApp message={{ top: Size.TOAST_TOP, maxCount: 3 }}>
           <App />
         </AntdApp>
       </RootTheme>

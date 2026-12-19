@@ -68,25 +68,23 @@
 
 /* ============================================================
    全局 toast(message)弹出框规范 — 小欧 2026-12-19
-   分工: 同屏数量 maxCount=3 由 main.tsx 的 AntdApp message 配置与 bridge.ts 静态实例
-        各配一次(同一份全局数); 时长在 services/error/handler.ts UI_CONFIG 按长派生;
-        本块位置/宽度/外观全部消费 --toast-* 变量(值唯一真源 stepStyles, 经 main.tsx 注入)。
-   本块覆盖(库默认规格全部换项目令牌): top / max-width / wrapper padding /
+   分工: 同屏数量 maxCount=3 与距顶 top=Size.TOAST_TOP 由 main.tsx 的 AntdApp message 配置与
+        bridge.ts 静态实例各配一次(holder 的 top 是 antd 内联样式, CSS 覆盖无效, 必须走配置);
+        时长在 services/error/handler.ts UI_CONFIG 按长派生;
+        本块宽度/外观全部消费 --toast-* 变量(值唯一真源 stepStyles, 经 main.tsx 注入)。
+   本块覆盖: max-width / wrapper padding /
         content padding(纵10横16) / 背景 / 边框 / 圆角 / 双层阴影 / 文字色 / 字号 / 行高 /
         文本左对齐(content text-align:left) / 图标 margin 与字号 / 四档图标色。
    沿用 antd 不覆盖: holder 定位与居中机制 / pointer-events / 入场动画。
         (居中由 holder 机制承担, 本块只左对齐卡片内文本, 不动卡片居中。)
    不支持 pure-panel 变体(pure 面板结构不同, 本块选择器不命中)。
    ============================================================ */
-body .ant-message {
-  top: var(--toast-top);
-}
 body .ant-message .ant-message-notice-wrapper {
   padding: var(
     --toast-wrapper-pad
   ); /* = Spacing.MD, 通知区留白(antd padding 在 wrapper 上, 不打 notice 防双层) */
 }
-body .ant-message .ant-message-notice-content {
+body .ant-message .ant-message-notice .ant-message-notice-content {
   max-width: var(--toast-max-w);
   padding: var(--toast-pad-block) var(--toast-pad-inline); /* 纵向贴合行高(TOAST_PAD_BLOCK)、横向 Spacing.XL, 替 antd 动态 contentPadding */
   background: var(--toast-bg); /* = Colors.BG.PRIMARY */
@@ -108,7 +106,7 @@ body .ant-message .ant-message-notice-content {
   white-space: normal;
   word-break: break-word;
 }
-body .ant-message .ant-message-notice-content .anticon {
+body .ant-message .ant-message-notice .ant-message-notice-content .anticon {
   margin-right: var(
     --toast-icon-margin
   ); /* = Spacing.MD, 替 antd marginXS=8 同值但显式归令牌 */
