@@ -2,6 +2,8 @@
 
 > 编写人：小欧　2026-12-18
 
+> 修订：v8　2026-12-20　小欧　二级字段口径：工具链/summary/产出物前后端均不截断，前端折叠可展开仅显示态；
+>    浮层标题与三级 action 行同口径，基础行摘要前端不二次截断；§7.3 增不截断原则；
 > 修订：v7　2026-12-20　小欧　设计核查整改：第 2/7/8 章逐行对照代码，补全目标态标注（started/heartbeat 子槽、ended runtime、base runtime 视图）、
 >    订正现行态误述（artifacts 现行在采样链内、secondaryPayload 现行不存在、行名取 runtimePayload）、公共基键补 content、
 >    工具链展示窗口方向列为开放项；
@@ -691,10 +693,10 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 ### 5.2 浮层与输出区读口（delegate 专项）
 
 - **状态行**：外层 `state` 文案与 tone 走单源映射；非失联时 `delegateStatus` 与外层 `state` 一致不显、不一致才在状态行尾附「· 子任务{中文相位}」（§2.7.4 词表，未知原样），失联时状态行只显失联文案、不附相位。
-- **基础行**：`label` 条目表按后端顺序渲染（类型/描述/说明，含 `prompt` 一级行，§1.6 第 2 项）；终态「输出结果」行对 delegate 是 `result.summary` 短显（60 字截断，`title` 全文悬停），无摘要时显「（无结果摘要）」。
+- **基础行**：`label` 条目表按后端顺序渲染（类型/描述/说明，含 `prompt` 一级行，§1.6 第 2 项）；终态「输出结果」行对 delegate 是 `result.summary` 全文（默认折叠、可展开，`title` 全文悬停；前端不二次截断），无摘要时显「（无结果摘要）」。
 - **代理明细分区（二级信息）与三级弹窗**：非 base 内容，字段来源链、组装与渲染规则集中见第 7 章（§7.2–§7.3）与第 8 章（§8.3），本节不重复。
 - **输出区**（`BgOutputPanel`）：delegate 只读 `payload.result.summary.value`（运行期通常为空串，终态为结论节选）；非终态 delegate 不渲染输出区（无摘要也不画占位），shell 运行期照旧读 `tail`。输出区标题与 PillTip 分区标题同级加粗强色（§4.4 的拉取时机不变：展开才拉、终态 LRU 不重拉、失败可重试）。
-- **标题与读屏**：浮层标题优先 `label.agent` 短标识（无则回落拼接文本），36 字截断；图标与浮层 dialog 的 aria-label 统一截 `ARIA_SUMMARY_MAX`（80 字）单源，长 prompt 全文由浮层承载。
+- **标题与读屏**：浮层标题优先 `label.agent` 短标识（无则回落拼接文本），默认短显、悬停或展开见全文（`title` 放全文，前端不丢数据）；图标与浮层 dialog 的 aria-label 统一截 `ARIA_SUMMARY_MAX`（80 字）单源，读屏摘要非数据面，上限属无障碍口径。
 
 ---
 
@@ -851,9 +853,9 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 |---|---|
 | `llm_call_count` | 子 agent 对象属性 `llm_call_count`（已发生的 LLM 调用轮次） |
 | `tool_calls` | 游标累积链长度 `len(chain)`（尝试集去重计数，见 §7.2.5 第 1 项） |
-| `tool_chain` | 游标累积链尾部窗口 `chain[-20:]`（按尝试顺序的工具名序列） |
+| `tool_chain` | 游标累积全链（按尝试顺序的工具名序列，不截断） |
 | `current` | 游标 `last`（最近一个非 chunk 步骤的 `type`/`tool`/`summary` 投影，见 §7.2.5 第 2 项） |
-| `artifacts` | 目标态 finish 时读子 agent 遥测产出物列表（每项取 `path`，缺则 `name`，上限 10；为空则不加此键）；现行采样器每拍读同一列表（`artifacts_paths`） |
+| `artifacts` | 目标态 finish 时读子 agent 遥测产出物列表（每项取 `path`，缺则 `name`，不设上限；为空则不加此键）；现行采样器每拍读同一列表（`artifacts_paths`） |
 
 链与当前步的计数/投影都来自**增量扫步**，不是全量重算：采样器持游标 `{"i", "seen", "chain", "last"}`，每拍只处理游标之后的新步骤（action 步取工具名、rejected 步取 `tool_name`，按 `(步号, 工具名)` 有序去重进链，非 chunk 步刷新 `last`），`i` 推进后下拍不重扫。
 
@@ -897,20 +899,20 @@ sample_delegate_runtime（runtime 四键，唯一生产者）+ finish 组装 art
 
 | 二级行（显示名缺省值） | 数据源承接字段 | 行名取键（`nameOf`） | `value` 拼法 | 出现条件 |
 |---|---|---|---|---|
-| 当前动作 | `delegateCurrent` | `current` → 回落「当前动作」 | `{tool}：{summary}`（全角冒号连接、滤空项），超 60 字截断加 `…`，`title` 放拼接全文 | `delegateCurrent` 存在且 `tool`/`summary` 至少一非空 |
+| 当前动作 | `delegateCurrent` | `current` → 回落「当前动作」 | `{tool}：{summary}`（全角冒号连接、滤空项），不截断数据；默认折叠单行、可展开全文，`title` 放拼接全文 | `delegateCurrent` 存在且 `tool`/`summary` 至少一非空 |
 | LLM轮数 | `llmCallCount` | `llm_call_count` → 回落「LLM轮数」 | `{N} 轮` | `typeof llmCallCount === 'number'` |
 | 工具调用 | `toolCalls` | `tool_calls` → 回落「工具调用」 | `{N} 次`（N 为尝试集去重计数，见 §7.2.5 第 1 项） | `typeof toolCalls === 'number'` |
-| 工具链 | `toolChain` | `tool_chain` → 回落「工具链」 | 取最近 8 项（开放项：现行代码取前 8 项，见 §7.2.5 第 1 项）以 ` → ` 连接，超出追加 ` → …还有 {N} 项`；`title` 放全链（` → ` 连接）；等宽 mono | `toolChain` 非空数组 |
-| 产出物 | `artifacts` | `artifacts` → 回落「产出物」 | 全部路径以 `、` 连接；`title` 放同一全文；等宽 mono | `artifacts` 非空数组（仅终态后出现） |
+| 工具链 | `toolChain` | `tool_chain` → 回落「工具链」 | 全量以 ` → ` 连接；默认折叠短显、可展开全部（折叠不丢数据）；`title` 放全链（` → ` 连接）；等宽 mono | `toolChain` 非空数组 |
+| 产出物 | `artifacts` | `artifacts` → 回落「产出物」 | 全量路径以 `、` 连接（不截断，默认折叠可展开）；`title` 放同一全文；等宽 mono | `artifacts` 非空数组（仅终态后出现） |
 
 边界定死两条，避免把相邻信息误算进二级：`runtime.status` 的去处是状态行附显（属一级状态行的一部分），不占二级行；`result.summary` 的短显在输出结果行（属一级），二级区不重复展示摘要全文（全文归输出区，§5.2）。
 
 
 #### 7.2.5 链与当前步的单独口径（自 §2.7 迁入）
 
-**第 1 项：`tool_chain` 是「尝试集」，不是「已执行清单」。** 链的数据源有两类步骤：action 步（预览帧给全部待执行 call、canonical 帧给实际执行集）和 rejected 步（被拦截/拒绝/超时/未注册的工具，取 `tool_name`）。同一步号内三者取并集，按 `(步号, 工具名)` 有序去重——预览先到、canonical 是其子集、rejected 补上被拦截的工具，去重后单计、保持尝试顺序。结果是链里会出现实际没执行成功的工具名（例如被拒的 `read`），这是刻意的审计口径，不要按「执行过的工具」解读；同理 `tool_calls` 计数（累积链截断前的长度）含这些尝试项。上限：回传只取最近 20 项（`_TOOL_CHAIN_MAX`），超限时 `tool_calls` 仍报全量去重计数（可大于 20），两者不要互相推导；前端浮层只显前 8 项并折叠（§7.3；开放项：后端回传的是尾部 20 项，前端再取前 8 项显示的是窗口内较旧者，与最近优先相悖，`bgDelegateSecondary.ts:52`，建议改取尾部 8 项，口径确定后实施）。终态同口径：终态帧的链由持久化步骤按同一规则重建（`build_tool_chain`），未持久化时查空返回空链；运行期内存链与终态重建链在最后几项上若有差异，以终态帧为准。
+**第 1 项：`tool_chain` 是「尝试集」，不是「已执行清单」。** 链的数据源有两类步骤：action 步（预览帧给全部待执行 call、canonical 帧给实际执行集）和 rejected 步（被拦截/拒绝/超时/未注册的工具，取 `tool_name`）。同一步号内三者取并集，按 `(步号, 工具名)` 有序去重——预览先到、canonical 是其子集、rejected 补上被拦截的工具，去重后单计、保持尝试顺序。结果是链里会出现实际没执行成功的工具名（例如被拒的 `read`），这是刻意的审计口径，不要按「执行过的工具」解读；同理 `tool_calls` 计数含这些尝试项。不截断：后端回传完整去重链（不按 `_TOOL_CHAIN_MAX` 截尾），`tool_calls` 恒等于链长度、两者可互相推导；前端默认折叠短显、可展开全文，折叠只是显示态、不丢数据（§7.3）。体积权衡：全链每拍随心跳下发，链很长时心跳包变大，以完整审计信息优先，暂不设计增量链协议。终态同口径：终态帧的链由持久化步骤按同一规则重建（`build_tool_chain`），未持久化时查空返回空链；运行期内存链与终态重建链在最后几项上若有差异，以终态帧为准。
 
-**第 2 项：`current` 是三键小对象。** 它取最近一个非 `chunk` 步骤投影，恒为三键（净化后子键集与 `NESTED_RUNTIME_KEYS[delegate][current]` 断言守恒）：`type` 为步骤类型原样（`thought`/`action`/`observation`/`rejected`/`final` 等，`chunk` 步不更新）；`tool` 为该步首个工具名（action 步取 `tools[0].tool`，rejected 步取 `tool_name`，其余为 `""`）；`summary` 为该步 `summary`（缺则取 `response`）前 200 字。前端解包时三键各自按 str 校验（非 str 降级空串），条目 `value` 为 null 时整项置 null（§7.2.4）；浮层把 `tool` 与 `summary` 拼成「工具：摘要」首行展示，`type` 不单独成行。
+**第 2 项：`current` 是三键小对象。** 它取最近一个非 `chunk` 步骤投影，恒为三键（净化后子键集与 `NESTED_RUNTIME_KEYS[delegate][current]` 断言守恒）：`type` 为步骤类型原样（`thought`/`action`/`observation`/`rejected`/`final` 等，`chunk` 步不更新）；`tool` 为该步首个工具名（action 步取 `tools[0].tool`，rejected 步取 `tool_name`，其余为 `""`）；`summary` 为该步 `summary`（缺则取 `response`）全量原文（不截断）。前端解包时三键各自按 str 校验（非 str 降级空串），条目 `value` 为 null 时整项置 null（§7.2.4）；浮层把 `tool` 与 `summary` 拼成「工具：摘要」首行展示，`type` 不单独成行。
 
 **读表注意（承接侧）。** 只有 `current.value` 可以为 null；其余 runtime 键在采样成功时恒有值，缺键表示本拍没有这项采样、前端保留旧值（§7.2.4）。`artifacts` 的「键不存在」有两个含义要分清：运行期不存在是**时机未到**（`result` 子槽终态才写入），终态不存在是**无产出**——前端以前者不画行、以后者显示「无产出物」均不妥，统一规则是「`result` 子槽存在、键存在且为非空数组才组行」。
 
@@ -932,7 +934,8 @@ sample_delegate_runtime（runtime 四键，唯一生产者）+ finish 组装 art
 
 规则如下：
 
-- **行序与内容**：以 §7.2 五行对应关系表为准（拼法、截断与出现条件不另列第二份口径）；行序固定为当前动作 → LLM 轮数 → 工具调用 → 工具链 → 产出物，缺项跳过不留空行。
+- **不截断原则**：前端任何位置都不得对数据做不可恢复的截断；超长内容用折叠、短显等灵活显示，但必须可展开或悬停（`title`）看到全文。ARIA 摘要上限属无障碍口径，不在数据面之内。
+- **行序与内容**：以 §7.2 五行对应关系表为准（拼法、折叠与出现条件不另列第二份口径）；行序固定为当前动作 → LLM 轮数 → 工具调用 → 工具链 → 产出物，缺项跳过不留空行。
 - **行名来源**：目标态优先取 `secondaryPayload` 条目自带的 `name`（后端显示名）；现行取 `runtimePayload` 条目 `name`（`BgTaskView` 无 `secondaryPayload` 字段）。缺省才回落与采样器同名的中文常量——前端不维护字段→中文映射表，新增行时后端给名、前端零映射。
 - **字体边界**：工具链、产出物两行用等宽字体（它们是机器链与路径串）；当前动作与两个计数行走正文字体。
 - **空态**：五项皆无有效行时返回 `undefined`，整分区不渲染、不留空标题框；`current` 的条目在但 `tool` 与 `summary` 皆空时同样不组行。
@@ -1026,7 +1029,7 @@ sample_delegate_runtime（runtime 四键，唯一生产者）+ finish 组装 art
 
 | step 类型 | 弹窗渲染 | 剥离不渲染 |
 |---|---|---|
-| `action` | ● 工具名 + 单行摘要（≤80 字截断，`title` 悬停全量） | `params` 大对象、`execution_result`/`data-result` 回显全量 |
+| `action` | ● 工具名 + 单行摘要（默认折叠、可展开，`title` 悬停全量；不截断数据） | `params` 大对象、`execution_result`/`data-result` 回显全量 |
 | `rejected` | ⚠ 工具名 + 拦截原因一行 | 完整错误堆栈 |
 | `thought` | 灰色斜体一行摘要，默认折叠 | `content` 全文、`reasoning` 长链 |
 | `observation` | 并入对应 action 行尾徽标（成败点），不单独成行 | `tool_result[]`/`content_items` 全量 |
