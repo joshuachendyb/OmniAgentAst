@@ -18,6 +18,7 @@
 #   2026-12-15 小欧 - 判定注释订正: should 的三态证据门表述由 execute 早门改同步前置(前置拆分后旧述失效), 判定逻辑与形参不变 — 小欧-2026-12-15
 #   2026-12-15 小欧 - 终步摘要状态落库 mark_final_summary_status(skipped/pending/done/failed 写 chat_tasks 真源并播报 task_final_summary 唤醒); prepare 增结果版 prepare_final_compaction_outcome 区分跳过与异常失败
 #   2026-12-15 小欧 - 三审清理: 删零生产调用的 prepare_final_compaction 包装(只保留 outcome 版单入口, 禁 backward); 写回让位(已有锚点)改标 done 不误报失败, 行不存在才标 failed
+#   2026-12-19 小欧 - final 触发 tok 判定与 loop 裁剪同线(北京老陈定): should_final_compact 删 trigger_max_tokens 形参增 ctx 必填, 判定改用 trim_trigger_line 唯一真源; 调用处 _ctx 单点定义, 判定日志改打有效触发线与 ctx; linked/FC保活轮条件不变
 """compaction.final_summary — final 压缩摘要编排(触发判定/输入拼装/执行) — 小欧 2026-12-15
 
 final 后异步增量压缩, 写回本任务行成锚点,
@@ -32,7 +33,7 @@ from app.logger import (
 from app.services.agent.agent_utils import (
     get_loop_trim_trigger_threshold,
     get_protected_rounds_from_config,
-    get_trim_trigger_max_tokens,
+    trim_trigger_line,
 )
 from app.services.agent.compaction.assembler import normalize_persisted_messages
 from app.services.agent.compaction.prune import (
@@ -135,9 +136,9 @@ def _final_outcome(agent) -> str:
 
 
 def should_final_compact(*, linked: bool, fc_rounds: int, delta_tokens: int,
-                         keep_rounds: int, trigger_max_tokens: int) -> bool:
-    """触发判定(纯函数, 双阈值合取): linked 且 FC轮数>保活轮 且 增量估算>触发线上限 — 小欧 2026-12-15; FinalStep 三态证据已在 prepare 同步前置校验, 本函数不重复形参"""
-    return bool(linked and fc_rounds > keep_rounds and delta_tokens > trigger_max_tokens)
+                         keep_rounds: int, ctx: int) -> bool:
+    """触发判定(纯函数, 双阈值合取): linked 且 FC轮数>保活轮 且 增量估算>有效触发线(trim_trigger_line 唯一真源, 与 loop 裁剪同线) — 小欧 2026-12-15; FinalStep 三态证据已在 prepare 同步前置校验, 本函数不重复形参"""
+    return bool(linked and fc_rounds > keep_rounds and delta_tokens > trim_trigger_line(ctx))
 
 
 def _delta_fc_rounds(delta: List[Dict]) -> int:
@@ -201,25 +202,25 @@ def prepare_final_compaction_outcome(agent) -> Tuple[Optional[Tuple[str, List[Di
         _rounds = _delta_fc_rounds(delta)
         _tokens = MessageBuilder._estimate_tokens(delta)
         _keep = get_protected_rounds_from_config()
-        _trigger = get_trim_trigger_max_tokens()
         _linked = meta.get("context_link_mode") == "linked"
-        # 判断组装后的 conv 的 token 是否达到压缩标准: linked 且 FC 轮数大于保护轮数且 token 大于触发线
+        # 判断组装后的 conv 的 token 是否达到压缩标准: linked 且 FC 轮数大于保护轮数且 token 大于有效触发线(与 loop 裁剪同线)
+        _ctx = int(agent.message_builder.MAX_CONTEXT_TOKENS)
+        _line = trim_trigger_line(_ctx)
         if not should_final_compact(
                 linked=_linked,
                 fc_rounds=_rounds, delta_tokens=_tokens,
-                keep_rounds=_keep, trigger_max_tokens=_trigger):
+                keep_rounds=_keep, ctx=_ctx):
             logger.info(f"[final_summary] 跳过(task={_tid}, outcome={_outcome}): 判定未达标 "
-                        f"linked={_linked} rounds={_rounds}(须>{_keep}) tokens={_tokens}(须>{_trigger}) delta条数={len(delta)}")
+                        f"linked={_linked} rounds={_rounds}(须>{_keep}) tokens={_tokens}(须>{_line}) ctx={_ctx} delta条数={len(delta)}")
             return None, ""
         logger.info(f"[final_summary] 判定通过(task={_tid}, outcome={_outcome}): "
-                    f"rounds={_rounds}(>{_keep}) tokens={_tokens}(>{_trigger}) delta条数={len(delta)} 旧摘要长={len(anchor_summary or '')}")
+                    f"rounds={_rounds}(>{_keep}) tokens={_tokens}(>{_line}) ctx={_ctx} delta条数={len(delta)} 旧摘要长={len(anchor_summary or '')}")
         # 超窗 FC 处理(三级定序, 不引 start 阶梯裁剪):
         # 第一级 use_tool_observation 切详情段 →
         # 第二级参数截断级 truncate_tool_call_args 截巨型参数保轮次 →
         # 第三级 keep_valuable_messages 按价值丢轮;
         #   每级后复算 token 对判定线打 log; 判定线恒用裸窗口 ctx(北京老陈定: ctx 就是窗口本身, 不乘调节系数, 也不用 100K——100K 只在上方触发判定出现); 第三级预算=trim 目标线恒低于窗口, 处理后必然收敛到窗口线下, 才交后台调 LLM。
         summary_fed_messages = delta
-        _ctx = int(agent.message_builder.MAX_CONTEXT_TOKENS)
         _cur = estimate_summary_fed_messages_tokens(summary_fed_messages)
         logger.info(f"[final_summary] 组装后(task={_tid}): 条数={len(summary_fed_messages)} fed_tokens={_cur} ctx线={_ctx}")
         if _cur > _ctx:
