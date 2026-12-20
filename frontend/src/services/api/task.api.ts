@@ -363,7 +363,7 @@ export interface BgTaskItem {
   task_id: string;
   kind: string;
   state: string;
-  /** 2026-12-16 小欧 - 条目表(原裸串): shell{command,shell_type?,cwd?} / delegate{agent,description,prompt} / chat{last_message} */
+  /** 2026-12-16 小欧 - 条目表(原裸串): shell{command,shell_type?,cwd?} / delegate{agent,description,prompt} / chat{user_input} — 2026-12-20 小欧订正键名(原误记 last_message, 后端实际键为 user_input) */
   label: BgTaskEntries;
   started_at_iso: string;
   finished_at_iso?: string | null;
