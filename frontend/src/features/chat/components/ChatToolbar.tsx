@@ -16,6 +16,7 @@
 // 编辑历史: 2026-12-17 小强 - 会审整改M1/L4/L5: 图标条纵向留白 MD→XS(去与 dense 内边距双重补偿)并用 ICON_STRIP_H 在外层恒预留防顶栏抖动; 序号角标落回命中盒边(右/下 0, 与状态角标同右缘)且尺寸引 BG_TASK_BADGE_BOX 单源 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 序号角标传迟滞档: 与图标色块共用 freshTierOf/bgTaskFreshAnchorMs(迟滞档同取 WARNING), 消除蓝紫块配蓝号角标 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1: 序号角标迟滞档补重算驱动——原 render 时一次性 freshTierOf 求值无 tick, 任务迟滞(store 无变化不重渲)时角标滞留 INFO 蓝、图标已切 WARNING 蓝紫, 旧疾以时间差残留; 改订阅与图标同一共享秒拍(subscribeFreshTick), 档位集合变化才 setState, 同拍同相消不同步窗口 — 小欧-2026-12-17
+// 编辑历史: 2026-12-20 小欧 - 后台任务图标条隐藏横向滚动条轨道: 与 .bg-icon-strip 类并用(轨道视觉隐藏, overflow-x:auto 滚动与 overscroll-behavior:contain 保留, 滚轮/Shift+滚轮/触控板可滚, 两端渐隐蒙层继续作提示; 其他 .panel-scroll 消费方不受影响) — 小欧-2026-12-20
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -261,7 +262,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
         >
           <div
             ref={scrollRef}
-            className="panel-scroll"
+            className="panel-scroll bg-icon-strip"
             style={{
               display: 'flex',
               alignItems: 'center',

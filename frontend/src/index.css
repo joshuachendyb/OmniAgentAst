@@ -565,6 +565,16 @@ body .ant-message .ant-message-loading .anticon {
   background: transparent;
 }
 
+/* 2026-12-20 小欧 - 顶栏后台任务图标条(.bg-icon-strip, 与 .panel-scroll 同元素并用、后定义者胜):
+   隐藏 6px 滚动条轨道但保留 overflow-x:auto 横向滚动(滚轮/Shift+滚轮/触控板)与 overscroll-behavior:contain;
+   两端渐隐蒙层(edgeFade)继续作"还有内容"提示; 不影响其他 .panel-scroll 消费方(PanelCard/右栏等)的细滚动条。 */
+.bg-icon-strip {
+  scrollbar-width: none;
+}
+.bg-icon-strip::-webkit-scrollbar {
+  display: none;
+}
+
 /* 2026-11-18 商量 - 问答浮层(贴输入框上沿)的键盘焦点可见性: 面板整体可聚焦以承接
    1-9 / Ctrl+Enter / Alt+← / Esc 快捷键, 键盘用户必须看得见焦点落在哪里。 */
 .question-dock:focus-visible {
