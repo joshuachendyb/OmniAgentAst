@@ -20,11 +20,6 @@
 from typing import Any, Dict, List, Optional
 
 from app.logger import logger
-from app.services.task.task_constant import (  # 2026-12-13 小欧 - 采样上限收口至 task_constant 单源
-    _ARTIFACTS_MAX,
-    _CURRENT_SUMMARY_MAX,
-    _TOOL_CHAIN_MAX,
-)
 from app.services.task.task_payload import field, plain
 
 
@@ -92,11 +87,11 @@ def build_tool_chain(conn, sub_task_id: str) -> List[str]:
                 continue
             seen.add(key)
             chain.append(name)
-    return chain[-_TOOL_CHAIN_MAX:]
+    return chain
 
 
 def artifacts_paths(sub_agent) -> List[str]:
-    """产出物路径列表(有产出才给): 子智能体遥测的产出物转路径串, 最多若干个。"""
+    """产出物路径列表(有产出才给): 子智能体遥测的产出物转路径串, 全量不截断。"""
     telemetry = getattr(sub_agent, "telemetry", None)
     arts = getattr(telemetry, "_artifacts", None) if telemetry is not None else None
     if not isinstance(arts, list):
@@ -109,7 +104,7 @@ def artifacts_paths(sub_agent) -> List[str]:
                 out.append(p)
         elif isinstance(a, str) and a:
             out.append(a)
-    return out[:_ARTIFACTS_MAX]
+    return out
 
 
 def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
@@ -155,7 +150,7 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
                     tool = str(step_dict.get("tool_name") or "")
                 summary = str(step_dict.get("summary") or step_dict.get("response") or "")
                 cur["last"] = {"type": stype, "tool": tool,
-                               "summary": summary[:_CURRENT_SUMMARY_MAX]}
+                               "summary": summary}
         cur["i"] = i
         # 2026-12-17 小欧 - 状态取枚举 value, 避免 str(AgentStatus.X) 变成 "AgentStatus.X" 裸枚举名上报前端
         raw_status = getattr(sub_agent, "status", "") or ""
@@ -163,7 +158,7 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
         payload: Dict[str, Any] = {
             "llm_call_count": field("LLM轮数", int(getattr(sub_agent, "llm_call_count", 0) or 0)),
             "tool_calls": field("工具调用", len(chain)),
-            "tool_chain": field("工具链", chain[-_TOOL_CHAIN_MAX:]),
+            "tool_chain": field("工具链", chain),
             "current": field("当前动作", cur.get("last")),
             "status": plain(str(status)),
         }

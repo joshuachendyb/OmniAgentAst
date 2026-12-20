@@ -20,6 +20,7 @@
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P4: 读屏摘要上限改引 ARIA_SUMMARY_MAX 单源(删本地 ARIA_LABEL_MAX 副本, 与 BgTaskIcon 同口径) — 小欧-2026-12-17
 // 编辑历史: 2026-12-18 小欧 - 工具停止钮改名「停止」并自浮层底部移至第一行右侧(经 PillTip titleAction 插槽); 中文术语统一「工具停止」以区别对话框的会话取消 — 小欧-2026-12-18
 // 编辑历史: 2026-12-18 小欧 - 文件/组件改名 BgHoverPopover → BgBasePopover(与 bgDelegateSecondary/bgDelegateTertiary 按级命名对应; 本文件是 base 一级主渲染兼分区组装) — 小欧-2026-12-18
+// 编辑历史: 2026-12-20 小欧 - 不截断整改: 基础行输出结果摘要删 60 字短显改全文+PillTip foldable; 标题短显保留但全文经 titleFull 悬停可见(数据不丢) — 小欧-2026-12-20
 /**
  * BgBasePopover - 单条后台任务浮层(不是同类清单; base 一级信息主渲染 + 二级/三级分区组装; 原名 BgHoverPopover)
  *
@@ -88,9 +89,8 @@ const DELEGATE_STATUS_LABEL: Record<string, string> = {
   suspended: '已暂停',
 };
 
-/** 基础行摘要短显上限: 全文由输出区承载, 防同句在两处重复占行 — 小欧-2026-12-17 */
-const SUMMARY_SHORT_MAX = 60;
-/** 浮层标题上限(读屏摘要上限 ARIA_SUMMARY_MAX 引 bgTaskState 单源) — 小欧-2026-12-17 */
+/** 浮层标题上限(读屏摘要上限 ARIA_SUMMARY_MAX 引 bgTaskState 单源) — 小欧-2026-12-17
+ *  仅显示用: 全文经 PillTip titleFull 悬停可见, 数据不丢 — 小欧-2026-12-20 */
 const POP_TITLE_MAX = 36;
 
 /** 耗时(ms): 运行期本地 startedAt→now; 有后端 elapsed_s 且偏差超阈值时改用后端锚点外推。
@@ -265,14 +265,11 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
         const summary = entryValue(task.result, 'summary');
         const full =
           typeof summary === 'string' && summary ? summary : '（无结果摘要）';
-        const short =
-          full.length > SUMMARY_SHORT_MAX
-            ? `${full.slice(0, SUMMARY_SHORT_MAX)}…`
-            : full;
         rows.push({
           label: '输出结果',
-          value: short,
-          title: full, // 全文由输出区承载, 基础行只做短摘要+悬停提示 — 小欧-2026-12-17
+          value: full, // 不截断: 全文入行, 由 PillTip foldable 折叠可展开 — 小欧-2026-12-20
+          title: full,
+          foldable: true,
         });
       }
     }
@@ -359,6 +356,7 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
       <PillTip
         tone={bgTaskTone(task.state, stale)} // 2026-12-12 小欧 - tone 走 bgTaskState 单源(paused=neutral, 有效失联才 alert)
         title={popTitle}
+        titleFull={titleBase || kindLabel}
         titleAction={
           !isTerminal ? (
             <button

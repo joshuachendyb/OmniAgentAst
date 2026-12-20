@@ -490,7 +490,7 @@ async def run_agent_in_background(
                 logger.warning(f"[Runner] chat 取消关闭 LLM 连接失败(task={task_id}): {_e!r}")
 
     # chat 的 label 与 shell/delegate 同规: 条目表 {键: {name, value}}, 快照与 started 帧同源
-    _chat_label = {"last_message": field("消息", (last_message or "")[:200])}
+    _chat_label = {"user_input": field("消息", (last_message or ""))}
     _hub_rec = TaskRecord(
         task_key=f"chat:{task_id}", kind=KIND_CHAT,
         owner_task_id=task_id, session_id=session_id,
@@ -889,7 +889,7 @@ async def run_agent_in_background(
         # 失败终态改为自包含 FinalStep(outcome="failed") — 小欧 2026-07-18
         logger.error(f"[Runner] 任务 {task_id} 异常: {e}", exc_info=True)
         s = (agent.llm_call_count if agent else None) or 1  # 弃 next_step, 统一 agent 轮数; 复核(小欧): agent 空防御统一
-        error_content = str(e)[:200]
+        error_content = str(e)
         # reasoning 只装思考: 错误文案由 response/error_message 承载, 否则历史回放思考区显示报错 — 小欧 2026-11-05
         final_step = FinalStep(
             step=s, response="任务执行失败", reasoning="",

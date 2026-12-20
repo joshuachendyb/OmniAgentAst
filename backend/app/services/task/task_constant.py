@@ -212,11 +212,6 @@ _CHECK_INTERVAL = 2
 # ── 注册表孤儿缓存上限(task_registry 迁入) ────────────────────────────────
 _ORPHAN_MAX_ITEMS = 100
 
-# ── 子代理采样上限(subagent_step_reader 迁入) ─────────────────────────────
-_TOOL_CHAIN_MAX = 20
-_ARTIFACTS_MAX = 10
-_CURRENT_SUMMARY_MAX = 200
-
 # ── 取消来源→用户可见终态文案(task_runtime 迁入, A-G 全覆盖) ──────────────
 CANCEL_SOURCE_TERMINAL_TEXT: Dict[str, str] = {
     "user_requested": "任务已被用户取消",  # A 人工
@@ -247,5 +242,4 @@ __all__ = [
     "_DEFAULT_TASK_HEARTBEAT_INTERVAL_S", "_MIN_TASK_HEARTBEAT_INTERVAL_S",
     "_SUB_QUEUE_MAX", "_WORKER_ENV_VARS", "_Q_EV", "_Q_BARRIER", "_Q_STOP",
     "_CLEANUP_INTERVAL", "_CHECK_INTERVAL", "_ORPHAN_MAX_ITEMS",
-    "_TOOL_CHAIN_MAX", "_ARTIFACTS_MAX", "_CURRENT_SUMMARY_MAX",
 ]

@@ -169,7 +169,7 @@ async def register_task(task_id: str, session_id: Optional[str] = None,
         # 收口至 TaskHub.build_started_data 单一构造口(与 Hub 台账路径同一份 schema, 不再手工复制);
         # chat 任务自身即根任务(owner=task_id), 开始态 running, payload 只放 label 条目表(无输入为 None) — 小欧-2026-12-13
         _adapter_fields = (
-            {"label": {"last_message": field("消息", last_message[:200])}}
+            {"label": {"user_input": field("消息", last_message)}}
             if last_message else None)
         publish_event(EVENT_TASK_STARTED, hub.build_started_data(
             "chat", task_id, task_id, "running",

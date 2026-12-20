@@ -500,8 +500,8 @@ def _delegate_label(config: "SubagentConfig", description: str, prompt: str) -> 
     """委托 started 的 label 条目表: 类型/描述/说明, 顺序由后端定, 前端零映射。"""
     return {
         "agent": field("类型", str(getattr(config, "agent_id", "") or "")),
-        "description": field("描述", description[:200]),
-        "prompt": field("说明", prompt[:200]),
+        "description": field("描述", description),
+        "prompt": field("说明", prompt),
     }
 
 
@@ -546,7 +546,7 @@ async def _execute_background_delegate(
             else:
                 _text = str(result.get("content", "") or result.get("error_message", "") or result.get("message", "") or "")
             # 结论全文进 inbox(父LLM只见片段会臆测补全); 超长由 _absorb_inbox 的 temp_history_char_limit=50000 保尾兜底 — 小欧 2026-12-06
-            _result_summary = (_text[:200] + ("…" if len(_text) > 200 else ""))  # Hub 台账摘要, 只需短引用
+            _result_summary = _text  # Hub 台账摘要与 inbox 同源全文(不截断; 前端折叠显示)
             outcome = f"委派subagent[{description}] {delegate_id} {_state}: {_text}"
             if result.get("status") == "success":
                 _outcome_kind = "success"

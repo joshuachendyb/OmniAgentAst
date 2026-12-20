@@ -9,7 +9,14 @@
 // 编辑历史: 2026-12-17 小强 - 标签列宽随最长标签自适应(48~88px, 中文12/西文7估算); 标题行长标题可断行状态点对齐首行; 分区标题加粗强色; 键值行加 XS 行距 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 会审整改L1/L2/M2: 标签列宽每次渲染只算一次(原每行重扫); 估算改文本宽+XS 呼吸(去与 grid columnGap 双计的 MD), 注释改实(≥8 汉字仍折行); 删零生产者的 pre 字段与两处三元 — 小强-2026-12-17
 // 编辑历史: 2026-12-18 小欧 - 新增可选 titleAction 标题行右侧插槽(缺省不渲染, 供浮层首行右侧放工具停止钮) — 小欧-2026-12-18
-import React, { type CSSProperties, type ReactNode } from 'react';
+// 编辑历史: 2026-12-20 小欧 - 新增行级 foldable(默认折三行可展开, 仅视觉折叠不丢数据)与标题 titleFull(短显+悬停全文)选项, 缺省保持原行为 — 小欧-2026-12-20
+import React, {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import {
   Spacing,
   FontSize,
@@ -44,6 +51,8 @@ export interface PillTipRow {
   tone?: Exclude<Tone, 'neutral'>;
   /** 全文提示(值被截断时悬停看全, 如所属任务名/命令) — 小欧 2026-12-12 */
   title?: string;
+  /** 长文本默认折三行、可展开全文(仅视觉折叠, 数据不丢) — 小欧-2026-12-20 */
+  foldable?: boolean;
 }
 
 export interface PillTipItem {
@@ -89,6 +98,8 @@ const labelColumnWidth = (
 interface PillTipProps {
   tone: Tone;
   title: string;
+  /** 标题悬停全文(显示可短, title 属性放全文); 不传=与 title 相同 — 小欧-2026-12-20 */
+  titleFull?: string;
   /** 标题行右侧插槽(渲染在状态点+标题同一行末尾); 不传=原行为 — 小欧-2026-12-18 */
   titleAction?: ReactNode;
   subtitle?: string;
@@ -110,9 +121,61 @@ const LABEL_STYLE: CSSProperties = {
   color: Colors.TEXT.MUTED,
 };
 
+/** 折叠行默认可见行数(展开后全文) — 小欧-2026-12-20 */
+const FOLD_LINES = 3;
+
+/** 可折叠长文本: 默认 -webkit-line-clamp 折三行, 展开看全文; 不改变数据, 只改视觉高度 */
+const FoldableValue: React.FC<{ text: string }> = ({ text }) => {
+  const [open, setOpen] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) setOverflows(el.scrollHeight > el.clientHeight + 1);
+  }, [text, open]);
+  return (
+    <>
+      <span
+        ref={ref}
+        style={
+          open
+            ? { whiteSpace: 'pre-wrap' }
+            : {
+                display: '-webkit-box',
+                WebkitLineClamp: FOLD_LINES,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                whiteSpace: 'pre-wrap',
+              }
+        }
+      >
+        {text}
+      </span>
+      {(overflows || open) && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          style={{
+            marginLeft: Spacing.XS,
+            padding: 0,
+            border: 'none',
+            background: 'none',
+            color: Colors.PRIMARY,
+            cursor: 'pointer',
+            font: 'inherit',
+          }}
+        >
+          {open ? '收起' : '展开'}
+        </button>
+      )}
+    </>
+  );
+};
+
 export const PillTip: React.FC<PillTipProps> = ({
   tone,
   title,
+  titleFull,
   titleAction,
   subtitle,
   rows,
@@ -143,7 +206,7 @@ export const PillTip: React.FC<PillTipProps> = ({
           }}
         />
         <span
-          title={title}
+          title={titleFull ?? title}
           style={{
             flex: 1,
             minWidth: 0,
@@ -217,7 +280,11 @@ export const PillTip: React.FC<PillTipProps> = ({
                       userSelect: 'text',
                     }}
                   >
-                    {row.value}
+                    {row.foldable ? (
+                      <FoldableValue text={row.value} />
+                    ) : (
+                      row.value
+                    )}
                   </span>
                 </div>
               </React.Fragment>
