@@ -33,6 +33,7 @@
 #   2026-12-15 小欧 - 新增 get_trim_trigger_max_tokens(触发线上限单源读数): trim_trigger_line/trim_exit_budget 两处内联读数收口改调本函数, final 压缩判定共用同一门槛值
 #   2026-12-19 小欧 - 登记订正: trim_trigger_line 适用场景补 final 压缩判定消费方(原「唯一消费方」过期), get_trim_trigger_max_tokens 关联逻辑注明 final 经 trim_trigger_line 间接共用, 并补入 __all__ 与公开登记对齐; 阈值数值口径不变 — 小欧-2026-12-19
 #   2026-12-20 小欧 - get_loop_trim_trigger_threshold 返回值钳制 >=0(小窗口下基准为负时旧值负数流入裁剪目标线, shrink 本就 no-op, 钳制后触发语义不变仅消除负数日志)
+#   2026-12-20 小欧 - trim_queue_budget 同步钳制 >=0(三口径负值收口一致; 出口经既有守卫早退, 行为不变)
 
 """services.agent.agent_utils — agent 域公用函数收口 — 小欧 2026-10-31
 
@@ -173,8 +174,8 @@ def trim_exit_budget(context_window_tokens: int) -> int:
     适用场景: MessageBuilder.trim_history 的出口(裁到多少以下才停)。
     使用方法: 传运行时上下文窗口 token 数, 返回出口预算 token 数。
     输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: min(trim_queue_budget(context_window_tokens), trigger_max_tokens × 调节系数²)。
-    前置条件: 无; 结果 ≤ 0 时调用方按既有语义处理(无可裁即早退)。
+    输出: min(trim_queue_budget(context_window_tokens), trigger_max_tokens × 调节系数²), 结果恒 >=0(队列预算已钳制)。
+    前置条件: 无(结果为 0 时 trim_history 按既有守卫早退, 保留原历史)。
     公式: 大窗口下触发线封顶 100K, 出口按同一封顶再乘一次系数², 保持"出口低于触发线"不变式,
       否则裁完仍触发, 每轮空转。
     关联逻辑: 触发线见 trim_trigger_line; 队列预算见 trim_queue_budget。
@@ -190,8 +191,8 @@ def trim_queue_budget(context_window_tokens: int) -> int:
     适用场景: loop 裁剪出口的组成项之一(出口见 trim_exit_budget = min(本值, 上限×系数²))。
     使用方法: 传运行时上下文窗口 token 数, 返回队列预算 token 数(尚未扣保护区占用)。
     输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(trim_budget_base(context_window_tokens) × 调节系数²)。
-    前置条件: 无; 结果为负时出口亦为负, trim_conv_history 按守卫/溢窗语义处理。
+    输出: max(0, int(trim_budget_base(context_window_tokens) × 调节系数²))。
+    前置条件: 无; 基准为负时钳制为 0(出口随之 0, trim_history 按守卫/溢窗语义处理), 与触发阈值钳制同口径 — 小欧 2026-12-20。
     公式: trim_budget_base(context_window_tokens) × tuning.trim.trigger_ratio²; 缺省 TRIM_TRIGGER_RATIO。
     关联逻辑: 与 get_loop_trim_trigger_threshold(基准 × 系数, 一次方 = 触发线)同基准、差一次幂;
       大窗口下触发线被封顶(见 trim_trigger_line), 本值可能高于触发线, 故出口须再与
@@ -200,7 +201,7 @@ def trim_queue_budget(context_window_tokens: int) -> int:
     取整说明: 与 get_loop_trim_trigger_threshold 同款向下取整。
     """
     _ratio = float(get_config().get('tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO))
-    return int(trim_budget_base(context_window_tokens) * _ratio * _ratio)
+    return max(0, int(trim_budget_base(context_window_tokens) * _ratio * _ratio))
 
 
 def get_protected_rounds_from_config() -> int:
