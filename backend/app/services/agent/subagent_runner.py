@@ -91,6 +91,9 @@
  2026-12-16 小欧 - 终态 result 去掉 ref(delegate 无输出文件, 白名单不含 ref, 原空 ref 每次被剔除并记 error)
  2026-12-16 小欧 - _delegate_label 的 config 补 SubagentConfig 类型标注(与同文件执行入口同型) — 小欧-2026-12-16
   2026-12-18 小欧 - 订正后台委托三处过期注释(event_extra 已删、result 变量用途; 现行 error_type 进 result 条目; 仅注释, 逻辑不变) — 小欧-2026-12-18
+
+  2026-12-20 小欧 - _delegate_label 类型条目值中文化(BUILTIN_AGENT_NAMES 单源, 未知类型回落 agent_id 原样): 消浮层标题/类型行英文 slug 双显
+
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
 #   子智能体会话续聊: 用 sessionID 对运行/已完成的委托追加指令, 需子智能体会话持久化(现用完即回收, 无持久会话)
@@ -120,6 +123,7 @@ from app.services.task.task_state import (
 )
 from app.tools.agent.subagent_baseline import load_baseline, load_deny_agents
 from app.tools.agent.subagent_config import (
+    BUILTIN_AGENT_NAMES,
     SubagentConfig,
     build_subagent_messages,
     get_subagent_registry,
@@ -497,9 +501,11 @@ async def handle_delegate_completion(
 
 
 def _delegate_label(config: "SubagentConfig", description: str, prompt: str) -> Dict[str, Any]:
-    """委托 started 的 label 条目表: 类型/描述/说明, 顺序由后端定, 前端零映射。"""
+    """委托 started 的 label 条目表: 类型/描述/说明, 顺序由后端定, 前端零映射."""
+    _agent_id = str(getattr(config, "agent_id", "") or "")
     return {
-        "agent": field("类型", str(getattr(config, "agent_id", "") or "")),
+        # 类型值中文化(内置单源 BUILTIN_AGENT_NAMES, 未知/自定义类型回落 agent_id 原样) — 小欧-2026-12-20
+        "agent": field("类型", BUILTIN_AGENT_NAMES.get(_agent_id, _agent_id)),
         "description": field("描述", description),
         "prompt": field("说明", prompt),
     }
@@ -597,16 +603,17 @@ async def _execute_background_delegate(
 
     # 先登记台账再建协程: register 失败则不创建后台任务, 杜绝执行体已启动却无处取消 — 小欧 2026-12-06
     _task_box: list = []                         # 单元素容器桥接: register 时尚无 task
+    _label = _delegate_label(config, description, prompt)  # 单次构造双处复用(2026-12-20 小欧)
     _rec = TaskRecord(
         task_key=f"delegate:{delegate_id}", kind=KIND_DELEGATE,
         owner_task_id=parent_task_id, session_id=session_id,
-        label=_delegate_label(config, description, prompt),
+        label=_label,
         deadline=time.monotonic() + _effective_timeout(config),
         handle=None)
     _rec.cancel = lambda: _task_box[0].cancel() if _task_box else None   # 看护回调: task 建好后可用
     _rec.event_fields = {
         # 开始事件内容只放 label 条目表进 payload; 状态事件无内容=null; 终态字段一律进 result 条目
-        EVENT_TASK_STARTED: {"label": _delegate_label(config, description, prompt)},
+        EVENT_TASK_STARTED: {"label": _label},
     }
     from app.services.task.subagent_step_reader import sample_delegate_runtime
     _sample_cursor: Dict[str, Any] = {}

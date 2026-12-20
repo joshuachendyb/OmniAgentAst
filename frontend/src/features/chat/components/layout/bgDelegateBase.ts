@@ -1,6 +1,7 @@
 // 编辑历史:
 // 2026-12-20 小欧 - 新建: 自 BgBasePopover 迁入 delegate 一级差异(子任务状态后缀/输出结果摘要/
 //   标题短标识/agent/二级三级组装/输出区门), 与 shell 一级差异对称分文件。逻辑逐字搬移, 零行为变化。
+// 2026-12-20 小欧 - UI 整改: 子任务状态改独立行(带语义色, 状态行只显外层; 12-13"只附状态行尾"旧口径经裁定推翻); 标题改任务描述优先(最有信息量, 次选类型名); 删 delegateRendersOutput(delegate 输出区整体移除, summary 由 base 行单显)
 /**
  * bgDelegateBase - delegate 一级信息分区渲染。
  *
@@ -28,8 +29,9 @@ const DELEGATE_STATUS_LABEL: Record<string, string> = {
   suspended: '已暂停',
 };
 
-/** delegate 子任务状态后缀: 只作提示附在状态行尾; 与外层 state 一致时不显(避免重复) */
-export function delegateStatusSuffix(task: BgTaskView): string {
+/** delegate 子任务状态独立行: 状态行只显外层状态, 子任务状态单独成行带语义色;
+ *  与外层 state 一致时不显(避免重复)。旧"只附状态行尾"口径(2026-12-13)经北京老陈裁定全量整改推翻 — 小欧-2026-12-20 */
+export function delegateStatusRow(task: BgTaskView): PillTipRow | null {
   const raw =
     task.kind === 'delegate' &&
     typeof task.delegateStatus === 'string' &&
@@ -37,7 +39,17 @@ export function delegateStatusSuffix(task: BgTaskView): string {
     task.delegateStatus !== task.state
       ? task.delegateStatus
       : '';
-  return raw ? ` · 子任务${DELEGATE_STATUS_LABEL[raw] ?? raw}` : '';
+  if (!raw) return null;
+  // 语义色与状态点同语言: 失败红/完成绿/进行类蓝, 中性态(空闲/暂停/取消)不上色
+  const tone: PillTipRow['tone'] =
+    raw === 'failed'
+      ? 'error'
+      : raw === 'completed'
+        ? 'ok'
+        : raw === 'thinking' || raw === 'executing' || raw === 'retrying'
+          ? 'info'
+          : undefined;
+  return { label: '子任务', value: DELEGATE_STATUS_LABEL[raw] ?? raw, tone };
 }
 
 /** delegate 二级/三级分区组装: 空分区不渲染 */
@@ -55,15 +67,13 @@ export function delegateOutputRow(task: BgTaskView): PillTipRow {
   return { label: '输出结果', value: full, title: full, foldable: true };
 }
 
-/** delegate 浮层标题短标识: 优先短标识(agent), 无则回落整串 */
+/** delegate 浮层标题: 优先任务描述(做什么, 信息量最高), 次选类型名, 无则回落整串 — 小欧-2026-12-20 */
 export function delegateTitleBase(task: BgTaskView, labelText: string): string {
+  const desc = entryValue(task.label, 'description');
+  if (typeof desc === 'string' && desc.trim()) return desc.trim();
   const agentRaw = entryValue(task.label, 'agent');
   return typeof agentRaw === 'string' && agentRaw.trim()
     ? agentRaw.trim()
     : labelText;
 }
 
-/** delegate 输出区门: 非终态无摘要也无 tail, 不渲染输出区(消低价值占位) */
-export function delegateRendersOutput(isTerminal: boolean): boolean {
-  return isTerminal;
-}

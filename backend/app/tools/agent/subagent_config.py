@@ -32,6 +32,9 @@ build_delegate_tool_description 随之删除
 小欧 2026-12-02 - 上一条的文件同步已撤销：SubagentTools.md 删全部 timeout_s，墙钟真源外移设置项 agent.subagent_timeout_s；dataclass/manifest 仍保留 timeout_s 作回落值
 小欧 2026-12-02 - 整改：explore 按只读代码库探索定位精简兜底工具分类为 fundamental，与 SubagentTools.md 同步
 小欧 2026-12-06 08:57 - 全局整改: 术语残留空格(子智能体 后空格)统一清理
+
+小欧 2026-12-20 - 新增 BUILTIN_AGENT_NAMES 内置类型中文显示名(台账 label「类型」值中文化, 未知/自定义类型回落 agent_id 原样)
+
 """
 import json
 import re
@@ -52,6 +55,16 @@ _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
 # 内置 4 个子智能体类型（单一真源：注册与 SubagentTools.md 校验共用）— 小欧 2026-11-29
 BUILTIN_AGENT_IDS = ("general", "explore", "reviewer", "kb_analyst")
+
+# 内置类型中文显示名(台账 label「类型」条目值用中文短名, 未知/自定义类型回落 agent_id 原样) — 小欧 2026-12-20
+#   取各类型 capability 句首定位词, 与 SubagentTools.md 同义不另造概念
+BUILTIN_AGENT_NAMES = {
+    "general": "通用子代理",
+    "explore": "探索收集",
+    "reviewer": "只读审查",
+    "kb_analyst": "知识库分析",
+}
+assert set(BUILTIN_AGENT_NAMES) == set(BUILTIN_AGENT_IDS), "BUILTIN_AGENT_NAMES 键集须与 BUILTIN_AGENT_IDS 守恒(漏配名只回落 slug, 导入期大声失败) — 小欧 2026-12-20"
 
 # 文案单一真源：公共 system 前缀与默认输出模板都在 SubagentTools.md 的 defaults 各定义一次 — 小欧 2026-11-29
 #   代码不保留任何文案常量（文件缺失返回空串 + baseline 告警，不造假兜底文案）

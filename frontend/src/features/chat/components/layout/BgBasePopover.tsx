@@ -22,6 +22,7 @@
 // 编辑历史: 2026-12-18 小欧 - 文件/组件改名 BgHoverPopover → BgBasePopover(与 bgDelegateSecondary/bgDelegateTertiary 按级命名对应; 本文件是 base 一级主渲染兼分区组装) — 小欧-2026-12-18
 // 编辑历史: 2026-12-20 小欧 - 不截断整改: 基础行输出结果摘要删 60 字短显改全文+PillTip foldable; 标题短显保留但全文经 titleFull 悬停可见(数据不丢) — 小欧-2026-12-20
 // 编辑历史: 2026-12-20 小欧 - 按 kind 分区下沉: shell 一级差异迁 bgShellBase, delegate 一级差异迁 bgDelegateBase, 本文件只留通用行与分区组装, 逻辑零变化 — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - delegate UI 综合整改: 子任务状态独立行插状态后(带语义色, 删行尾拼接); delegate label 行 foldable(描述/说明长文折三行); delegate 输出区整体移除(summary 由 base 行「输出结果」单显, 消同屏双显), 输出区收敛为 shell 专用 — 小欧-2026-12-20
 /**
  * BgBasePopover - 单条后台任务浮层(不是同类清单; base 一级信息主渲染 + 二级/三级分区组装; 原名 BgHoverPopover)
  *
@@ -48,8 +49,7 @@ import {
 import {
   delegateBaseSections,
   delegateOutputRow,
-  delegateRendersOutput,
-  delegateStatusSuffix,
+  delegateStatusRow,
   delegateTitleBase,
 } from './bgDelegateBase';
 import {
@@ -183,13 +183,11 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
     task.lastBeatAt != null
       ? Math.max(0, Math.floor((nowMs - task.lastBeatAt) / 1000))
       : null;
-  // delegate 子任务状态只作提示附在状态行尾, 不单独成行; 与外层 state 一致时不显(避免重复) — 迁 bgDelegateBase
-  const delegateStatusText = delegateStatusSuffix(task);
   const stateText = stale
     ? staleSeconds != null
       ? `疑似失联（已 ${staleSeconds}s 无心跳）`
       : '疑似失联（心跳超时）'
-    : (BG_STATE_LABEL[task.state] ?? '未知') + delegateStatusText; // 文案单源(含 paused=已暂停), 兜底只剩未知态
+    : (BG_STATE_LABEL[task.state] ?? '未知'); // 文案单源(含 paused=已暂停), 兜底只剩未知态; 子任务状态独立成行不再拼行尾
   const reasonText = task.reason
     ? (REASON_TEXT[task.reason] ?? task.reason)
     : '';
@@ -214,12 +212,15 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
         // 退出码不在此拼(命令明细区单显, 原两处重复) — 小欧-2026-12-17
         value: [stateText, reasonText].filter(Boolean).join(' · '),
       },
-      {
-        label: '所属任务',
-        value: task.ownerTaskId ? ownerShort : '—',
-        title: task.ownerTaskId ? ownerRaw : undefined,
-      },
     ];
+    // 子任务状态独立行(delegate 且与外层不同才显): 插在状态之后, 旧"附状态行尾"口径经裁定推翻 — 小欧-2026-12-20
+    const dsRow = delegateStatusRow(task);
+    if (dsRow) rows.push(dsRow);
+    rows.push({
+      label: '所属任务',
+      value: task.ownerTaskId ? ownerShort : '—',
+      title: task.ownerTaskId ? ownerRaw : undefined,
+    });
     const started = timeText(task.startedAt);
     if (started) rows.push({ label: '开始时间', value: started });
     // label 条目表按后端下发顺序逐行渲染(name 缺省用键名), 前端不做任何映射 — 小欧-2026-12-16
@@ -231,6 +232,8 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
           value: r.value,
           mono: task.kind === 'shell', // delegate 自然语言条目走正文, 等宽仅 shell — 小欧-2026-12-17
           title: r.value,
+          // delegate label 条目是自然语言长文(描述/说明数百字), 默认折三行可展开; shell 命令短文本不折 — 小欧-2026-12-20
+          foldable: task.kind === 'delegate',
         });
     } else {
       rows.push({
@@ -341,8 +344,8 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
           {stopError}
         </div>
       )}
-      {/* 输出区门按 kind: shell 运行期有 tail 照显; delegate 非终态不渲染(消占位), 门迁 bgDelegateBase */}
-      {open && (task.kind === 'shell' || delegateRendersOutput(isTerminal)) && (
+      {/* 输出区收敛为 shell 专用: delegate 终态 summary 由 base 行「输出结果」折叠单显, 消同屏双显 — 小欧-2026-12-20 */}
+      {open && task.kind === 'shell' && (
         <div style={{ marginTop: Spacing.SM }}>
           <div
             style={{

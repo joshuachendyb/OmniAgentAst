@@ -10,6 +10,7 @@
 // 编辑历史: 2026-12-17 小强 - 会审整改L1/L2/M2: 标签列宽每次渲染只算一次(原每行重扫); 估算改文本宽+XS 呼吸(去与 grid columnGap 双计的 MD), 注释改实(≥8 汉字仍折行); 删零生产者的 pre 字段与两处三元 — 小强-2026-12-17
 // 编辑历史: 2026-12-18 小欧 - 新增可选 titleAction 标题行右侧插槽(缺省不渲染, 供浮层首行右侧放工具停止钮) — 小欧-2026-12-18
 // 编辑历史: 2026-12-20 小欧 - 新增行级 foldable(默认折三行可展开, 仅视觉折叠不丢数据)与标题 titleFull(短显+悬停全文)选项, 缺省保持原行为 — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - UI 整改: sections 分区行渲染补 foldable 分支(与主 rows 区同机制, 修二级区长值折叠声明失效); PillTipSection 新增 badges 计数徽章组(纯计数并排浅底 chip, 与键值行拉开信息密度层级) — 小欧-2026-12-20
 import React, {
   useEffect,
   useRef,
@@ -66,10 +67,12 @@ export interface PillTipAction {
   onAction: () => void;
 }
 
-/** 分区列表变体(作 Popover 内容): 每区带小标题 + 键值行, 供一二级分区卡片 */
+/** 分区列表变体(作 Popover 内容): 每区带小标题 + 键值行 + 可选计数徽章组, 供一二级分区卡片 */
 export interface PillTipSection {
   title: string;
   rows: PillTipRow[];
+  /** 计数徽章组: 纯计数信息(如 LLM轮数/工具调用)并排浅底 chip 置分区标题下, 与键值行拉开信息密度层级 — 小欧-2026-12-20 */
+  badges?: { label: string; value: string }[];
 }
 
 /** 标签列宽随信息自适应: 按全部行最长标签估算(中文 12px/字、西文 7px/字)+XS 呼吸, 钳制 48~88; 48 保证短标签列不塌, 88 内 7 汉字不折行(≥8 汉字在内容上限宽内折行, 不硬撑破浮层) — 小强-2026-12-17 */
@@ -342,6 +345,42 @@ export const PillTip: React.FC<PillTipProps> = ({
             >
               {sec.title}
             </div>
+            {/* 计数徽章组: 并排浅底 chip(标签灰+数值加粗), 纯计数信息高密度扫视 — 小欧-2026-12-20 */}
+            {sec.badges?.length ? (
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: Spacing.XS,
+                  marginBottom: Spacing.XS,
+                }}
+              >
+                {sec.badges.map((b) => (
+                  <span
+                    key={b.label}
+                    style={{
+                      padding: `1px ${Spacing.SM}px`,
+                      borderRadius: Radius.SM,
+                      background: Colors.BG.TERTIARY,
+                      fontSize: FontSize.SECONDARY,
+                      color: Colors.TEXT.PRIMARY,
+                      fontVariantNumeric: 'tabular-nums',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {b.label}{' '}
+                    <span
+                      style={{
+                        fontWeight: FontWeight.BOLD,
+                        color: Colors.TEXT.STRONG,
+                      }}
+                    >
+                      {b.value}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
             {sec.rows.map((row, ridx) => (
               <div
                 key={`${row.label}-${ridx}`}
@@ -366,7 +405,12 @@ export const PillTip: React.FC<PillTipProps> = ({
                     userSelect: 'text',
                   }}
                 >
-                  {row.value}
+                  {/* 分区行补 foldable 分支(与主 rows 区同机制, 修二级区长值折叠声明失效) — 小欧-2026-12-20 */}
+                  {row.foldable ? (
+                    <FoldableValue text={row.value} />
+                  ) : (
+                    row.value
+                  )}
                 </span>
               </div>
             ))}

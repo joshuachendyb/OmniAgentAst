@@ -9,8 +9,9 @@
 // 编辑历史: 2026-12-17 小欧 - H1 双源整改: 运行期输出单源读 store(心跳/拉取/终态采样三路已回写 runtimePayload), 不再另拉 GET /result 与浮层尾部预览双源双请求; 终态仍拉 /result 权威快照+LRU 缓存(终态定格, 心跳已停) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 输出文件路径等宽独行可断行可选(长路径不撑破浮层), 复制钮纵向次行对齐行首, 删低信息量赘行 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 会审整改L3: 修正两处"浮层尾部预览"过期口径(预览已删, 输出区为唯一读点); 输出等宽字体改引 FontFamily.MONO 令牌(去字面 monospace) — 小强-2026-12-17
+// 编辑历史: 2026-12-20 小欧 - delegate 输出区整体移除(终态 summary 由浮层 base 行「输出结果」折叠单显, 消同屏双显), 本面板收敛为 shell 专用: 删 outputText/liveText 的 delegate 分支
 /**
- * BgOutputPanel - 后台任务展开态输出面板
+ * BgOutputPanel - 后台任务展开态输出面板(shell 专用)
  *
  * 运行期单源读 store 心跳续刷的条目表(输出区唯一来源);
  * 终态按需拉输出端点(展开才拉、收起停) + LRU 缓存;
@@ -59,15 +60,13 @@ function clipOutput(text: string): string {
   return `${text.slice(0, HEAD_CHARS)}\n…（中间省略 ${text.length - HEAD_CHARS - TAIL_CHARS} 字）…\n${text.slice(-TAIL_CHARS)}`;
 }
 
-/** 输出文本单源(2026-12-16 两槽条目表): delegate 取 payload.result.summary, shell 取 payload.runtime.tail 限长 — 小欧-2026-12-16 */
+/** 输出文本单源(shell 专用, 2026-12-20 收敛): 取 payload.runtime.tail 限长; delegate 分支已删(summary 由浮层 base 行单显) — 小欧-2026-12-20 */
 function outputText(data: OutputResult): string {
   if (!data?.payload) return '';
-  const { runtime, result } = data.payload;
-  if (data.kind === 'delegate') {
-    const summary = result?.summary?.value;
-    return typeof summary === 'string' ? summary : '';
-  }
-  const tail = runtime && 'tail' in runtime ? runtime.tail.value : '';
+  const tail =
+    data.payload.runtime && 'tail' in data.payload.runtime
+      ? data.payload.runtime.tail.value
+      : '';
   return typeof tail === 'string' ? clipOutput(tail) : '';
 }
 
@@ -112,14 +111,12 @@ export const BgOutputPanel: React.FC<BgOutputPanelProps> = ({
     []
   );
 
-  // 运行期输出单源: store 条目表(shell 取 runtime.tail 限长, delegate 取 result.summary 运行期通常为空)
+  // 运行期输出单源: store 条目表取 runtime.tail 限长(delegate 分支已删, delegate 任务不再渲染本面板) — 小欧-2026-12-20
   // 注: 必须无条件调用(hooks 规则), 故置于提前 return 之前 — 小欧-2026-12-17
   const liveText = useMemo(() => {
     if (finished || !liveTask) return '';
     const tail = entryValue(liveTask.runtimePayload, 'tail');
-    if (typeof tail === 'string' && tail) return clipOutput(tail);
-    const summary = entryValue(liveTask.result, 'summary');
-    return typeof summary === 'string' ? summary : '';
+    return typeof tail === 'string' && tail ? clipOutput(tail) : '';
   }, [finished, liveTask]);
 
   // 终态输出: GET /result 权威快照(终态定格一次, 心跳已停) + LRU 缓存反复开关不重拉;
