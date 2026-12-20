@@ -244,6 +244,9 @@
 #   services/agent/step_persister.StepPersister(attach/flush/shutdown), 本层只构造与 attach; 逻辑零变化
 # 2026-12-20 - 小欧 - 终态词表/统计帧归位: end_type→终态词改 status_table.terminal_status_from_end_type 单源;
 #   final_stats 7 键门禁集与兜底帧改 agent_telemetry 单源, 本层不再复制 schema
+# 2026-12-20 - 小欧 - 终态写归位: _finalize_task_db 主体迁至 db_ops.finalize_task(stream_orchestrator 工厂),
+#   本层只计算终态取数并调用; 删除随之失效的 ModelRef/derive_tool_paths/update_user_message_final/
+#   safe_json_dumps/get_local_iso_timestamp 导入
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -264,7 +267,6 @@ import time
 from typing import Any, Dict, List, Optional
 
 from app.db import db
-from app.db.models.chat_models import ModelRef  # 归一: 模型身份唯一结构 — 小欧 2026-08-22
 from app.logger import (  # 2026-09-08 小欧: log_and_print 双写(console可见G路径定级) — 小欧-2026-09-08
     log_and_print,
     logger,
@@ -290,8 +292,6 @@ from app.services.chat.history_loader import (
 )
 from app.services.chat.storage import (
     TASK_HEARTBEAT_INTERVAL_SEC,  # 2026-12-08 小欧 - 运行中心跳间隔
-    derive_tool_paths_from_steps,
-    update_user_message_final,  # — 小欧 2026-08-19; 收尾派生 tool_paths — 小欧 2026-11-17
 )
 from app.services.chat.stream_event_journal import (
     append as journal_append,  # 直连兜底注入 Journal sink
@@ -322,11 +322,7 @@ from app.services.task.task_state import (
     running_tasks_lock,
 )
 from app.utils.background_tasks import await_shielded  # 2026-12-20 小欧 - 通用异步工具归位
-from app.utils.json_utils import (
-    safe_json_dumps,  # v2.0 改动2: accumulated_usage序列化 — 小欧 2026-08-19
-)
 from app.utils.time_utils import (
-    get_local_iso_timestamp,  # S2 update_task end_time(10.1.7②-1) — 小欧 2026-08-16
     to_local_iso,  # 2026-11-13 商量: thought-start 首帧下发任务权威起点(与 duration 同源) — 商量-2026-11-13
 )
 
@@ -608,7 +604,7 @@ async def run_agent_in_background(
         返回是否走到原主链 footer 写入点(True 才由 _finalize_file_persist 写主 footer, 与搬迁前语义一致)。
         """
         _footer_main = False
-        if db_ops and db_ops.update_task:
+        if db_ops and getattr(db_ops, "finalize_task", None):
             try:
                 _terminal = stream_state.current_content if stream_state else ""
                 # total_steps 口径单一真源 count_business_steps——
@@ -625,56 +621,16 @@ async def run_agent_in_background(
                 # 落库 offload 出事件循环: DB 部分(update_task+回填chat_user_message)进 atxn 子线程
                 _final_backfill_ok = {"ok": False}  # 最终答复回填成功标志(atxn 子线程写, 登记门禁读; 回填失败不登记防缺尾写锚)
                 def _finalize_task_db(conn):
-                    # 收尾从 steps 派生工具触达路径(后端权威, 与前端 roundHits 同源同口径),
-                    #   经 update_task 写 tool_paths_json 列; ref_ledger 不经此处
-                    #   (前端 final 帧经扩展 process-events 端点直写, 消时序竞态)
-                    _tool_paths = derive_tool_paths_from_steps(current_execution_steps)
-                    db_ops.update_task(
+                    # 终态 UPDATE + 回填 chat_user_message 归 chat 层 db_ops.finalize_task(单一事务)
+                    _final_backfill_ok["ok"] = db_ops.finalize_task(
                         conn, status=_terminal_status, response=_terminal,
-                        end_time=get_local_iso_timestamp(),
-                        duration=round(time.time() - start_time, 1) if start_time else None,
-                        accumulated_usage=db_ops.query_task_acc(conn, task_id=task_id),  # 从 chat_tasks.task_accumulated_tokens 权威列读出写入, 不再取 agent 内存; update_task 内已 safe_json_dumps, 此处传 dict
+                        total_steps=_total, error_type=_err_type, error_message=_err_msg,
+                        saved_content=saved_content, saved_thought=saved_thought,
                         llm_call_count=getattr(agent, "llm_call_count", 0),
-                        total_steps=_total, retry_count=getattr(agent, "_retry_count", 0),
-                        error_type=_err_type, error_message=_err_msg,
-                        tool_paths=_tool_paths,
+                        retry_count=getattr(agent, "_retry_count", 0),
+                        duration=round(time.time() - start_time, 1) if start_time else None,
+                        steps=current_execution_steps,
                         artifacts=getattr(getattr(agent, "telemetry", None), "_artifacts", None))
-
-                    # 任务完成后回填 chat_user_message final 字段
-                    # B组修复: user_message_id 取锚演进后的 builder.current_user_msg_id
-                    #   (B机制注入消息经 _absorb_inbox 落库取真实 uid 演进锚), DB 层 db_ops.user_msg_id 仅兜底
-                    try:
-                        _last_final = None
-                        for _s in (current_execution_steps or [])[::-1]:
-                            if isinstance(_s, dict) and _s.get("type") == "final":
-                                _last_final = _s
-                                break
-                        # 归一: model/provider 两键 → task_model: ModelRef 结构
-                        # 复核修复: 现网 FinalStep 均未传 final_model → 键值为 None,
-                        #   ModelRef(provider=None) 必抛 ValidationError 致回填整体失败(response/reasoning 连带丢失),
-                        #   仅 provider/model 均非空才构造, 否则落 NULL(与旧行为等价)
-                        _tf_p = _last_final.get("provider") if _last_final else None
-                        _tf_m = _last_final.get("model") if _last_final else None
-                        _active_uid = getattr(
-                            getattr(agent, "message_builder", None), "current_user_msg_id", None)
-                        # 锚守卫：仅正整数真 uid 作回填目标;
-                        #   None/0/合成负id(占位锚, WHERE id<0 必落空)一律回落 db_ops.user_msg_id 兜底。
-                        _final_uid = _active_uid if (_active_uid or 0) > 0 else db_ops.user_msg_id
-                        update_user_message_final(
-                            conn,
-                            user_message_id=_final_uid,
-                            task_id=task_id,
-                            response=saved_content or "",
-                            reasoning=saved_thought or "",
-                            outcome=_terminal_status,
-                            task_model=ModelRef(provider=_tf_p, model=_tf_m)
-                                        if (_tf_p and _tf_m) else None,
-                            accumulated_usage=safe_json_dumps(getattr(agent, "accumulated_usage", None)),
-                        )
-                        _final_backfill_ok["ok"] = True
-                    except Exception as _um_e:
-                        _final_backfill_ok["ok"] = False
-                        logger.warning(f"[Runner] 回填chat_user_message final失败(task={task_id}): {_um_e}")
                 # 终态必达防二次cancel(await_shielded)
                 # try/finally 保证无论 status 落库成败, 终态 SSE 必达——DB chat_tasks.status 落库
                 #   (成功则已 terminal)后统一补发 final/final_stats, 根治"SSE final 先到、DB status 后到"

@@ -284,6 +284,9 @@
 # 2026-12-15 小欧 - 整改: 两处 db_ops 构造收口为模块级工厂 build_db_ops(消死登记与闭包重复); resume 路径 logger 误用改 log_and_print — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 头部历史归位: 2026-11-03 log level 条自 2026-10-26 与 2026-10-29 之间移至 2026-11-03 输入校验条之后、2026-11-04 条之前 (内容原样保留)
+# 2026-12-20 小欧 - 终态写归位: build_db_ops 新增 finalize_task(终态 UPDATE + 回填 chat_user_message final
+#   同一事务), 承接原 agent_runner._finalize_task_db; ModelRef 归一/锚守卫/工具触达路径派生回归 chat 层。
+#   逻辑逐字搬移, runner 只传终态取数结果。
 """
 stream_orchestrator — 聊天流编排器(services 层)
 
@@ -310,6 +313,7 @@ from app.constants import (
 from app.db import (
     db,  # 小健 2026-08-17  模块级统一导入 db, 消除 line245 裸引用 db 的 NameError(chat_tasks 永不建行)
 )
+from app.db.models.chat_models import ModelRef  # 终态回填 task_model 归一结构
 from app.file_browse import (
     browse_service as browse,  # 引用 path 越界过滤(唯一判定点) — 小欧-2026-10-13
 )
@@ -350,6 +354,7 @@ from app.services.chat.storage import (  # 追加权威累计查询 — 小欧 2
     append_execution_step,
     count_chain_siblings,  # 2026-10-09 小欧 - link 序号 N 取数(第几个 link 任务)
     delete_user_message,  # 2026-11-14 商量 - 续跑失败补偿删除未投递的 system_notice 消息
+    derive_tool_paths_from_steps,  # 终态 tool_paths 派生(自 agent_runner 迁入)
     get_previous_task_chain,
     get_session_link,  # 2026-10-03 小欧 - link 开关真值 conn 级读(与 get_previous_task_chain 同族同出口), 经 db.atxn offload 出事件循环
     get_user_message_id,
@@ -363,6 +368,7 @@ from app.services.chat.storage import (  # 追加权威累计查询 — 小欧 2
     update_session_accumulation,
     update_task,
     update_task_accumulation,
+    update_user_message_final,  # 终态回填 chat_user_message final(自 agent_runner 迁入)
 )
 from app.services.chat.stream_event_journal import (
     PAGE_SIZE,
@@ -420,10 +426,12 @@ from app.session_workspace import (  # 会话 Workspace 任务级快照(中立�
 # 2026-11-28 小欧 - SSE 出口注入工具可见性判据: sse_formatter 属 utils 层, 不得反向 import tools;
 #   过滤语义上移到本层调用点, 由注册表统一出口提供 visible_in_steps — 小欧-2026-11-28
 from app.tools.registry import tool_registry
+from app.utils.json_utils import safe_json_dumps  # 终态累计用量序列化
 from app.utils.sse_formatter import (  # format_sse_event: 目录块超限 notice 组帧 — 小欧-2026-10-31
     format_agent_sse,
     format_sse_event,
 )
+from app.utils.time_utils import get_local_iso_timestamp  # 终态 end_time
 
 # 后台 agent 任务强引用表: asyncio 仅持有 Task 弱引用, 若 SSE 消费者(generate)断开后任务再无强引用,
 # 会被 GC 回收并取消, 导致 run_agent_in_background 的 finally(DB 保存)被打断、结果丢失(问题2)。
@@ -495,6 +503,45 @@ def build_db_ops(*, agent, task_id, session_id, user_message_id, history_root,
         return load_anchor_delta(session_id, history_root, task_id,
                                  upper_message_id=user_message_id)
 
+    def _finalize_task(conn, *, status, response, total_steps, error_type, error_message,
+                       saved_content, saved_thought, llm_call_count, retry_count,
+                       duration, steps, artifacts=None) -> bool:
+        """终态 UPDATE + 回填 chat_user_message final(同一事务), 返回回填是否成功
+
+        2026-12-20 小欧: 自 agent_runner._finalize_task_db 迁入。锚守卫/ModelRef 归一/
+        工具触达路径派生等 chat 数据模型知识回归 chat 层, runner 只传终态取数结果。
+        """
+        update_task(
+            conn, task_id=task_id, status=status, response=response,
+            end_time=get_local_iso_timestamp(), duration=duration,
+            accumulated_usage=query_task_accumulation(conn, task_id=task_id),
+            llm_call_count=llm_call_count, total_steps=total_steps,
+            retry_count=retry_count, error_type=error_type, error_message=error_message,
+            tool_paths=derive_tool_paths_from_steps(steps), artifacts=artifacts)
+        try:
+            _last_final = None
+            for _s in (steps or [])[::-1]:
+                if isinstance(_s, dict) and _s.get("type") == "final":
+                    _last_final = _s
+                    break
+            # 仅 provider/model 均非空才构造 ModelRef, 否则落 NULL(与旧行为等价)
+            _tf_p = _last_final.get("provider") if _last_final else None
+            _tf_m = _last_final.get("model") if _last_final else None
+            _active_uid = getattr(getattr(agent, "message_builder", None), "current_user_msg_id", None)
+            # 锚守卫: 仅正整数真 uid 作回填目标; None/0/合成负 id 一律回落任务登记首条
+            _uid = _active_uid if (_active_uid or 0) > 0 else user_message_id
+            update_user_message_final(
+                conn, user_message_id=_uid, task_id=task_id,
+                response=saved_content or "", reasoning=saved_thought or "",
+                outcome=status,
+                task_model=ModelRef(provider=_tf_p, model=_tf_m) if (_tf_p and _tf_m) else None,
+                accumulated_usage=safe_json_dumps(getattr(agent, "accumulated_usage", None)),
+            )
+            return True
+        except Exception as _um_e:
+            logger.warning(f"[Runner] 回填chat_user_message final失败(task={task_id}): {_um_e}")
+            return False
+
     return _types.SimpleNamespace(
         append_step=lambda c, mid, sid, idx, d, usage=None: append_execution_step(c, mid, sid, idx, d, task_id, usage=usage, user_message_id=user_message_id),
         load_previous=lambda sid, lower_message_id=None: load_chain_messages_in_id_range(
@@ -510,6 +557,7 @@ def build_db_ops(*, agent, task_id, session_id, user_message_id, history_root,
             task_model=agent.llm_client.llm_model,
             creation_source=creation_source),
         update_task=lambda c, **kw: update_task(c, task_id=task_id, **kw),
+        finalize_task=_finalize_task,
         heartbeat_task=lambda c: heartbeat_task(c, task_id=task_id),
         insert_token=lambda c, **kw: token_usage_insert(
             c, task_id=task_id, session_id=session_id,
