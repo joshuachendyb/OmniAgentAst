@@ -233,6 +233,9 @@
 # 2026-12-15 小欧 - final 调用前工作改同步前置(北京老陈定): 落库成功后登记前同步跑 prepare_final_compaction(组装/判定/超窗处理), 返回结果才登记后台生成, 后台任务只剩调 LLM 与写回
 # 2026-12-15 小欧 - 终步摘要状态全路径落库: 跳过→skipped, 登记前→pending, 执行完由后台任务写 done/failed; 前置异常/登记失败/终态未落库均写 failed 供前端徽标与提示
 # 2026-12-15 小欧 - 登记返 None 改回 skipped 并收口失败字面量为常量单源(与状态方案口径一致)
+# 2026-12-20 - 小欧 - 归位(纯搬移, 逻辑零变化): ①_persist_final → app.utils.background_tasks.await_shielded;
+#   ②_build_history_context → services.chat.history_loader.build_history_context(历史取数决策归 chat 层);
+#   ③进程级并发闸门 → services.task.task_gate.chat_task_gate(调度策略归 task 层), run_agent_gated 仅接线
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -245,7 +248,7 @@ SSE 连接只从 event_log 按 seq 偏移读取，支持断线重连。 — 小�
 - DRY: 复用 run_react_cycle / db_ops 持久化回调
 - KISS-DIRECT: 无注册表/无抽象层，直接写缓冲
 - 禁止 backward: 不保留旧 run_sse_stream 调用方式
-- 持久化: 不直接 import chat 模块, 持久化能力通过 db_ops 注入
+- 持久化: 业务落库能力经 db_ops 注入, 不 import chat 编排层; 历史取数复用 chat.history_loader
 """
 
 import asyncio
@@ -266,6 +269,9 @@ from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源; 
 )
 from app.services.agent.status_table import AgentStatus, set_cancelled, set_failed
 from app.services.agent.steps import FinalStep  # 小欧 2026-07-18: 加 FinalStep（多态自包含终态）
+from app.services.chat.history_loader import (
+    build_history_context,  # 2026-12-20 小欧 - 历史取数决策归位 chat 层
+)
 from app.services.chat.storage import (
     TASK_HEARTBEAT_INTERVAL_SEC,  # 2026-12-08 小欧 - 运行中心跳间隔
     derive_tool_paths_from_steps,
@@ -278,6 +284,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 t
     EVENT_TASK_STARTED,
     KIND_CHAT,
 )
+from app.services.task.task_gate import chat_task_gate  # 2026-12-20 小欧 - 并发闸门归位 task 层
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 治理台账/终态/取消看护
     TaskRecord,
     hub,
@@ -298,6 +305,7 @@ from app.services.task.task_state import (
     running_tasks,
     running_tasks_lock,
 )
+from app.utils.background_tasks import await_shielded  # 2026-12-20 小欧 - 通用异步工具归位
 from app.utils.json_utils import (
     safe_json_dumps,  # v2.0 改动2: accumulated_usage序列化 — 小欧 2026-08-19
 )
@@ -322,32 +330,7 @@ _background_tasks: set = set()
 _STEP_FLUSH_TIMEOUT_SEC = 120.0
 
 
-# 进程内 agent 任务并发闸门(惰性单例) — 2026-11-24 商量
-#   病根: 此前无任何并发上限(running_tasks 多键并存 + asyncio 同进程并发), 多会话同跑重任务
-#     会撞 LLM API 限流/文件锁冲突/CPU 打满, 且无背压、无提示。阀值读 hub.capacity(chat) 即 tuning.concurrency.task_hub_kind_max.chat(默认3)。
-#   惰性创建: 不在导入期绑定事件循环(模块导入可能早于 loop), 首次调用时建。
-#   2026-12-05 小欧(全系统整改): 配置热更兑现 — 上限变化时仅在闸门全空闲时重建, 不丢等待队列。
-_TASK_GATE: Optional[asyncio.Semaphore] = None
-_TASK_GATE_LIMIT: Optional[int] = None
-
-
-def _task_gate() -> asyncio.Semaphore:
-    """取并发闸门单例(惰性), 配置热更在全空闲点生效 — 2026-11-24 商量 / 2026-12-05 小欧
-
-    chat 配额唯一执行点是本闸门(排队), Hub 只记账不二次判定; 上限读 `hub.capacity(chat)`。
-    """
-    global _TASK_GATE, _TASK_GATE_LIMIT
-    want = hub.capacity(KIND_CHAT)
-    if _TASK_GATE is None:
-        _TASK_GATE = asyncio.Semaphore(want)
-        _TASK_GATE_LIMIT = want
-        logger.info(f"[Runner] agent 并发闸门初始化: 上限 {want}")
-    elif want != _TASK_GATE_LIMIT and _TASK_GATE._value == _TASK_GATE_LIMIT:
-        # 全空闲(持有数=0)才重建: 有等待者时重建会丢队列, 延后到下一个空闲点
-        _TASK_GATE = asyncio.Semaphore(want)
-        _TASK_GATE_LIMIT = want
-        logger.info(f"[Runner] agent 并发闸门按配置热更: 上限 {want}")
-    return _TASK_GATE
+# 进程内 chat 并发闸门已归位 task 层(task_gate.chat_task_gate) — 2026-12-20 小欧
 
 
 async def run_agent_gated(*args, **kwargs) -> None:
@@ -364,81 +347,11 @@ async def run_agent_gated(*args, **kwargs) -> None:
 
     不新增 queued 状态: DB 已是 executing, 语义为"已受理未完成", 前端词表无需改动。
     """
-    gate = _task_gate()
+    gate = chat_task_gate()
     if gate.locked():
         logger.info("[Runner] 并发已满, 任务排队等待许可")
     async with gate:
         await run_agent_in_background(*args, **kwargs)
-
-
-async def _build_history_context(db_ops, session_id) -> dict:
-    """构建传给 start 装配层的历史上下文(锚点增量 / 全量老路 二选一) — 小欧 2026-10-14
-
-    适用场景: run_agent_in_background 装配 run_context 前唯一的历史取数入口(单一职责, SRP/SLAP:
-      编排层只调本函数, 不再内联"查锚点+选范围+降级守卫"细节)。
-    行为:
-      - 命中同链摘要锚点 → 返回 {chain_summary_anchor, chain_delta_messages}(只含"锚点之后新增"那段,
-        老历史不再拉, 也不再全量重压; 由 start_step 在 delta 超阈值时才调 LLM 增量压缩, 平时零调用);
-      - 无锚点 → 返回 {previous_messages: 全量}(改造前老路, 行为一字不变);
-      - 锚点查询/增量加载抛异常 → 告警后一律退回全量老路(零退化, 不让锚点机制反噬主链)。
-    输入: db_ops(持久化回调命名空间, load_anchor_delta/load_previous)、session_id。
-    输出: dict —— 供 run_context 使用的上下文片段(可能为空 dict)。
-    关联逻辑: 依赖注入 db_ops, 不 import chat 层(依赖方向 chat→agent 单向); 降级分支收敛于本函数一处(DRY)。
-    """
-    if not (session_id and db_ops and getattr(db_ops, "load_previous", None)):
-        return {}
-    # 2026-12-15 小欧 - 取数经 db_ops.load_anchor_delta 闭包(start 权威上界 uid): ok+锚点走增量, ok 无锚走全量; 未 ok/异常退回现行全量兜底(load_previous) — 小欧-2026-12-15
-    try:
-        _loader = getattr(db_ops, "load_anchor_delta", None)
-        if _loader is not None:
-            _res = _loader()
-            _anchor, _msgs = _res.get("anchor"), _res.get("messages")
-            if _res.get("ok") and _anchor:
-                log_and_print(
-                    f"[Runner] 增量摘要锚点命中(锚点task={_anchor.get('task_id')}, "
-                    f"delta原始{len(_msgs or [])}条) — 只压新增段",
-                    level="WARNING",
-                )
-                return {"chain_summary_anchor": _anchor, "chain_delta_messages": _msgs or []}
-            if _res.get("ok"):
-                return {"previous_messages": _msgs} if _msgs else {}
-    except Exception as _e:
-        logger.warning(f"[Runner] 摘要锚点/增量加载失败(降级为全量老路): {type(_e).__name__}: {_e!r}")
-    _prev = db_ops.load_previous(session_id)
-    return {"previous_messages": _prev} if _prev else {}
-
-
-async def _persist_final(coro):
-    """终态落库防二次 cancel 薄壳(shield) — 小欧 2026-08-24
-
-    为什么需要它:
-        run_agent_in_background 的 finally 内改为 await db.atxn 后, 若 finally 期间
-        任务再次收到 cancel, await 被打断 → 终态 finalize/update_task 可能未落库。
-        (旧同步写在 cancel 下必完成, 此处补齐等价保证。)
-    设计要点:
-        - shield 首次被 cancel 打断时, 内层事务 task 已脱离外层继续执行;
-        - 立即重试 await 内层一次(此时取消已消费, 通常直接等到完成);
-        - 极端下再次被 cancel, 内层 task 仍独立跑完(loop 存活即必达);
-        - 等待有界: get_conn 锁退避上限 ~3.5s + 单条 SQL, 不会悬挂回收。
-    已修复(原知悉级边缘):
-        双重 cancel 下内层 task 被遗弃为孤儿, 其完成时异常无人 retrieve →
-        "Task exception never retrieved" 日志噪声。现 add_done_callback 确保异常必达 retrieve,
-        杜绝日志噪声, 不影响数据正确性。 — 小沈 2026-08-24
-    """
-    _t = asyncio.ensure_future(coro)
-    # 孤儿task异常必达retrieve: 双重cancel下 await _t 被 cancel 时内层 task 仍独立跑完,
-    # done_callback 无条件调 t.exception() 标记异常已retrieve, 杜绝 "Task exception never retrieved" 日志噪声 — 小沈 2026-08-24
-    _t.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
-    try:
-        return await asyncio.shield(_t)
-    except asyncio.CancelledError:
-        try:
-            return await _t
-        except asyncio.CancelledError:
-            # 双重cancel: _t 已脱离外层继续运行(loop存活即必达), add_done_callback 已确保异常被 retrieve
-            # 不 re-raise 避免外层 CancelledError 重入; return None 等价终态降级 — 小沈 2026-08-24
-            logger.debug("[Shield] 双重cancel, 孤儿task异常已由done_callback retrieve")
-            return None
 
 
 async def run_agent_in_background(
@@ -472,7 +385,7 @@ async def run_agent_in_background(
     #   编排层 create_task 后不再 await 注册, 消除"已交接快照被当未交接关闭"的断连窗口。
     await set_agent_task(task_id, _self_task)
 
-    # 2026-12-05 小欧 - 治理登记(can_pause=True): chat 配额唯一执行点是 _TASK_GATE, Hub 只记账;
+    # 2026-12-05 小欧 - 治理登记(can_pause=True): chat 配额唯一执行点是 task_gate.chat_task_gate, Hub 只记账;
     #   取消回调把原 cancel_task 的"领取句柄+打断协程+关LLM连接"下沉(幂等语义原样保留)。
     async def _cancel_chat() -> None:
         # 2026-12-05 小欧: 两段各自兜异常 —— 任一失败都不能让看护等满窗口误标 killed/进僵尸集
@@ -831,7 +744,7 @@ async def run_agent_in_background(
         )).to_dict())
 
         # 加载会话历史，支持多轮对话 — 北京老陈 2026-06-13
-        ctx = await _build_history_context(db_ops, session_id)
+        ctx = await build_history_context(db_ops, session_id)
         run_context = context or ctx or None
 
         # run_react_cycle 收敛普通 async——事件已在内部经 publish 直写 event_log,
@@ -954,10 +867,10 @@ async def run_agent_in_background(
 
         # 队列排空后再做终态写 — 小欧 2026-10-01
         #   保证 chat_tasks.total_steps / token 对账与 DB 行数同源(解 A7 口径分叉)
-        #   _persist_final 薄壳防 finally 期间再收 cancel 致排空半途而废
+        #   await_shielded 薄壳防 finally 期间再收 cancel 致排空半途而废
         #   此处只排空, 不投哨兵: 下方 _publish_final_stats 仍会经 _publish→persist_sink 投递 final_stats,
         #   消费者提前退出会致其 join 永久挂起(2026-10-01 实测卡死, 哨兵已移至 done.set 前)
-        await _persist_final(_flush_steps())
+        await await_shielded(_flush_steps())
 
         # 记忆摄取(兜底): 正常路径已抽取则跳过; 取消/异常/抽取降级路径在此规则化沉淀情景,
         #   开关关闭即跳过, 异常只告警不阻塞收尾。
@@ -1076,7 +989,7 @@ async def run_agent_in_background(
                     except Exception as _um_e:
                         _final_backfill_ok["ok"] = False
                         logger.warning(f"[Runner] 回填chat_user_message final失败(task={task_id}): {_um_e}")
-                # 终态必达防二次cancel(_persist_final 小欧 2026-08-24)
+                # 终态必达防二次cancel(await_shielded, 原 _persist_final)
                 # 2026-09-04 小欧 方案一: try/finally 保证无论 status 落库成败, 终态 SSE 必达——
                 #   DB chat_tasks.status 落库(成功则已 terminal)后统一补发 final/final_stats,
                 #   根治"SSE final 先到、DB status 后到"致前端 StaticStatsBlock 读 detail.status 卡 executing 的竞态
@@ -1086,12 +999,12 @@ async def run_agent_in_background(
                     #   `except Exception as _task_e` 记 warning,
                     #   chat_tasks.status 永不落库 → 任务永久 executing(前至下次启动 reconcile 才收尾);
                     #   此处为与 _persist 同级的实证高危写路径, 补齐有限重试。
-                    await _persist_final(db.atxn("chat", _finalize_task_db, retry_locked=3))
+                    await await_shielded(db.atxn("chat", _finalize_task_db, retry_locked=3))
                     _final_db_ok = True
                 finally:
                     # X2(2026-09-12 小欧): L642-653 覆写/补发段整体删除——终态形态发射侧已定(event_log 原位
                     #   =应转发形态, 实时 stream_reader 与重连回放读同一形态), 覆写失去作用对象且会逆转终态(G2 复发);
-                    #   _persist_final(status 落库) 与 final_stats 延后单发(DB 就绪信号)保留 — 小欧 2026-09-12
+                    #   await_shielded(status 落库) 与 final_stats 延后单发(DB 就绪信号)保留 — 小欧 2026-09-12
                     _fs_outcome = getattr(agent, "status", None)
                     _fs_outcome = _fs_outcome.value if _fs_outcome is not None else "failed"
                     await _publish_final_stats(agent, _fs_outcome)
@@ -1204,9 +1117,9 @@ async def run_agent_in_background(
         #   _publish_final_stats 仍经 _publish→persist_sink 投递 final_stats, 消费者已退出致
         #   join 永久挂起 → finally 永不完成 → done 不置位 → SSE 挂死(2026-10-01 实测)。
         #   先排空(final_stats 入库)再投哨兵, 顺序不可颠倒。
-        await _persist_final(_flush_steps())
+        await await_shielded(_flush_steps())
         _step_queue.put_nowait(None)      # 哨兵: 消费者收尾退出
-        await _persist_final(_drain_task)
+        await await_shielded(_drain_task)
 
         if buffer is not None:
             buffer.done.set()

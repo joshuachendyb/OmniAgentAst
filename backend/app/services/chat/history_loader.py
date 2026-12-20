@@ -31,6 +31,8 @@
 # 2026-12-15 小欧 - load_anchor_delta 参数缺失/无任务行定界失败补 logger.warning, 成功补 debug(锚点任务/上下界/条数), 供 start/final 两调用方定位静默跳过 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 注释清理: 删除编辑历史与注释中的文档号/章节号/问题编号/会审标记, 保留全部技术事实与历史条目, 最新一条置于板块最下 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 锚点与转载尾口径订正: 锚点为同链带摘要最近前序任务行, 下界为其后下一任务首条; 上界为转载时刻 DB 尾排他哨兵(start 尾在当前 pair 前, final 尾在末个已落库 step 后), 两路同一区间加载 — 小欧-2026-12-15
+# 2026-12-20 - 小欧 - 归位: 自 agent_runner._build_history_context 逐字迁入 build_history_context
+#   (锚点增量/全量老路二选一 + 降级守卫), 历史取数决策回归 chat 层; 仅调整归属与文档口径, 逻辑零变化
 """
 history_loader — 会话历史加载(多轮上下文DB读取)
 
@@ -43,7 +45,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from app.db import db
-from app.logger import logger
+from app.logger import log_and_print, logger
 from app.services.chat.storage import (
     fetch_session_user_message_pairs,  # 北京老陈 2026-08-22: 替代 chat_messages 读取(只写铁律)
     get_chain_summary_anchor,  # 2026-12-15 小欧 - load_anchor_delta 查锚点与 start 同源 — 小欧-2026-12-15
@@ -375,3 +377,41 @@ def load_anchor_delta(session_id: str, context_root_task_id: str, current_task_i
     logger.debug(f"[load_anchor_delta] ok: current={current_task_id} anchor={(_anchor or {}).get('task_id')} "
                  f"lower={_lower} upper={_upper} include_current={include_current} 条数={len(_raw or [])}")
     return {"ok": True, "anchor": _anchor, "messages": _raw or []}
+
+
+async def build_history_context(db_ops, session_id) -> dict:
+    """构建传给 start 装配层的历史上下文(锚点增量 / 全量老路 二选一) — 小欧 2026-10-14
+
+    适用场景: run_agent_in_background 装配 run_context 前唯一的历史取数入口(单一职责, SRP/SLAP:
+      调用方只调本函数, 不再内联"查锚点+选范围+降级守卫"细节)。
+    行为:
+      - 命中同链摘要锚点 → 返回 {chain_summary_anchor, chain_delta_messages}(只含"锚点之后新增"那段,
+        老历史不再拉, 也不再全量重压; 由 start_step 在 delta 超阈值时才调 LLM 增量压缩, 平时零调用);
+      - 无锚点 → 返回 {previous_messages: 全量}(改造前老路, 行为一字不变);
+      - 锚点查询/增量加载抛异常 → 告警后一律退回全量老路(零退化, 不让锚点机制反噬主链)。
+    输入: db_ops(持久化回调命名空间, load_anchor_delta/load_previous)、session_id。
+    输出: dict —— 供 run_context 使用的上下文片段(可能为空 dict)。
+    关联逻辑: 本函数在 chat 层, 经 db_ops 契约取数, 不反向 import agent 层; 降级分支收敛于本函数一处(DRY)。
+    2026-12-20 小欧: 自 agent_runner 逐字迁入, 仅归属与文档口径变化。
+    """
+    if not (session_id and db_ops and getattr(db_ops, "load_previous", None)):
+        return {}
+    # 2026-12-15 小欧 - 取数经 db_ops.load_anchor_delta 闭包(start 权威上界 uid): ok+锚点走增量, ok 无锚走全量; 未 ok/异常退回现行全量兜底(load_previous) — 小欧-2026-12-15
+    try:
+        _loader = getattr(db_ops, "load_anchor_delta", None)
+        if _loader is not None:
+            _res = _loader()
+            _anchor, _msgs = _res.get("anchor"), _res.get("messages")
+            if _res.get("ok") and _anchor:
+                log_and_print(
+                    f"[Runner] 增量摘要锚点命中(锚点task={_anchor.get('task_id')}, "
+                    f"delta原始{len(_msgs or [])}条) — 只压新增段",
+                    level="WARNING",
+                )
+                return {"chain_summary_anchor": _anchor, "chain_delta_messages": _msgs or []}
+            if _res.get("ok"):
+                return {"previous_messages": _msgs} if _msgs else {}
+    except Exception as _e:
+        logger.warning(f"[Runner] 摘要锚点/增量加载失败(降级为全量老路): {type(_e).__name__}: {_e!r}")
+    _prev = db_ops.load_previous(session_id)
+    return {"previous_messages": _prev} if _prev else {}

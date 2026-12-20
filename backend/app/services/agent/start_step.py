@@ -149,6 +149,7 @@
 # 2026-12-15 小欧 - 头部历史归位续: 2026-10-19 摘要进度播报条自 2026-10-08 与 2026-10-12 之间移至 2026-10-14 与 2026-10-24 之间 (内容原样保留)
 # 2026-12-15 小欧 - 摘要标签格式改常量自带换行收尾(北京老陈定): _prefix_summary 不再额外加换行, 两标签渲染形态不变(标签一行、正文下一行顶格)
 # 2026-12-16 小欧 - 变量命名三审归一(北京老陈令): _apply_injection_facts 写入的压缩前源量属性由 _compressed_source_tokens 改名 _before_compress_tokens(名实对齐: 值是压缩前源量, 原名含compressed与压缩后量混淆), 仅改名零逻辑变更 — 小欧-2026-12-16
+# 2026-12-20 小欧 - 文档口径同步: 头部链路描述的历史取数入口由 agent_runner._build_history_context 改为 history_loader.build_history_context(函数已归位 chat 层), 逻辑不变
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
 
@@ -160,7 +161,7 @@ start_step — start 任务输入装配完整过程(单一模块, 一个入口)
   - _build_start_contract: 契约构造(context_summary 快照 + StartStep, 自 sse_events 迁入)
   - assemble_start_step: 唯一对外入口(async; 构建注入历史 → 判定 → 摘要 → 契约)
 linked 增量摘要总览(2026-10-14, 北京老陈定案): link 链不再每次全量重压历史, 只压"上次摘要之后新增的 delta",
-  常态零 LLM 调用。链路: orchestrator 注入锚点查询 → agent_runner._build_history_context 定加载范围(有锚点只取
+  常态零 LLM 调用。链路: orchestrator 注入锚点查询 → history_loader.build_history_context 定加载范围(有锚点只取
   delta) → 本模块 _assemble_anchor_delta 判定复用/增量压缩 → react_loop 注入(摘要+delta)并落库。
   2026-10-29 北京老陈令: 本轮新摘要成功时注入件升级为「最后任务usermessage + 摘要 + 摘要源数组倒数5轮」,
   复用锚点摘要/失败回退维持 [摘要]+delta, 无摘要维持全量(决策单点 _build_injected_msgs)。

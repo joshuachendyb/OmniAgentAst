@@ -203,6 +203,7 @@ fire-and-forget 后台协程的统一生成口（2026-11-03 新建）。裸 `asy
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
 | `spawn_bg` | 生成引用受保护的后台任务：语义同 create_task（立即调度立即返回），done 回调自摘引用并对非取消任务 retrieve 消化 exception 防 "never retrieved" 日志噪音；任务异常仍由任务内部自捕获落日志。接入面：`monitoring/middleware.py` 持久化任务 + `app/main.py` 四处常驻循环（`_cleanup_task_ref`/`_journal_retention_ref`/`_monitoring_retention_ref`/`_log_watcher_ref`，shutdown 仍按引用 cancel） | coro: Coroutine | asyncio.Task |
+| `await_shielded` | 终态/关键协程防二次取消等待（2026-12-20 自 `agent_runner._persist_final` 迁入）：shield 保内层任务，首次 cancel 后立即重试等待一次；再次 cancel 时内层仍独立跑完（loop 存活即必达），done 回调无条件 retrieve 异常防 "never retrieved" 日志噪声；双重 cancel 返回 None 降级、不 re-raise 防取消重入。等待有界由传入协程自身保证（如落库锁退避上限） | coro: Coroutine | Any（内层结果；双重 cancel 为 None） |
 
 ---
 
@@ -438,6 +439,7 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `fetch_session_user_message_pairs` | 重建"用户消息+其配对AI回答"有序列表(北京老陈 2026-08-22 铁律: chat_messages 只写严禁读; 从 chat_user_message LEFT JOIN chat_tasks 读取; 每项为一条用户消息及可选配对的AI回答, ai_message_id=None表示AI未生成; 供 get_session_messages/load_chain_messages_in_id_range/execution_stream 复用, DRY/复用优先; 不含 execution steps, 步骤经 load_execution_steps 另行读取; 2026-09-28 [76] 精确归属: JOIN 改 COALESCE(子查询 task_id=cum.task_id, 子查询 user_message_id=cum.id) 取 MAX(id), 注入行凭 cum.task_id 归任务、登记首条凭 cum.id 归任务, 删会话级模糊兜底防跨任务错配; 增返回 pair_task_id 供渲染层同任务判据) | conn, session_id, lower_id, upper_id | list |
 | `load_chain_messages_in_id_range` | 按消息编号区间加载链内历史消息（`history_loader.py`，转公开 2026-12-14）：cum.id 落在 [lower_id, upper_id) 的用户消息与其配对步骤组装为 user/assistant/tool 序列；双边界缺一 fail-closed 返回空；供 start 增量/全量与 final 增量拼装共用同一加载口径 | session_id, context_root_task_id, upper_message_id, lower_message_id | List[Dict] |
 | `load_anchor_delta` | 锚点增量共享加载（`history_loader.py`，2026-12-15 小欧按设计§10.2.1整改）：直连 DB 查锚点+按界加载与 start 现状同源，返回 `{"ok": bool, "anchor": Optional[dict], "messages": raw列表}`；下界为锚点后下一任务首条 uid（闭下界）；上界同为转载时刻 DB 尾排他哨兵（区间内 pair 加载其已落库 steps 至尾 pair 最后一个 step），final 传 `upper=None,include_current=True` 查行取哨兵（下一链任务首条 uid，未启动取本任务追加最大 id+1），start 经 db_ops 闭包传当前 uid 为哨兵（尾在当前 pair 之前）不查行 | session_id, context_root_task_id, current_task_id, *, include_current, upper_message_id | Dict[str, Any] |
+| `build_history_context` | 构建 start 装配用的历史上下文（`history_loader.py`，2026-12-20 自 `agent_runner._build_history_context` 迁入）：命中同链摘要锚点返回增量 `{chain_summary_anchor, chain_delta_messages}`，无锚返回 `{previous_messages}` 全量；锚点查询/增量加载异常告警后退回全量（零退化）；空参守卫（session/db_ops/load_previous 任缺返 `{}`） | db_ops, session_id | dict |
 | `reconcile_orphaned_tasks` | 启动期僵尸任务收尾(2026-09-29 L0 新增, 零 DDL 零新状态值; 启动时把崩溃遗留的 status='executing' 残行改 failed + error_type=task_interrupted; 按 start_time<boot_iso 判归属以降低多 worker 误伤; 幂等, duration 不补算) | conn, boot_iso | int(受影响行数) |
 | `get_chain_summary_anchor` | linked 增量摘要锚点(2026-10-14 小欧新增): 取同链根内早于当前任务、task_summary 非空的最近前序任务行(带摘要锚点任务, 排除当前行与任意带摘要行; task_id/summary/uid+增量下界=锚点后下一任务首条 uid, 排除锚点任务追加行), 无则 None 走老路 | conn, context_root_task_id, current_task_id | dict 或 None |
 | `save_chain_cover_summary` | linked 增量摘要写回单一出口(2026-10-14 小欧新增): 摘要写链内上一个任务行(下次锚点); 空摘要/无覆盖行/影响行≠1 返 None 仅告警 | conn, context_root_task_id, current_task_id, summary | task_id 或 None |
@@ -656,9 +658,9 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `default_cache_dir` | 缓存目录单源 `%TEMP%/omniagent_video_h264`（转码与清理共用，禁止别处重拼） | 无 | str |
 | `sweep_cache` | 启动清理超期转码缓存：目录专用，按整目录删 mtime 超期文件；天数缺省读 `logging.retention_days`(10)，<=0 不清理 | days: int = 0 | int（删除个数） |
 
-### 3.16 agent 任务并发闸门（`services/agent/agent_runner.py`）(2026-11-24 新增 §, 商量)
+### 3.16 chat 任务并发闸门（`services/task/task_gate.py` + `agent_runner.run_agent_gated` 接线）(2026-11-24 新增 §, 商量; 2026-12-20 小欧归位)
 
-进程内同时执行的 agent 任务上限闸门，超限排队。此前无任何并发上限（`running_tasks` 按 `task_id` 多键并存、asyncio 同进程并发），多会话同跑重任务会撞 LLM API 限流 / 文件锁冲突 / CPU 打满且无背压无提示。
+进程内同时执行的 chat 任务上限闸门，超限排队。此前无任何并发上限（`running_tasks` 按 `task_id` 多键并存、asyncio 同进程并发），多会话同跑重任务会撞 LLM API 限流 / 文件锁冲突 / CPU 打满且无背压无提示。2026-12-20 小欧把闸门单例与热更策略归位 task 层（`task_gate.chat_task_gate`），agent 运行壳只保留接线。
 
 采用**外层包装**而非在 `run_agent_in_background` 内加 acquire：内加需缩进整个函数体（数百行），违背"复制不重写逻辑"且回归风险高；外层包装零侵入，终态链路（finally 落库 / done 置位）完全不动。
 
@@ -666,8 +668,8 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
-| `run_agent_gated` | 并发闸门包装：超限在此排队等许可，取得后执行 `run_agent_in_background`；编排层唯一任务启动出口（`stream_orchestrator._create_and_launch_task`） | 同 `run_agent_in_background`（*args/**kwargs 透传） | None |
-| `_task_gate` | 取并发闸门单例（惰性，不在导入期绑定事件循环）；阀值读 `tuning.concurrency.task_hub_kind_max.chat`（默认 3，非法值回落默认，热更生效） | 无 | asyncio.Semaphore |
+| `run_agent_gated` | 并发闸门包装（`agent_runner.py`）：超限在此排队等许可，取得后执行 `run_agent_in_background`；编排层唯一任务启动出口（`stream_orchestrator._create_and_launch_task`） | 同 `run_agent_in_background`（*args/**kwargs 透传） | None |
+| `chat_task_gate` | 取并发闸门单例（`task_gate.py`，惰性，不在导入期绑定事件循环）；阀值读 `hub.capacity(chat)` 即 `tuning.concurrency.task_hub_kind_max.chat`（默认 3，非法值回落默认，热更生效；仅全空闲点重建，不丢等待队列） | 无 | asyncio.Semaphore |
 | `check_config_registry`（`backend/scripts/check_config_registry.py`） | 配置键对账脚本：registry/模板/.get 读取三方对齐 + 已删旧键门禁 + tool_lists 常量漂移校验；真实配置缺键仅告警。2026-12-11 小欧 三堂会审整改定案 | real_config_path? | (failures, warnings) |
 
 ### 3.16b 任务域常量单一真源（`app/services/task/task_constant.py`）— 小欧 2026-12-13
@@ -1241,6 +1243,7 @@ def my_parse_json(json_str):
 | v5.91 | 2026-12-16 | **成对保护入函数 + ④兜底性能收口**: `keep_valuable_messages` 增可选参 `protect_user_final_pairs`/`boundary_final_present`（默认关保 final 行为不变；开启时有最终答复段 user+最终答复无条件保留防悬空答复、跨保护区对子末段 user 一并保护，loop ③开启）；`trim_conv_history` ④逐轮重扫 O(n²) 改一次预计算删除集合（逐条成本/段静态判定含段内任一答复即保 user/收尾一次孤儿清理，语义不变） | 小欧 |
 | v5.92 | 2026-12-16 | **丢轮方法开关 + prune 缺省读配置**: `trim_conv_history.trim_history` 增 `use_valuable` 参数（设置页 `tuning.trim.valuable_discard_enabled` 驱动：开=③价值丢轮、关=跳过③走④最旧删除，①②不受影响）；`compress_long_tool_output` 缺省门槛改读 `tuning.trim.prune_protect_tokens`/`prune_minimum_tokens`（进设置页裁剪组紧邻开关，非法值回落常量，start/loop 显式口径不变） | 小欧 |
 | v5.93 | 2026-12-16 | **开关改函数内读**: `valuable_discard_enabled` 改由 `trim_history` 函数内读（`use_valuable=None` 时读配置），`message_builder` 调用恢复原样零改动（订正 v5.92 读取点表述） | 小欧 |
+| v5.94 | 2026-12-20 08:47:53 | **函数归位（纯搬移，逻辑零变化）**: `_persist_final`→`app/utils/background_tasks.await_shielded`；`_build_history_context`→`chat/history_loader.build_history_context`；并发闸门 `_task_gate`→`task/task_gate.chat_task_gate`（§3.16 落点与标题同步；`run_agent_gated` 留 `agent_runner` 仅接线） | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |
