@@ -17,12 +17,8 @@ export const RUNTIME_KEYS = {
     "truncated"
   ],
   "delegate": [
-    "artifacts",
-    "current",
     "llm_call_count",
-    "status",
-    "tool_calls",
-    "tool_chain"
+    "status"
   ]
 } as const;
 
@@ -34,11 +30,21 @@ export const RUNTIME_DISPLAY_KEYS = {
     "tail"
   ],
   "delegate": [
-    "artifacts",
+    "llm_call_count"
+  ]
+} as const;
+
+export const SECONDARY_RUNTIME_KEYS = {
+  "delegate": [
     "current",
-    "llm_call_count",
     "tool_calls",
     "tool_chain"
+  ]
+} as const;
+
+export const SECONDARY_RESULT_KEYS = {
+  "delegate": [
+    "artifacts"
   ]
 } as const;
 
@@ -91,5 +97,6 @@ export const PUBLIC_TASK_ITEM_KEYS = [
   "reason",
   "started_at_iso",
   "finished_at_iso",
-  "result"
+  "result",
+  "secondary"
 ] as const;

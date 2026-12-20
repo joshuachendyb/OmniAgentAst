@@ -2,6 +2,7 @@
 # 编辑历史: 2026-12-19 小欧 - 新建: 后台任务契约前端镜像的唯一生成器(北京老陈授权本次代码生成);
 #   真源 backend/app/services/task/task_constant.py, 只写 bgTaskContract.generated.ts 一个文件,
 #   --check 模式只比对不写(过期退码 1) — 小欧-2026-12-19
+# 编辑历史: 2026-12-20 小欧 - 增 SECONDARY_RUNTIME_KEYS/SECONDARY_RESULT_KEYS 导出(二级主槽由 SECONDARY_SCHEMA 派生)
 """gen-bg-task-contract: 从后端真源常量生成前端契约镜像(单文件)。
 
 用法(在 frontend/ 或任意目录):
@@ -39,6 +40,8 @@ def render(tc) -> str:
     result = {k: sorted(tc.RESULT_PAYLOAD_KEYS[k]) for k in kinds if k in tc.RESULT_PAYLOAD_KEYS}
     result_default = {k: list(v) for k, v in tc.RESULT_DEFAULT_KEYS.items()}
     result_names = dict(sorted(tc.RESULT_DEFAULT_NAMES.items()))
+    secondary_runtime = {k: sorted(tc.SECONDARY_RUNTIME_KEYS[k]) for k in kinds if k in tc.SECONDARY_RUNTIME_KEYS}
+    secondary_result = {k: sorted(tc.SECONDARY_RESULT_KEYS[k]) for k in kinds if k in tc.SECONDARY_RESULT_KEYS}
     return f"""// 自动生成文件，禁止手改。
 // 真源: backend/app/services/task/task_constant.py
 // 生成: python frontend/scripts/gen-bg-task-contract.py   (--check 只校验)
@@ -48,6 +51,10 @@ export const KINDS = {ts_literal(kinds)} as const;
 export const RUNTIME_KEYS = {ts_literal(runtime)} as const;
 
 export const RUNTIME_DISPLAY_KEYS = {ts_literal(display)} as const;
+
+export const SECONDARY_RUNTIME_KEYS = {ts_literal(secondary_runtime)} as const;
+
+export const SECONDARY_RESULT_KEYS = {ts_literal(secondary_result)} as const;
 
 export const RESULT_PAYLOAD_KEYS = {ts_literal(result)} as const;
 
@@ -67,7 +74,8 @@ def main() -> int:
         if current != text:
             print(f"[gen-bg-task-contract] 过期: {OUT.relative_to(REPO)} 与真源不一致, 请重跑生成")
             print("[gen-bg-task-contract] 依赖常量: KINDS/RUNTIME_PAYLOAD_KEYS/RUNTIME_DISPLAY_KEYS/"
-                  "RESULT_PAYLOAD_KEYS/RESULT_DEFAULT_KEYS/RESULT_DEFAULT_NAMES/PUBLIC_TASK_ITEM_KEYS"
+                  "SECONDARY_RUNTIME_KEYS/SECONDARY_RESULT_KEYS/RESULT_PAYLOAD_KEYS/"
+                  "RESULT_DEFAULT_KEYS/RESULT_DEFAULT_NAMES/PUBLIC_TASK_ITEM_KEYS"
                   " (见 task_constant.py 顶部生成依赖注释)")
             return 1
         print("[gen-bg-task-contract] 最新, 无差异")

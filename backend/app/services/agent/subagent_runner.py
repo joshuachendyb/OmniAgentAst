@@ -93,6 +93,7 @@
   2026-12-18 小欧 - 订正后台委托三处过期注释(event_extra 已删、result 变量用途; 现行 error_type 进 result 条目; 仅注释, 逻辑不变) — 小欧-2026-12-18
 
   2026-12-20 小欧 - _delegate_label 类型条目值中文化(BUILTIN_AGENT_NAMES 单源, 未知类型回落 agent_id 原样): 消浮层标题/类型行英文 slug 双显
+  2026-12-20 小欧 - 三堂会审整改: 执行体finally不再清holder桥(桥生命周期改由Hub在finish/_converge断sample时收口; 先清使取消收敛读不到agent致终态artifacts恒空), 桥注释同步 — 小欧-2026-12-20
 
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
@@ -530,7 +531,7 @@ async def _execute_background_delegate(
 
     _hub_ok = False
     _result_summary = ""
-    _agent_holder: list = []              # 子智能体桥: 终态清空, 采样回调经它读
+    _agent_holder: list = []              # 子智能体桥: 采样回调/取消收敛terminal_result经它读agent; 桥生命周期由Hub断sample收口, 执行体finally不清(见_execute_delegate) — 小欧-2026-12-20
 
     async def _background_task():
         nonlocal _result_summary
@@ -539,7 +540,7 @@ async def _execute_background_delegate(
         _outcome_kind = "success"
         _reason = ""
         outcome = ""
-        result: Dict[str, Any] = {}       # _execute_delegate 返回值(正文/错误字段): 仅供下方组装 summary/error_type; 运行期计数与工具链走 sample 回调采样, 不经此变量
+        result: Dict[str, Any] = {}       # _execute_delegate 返回值(正文/错误字段/终态 artifacts): 供下方组装 summary/error_type 与二级 result; 运行期计数与工具链走 sample 回调采样, 不经此变量
         try:
             result = await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
                                              description=description, model=model,
@@ -582,12 +583,16 @@ async def _execute_background_delegate(
             # 取消由看护收敛(cancelled 唯一入口, 4.4); 其余在此落终态, 业务通知仍由 adapter 自己发
             if _hub_ok and _outcome_kind != "cancelled":
                 # 终态事实只进 result 条目: 运行期计数/工具链已在 runtime 采样, 此处不重复;
+                #   artifacts 按 schema slot 归二级 result(同一事实只留一处), 由 Hub 分流, 为空则不加键;
                 #   delegate 无 ref(不产出文件), error_type 仅失败时有值, 成功不造假。
                 _finish_result: Dict[str, Any] = {
                     "summary": field("摘要", _result_summary),
                 }
                 if _error_type:
                     _finish_result["error_type"] = field("错误类型", _error_type)
+                _arts = result.get("artifacts") if isinstance(result, dict) else None
+                if _arts:
+                    _finish_result["artifacts"] = field("产出物", _arts)
                 hub.finish(f"delegate:{delegate_id}",
                            "completed" if _outcome_kind == "success" else "failed",
                            reason=_reason, result=_finish_result)
@@ -615,7 +620,7 @@ async def _execute_background_delegate(
         # 开始事件内容只放 label 条目表进 payload; 状态事件无内容=null; 终态字段一律进 result 条目
         EVENT_TASK_STARTED: {"label": _label},
     }
-    from app.services.task.subagent_step_reader import sample_delegate_runtime
+    from app.services.task.subagent_step_reader import artifacts_paths, sample_delegate_runtime
     _sample_cursor: Dict[str, Any] = {}
     _sample_lock = threading.Lock()
 
@@ -627,6 +632,14 @@ async def _execute_background_delegate(
             return sample_delegate_runtime(agent, _sample_cursor)
 
     _rec.sample = _sample
+
+    def _terminal_result() -> Dict[str, Any]:
+        # 取消收敛不经 finish: 从桥中以当前子智能体遥测补 artifacts(二级 result), 空则不造假
+        agent = _agent_holder[0] if _agent_holder else None
+        arts = artifacts_paths(agent) if agent is not None else []
+        return {"artifacts": field("产出物", arts)} if arts else {}
+
+    _rec.terminal_result = _terminal_result
     if not hub.register(_rec):
         hub.release_slot(KIND_DELEGATE)
         return {"status": "error", "error_type": "background_quota_exceeded",
@@ -858,8 +871,9 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
                 "reason": "error",
                 "sub_task_id": sub_task_id, "artifacts": artifacts_paths(sub_agent)}
     finally:
-        if holder is not None:
-            holder.clear()
+        # 桥(holder)不在此清: background的采样回调与取消收敛(看护在任务done后才读terminal_result)
+        #   需在执行体unwind后仍能读到agent; 桥的生命周期由Hub在finish/_converge断sample时收口,
+        #   此处先清会使取消终态的产出物恒空 — 小欧-2026-12-20
         await _close_quietly(_sub_client)       # 独立 client 归还（异常/取消路径同样清理）
 
     success = getattr(sub_agent, "status", None) == AgentStatus.COMPLETED

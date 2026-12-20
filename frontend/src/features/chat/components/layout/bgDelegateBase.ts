@@ -2,6 +2,7 @@
 // 2026-12-20 小欧 - 新建: 自 BgBasePopover 迁入 delegate 一级差异(子任务状态后缀/输出结果摘要/
 //   标题短标识/agent/二级三级组装/输出区门), 与 shell 一级差异对称分文件。逻辑逐字搬移, 零行为变化。
 // 2026-12-20 小欧 - UI 整改: 子任务状态改独立行(带语义色, 状态行只显外层; 12-13"只附状态行尾"旧口径经裁定推翻); 标题改任务描述优先(最有信息量, 次选类型名); 删 delegateRendersOutput(delegate 输出区整体移除, summary 由 base 行单显)
+// 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): 新增delegateLlmRow(base行, 行名优先一级runtime条目name), 自二级徽章迁来 — 小欧-2026-12-20
 /**
  * bgDelegateBase - delegate 一级信息分区渲染。
  *
@@ -52,6 +53,16 @@ export function delegateStatusRow(task: BgTaskView): PillTipRow | null {
   return { label: '子任务', value: DELEGATE_STATUS_LABEL[raw] ?? raw, tone };
 }
 
+/** delegate LLM轮数行(base 一级): 行名优先一级 runtime 条目的 name, 无轮数不显 — 小欧-2026-12-20 */
+export function delegateLlmRow(task: BgTaskView): PillTipRow | null {
+  if (task.kind !== 'delegate' || typeof task.llmCallCount !== 'number')
+    return null;
+  return {
+    label: task.runtimePayload?.llm_call_count?.name || 'LLM轮数',
+    value: `${task.llmCallCount} 轮`,
+  };
+}
+
 /** delegate 二级/三级分区组装: 空分区不渲染 */
 export function delegateBaseSections(task: BgTaskView): PillTipSection[] {
   return [delegateSecondarySection(task), delegateTertiarySection(task)].filter(
@@ -76,4 +87,3 @@ export function delegateTitleBase(task: BgTaskView, labelText: string): string {
     ? agentRaw.trim()
     : labelText;
 }
-

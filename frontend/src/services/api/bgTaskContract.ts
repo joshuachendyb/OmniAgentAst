@@ -2,6 +2,8 @@
 //   键集真源在后端 task_constant.py(RUNTIME_PAYLOAD_KEYS/RUNTIME_DISPLAY_KEYS), 后端改键此处必须同步 — 小欧-2026-12-19
 // 编辑历史: 2026-12-19 小欧 - 镜像改为消费生成物 bgTaskContract.generated.ts(真源后端常量, 脚本 gen-bg-task-contract.py),
 //   本文件不再手写键表, 只留运行期对账逻辑与采样器行为备注 — 小欧-2026-12-19
+// 编辑历史: 2026-12-20 小欧 - delegate 一级 runtime 收敛为 status: artifacts 移出可选键, 新增二级 runtime/result 对账
+// 编辑历史: 2026-12-20 小欧 - 三堂会审整改: checkSecondary改按kind查生成表(删delegate硬编码早退), 二级result可选键改显式表(artifacts无产出省略的采样器行为单点声明) — 小欧-2026-12-20
 
 /**
  * 后台任务契约对账(bgTaskContract) — 小欧 2026-12-19
@@ -19,13 +21,9 @@ import type { BgTaskEntries, BgTaskItem } from './task.api';
 import {
   PUBLIC_TASK_ITEM_KEYS,
   RUNTIME_KEYS,
+  SECONDARY_RESULT_KEYS,
+  SECONDARY_RUNTIME_KEYS,
 } from './bgTaskContract.generated';
-
-/** 有值才下发的可缺省键(采样器行为, 非常量可表达): delegate 无产出时省略 artifacts, GET 子模型才补缺省空条目 */
-const RUNTIME_OPTIONAL_KEYS: Record<'shell' | 'delegate', readonly string[]> = {
-  shell: [],
-  delegate: ['artifacts'],
-};
 
 const reported = new Set<string>();
 
@@ -45,9 +43,8 @@ export function checkRuntimePayload(
 ): void {
   const expected: readonly string[] = RUNTIME_KEYS[kind];
   const allowed = new Set<string>(expected);
-  const optional = new Set<string>(RUNTIME_OPTIONAL_KEYS[kind]);
   const unknown = Object.keys(entries).filter((k) => !allowed.has(k));
-  const missing = expected.filter((k) => !(k in entries) && !optional.has(k));
+  const missing = expected.filter((k) => !(k in entries));
   if (unknown.length)
     warnOnce(
       `runtime:${kind}:unknown:${unknown.join(',')}`,
@@ -59,6 +56,49 @@ export function checkRuntimePayload(
       `runtime 缺必键(后端已删或采样缺项?): kind=${kind} missing=${missing.join(',')}`
     );
 }
+
+/** 二级result槽可缺省键(采样器行为单点声明, 非键表可表达): artifacts无产出时省略该键, 只在有值时下发 — 小欧-2026-12-20 */
+const SECONDARY_RESULT_OPTIONAL_KEYS: Record<string, readonly string[]> = {
+  delegate: ['artifacts'],
+};
+
+/** 二级主槽对账(runtime/result 同口径): 未知键=后端新增未同步; 缺必键=后端删除或采样缺项; 只告警不抛错 */
+function checkSecondary(
+  kind: 'shell' | 'delegate',
+  entries: BgTaskEntries,
+  slot: 'runtime' | 'result'
+): void {
+  const table: Record<string, readonly string[] | undefined> =
+    slot === 'runtime' ? SECONDARY_RUNTIME_KEYS : SECONDARY_RESULT_KEYS;
+  const expected = table[kind];
+  if (!expected) return; // 该kind无二级schema(生成表无此kind), 无可对账键集
+  const allowed = new Set<string>(expected);
+  const optional = new Set<string>(
+    slot === 'result' ? (SECONDARY_RESULT_OPTIONAL_KEYS[kind] ?? []) : []
+  );
+  const missing = expected.filter((k) => !(k in entries) && !optional.has(k));
+  const unknown = Object.keys(entries).filter((k) => !allowed.has(k));
+  if (unknown.length)
+    warnOnce(
+      `secondary.${slot}:${kind}:unknown:${unknown.join(',')}`,
+      `secondary.${slot} 未知键(后端已加而前端未同步?): kind=${kind} unknown=${unknown.join(',')}`
+    );
+  if (missing.length)
+    warnOnce(
+      `secondary.${slot}:${kind}:missing:${missing.join(',')}`,
+      `secondary.${slot} 缺必键(后端已删或采样缺项?): kind=${kind} missing=${missing.join(',')}`
+    );
+}
+
+export const checkSecondaryRuntime = (
+  kind: 'shell' | 'delegate',
+  entries: BgTaskEntries
+): void => checkSecondary(kind, entries, 'runtime');
+
+export const checkSecondaryResult = (
+  kind: 'shell' | 'delegate',
+  entries: BgTaskEntries
+): void => checkSecondary(kind, entries, 'result');
 
 /** 快照项公开投影对账: 字段集应与后端 to_public_dict 白名单逐字一致 */
 export function checkTaskItem(item: BgTaskItem): void {

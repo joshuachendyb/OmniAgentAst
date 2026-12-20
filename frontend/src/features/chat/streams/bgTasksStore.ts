@@ -39,6 +39,10 @@
  * 编辑历史: 2026-12-17 小欧 - 会审整改H1: recompute 通知条件扩展为"活跃变化||终态变化"(sameViews 双判)——原实现终态项增删(保留窗清理/对账重建)在活跃集合无变化时被 sameViews(current) 短路吞掉通知, useTerminalTasks/useBgTaskByKey 订阅者拿不到重取信号, 终态图标永久滞留、淡出退场失效; terminalCache 改 recompute 即时构建(不再 lazy 置 null) — 小欧-2026-12-17
  * 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P5: STALE_CYCLES 失联拍数改引 bgTaskState 单源(与新鲜度迟滞阈值分母共用, 删本地硬编码副本) — 小欧-2026-12-17
  * 编辑历史: 2026-12-18 小欧 - 订正三处二级注释(六项三路同口径承接、二级随帧与 /current 给; 仅注释, 逻辑不变) — 小欧-2026-12-18
+ * 编辑历史: 2026-12-20 小欧 - 二级主槽: 六项改由 payload.secondary.runtime/result 承接(一级 runtime 只剩 status), 条目整表另存 secondaryPayload 供行名优先取; 快照 secondary.result 作断线重建的 artifacts 兜底真源 — 小欧-2026-12-20
+ * 编辑历史: 2026-12-20 小欧 - 三堂会审整改: delegateCurrent的null清空分支删除(current缺键/值null均保留旧值, 与GET子模型补缺省null条目同口径; 采样器last游标只增不重置的合法null仅首步前旧值本空) — 小欧-2026-12-20
+ * 编辑历史: 2026-12-20 小欧 - 北京老陈裁定选A: current条目value为null恢复整项置null(合原定口径, 上行删除作废); 缺键仍保留旧值 — 小欧-2026-12-20
+ * 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): llm_call_count改由一级runtime承接供base行, 二级runtime解包收敛三键 — 小欧-2026-12-20
  */
 
 import { useSyncExternalStore } from 'react';
@@ -50,6 +54,8 @@ import {
 } from '@/services/api/task.api';
 import {
   checkRuntimePayload,
+  checkSecondaryResult,
+  checkSecondaryRuntime,
   checkTaskItem,
 } from '@/services/api/bgTaskContract';
 import {
@@ -77,14 +83,17 @@ export interface BgTaskView {
   /** 结果条目表: ref 定位符(shell 输出文件) / summary 一句话摘要(delegate 结论) 等 */
   result: BgTaskEntries;
   finishedAt: string | null;
-  /** 二级六项承接字段(仅 delegate): 六项均经 applyRuntimePayload 单一解包口承接
-   *  (心跳 payload / /current 响应 / 终态采样三路同口径, 快照不带此六项, 对账时旧值留存回填) — 小欧-2026-12-18 */
+  /** 一级轮数承接(llmCallCount 由一级 runtime 解包供 base 行) + 二级承接字段(仅 delegate,
+   *  其余字段由 payload.secondary.runtime/result 经 applyRuntimePayload 单一解包口承接;
+   *  心跳 / /current / 终态帧三路同口径; 快照只投影 artifacts, 对账时旧值留存回填) — 小欧-2026-12-20 */
   llmCallCount?: number;
   toolChain?: string[];
   artifacts?: string[];
   toolCalls?: number;
   delegateCurrent?: { type: string; tool: string; summary: string } | null;
   delegateStatus?: string;
+  /** 二级条目整表另存(条目 name 供行名优先取用): runtime 每拍合并、result 终态并入; 非承接字段判定源 */
+  secondaryPayload?: BgTaskEntries;
   /** 运行期遥测（心跳增量；快照不带，重连对账重建后清标） */
   hbSeq?: number;
   /** shell 退出码(运行期恒 null, 终态为真值; 仅 shell) — 小欧-2026-12-13 */
@@ -170,14 +179,72 @@ const parseIntervalS = (v: unknown): number | undefined =>
 
 const isTerminal = (state: string): boolean => BG_TERMINAL.has(state);
 
-/** 运行期 payload 单一解包口(心跳/终态采样/拉取三路共用): 载荷恒为 {runtime?, result?} 两槽,
+/** 运行期 payload 单一解包口(心跳/终态采样/拉取三路共用): 载荷恒为 {runtime?, result?, secondary?},
  *  非对象或 null 表示本拍无新采样, 不动遥测绝不冲掉已累积值; 槽内值为条目表, 逻辑读取一律取 value。
- *  delegate 时同步二级承接字段(缺失项保留旧值不臆造) */
+ *  delegate 一级 runtime=status+llm_call_count, 二级三键/artifacts 从 secondary.runtime/result 承接(缺失项保留旧值不臆造) — 小欧-2026-12-20 */
 function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
   if (payload == null || typeof payload !== 'object') return;
-  const wrapper = payload as { runtime?: unknown; result?: unknown };
+  const wrapper = payload as {
+    runtime?: unknown;
+    result?: unknown;
+    secondary?: { runtime?: unknown; result?: unknown } | null;
+  };
   if (wrapper.result != null && typeof wrapper.result === 'object')
     next.result = wrapper.result as BgTaskEntries;
+  // 二级主槽: runtime 每拍覆盖、result 仅终态; 条目整表另存, 供行名优先取用
+  const sec = wrapper.secondary;
+  if (sec != null && typeof sec === 'object') {
+    const secRuntime =
+      sec.runtime != null && typeof sec.runtime === 'object'
+        ? (sec.runtime as BgTaskEntries)
+        : null;
+    const secResult =
+      sec.result != null && typeof sec.result === 'object'
+        ? (sec.result as BgTaskEntries)
+        : null;
+    if (secRuntime || secResult)
+      next.secondaryPayload = {
+        ...(next.secondaryPayload ?? {}),
+        ...(secRuntime ?? {}),
+        ...(secResult ?? {}),
+      };
+    if (secRuntime) checkSecondaryRuntime(next.kind, secRuntime);
+    if (secResult) checkSecondaryResult(next.kind, secResult);
+    if (next.kind === 'delegate') {
+      if (secRuntime) {
+        const toolCalls = entryValue(secRuntime, 'tool_calls');
+        if (typeof toolCalls === 'number') next.toolCalls = toolCalls;
+        const toolChain = entryValue(secRuntime, 'tool_chain');
+        if (Array.isArray(toolChain))
+          next.toolChain = toolChain.filter(
+            (t): t is string => typeof t === 'string'
+          );
+        // current缺键保留旧值; 条目在而value为null时整项置null(合法null仅首步前, 北京老陈裁定合原口径) — 小欧-2026-12-20
+        const cur = secRuntime.current?.value;
+        if (cur != null && typeof cur === 'object') {
+          const c = cur as {
+            type?: unknown;
+            tool?: unknown;
+            summary?: unknown;
+          };
+          next.delegateCurrent = {
+            type: typeof c.type === 'string' ? c.type : '',
+            tool: typeof c.tool === 'string' ? c.tool : '',
+            summary: typeof c.summary === 'string' ? c.summary : '',
+          };
+        } else if (cur === null) {
+          next.delegateCurrent = null;
+        }
+      }
+      if (secResult) {
+        const artifacts = entryValue(secResult, 'artifacts');
+        if (Array.isArray(artifacts))
+          next.artifacts = artifacts.filter(
+            (t): t is string => typeof t === 'string'
+          );
+      }
+    }
+  }
   const rt = wrapper.runtime;
   if (rt == null || typeof rt !== 'object') return;
   const entries = rt as BgTaskEntries;
@@ -191,33 +258,11 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
     return;
   }
   if (next.kind !== 'delegate') return;
-  const llmCount = entryValue(entries, 'llm_call_count');
-  if (typeof llmCount === 'number') next.llmCallCount = llmCount;
-  const toolCalls = entryValue(entries, 'tool_calls');
-  if (typeof toolCalls === 'number') next.toolCalls = toolCalls;
-  const toolChain = entryValue(entries, 'tool_chain');
-  if (Array.isArray(toolChain))
-    next.toolChain = toolChain.filter(
-      (t): t is string => typeof t === 'string'
-    );
-  const artifacts = entryValue(entries, 'artifacts');
-  if (Array.isArray(artifacts))
-    next.artifacts = artifacts.filter(
-      (t): t is string => typeof t === 'string'
-    );
   const status = entryValue(entries, 'status');
   if (typeof status === 'string') next.delegateStatus = status;
-  const cur = entries.current?.value;
-  if (cur != null && typeof cur === 'object') {
-    const c = cur as { type?: unknown; tool?: unknown; summary?: unknown };
-    next.delegateCurrent = {
-      type: typeof c.type === 'string' ? c.type : '',
-      tool: typeof c.tool === 'string' ? c.tool : '',
-      summary: typeof c.summary === 'string' ? c.summary : '',
-    };
-  } else if (cur === null) {
-    next.delegateCurrent = null;
-  }
+  // LLM轮数归一级runtime承接(base行用; 二级runtime只剩三键) — 小欧-2026-12-20
+  const llmCount = entryValue(entries, 'llm_call_count');
+  if (typeof llmCount === 'number') next.llmCallCount = llmCount;
 }
 
 const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
@@ -239,6 +284,7 @@ const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
       v.artifacts === b[i].artifacts &&
       v.toolCalls === b[i].toolCalls &&
       v.delegateStatus === b[i].delegateStatus &&
+      entriesEqual(v.secondaryPayload, b[i].secondaryPayload) &&
       v.delegateCurrent?.type === b[i].delegateCurrent?.type &&
       v.delegateCurrent?.tool === b[i].delegateCurrent?.tool &&
       v.delegateCurrent?.summary === b[i].delegateCurrent?.summary &&
@@ -574,6 +620,7 @@ export function reconcile(sessionId?: string): Promise<void> {
           | 'toolCalls'
           | 'delegateCurrent'
           | 'delegateStatus'
+          | 'secondaryPayload'
         >
       >();
       for (const [k, v] of byKey) {
@@ -585,6 +632,7 @@ export function reconcile(sessionId?: string): Promise<void> {
             toolCalls: v.toolCalls,
             delegateCurrent: v.delegateCurrent,
             delegateStatus: v.delegateStatus,
+            secondaryPayload: v.secondaryPayload,
           });
         }
       }
@@ -601,6 +649,13 @@ export function reconcile(sessionId?: string): Promise<void> {
         const key = taskKeyOf(it.kind, it.task_id);
         const old = oldLevel2.get(key);
         const oldView = oldViews.get(key);
+        // 快照只投影二级 result(artifacts): 断线重建时作产出物兜底真源, 有旧视图仍以旧值优先
+        const snapArtifactsRaw = it.secondary?.result
+          ? entryValue(it.secondary.result, 'artifacts')
+          : undefined;
+        const snapArtifacts = Array.isArray(snapArtifactsRaw)
+          ? snapArtifactsRaw.filter((t): t is string => typeof t === 'string')
+          : undefined;
         byKey.set(key, {
           taskKey: key,
           kind: it.kind,
@@ -618,10 +673,12 @@ export function reconcile(sessionId?: string): Promise<void> {
             (isTerminal(it.state) ? new Date().toISOString() : null),
           llmCallCount: old?.llmCallCount,
           toolChain: old?.toolChain,
-          artifacts: old?.artifacts,
+          artifacts: old?.artifacts ?? snapArtifacts,
           toolCalls: old?.toolCalls,
           delegateCurrent: old?.delegateCurrent,
           delegateStatus: old?.delegateStatus,
+          secondaryPayload:
+            old?.secondaryPayload ?? it.secondary?.result ?? undefined,
           hbSeq: oldView?.hbSeq,
           exitCode: oldView?.exitCode,
           elapsedS: oldView?.elapsedS,

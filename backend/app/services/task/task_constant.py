@@ -22,6 +22,12 @@
 #   唯一真源, TaskRecord.to_public_dict 按此输出); 二者随前端契约生成脚本导出, 消除前端手抄镜像
 # 2026-12-20 小欧 - 归位: TASK_HEARTBEAT_INTERVAL_SEC/STALE_SEC 自 chat.storage 迁入(运行中心跳间隔与失联阈值属 task 域), 值不变
 # 2026-12-20 小欧 - 展示键补齐: RUNTIME_DISPLAY_KEYS[shell] 补 output_bytes/sampled_lines(采样器本就附显示名, 白名单缺失致每拍剔名+ERROR)
+# 2026-12-20 小欧 - 二级主槽落地: 新增 SECONDARY_SCHEMA 单源(delegate 五键 current/llm_call_count/tool_calls/tool_chain/artifacts,
+#   slot 声明时间语义), SECONDARY_* 键集/类型/嵌套/展示名由其派生; 一级 RUNTIME_PAYLOAD_KEYS[delegate] 收敛为 {status},
+#   NESTED_RUNTIME_KEYS[delegate] 子形状迁入 schema; 二级与一级键集互斥在导入期断言
+# 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): llm_call_count自SECONDARY_SCHEMA迁回一级runtime(与status并列, base行显示),
+#   二级runtime收敛三键(current/tool_calls/tool_chain), schema注册四键; 采样器产出不变, 仅Hub分区归属调整 — 小欧-2026-12-20
+# 2026-12-20 小欧 - 三堂会审整改: 二级派生自洽导入期断言(slot只许runtime/result, 双槽互斥且并集恰为schema全键; slot写错导入期失败而非运行期静默丢失) — 小欧-2026-12-20
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -29,7 +35,7 @@ services.task.task_constant — 任务域事件与形状常量单一真源 — �
 采样执法/子模型断言)一律导入, 禁本模块外再定义同名同形常量。
 前端类型受跨语言限制无法共享, 靠命名同步约定(见 models.py 与 task.api.ts 对齐注释)。
 """
-from typing import Dict, FrozenSet, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 # ── 前端契约生成依赖(改下列常量须重跑生成) ──────────────────────────────
 # 消费方: frontend/scripts/gen-bg-task-contract.py → bgTaskContract.generated.ts(前端运行期对账)。
@@ -102,9 +108,8 @@ REASONS = ("", "timeout", "oversize", "killed", "error")
 #: 采样子形状按 kind 的键白名单(与前端 BgTaskRuntimePayload* 及 GET 子模型同源口径, 由 models.py 断言守恒)
 RUNTIME_PAYLOAD_KEYS: Dict[str, FrozenSet[str]] = {
     KIND_SHELL: frozenset({"output_bytes", "sampled_lines", "tail", "truncated", "exit_code"}),
-    KIND_DELEGATE: frozenset({
-        "llm_call_count", "tool_calls", "tool_chain",
-        "current", "artifacts", "status"}),
+    # 一级运行遥测: 相位 status + 轮数 llm_call_count(base行); 代理明细三键归二级 secondary.runtime(见 SECONDARY_SCHEMA) — 小欧-2026-12-20
+    KIND_DELEGATE: frozenset({"status", "llm_call_count"}),
 }
 
 #: 存量旧帧→新契约的字段改名单一真源(旧键→新键; 值为 None 表示丢弃该旧键)。
@@ -120,7 +125,8 @@ REPLAY_FIELD_RENAMES: Dict[str, Dict[str, Optional[str]]] = {
 #: 运行期允许携带展示名(name)的键: 其余键 name 一律剔除(名字只是展示标记, 不挂在逻辑字段上) — 小欧-2026-12-16
 RUNTIME_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
     KIND_SHELL: frozenset({"output_bytes", "sampled_lines", "tail", "exit_code"}),
-    KIND_DELEGATE: frozenset({"llm_call_count", "tool_calls", "tool_chain", "current", "artifacts"}),
+    # status 为机读相位, 不带显示名(plain 下发); llm_call_count 带名(base行行名取此) — 小欧-2026-12-20
+    KIND_DELEGATE: frozenset({"llm_call_count"}),
 }
 
 #: 终态 result 槽的键白名单(按 kind): result 是一次性终态事实, 只收设计矩阵列出的键。
@@ -151,7 +157,7 @@ RESULT_DEFAULT_NAMES: Dict[str, str] = {
 #: 内部/治理字段(started_at/finished_at/deadline/cancel/handle 等)永不入内。 — 小欧-2026-12-19
 PUBLIC_TASK_ITEM_KEYS: Tuple[str, ...] = (
     "task_id", "kind", "owner_task_id", "session_id", "label", "state",
-    "reason", "started_at_iso", "finished_at_iso", "result",
+    "reason", "started_at_iso", "finished_at_iso", "result", "secondary",
 )
 
 #: 子集守恒: 缺省键须在 result 白名单内、展示键须在 runtime 白名单内, 漂移在导入期大声失败 — 小欧-2026-12-16
@@ -159,9 +165,8 @@ assert all(set(keys) <= RESULT_PAYLOAD_KEYS[kind] for kind, keys in RESULT_DEFAU
 assert all(keys <= RUNTIME_PAYLOAD_KEYS[kind] for kind, keys in RUNTIME_DISPLAY_KEYS.items())
 
 #: 采样子形状的嵌套字段白名单(顶层键→子形状允许键集); Hub 递归净化与 models 子模型双保险 — 小欧-2026-12-13
-NESTED_RUNTIME_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {
-    KIND_DELEGATE: {"current": frozenset({"type", "tool", "summary"})},
-}
+NESTED_RUNTIME_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {}
+#: 一级 runtime 无嵌套子形状(current 已迁入二级 schema), 保留空表供净化统一查询
 
 #: 采样子形状字段类型表单一真源(类别串: int/str/bool/int?/str?/list[str]/list[str]?/dict?;
 #: ? 表示可为 None, 与 models.py 子模型 Optional 口径逐字段一致, 由 models 导入期断言键集守恒) — 小欧-2026-12-13
@@ -169,10 +174,50 @@ RUNTIME_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
     KIND_SHELL: {
         "output_bytes": "int", "sampled_lines": "int", "tail": "str",
         "truncated": "bool", "exit_code": "int?"},
-    KIND_DELEGATE: {
-        "llm_call_count": "int", "tool_calls": "int", "tool_chain": "list[str]",
-        "current": "dict?", "artifacts": "list[str]?", "status": "str"},
+    KIND_DELEGATE: {"status": "str", "llm_call_count": "int"},
 }
+
+# ── 二级主槽 schema(单源派生键集/类型/嵌套/展示名) ─────────────────────────
+#: 每个 kind 的二级内容注册表: 键→{slot, name, type, nested?}。slot=runtime 的键随心跳/拉取
+#: 每拍覆盖, slot=result 的键只在终态载体一次性写入; 键的时间语义是 schema 的一部分, 新增键必须显式选槽。
+#: 二级白名单、Pydantic 子模型、前端解包映射与行序均由本表单源派生。未注册的 kind 无二级槽。
+#: 不设 max: 链与产出物均不截断(§7.2.5 以完整审计信息优先), 折叠只是前端显示态。 — 小欧-2026-12-20
+SECONDARY_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
+    KIND_DELEGATE: {
+        "current": {"slot": "runtime", "name": "当前动作", "type": "dict?",
+                    "nested": frozenset({"type", "tool", "summary"})},
+        "tool_calls": {"slot": "runtime", "name": "工具调用", "type": "int"},
+        "tool_chain": {"slot": "runtime", "name": "工具链", "type": "list[str]"},
+        "artifacts": {"slot": "result", "name": "产出物", "type": "list[str]?"},
+    },
+}
+#: 二级双子槽键集(派生): runtime=每拍快照, result=仅终态载体。
+SECONDARY_RUNTIME_KEYS: Dict[str, FrozenSet[str]] = {
+    kind: frozenset(k for k, spec in schema.items() if spec["slot"] == "runtime")
+    for kind, schema in SECONDARY_SCHEMA.items()}
+SECONDARY_RESULT_KEYS: Dict[str, FrozenSet[str]] = {
+    kind: frozenset(k for k, spec in schema.items() if spec["slot"] == "result")
+    for kind, schema in SECONDARY_SCHEMA.items()}
+#: 二级字段类型表(派生, 与 models 子模型断言守恒)。
+SECONDARY_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
+    kind: {k: spec["type"] for k, spec in schema.items()}
+    for kind, schema in SECONDARY_SCHEMA.items()}
+#: 二级嵌套子形状(派生, 仅声明 nested 的键)。
+SECONDARY_NESTED_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {
+    kind: {k: spec["nested"] for k, spec in schema.items() if "nested" in spec}
+    for kind, schema in SECONDARY_SCHEMA.items()}
+#: 二级允许携带显示名的键(派生: schema 声明了 name 的键; 其余 name 一律剔除)。
+SECONDARY_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
+    kind: frozenset(k for k, spec in schema.items() if spec.get("name"))
+    for kind, schema in SECONDARY_SCHEMA.items()}
+#: 一个值只归一层: 二级 runtime 键不得与一级 runtime 键重叠(导入期大声失败)。
+assert all(not (SECONDARY_RUNTIME_KEYS[k] & RUNTIME_PAYLOAD_KEYS[k]) for k in SECONDARY_SCHEMA)
+#: 二级派生自洽: slot只许runtime/result, 双槽键互斥且并集恰为schema全键(slot写错导入期失败, 不在运行期静默丢失) — 小欧-2026-12-20。
+assert all(spec["slot"] in ("runtime", "result")
+           for _schema in SECONDARY_SCHEMA.values() for spec in _schema.values())
+assert all(not (SECONDARY_RUNTIME_KEYS[k] & SECONDARY_RESULT_KEYS[k])
+           and (SECONDARY_RUNTIME_KEYS[k] | SECONDARY_RESULT_KEYS[k]) == set(SECONDARY_SCHEMA[k])
+           for k in SECONDARY_SCHEMA)
 
 #: task_ended.result.summary 的结论段词表单一来源(摘要与通知首行结论段共用) — 小欧-2026-12-14
 SUMMARY_TEXT = {
@@ -238,6 +283,8 @@ __all__ = [
     "EVENT_FACT_KEYS", "EVENT_CONTROL_KEYS", "PERSISTED_EVENT_TYPES",
     "TERMINAL", "REASONS", "RUNTIME_PAYLOAD_KEYS",
     "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",
+    "SECONDARY_SCHEMA", "SECONDARY_RUNTIME_KEYS", "SECONDARY_RESULT_KEYS",
+    "SECONDARY_PAYLOAD_TYPES", "SECONDARY_NESTED_KEYS", "SECONDARY_DISPLAY_KEYS",
     "RUNTIME_DISPLAY_KEYS", "RESULT_PAYLOAD_KEYS", "RESULT_DEFAULT_KEYS",
     "RESULT_DEFAULT_NAMES", "PUBLIC_TASK_ITEM_KEYS",
     "EVENT_STREAM_HEARTBEAT_S", "TASK_HEARTBEAT_INTERVAL_SEC", "TASK_HEARTBEAT_STALE_SEC", "JOURNAL_PAGE_SIZE",

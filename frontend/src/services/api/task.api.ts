@@ -34,6 +34,7 @@
 // 编辑历史: 2026-12-15 小欧 - SessionTaskItem/TaskDetail 补终步摘要状态两字段(final_summary_status/final_summary_error); adaptTaskDetail 归一状态词表 — 小欧-2026-12-15
 // 编辑历史: 2026-12-16 小欧 - 终步摘要状态空值由 null 收口为空串(与后端默认 '' 单源, 禁 backward): SessionTaskItem/TaskDetail/adaptTaskDetail 三处同改, 徽标 prop 同步收 '' — 小欧-2026-12-16
 // 编辑历史: 2026-12-16 小欧 - 后台任务契约改条目表(BgTaskField/BgTaskEntries)与两槽 payload(runtime/result); 会话任务集合键 items/count; 新增 cancelBgTask
+// 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): BgTaskRuntimePayloadDelegate增llm_call_count, BgTaskSecondaryRuntimeDelegate删该字段(二级runtime收敛三键) — 小欧-2026-12-20
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -372,6 +373,8 @@ export interface BgTaskItem {
   reason?: string;
   /** 2026-12-16 小欧 - 条目表(原 {ref,summary} 裸串): ref 定位符 / summary 结论段 */
   result?: BgTaskEntries;
+  /** 2026-12-20 小欧 - 二级主槽快照投影: 只含 result(artifacts), 断线重建时产出物的兜底真源; 无二级能力为 null */
+  secondary?: BgTaskSecondaryPayload | null;
 }
 
 export interface BgTasksResponse extends BgTaskApiEnvelope<{
@@ -391,15 +394,23 @@ export interface BgTaskRuntimePayloadShell {
   exit_code: BgTaskField;
 }
 
-/** delegate 运行期二级采样条目表; summary 只在 payload.result(心跳采样不带) — 小欧-2026-12-16 */
+/** delegate 一级运行遥测(主 runtime 槽): status 相位 + llm_call_count 轮数(base行用), 二级明细在 payload.secondary.runtime — 小欧-2026-12-20 */
 export interface BgTaskRuntimePayloadDelegate {
+  status: BgTaskField;
   llm_call_count: BgTaskField;
+}
+
+/** delegate 二级主槽 runtime 条目表(与后端 SECONDARY_SCHEMA 对齐): 当前动作/工具调用/工具链(LLM轮数已归一级) — 小欧-2026-12-20 */
+export interface BgTaskSecondaryRuntimeDelegate {
+  current: BgTaskField;
   tool_calls: BgTaskField;
   tool_chain: BgTaskField;
-  current: BgTaskField;
-  /** 采样源无产出时不发此键(GET 子模型才补缺省空条目), 承接侧须容忍缺失 */
-  artifacts?: BgTaskField;
-  status: BgTaskField;
+}
+
+/** 二级主槽: runtime(每拍覆盖) + result(仅终态载体, artifacts); 无二级能力的 kind 无此槽 */
+export interface BgTaskSecondaryPayload {
+  runtime?: BgTaskSecondaryRuntimeDelegate | null;
+  result?: BgTaskEntries | null;
 }
 
 /** 统一运行态外壳: 恒定字段 + 单一 payload(判别键=kind); 采不到时 payload=null */
@@ -416,6 +427,8 @@ export interface BgTaskRuntimeState {
     runtime?: BgTaskRuntimePayloadShell | BgTaskRuntimePayloadDelegate | null;
     /** 仅 /result 与 task_ended: 终态结果条目表(ref 定位符 / summary 结论段) */
     result?: BgTaskEntries | null;
+    /** 二级主槽: 心跳/current 只带 runtime, 终态帧另带 result; 无二级能力为 null */
+    secondary?: BgTaskSecondaryPayload | null;
   } | null;
 }
 

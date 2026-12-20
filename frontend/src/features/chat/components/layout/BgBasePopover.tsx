@@ -23,6 +23,7 @@
 // 编辑历史: 2026-12-20 小欧 - 不截断整改: 基础行输出结果摘要删 60 字短显改全文+PillTip foldable; 标题短显保留但全文经 titleFull 悬停可见(数据不丢) — 小欧-2026-12-20
 // 编辑历史: 2026-12-20 小欧 - 按 kind 分区下沉: shell 一级差异迁 bgShellBase, delegate 一级差异迁 bgDelegateBase, 本文件只留通用行与分区组装, 逻辑零变化 — 小欧-2026-12-20
 // 编辑历史: 2026-12-20 小欧 - delegate UI 综合整改: 子任务状态独立行插状态后(带语义色, 删行尾拼接); delegate label 行 foldable(描述/说明长文折三行); delegate 输出区整体移除(summary 由 base 行「输出结果」单显, 消同屏双显), 输出区收敛为 shell 专用 — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): delegateLlmRow插子任务行之后成base行(二级区徽章删除) — 小欧-2026-12-20
 /**
  * BgBasePopover - 单条后台任务浮层(不是同类清单; base 一级信息主渲染 + 二级/三级分区组装; 原名 BgHoverPopover)
  *
@@ -48,6 +49,7 @@ import {
 } from './bgShellBase';
 import {
   delegateBaseSections,
+  delegateLlmRow,
   delegateOutputRow,
   delegateStatusRow,
   delegateTitleBase,
@@ -216,6 +218,9 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
     // 子任务状态独立行(delegate 且与外层不同才显): 插在状态之后, 旧"附状态行尾"口径经裁定推翻 — 小欧-2026-12-20
     const dsRow = delegateStatusRow(task);
     if (dsRow) rows.push(dsRow);
+    // LLM轮数行(base一级, 插子任务行之后): delegate且有轮数才显 — 小欧-2026-12-20
+    const llmRow = delegateLlmRow(task);
+    if (llmRow) rows.push(llmRow);
     rows.push({
       label: '所属任务',
       value: task.ownerTaskId ? ownerShort : '—',

@@ -11,6 +11,7 @@
 # 2026-12-13 小欧 - 注明回放归一日落: 旧平铺帧仅存量兼容, 事件流水按 journal_retention_days(默认7天)清理, 2026-12-20 后旧行已清完须删除旧帧归一分支与 REPLAY_FIELD_RENAMES, 只留新帧白名单直通(保留期被调大则按配置重算删除日) — 小欧-2026-12-13
 # 2026-12-14 小欧 - 回放归一: result/runtime/label 旧帧平铺值逐项包条目; 改名落到事实键的字段回顶层; 顶层 exit_code 收进 result 槽 — 小欧-2026-12-14
 # 2026-12-16 小欧 - 回放 label 旧字符串包成 {text: 条目} 条目表与前端读口对齐(原少包一层致回放期标题丢失); _entry 复用 plain 单口并补类型 — 小欧-2026-12-16
+# 2026-12-20 小欧 - 三堂会审整改: 旧ended帧回放补二级迁移(_migrate_legacy_secondary按SECONDARY_SCHEMA把旧runtime二级键分区搬入secondary, 幂等); 新帧直通与平铺旧帧两分支共用 — 小欧-2026-12-20
 import json
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -56,10 +57,36 @@ def _entry(value: Any) -> Dict[str, Any]:
     return plain(value)
 
 
+def _migrate_legacy_secondary(slots: dict, kind: Any) -> None:
+    """旧ended帧二级迁移(幂等, 只改传入的槽副本): runtime中的二级键按SECONDARY_SCHEMA
+    分区搬入secondary{runtime,result}, 一级runtime只留status; 已含secondary或无schema的kind原样;
+    两槽都无二级键时不造空槽。日落随REPLAY_FIELD_RENAMES一并删除(旧ended行按保留期清完后) — 小欧-2026-12-20。"""
+    if "secondary" in slots or not isinstance(slots.get("runtime"), dict):
+        return
+    from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+        SECONDARY_RESULT_KEYS,
+        SECONDARY_RUNTIME_KEYS,
+        SECONDARY_SCHEMA,
+    )
+    if kind not in SECONDARY_SCHEMA:
+        return
+    runtime = slots["runtime"]
+    sec_runtime = {k: v for k, v in runtime.items()
+                   if k in SECONDARY_RUNTIME_KEYS.get(kind, frozenset())}
+    sec_result = {k: v for k, v in runtime.items()
+                  if k in SECONDARY_RESULT_KEYS.get(kind, frozenset())}
+    if not sec_runtime and not sec_result:
+        return
+    moved = set(sec_runtime) | set(sec_result)
+    slots["runtime"] = {k: v for k, v in runtime.items() if k not in moved}
+    slots["secondary"] = {"runtime": sec_runtime or None, "result": sec_result}
+
+
 def normalize_replayed_event(event_type: str, payload: dict) -> dict:
     """存量旧帧回放归一(幂等): 新格式(已含 payload 子槽)按事实键白名单过滤后直通;
     平铺旧帧按 EVENT_FACT_KEYS 分流——事实键留顶层, 其余内容键并入 payload;
-    task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload。 — 小欧-2026-12-13
+    task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload;
+    旧ended帧runtime二级键经 _migrate_legacy_secondary 分区迁入secondary(新帧已含secondary跳过)。 — 小欧-2026-12-13
     日落: 旧帧归一分支仅兼容存量平铺帧, 待 8500 编译实例重建停产旧键且旧行按保留期清完后删除, 只留新帧直通。 — 小欧-2026-12-13; 2026-12-20 小欧核查条件未满足, 暂缓 — 小欧-2026-12-20"""
     if not isinstance(payload, dict):
         return {}
@@ -72,7 +99,12 @@ def normalize_replayed_event(event_type: str, payload: dict) -> dict:
     if fact_keys is None:
         return dict(payload)
     if "payload" in payload and (payload["payload"] is None or isinstance(payload["payload"], dict)):
-        return {k: payload[k] for k in fact_keys if k in payload}
+        data = {k: payload[k] for k in fact_keys if k in payload}
+        if event_type == "task_ended" and isinstance(data.get("payload"), dict):
+            slots = dict(data["payload"])  # 迁移只改副本, 不动调用方入参 — 小欧-2026-12-20
+            _migrate_legacy_secondary(slots, data.get("kind"))
+            data["payload"] = slots
+        return data
     data = {k: payload[k] for k in fact_keys if k in payload}
     content = {k: v for k, v in payload.items() if k not in fact_keys}
     for old_key, new_key in REPLAY_FIELD_RENAMES.get(event_type, {}).items():
@@ -101,6 +133,7 @@ def normalize_replayed_event(event_type: str, payload: dict) -> dict:
         elif isinstance(runtime, dict):
             runtime = {k: _entry(v) for k, v in runtime.items()}
         data["payload"] = {"result": result, "runtime": runtime, **content}
+        _migrate_legacy_secondary(data["payload"], data.get("kind"))  # 平铺旧帧同口径迁移 — 小欧-2026-12-20
     else:
         # 旧帧 label 是纯字符串, 新契约是条目表: 包成条目; 新帧条目表原样(幂等)
         label = content.get("label")

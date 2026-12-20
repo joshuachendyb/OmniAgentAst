@@ -54,6 +54,7 @@
 
 # 2026-12-14 小欧 - 后台任务结果端点: 终态并列 payload.result 条目表(与 task_ended 同形), delegate 缺摘要补空条目, 不重复注入 status;
 #   新增单任务终止端点 POST /chat/bg-tasks/{task_key}/tool-cancel(仅 shell/delegate, 回执含命中/请求统计)
+# 2026-12-20 小欧 - /result 并入二级 result(artifacts): current 只带 secondary.runtime, 展开态补齐 secondary.result; 无二级键的 kind 不受影响
 
 """
 chat_routes — Chat API 路由薄壳（A7 后仅保留路由与 DTO 解包）
@@ -389,6 +390,10 @@ def get_bg_task_result(task_key: str):
     payload = dict(state.get("payload") or {})
     result = dict(rec.get("result") or {})
     payload["result"] = result
+    if "secondary" in payload:
+        sec = dict(payload["secondary"] or {})
+        sec["result"] = dict((rec.get("secondary") or {}).get("result") or {})
+        payload["secondary"] = sec
     state = {**state, "payload": payload}
     return api_success(data=state)
 

@@ -12,6 +12,8 @@
 # 2026-12-16 小欧 - artifacts 条目补显示名「产出物」(与同表其余条目同规, 前端零映射取 name)
 # 2026-12-17 小欧 - status 采样取枚举 value(原 str(AgentStatus.X) 上报 "AgentStatus.X" 裸枚举名)
 # 2026-12-18 小欧 - 订正 docstring 一句后果表述(采样返回 None 时调用方保留最近快照, 非「前端不画二级区」; 逻辑不变) — 小欧-2026-12-18
+# 2026-12-20 小欧 - artifacts 退出运行期采样: 键归二级 result 子槽, 改由 finish/取消收敛一次性写入; 采样器只产 runtime 四键+status — 小欧-2026-12-20
+# 2026-12-20 小欧 - LLM轮数归一级: 采样器产出不变(status/llm_call_count供一级runtime, current/tool_calls/tool_chain供二级runtime), 归属由Hub分区键集决定 — 小欧-2026-12-20
 """子智能体二级聚合与运行期采样(只读, 不改任何状态)。
 
 边界: 只从既有数据抽轻量聚合, 不落库、不取锁、不 await; 工具链数据源是持久化步骤,
@@ -162,9 +164,6 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
             "current": field("当前动作", cur.get("last")),
             "status": plain(str(status)),
         }
-        arts = artifacts_paths(sub_agent)
-        if arts:
-            payload["artifacts"] = field("产出物", arts)
         return payload
     except Exception as exc:
         logger.warning(f"[subagent_step_reader] 运行期采样失败: {exc!r}")

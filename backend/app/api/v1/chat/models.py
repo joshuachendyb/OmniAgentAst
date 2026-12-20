@@ -24,6 +24,10 @@
 #   快照 label 改条目表、result 改条目表; output_lines 正名 sampled_lines; delegate 删 summary(归 result)
 # 2026-12-16 小欧 - BgTaskItem 缺省 result 改按 kind 从 RESULT_DEFAULT_KEYS 派生(原恒塞 ref 与 delegate 无 ref 契约双源冲突) — 小欧-2026-12-16
 # 2026-12-18 小欧 - 订正 BgTaskPayload 与 delegate 子模型三处描述(两端点 result 可见性、artifacts/current 缺省口径; 仅注释与字段描述, 模型不变) — 小欧-2026-12-18
+# 2026-12-20 小欧 - 二级主槽: delegate 一级 runtime 收敛为 status, 新增 BgTaskDelegateSecondaryRuntime 与 BgTaskSecondary{runtime,result};
+#   BgTaskPayload/BgTaskItem 并列 secondary; 字段集与 SECONDARY_SCHEMA 导入期断言守恒
+# 2026-12-20 小欧 - 三堂会审整改: 删恒真断言(派生表与schema自比)改BgTaskSecondary字段集断言并移除无用导入; 订正两槽过期描述为三槽 — 小欧-2026-12-20
+# 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): BgTaskDelegatePayload增llm_call_count(与status并列一级runtime), BgTaskDelegateSecondaryRuntime删该字段(二级runtime收敛三键) — 小欧-2026-12-20
 
 """
 models — 从 chat_router.py 拷出
@@ -44,10 +48,11 @@ from app.services.refs.limits import MAX_REFS
 from app.services.task.task_constant import (
     KIND_DELEGATE,
     KIND_SHELL,
-    NESTED_RUNTIME_KEYS,
     RESULT_DEFAULT_KEYS,
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
+    SECONDARY_NESTED_KEYS,
+    SECONDARY_RUNTIME_KEYS,
 )
 
 
@@ -127,15 +132,30 @@ class BgTaskDelegateCurrent(BaseModel):
 
 
 class BgTaskDelegatePayload(BaseModel):
-    """delegate 运行期二级采样条目表(与 sample_delegate_runtime 及前端类型对齐)。"""
+    """delegate 一级运行遥测(主 runtime 槽): status 相位 + llm_call_count 轮数(base行用), 二级明细在 secondary.runtime — 小欧-2026-12-20。"""
     model_config = ConfigDict(extra="forbid")
 
-    llm_call_count: BgTaskField = Field(default_factory=BgTaskField, description="LLM 调用次数")
+    status: BgTaskField = Field(default_factory=BgTaskField, description="子智能体状态串")
+    llm_call_count: BgTaskField = Field(default_factory=BgTaskField, description="LLM 调用次数(一级轮数, base行用)")
+
+
+class BgTaskDelegateSecondaryRuntime(BaseModel):
+    """delegate 二级 runtime 子槽(与 SECONDARY_SCHEMA 及前端 BgTaskSecondaryPayload 对齐)。"""
+    model_config = ConfigDict(extra="forbid")
+
+    current: BgTaskField = Field(default_factory=BgTaskField, description="当前动作条目; 无新步骤时条目在、value 为 null")
     tool_calls: BgTaskField = Field(default_factory=BgTaskField, description="工具调用次数")
     tool_chain: BgTaskField = Field(default_factory=BgTaskField, description="工具链(去重保序)")
-    current: BgTaskField = Field(default_factory=BgTaskField, description="当前动作条目; 无新步骤时条目在、value 为 null")
-    artifacts: BgTaskField = Field(default_factory=BgTaskField, description="产物路径条目; 采样源无产出时无此键, GET 子模型补缺省空条目(value=None)")
-    status: BgTaskField = Field(default_factory=BgTaskField, description="子智能体状态串")
+
+
+class BgTaskSecondary(BaseModel):
+    """二级子槽: runtime(每拍覆盖) + result(仅终态载体); 键集由 SECONDARY_SCHEMA 声明。"""
+    model_config = ConfigDict(extra="forbid")
+
+    runtime: Optional[BgTaskDelegateSecondaryRuntime] = Field(
+        default=None, description="二级运行采样条目表; 采不到为 null")
+    result: Optional[Dict[str, BgTaskField]] = Field(
+        default=None, description="二级终态结果条目表(artifacts); 非终态载体无此键")
 
 
 # 2026-12-13 小欧 - 子模型字段集与 RUNTIME_PAYLOAD_KEYS 导入期断言守恒: 漂移在导入期大声失败, 不靠运行期静默剔除; 类型表键集一并守恒 — 小欧-2026-12-13
@@ -143,19 +163,24 @@ assert set(BgTaskShellPayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
 assert set(BgTaskDelegatePayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
 assert set(RUNTIME_PAYLOAD_TYPES[KIND_SHELL]) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
 assert set(RUNTIME_PAYLOAD_TYPES[KIND_DELEGATE]) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
+# 2026-12-20 小欧 - 二级子模型与 SECONDARY_SCHEMA 同样导入期守恒(runtime键集/二级槽字段集/嵌套子形状), 漂移在导入期失败
+assert set(BgTaskDelegateSecondaryRuntime.model_fields) == SECONDARY_RUNTIME_KEYS[KIND_DELEGATE]
+assert set(BgTaskSecondary.model_fields) == {"runtime", "result"}
 # 2026-12-13 小欧 - 嵌套子形状同样导入期守恒: 顶层有断言而嵌套没有时, Hub 白名单与 GET 子模型漂移只能靠运行期 500 发现 — 小欧-2026-12-13
 assert (set(BgTaskDelegateCurrent.model_fields)
-        == NESTED_RUNTIME_KEYS[KIND_DELEGATE]["current"])
+        == SECONDARY_NESTED_KEYS[KIND_DELEGATE]["current"])
 
 
 class BgTaskPayload(BaseModel):
-    """统一载荷两槽: runtime(流式采样, 可 null)与 result(一次性终态条目表)。result 可见性按端点: /current 无此键(→None), /result 运行期为缺省空条目、终态为真值。"""
+    """统一载荷: runtime(流式采样, 可 null)、result(一次性终态条目表)与 secondary(二级双子槽)。result 可见性按端点: /current 无此键(→None), /result 运行期为缺省空条目、终态为真值。"""
     model_config = ConfigDict(extra="forbid")
 
     runtime: Optional[Union[BgTaskShellPayload, BgTaskDelegatePayload]] = Field(
         default=None, description="按 kind 判别的运行采样条目表; 采不到为 null")
     result: Optional[Dict[str, BgTaskField]] = Field(
         default=None, description="终态结果条目表; /current 无此键, /result 运行期为缺省空条目")
+    secondary: Optional[BgTaskSecondary] = Field(
+        default=None, description="二级子槽 {runtime, result}; 心跳//current 只带 runtime, 终态帧另带 result")
 
 
 class BgTaskItem(BaseModel):
@@ -172,6 +197,8 @@ class BgTaskItem(BaseModel):
     result: Dict[str, BgTaskField] = Field(
         default_factory=dict,
         description="终态结果条目表(缺省按 kind 从 RESULT_DEFAULT_KEYS 派生, delegate 无 ref)")
+    secondary: Optional[BgTaskSecondary] = Field(
+        default=None, description="二级子槽(快照只投影 result 的 artifacts); 无二级能力为 null")
 
     @model_validator(mode="before")
     @classmethod
@@ -186,7 +213,7 @@ class BgTaskItem(BaseModel):
 
 
 class BgTaskRuntimeState(BaseModel):
-    """单条运行态外壳(与 task_heartbeat.data 同构, 不带 hb_seq): 恒定字段 + 统一两槽 payload。"""
+    """单条运行态外壳(与 task_heartbeat.data 同构, 不带 hb_seq): 恒定字段 + 统一 payload(runtime/result/secondary) — 小欧-2026-12-20。"""
     task_id: str = Field(..., description="任务本地 id")
     kind: str = Field(..., description="chat|shell|delegate")
     owner_task_id: Optional[str] = Field(default=None, description="归属会话任务 id")
@@ -195,28 +222,37 @@ class BgTaskRuntimeState(BaseModel):
     elapsed_s: float = Field(default=0.0, description="已运行秒数")
     heartbeat_interval_s: float = Field(default=20.0, description="当前心跳间隔(秒)")
     payload: Optional[BgTaskPayload] = Field(
-        default=None, description="两槽载荷: runtime 按 kind 收严子模型; 采不到为 null")
+        default=None, description="载荷三槽: runtime/secondary.runtime 按 kind 收严子模型; 采不到为 null")
 
     @model_validator(mode="before")
     @classmethod
     def _payload_by_kind(cls, value: Any) -> Any:
-        """按 kind 把 runtime 收严为对应子模型; 未知 kind 置 null 不造假 — 小欧 2026-12-14。"""
+        """按 kind 把 runtime 与 secondary.runtime 收严为对应子模型; 未知 kind 置 null 不造假 — 小欧 2026-12-14。"""
         if not isinstance(value, dict) or not isinstance(value.get("payload"), dict):
             return value
         data = dict(value)
         payload = dict(data["payload"])
         kind = data.get("kind")
         raw = payload.get("runtime")
-        if raw is None:
-            return data
         if kind == "shell":
-            payload["runtime"] = BgTaskShellPayload.model_validate(raw)
+            payload["runtime"] = BgTaskShellPayload.model_validate(raw) if raw is not None else None
         elif kind == "delegate":
-            payload["runtime"] = BgTaskDelegatePayload.model_validate(raw)
+            payload["runtime"] = BgTaskDelegatePayload.model_validate(raw) if raw is not None else None
         else:
             # 未知 kind 不静默吞: 记错留痕后置 null(新 kind 漏登记模型时大声失败) — 小欧-2026-12-14
-            logger.error(f"[BgTaskRuntimeState] 未知 kind={kind!r} 的 runtime 置 null, task_id={data.get('task_id')}")
+            if raw is not None:
+                logger.error(f"[BgTaskRuntimeState] 未知 kind={kind!r} 的 runtime 置 null, task_id={data.get('task_id')}")
             payload["runtime"] = None
+        sec = payload.get("secondary")
+        if isinstance(sec, dict):
+            sec = dict(sec)
+            # 二级槽只属登记了 schema 的 kind; 子槽 runtime 同样按 kind 收严
+            sec["runtime"] = (BgTaskDelegateSecondaryRuntime.model_validate(sec["runtime"])
+                              if kind == "delegate" and isinstance(sec.get("runtime"), dict)
+                              else None)
+            payload["secondary"] = sec if kind == "delegate" else None
+        elif sec is not None:
+            payload["secondary"] = None
         data["payload"] = payload
         return data
 
