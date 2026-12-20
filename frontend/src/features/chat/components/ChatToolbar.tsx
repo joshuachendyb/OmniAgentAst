@@ -18,6 +18,7 @@
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1: 序号角标迟滞档补重算驱动——原 render 时一次性 freshTierOf 求值无 tick, 任务迟滞(store 无变化不重渲)时角标滞留 INFO 蓝、图标已切 WARNING 蓝紫, 旧疾以时间差残留; 改订阅与图标同一共享秒拍(subscribeFreshTick), 档位集合变化才 setState, 同拍同相消不同步窗口 — 小欧-2026-12-17
 // 编辑历史: 2026-12-20 小欧 - 后台任务图标条隐藏横向滚动条轨道: 与 .bg-icon-strip 类并用(轨道视觉隐藏, overflow-x:auto 滚动与 overscroll-behavior:contain 保留, 滚轮/Shift+滚轮/触控板可滚, 两端渐隐蒙层继续作提示; 其他 .panel-scroll 消费方不受影响) — 小欧-2026-12-20
 // 编辑历史: 2026-12-20 小欧 - 北京老陈裁定彻底去除图标条横向滚动: 显示数封顶(取最新 BG_ICON_STRIP_CAP, 被隐藏的最旧项以 +N 余量 chip 交代不静默裁切), 容器 overflow-x:hidden(无滚动条/无滚轮/无轨道空间); 撤 edgeFade 两端渐隐提示与其重校验 effect、撤 .bg-icon-strip 隐藏轨道方案(取代 12-20 上午的隐藏轨道做法) — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - 三堂会审复核整改: 余量 chip 补 role=note 与 title(aria-label 挂 generic span 部分读屏不播报), 文案去「较旧」(退场窗口内计数含淡出项, 不断言新旧) — 小欧-2026-12-20
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -329,7 +330,9 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
             ))}
             {hiddenOldCount > 0 && (
               <span
-                aria-label={`${hiddenOldCount} 个较旧图标未显示`}
+                role="note"
+                title={`${hiddenOldCount} 个图标未显示（按最近优先保留）`}
+                aria-label={`${hiddenOldCount} 个图标未显示`}
                 style={{
                   flexShrink: 0,
                   display: 'flex',

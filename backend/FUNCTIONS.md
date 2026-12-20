@@ -1235,6 +1235,8 @@ def my_parse_json(json_str):
 
 ## 版本历史
 
+行序说明：顶部为当前升序块（v5.63 起，新条目追加在块末；v5.63/v5.64 已归位），其后为遗留倒序块（v5.62 及更早，保留原序不重排）；表内存在历史重复行，检索请按版本号搜索，勿依赖位置。
+
 | version | 时间 | 更新内容 | 作者 |
 |------|------|---------|------|
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
@@ -1275,6 +1277,7 @@ def my_parse_json(json_str):
 | v5.96 | 2026-12-20 09:18:41 | **终态词表/统计帧单源**: §3.16e 新增 `status_table.terminal_status_from_end_type` 与 `agent_telemetry.build_final_stats_fallback`/`FINAL_STATS_REQUIRED_KEYS`（自 `agent_runner._derive_terminal_state`/`_publish_final_stats` 迁入），接线方不再复制映射与帧 schema | 小欧 |
 | v5.97 | 2026-12-20 09:24:16 | **终态写归位**: §3.2 新增 db_ops 能力 `finalize_task`（`stream_orchestrator.build_db_ops` 构造；终态 UPDATE + 回填 chat_user_message final 同一事务，锚守卫/ModelRef/tool_paths 回归 chat 层），`agent_runner._finalize_task_db` 主体迁入；同步删除 runner 侧失效导入 | 小欧 |
 | v5.98 | 2026-12-20 | **遗留问题整改**: `history_loader`/`step_persister` 迁移后日志前缀 `[Runner]` 归位本模块名；本表 v5.64/v5.63 两行归位正确时序 | 小欧 |
+| v5.99 | 2026-12-20 | **版本表行序说明**: 明确顶部升序块/遗留倒序块与历史重复行的检索约定，避免再按位置误判版本时序 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |
 | v5.61 | 2026-12-11 21:59:07 | **§1.30 新登记 Responses 流归一助手**: `llm/responses_stream.py` 的 `_output_text_of`/`_norm_responses_delta`/`_fold_emit_delta`+`_DeltaFoldState`/`_responses_completed_eval`/`_responses_error_message`（逐 item 去重、refusal 与失败终态、sidecar 保真） | 小欧 |
 | v5.60 | 2026-12-11 20:08:44 | **三堂会审整改**: §1.28 表格两行归位；promptassets 解析点口径不变（子Agent边界删根目录回退、只认 promptassets/） | 小欧 |
