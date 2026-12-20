@@ -702,6 +702,19 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `validate_entries(slot)` | 条目表校验（总线校验用） | slot: Any | bool |
 | `build_shell_outcome`（`shell_background.py`） | shell 终态单口：一次判定产出 {state, reason, result 条目表, notice_text}，退出码含义段内一次判定复用 | info, rc, outcome | Dict[str, Any] |
 
+### 3.16d 运行期逐步落库子系统（`app/services/agent/step_persister.py`）— 小欧-2026-12-20
+
+`StreamBuffer.publish` 收口事件的落库管线从 `agent_runner` 内嵌闭包归位为独立类：单消费者 FIFO 顺序写 `chat_task_steps` / `token_usage` / `chat_user_message` 正文；落库路由同时维护 runner 共享的"业务步"列表（`total_steps` / `error` / 末条 final 取数同源）。逻辑与日志文案搬迁自原实现，零行为变化。
+
+| 函数/方法 | 功能 | 参数 | 返回值 |
+|---|---|---|---|
+| `StepPersister(...)` | 构造运行期落库器（agent / db_ops / task_id / session_id / ai_message_id / 共享 steps / can_persist） | 关键字参数 | 实例 |
+| `attach(buffer)` | 注入 `persist_sink`/`flush_sink` 并启动单消费者；落库能力缺失时一次性 ERROR 留痕 | buffer: StreamBuffer | None |
+| `persist_sink(ed)` | publish 回调：Prompt 日志记账（非 preview）+ 通道路由（O(1) 投递，不 await 事务） | ed: dict | None |
+| `flush()` | 等待队列排空（超时/消费者死亡兜底告警，不挂死 finally） | 无 | None |
+| `shutdown()` | 收尾：先排空再投哨兵并等消费者退出（顺序不可颠倒） | 无 | None |
+| 私有实现组 | `_route` 业务步权威集合/预览过滤/final 长短分流；`_step_usage_json` usage 同轮副本；`_write_step`/`_write_token`/`_write_user_message_final` 有限重试且失败只记不抛；`_drain` 异常不退出 | — | — |
+
 ### 3.17 记忆系统（`app/services/memory/`）(2026-11-29 新增 §一期, 小欧 [63]; 2026-11-30 二期扩充; 2026-12-01 小欧 签名核对订正)
 
 一期只读派生，零新表。程序记忆（同类历史任务的可复跑步骤）+ 情景记忆（断点续跑/失败教训/决策溯源/唤醒续跑）经 `db.atxn("chat")` 子线程取数，按 scope 分档预算裁剪后产出 `role=system` 消息，由 `start_step` 的 `_build_injected_msgs` 唯一装配出口追加；开关关闭/任何异常一律返回空结果零退化。二期落库（`memory_items`/`memory_audit`/`memory_injection_log` + 双 FTS + 六触发器）：候选制门控写入、混合检索、语义/画像读取与观测反馈。三期巩固五步（去重/冲突/提炼/衰减/归档）与可选向量/两跳增强，默认关。记忆工具为两件套（`search_memory`/`create_memory`），统一返回 `{data,llm_data}` 契约。
@@ -1244,6 +1257,7 @@ def my_parse_json(json_str):
 | v5.92 | 2026-12-16 | **丢轮方法开关 + prune 缺省读配置**: `trim_conv_history.trim_history` 增 `use_valuable` 参数（设置页 `tuning.trim.valuable_discard_enabled` 驱动：开=③价值丢轮、关=跳过③走④最旧删除，①②不受影响）；`compress_long_tool_output` 缺省门槛改读 `tuning.trim.prune_protect_tokens`/`prune_minimum_tokens`（进设置页裁剪组紧邻开关，非法值回落常量，start/loop 显式口径不变） | 小欧 |
 | v5.93 | 2026-12-16 | **开关改函数内读**: `valuable_discard_enabled` 改由 `trim_history` 函数内读（`use_valuable=None` 时读配置），`message_builder` 调用恢复原样零改动（订正 v5.92 读取点表述） | 小欧 |
 | v5.94 | 2026-12-20 08:47:53 | **函数归位（纯搬移，逻辑零变化）**: `_persist_final`→`app/utils/background_tasks.await_shielded`；`_build_history_context`→`chat/history_loader.build_history_context`；并发闸门 `_task_gate`→`task/task_gate.chat_task_gate`（§3.16 落点与标题同步；`run_agent_gated` 留 `agent_runner` 仅接线） | 小欧 |
+| v5.95 | 2026-12-20 09:14:16 | **收尾与落库管线归位**: §3.16d 新增 `StepPersister`（attach/flush/shutdown；队列、单消费者、通道路由、三类写自 `agent_runner` 迁入）；`agent_runner` finally 拆为具名步骤（`_finalize_task_row` 返回 footer 主写标志，保持"未达主链时兜底写 failed"的旧语义） | 小欧 |
 | v5.64 | 2026-12-12 10:04:00 | **推理档位四值表单源补登**: §10.3 增 `app/constants.REASONING_EFFORTS`（model_service 兜底表与 settings_registry 全局下拉共用，常量归 constants.py 单源） | 小欧 |
 | v5.63 | 2026-12-12 08:53:41 | **联合审查整改补登**: §1.1b 新增 `app/utils/coerce.py` 的 `coerce_nonneg_int`（配额归一单源，含 .inf/bool 防御）；§3.5 补登 `get_summary_spec`/`SummaryPromptSpec` 摘要模板加载单源 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

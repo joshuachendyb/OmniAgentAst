@@ -236,6 +236,12 @@
 # 2026-12-20 - 小欧 - 归位(纯搬移, 逻辑零变化): ①_persist_final → app.utils.background_tasks.await_shielded;
 #   ②_build_history_context → services.chat.history_loader.build_history_context(历史取数决策归 chat 层);
 #   ③进程级并发闸门 → services.task.task_gate.chat_task_gate(调度策略归 task 层), run_agent_gated 仅接线
+# 2026-12-20 - 小欧 - 收尾 SLAP 归位(纯搬移): finally 内联块拆为具名步骤
+#   (_close_task_client/_guard_terminal_step/_after_task_memory/_derive_terminal_state/
+#   _finalize_task_row/_finalize_file_persist/_reconcile_token_usage/_close_governance/
+#   _cleanup_task_state/_step_persister.shutdown/_signal_done_and_save_prompt_log), finally 只留编排
+# 2026-12-20 - 小欧 - 落库管线归位: 队列/单消费者/通道路由/三类写/排空收尾迁至
+#   services/agent/step_persister.StepPersister(attach/flush/shutdown), 本层只构造与 attach; 逻辑零变化
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -252,7 +258,6 @@ SSE 连接只从 event_log 按 seq 偏移读取，支持断线重连。 — 小�
 """
 
 import asyncio
-import itertools
 import time
 from typing import Any, Dict, List, Optional
 
@@ -263,11 +268,13 @@ from app.logger import (  # 2026-09-08 小欧: log_and_print 双写(console可�
     logger,
 )
 from app.logger.prompt_logger import get_prompt_logger
-from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源; SSE_ONLY_TYPES 落库侧过滤集(去重) — 小欧 2026-10-01 / 2026-10-03
-    SSE_ONLY_TYPES,
+from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源; SSE_ONLY_TYPES 落库侧过滤集已随落库管线迁出
     count_business_steps,
 )
 from app.services.agent.status_table import AgentStatus, set_cancelled, set_failed
+from app.services.agent.step_persister import (
+    StepPersister,  # 2026-12-20 小欧 - 落库管线归位独立子系统
+)
 from app.services.agent.steps import FinalStep  # 小欧 2026-07-18: 加 FinalStep（多态自包含终态）
 from app.services.chat.history_loader import (
     build_history_context,  # 2026-12-20 小欧 - 历史取数决策归位 chat 层
@@ -309,7 +316,6 @@ from app.utils.background_tasks import await_shielded  # 2026-12-20 小欧 - 通
 from app.utils.json_utils import (
     safe_json_dumps,  # v2.0 改动2: accumulated_usage序列化 — 小欧 2026-08-19
 )
-from app.utils.text_utils import normalize_blank_lines  # 13.11 落库收口 — 小欧 2026-08-30
 from app.utils.time_utils import (
     get_local_iso_timestamp,  # S2 update_task end_time(10.1.7②-1) — 小欧 2026-08-16
     to_local_iso,  # 2026-11-13 商量: thought-start 首帧下发任务权威起点(与 duration 同源) — 商量-2026-11-13
@@ -321,13 +327,7 @@ from app.utils.time_utils import (
 _background_tasks: set = set()
 
 
-# 仅 SSE 不落库的事件类型 — 直接用 agent_telemetry.SSE_ONLY_TYPES(落库侧唯一真源, 2026-10-03 由本地
-# 硬编码改 import; 原别名 _SSE_ONLY_TYPES 已删, 禁 backward 不留同义名) — 小欧 2026-10-03
-
-# 落库队列排空超时上限(秒) — 小欧 2026-10-01
-#   单帧落库实测 0.6~1.1s(stream_event_journal 注释), 百步任务约 1~2 分钟, 留足余量;
-#   仅为"消费者不可用"时的挂死兜底, 正常路径远达不到。
-_STEP_FLUSH_TIMEOUT_SEC = 120.0
+# 仅 SSE 不落库的事件集合与落库队列超时上限已随落库管线迁至 step_persister 单源
 
 
 # 进程内 chat 并发闸门已归位 task 层(task_gate.chat_task_gate) — 2026-12-20 小欧
@@ -445,187 +445,6 @@ async def run_agent_in_background(
         #   本函数覆盖不到, 故不在此记账——避免同事件双记且不留漏记缺口。
         return await buffer.publish(event_dict)
 
-    # ── step 实时落库(运行期逐步落库) ── 小欧 2026-10-01
-    # 设计: _publish 单点投递(投递顺序=event_log 顺序) → 单消费者 FIFO 队列顺序落库。
-    #   投递 O(1) 不 await 事务, 事件产生零阻塞; 崩溃前 finally flush 即 storage 承诺的"渐进耐久"。
-    #   DB 读取一律 ORDER BY step_index, 故落库先后不影响回放顺序。
-    _step_queue: asyncio.Queue = asyncio.Queue()
-    _step_seq = itertools.count()   # 独立步序号, 不依赖 current_execution_steps 长度
-
-    # usage 按 step 号索引缓存 — 小欧 2026-10-01
-    #   原逐条扫 _usage_events 为 O(n²): 实时落库后每事件都调, 长任务浪费显著。
-    #   只在命中时缓存, 未命中不写 — 允许"该步落库时 usage 尚未到达"的情形后续补取。
-    _usage_by_step: Dict[int, Dict] = {}
-
-    def _step_usage_json(ed: Dict) -> Optional[str]:
-        """按 step 号取所属 LLM 轮 usage 明细 — 小欧 2026-10-01
-        usage 事件本身仅 SSE 不落 chat_task_steps, 本列承载同轮副本, 与 token_usage 同口径。
-        时序保障: react_step 在 usage SSE 发布前已 append(_usage_events), 故实时落库必能取到。"""
-        no = int(ed.get("step") or 0)
-        hit = _usage_by_step.get(no)
-        if hit is None:
-            for u in (getattr(agent, "_usage_events", None) or []):
-                if int(u.get("step") or 0) == no:
-                    _usage_by_step[no] = hit = u
-                    break
-        if hit is None:
-            return None
-        return safe_json_dumps({
-            "prompt_tokens": hit.get("prompt_tokens"),
-            "completion_tokens": hit.get("completion_tokens"),
-            "total_tokens": hit.get("total_tokens"),
-        })
-
-    async def _write_step(idx: int, ed: Dict, usage_json: Optional[str]) -> None:
-        """单步落库: 有限重试 + 失败只记不抛(解 A4/A9/A12) — 小欧 2026-10-01
-        绝不向上抛: 抛穿会打断 finally 后续终态链(update_task/done.set)致 SSE 挂死,
-        亦会杀死消费者致 _flush_steps 永久挂起。"""
-        try:
-            await db.atxn("chat", lambda conn: db_ops.append_step(
-                conn, ai_message_id, session_id, idx, ed, usage=usage_json), retry_locked=3)
-        except Exception as _se:
-            logger.error(f"[Runner] 步骤落库失败(task={task_id}, idx={idx}): {_se}")
-
-    async def _write_token(step_no: int, ed: Dict) -> None:
-        """token_usage 明细实时落库(解 A10) — 小欧 2026-10-01
-        原为 finally 批量插, 进程被杀则全丢; 与累计列(react_step 每轮已写)口径对齐到"运行中可见"。"""
-        try:
-            await db.atxn("chat", lambda conn: db_ops.insert_token(
-                conn,
-                llm_call_count=step_no,   # 记录时步号, 非任务终值(11.1 修正语义, 保持不变)
-                prompt_tokens=int(ed.get("prompt_tokens") or 0),
-                completion_tokens=int(ed.get("completion_tokens") or 0),
-                total_tokens=int(ed.get("total_tokens") or 0)), retry_locked=3)
-        except Exception as _te:
-            logger.error(f"[Runner] token_usage 落库失败(task={task_id}, step={step_no}): {_te}")
-
-    async def _write_user_message_final(response: str, reasoning: str) -> None:
-        """chat_user_message 正文实时回填(解 E13) — 小欧 2026-10-01
-        原为 finally 终态回填, 致任务执行中刷新页面 /sessions/{id}/messages 该行 response 全 NULL,
-        前端回落到别的任务结果(本次缺陷第二根因)。
-        本项只写 response/reasoning; outcome/chat_model/accumulated_usage 属终态量, 仍由 finally 补,
-        二者幂等互补(同 SET、不同字段集)。"""
-        _active_uid = getattr(getattr(agent, "message_builder", None), "current_user_msg_id", None)
-        # 锚守卫: 仅正整数真 uid 作回填目标; None/0/合成负 id 一律回落任务登记首条(与 finally 同款)
-        uid = _active_uid if (_active_uid or 0) > 0 else db_ops.user_msg_id
-        if not uid or uid <= 0:
-            return
-        try:
-            await db.atxn("chat", lambda conn: update_user_message_final(
-                conn, user_message_id=uid, task_id=task_id,
-                response=response or "", reasoning=reasoning or ""), retry_locked=3)
-        except Exception as _ue:
-            logger.warning(f"[Runner] chat_user_message 实时回填失败(task={task_id}): {_ue}")
-
-    def _enqueue_step(ed: Dict, usage_json: Optional[str]) -> None:
-        """分配步序号并投递(O(1), 不阻塞事件产生) — 小欧 2026-10-01"""
-        _step_queue.put_nowait(("step", next(_step_seq), ed, usage_json))
-
-    def _enqueue_user_final(response: str, reasoning: str) -> None:
-        """投递 chat_user_message 正文回填(解 E13) — 小欧 2026-10-01
-        与 step 落库共用同一串行消费者, 故 final 的 step 行先于本项入队, 回放读到的步骤与正文同源。"""
-        if not _can_persist:
-            return
-        _step_queue.put_nowait(("um_final", response, reasoning))
-
-    async def _drain_steps() -> None:
-        """单消费者 FIFO 顺序落库 — 小欧 2026-10-01
-        step 与 token 两类共用一个消费者: SQLite 单写者, 单消费者串行可回避自锁(解 A13)。
-        铁律: 绝不允许因异常退出。消费者一旦死亡, _flush_steps 的 join 永久挂起,
-        finally 永不完成 → done 不置位 → SSE 挂死。故异常一律捕获记日志后继续消费。"""
-        while True:
-            item = await _step_queue.get()
-            try:
-                if item is None:
-                    return
-                if item[0] == "token":
-                    await _write_token(item[1], item[2])
-                elif item[0] == "um_final":
-                    await _write_user_message_final(item[1], item[2])
-                else:
-                    await _write_step(item[1], item[2], item[3])
-            except asyncio.CancelledError:
-                raise                      # 停机取消必须透传, 不吞
-            except Exception as _de:
-                logger.error(f"[Runner] 落库消费者异常(继续消费, task={task_id}): {_de!r}")
-            finally:
-                _step_queue.task_done()
-
-    async def _flush_steps() -> None:
-        """等待队列排空 — 终态写前必调, 保证 DB 与内存统计同源 — 小欧 2026-10-01
-        超时兜底: 万一消费者不可用(已被 _drain_steps 异常护栏排除), 宁可带未落库帧进入终态,
-        也不得让 finally 永久挂起致 done 不置位、SSE 挂死。"""
-        try:
-            # 2026-10-05 小欧 - 消费者死亡即时止损: 原只 wait_for(join), 消费者被 cancel
-            #   退出后 join 永久挂起直至 120s 超时; 改 wait(join_t, drain_task) 任一完成即返回,
-            #   消费者先退即立即报残留帧而非干等 120s。
-            _join_t = asyncio.ensure_future(_step_queue.join())
-            try:
-                _done, _pending = await asyncio.wait(
-                    {_join_t, _drain_task}, return_when=asyncio.FIRST_COMPLETED,
-                    timeout=_STEP_FLUSH_TIMEOUT_SEC)
-                if not _done:
-                    raise asyncio.TimeoutError()
-                if not _join_t.done() and _drain_task.done():
-                    logger.error(
-                        f"[Runner] 落库消费者已退出(task={task_id}, 残留 {_step_queue.qsize()} 帧), 终态继续"
-                    )
-            finally:
-                if not _join_t.done():
-                    _join_t.cancel()
-        except asyncio.TimeoutError:
-            logger.error(
-                f"[Runner] 落库队列排空超时(task={task_id}, 残留 {_step_queue.qsize()} 帧), 继续终态"
-            )
-
-    async def _persist_sink(ed: Dict) -> None:
-        """StreamBuffer.publish 落库回调(persist_sink) — 小欧 2026-10-01
-        挂 buffer 而非本模块调用点: 事件有三条发布路径(_emit_publish / handle_action 直连
-        _buf.publish / _events 批量), 挂调用点必漏。仅 O(1) 投递, 不 await 事务。"""
-        _t = ed.get("type", "")
-        if not ed.get("_live_only"):
-            # 2026-10-06 小欧: round_number 语义是 LLM 调用轮次, 原取 ed["step"](事件序号),
-            #   致落盘「轮次」恒等于步骤(实测 3609560/3609560 = 100%); 改取 agent.llm_call_count,
-            #   与 llm_response_builder._log_llm_response 同源, 消除两处口径分叉
-            get_prompt_logger().log_step_yield(ed, round_number=getattr(agent, "llm_call_count", 0) or 0)
-        _route_step_to_db(ed)
-
-    def _route_step_to_db(ed: Dict) -> None:
-        """通道路由 → 落库投递 — 小欧 2026-10-01
-        逐条等价搬迁自末尾扫描循环, 扫描机制退役后本函数为唯一真源(消除双份漂移)。
-        落库的步(含 preview 过滤与 final 长短分流决策)即"业务步"权威集合 —— 统计口径亦取自此,
-        保证 chat_tasks.total_steps 与 final_stats.step_count 同源等值(见 _business_step_count)。"""
-        _t = ed.get("type", "")
-        if _t in SSE_ONLY_TYPES:
-            if _t == "usage":
-                _step_queue.put_nowait(("token", int(ed.get("step") or 0), ed))   # 明细实时落库
-            return                                    # 仅 SSE 不落 chat_task_steps
-        if _t == "action" and ed.get("_live_only"):
-            return                                    # 预览 action 不落库(齿轮先行, DB/Prompt 对账 2x 误报防线)
-        if _t == "final":
-            ed = getattr(agent, "_pending_final_db", None) or ed   # 取长条(短条已剥 response)
-            agent._pending_final_db = None                          # 消费即清(防重复落库)
-            # final 到达即回填 chat_user_message 正文, 不待 finally(收尾链含 update_task 事务、
-            #   token 对账、文件 footer, 耗时可观)。缩的是"任务已结束但刷新仍看不到回答"的窗口,
-            #   非"执行中可见部分正文"—— 后者由前端按 task_id 读实时已落库步骤解决, 不属本项。
-            # 走队列而非直接 await: 保持 publish 路径 O(1) 不阻塞(与 step 落库同一串行消费者)。
-            _enqueue_user_final(str(ed.get("response") or ""), str(ed.get("reasoning") or ""))
-        if _t == "thought":                           # 落库收口: 仅规约三字段, 其它类型/字段绝不触碰
-            for _k in ("content", "thought", "reasoning"):
-                _v = ed.get(_k)
-                if isinstance(_v, str):
-                    ed[_k] = normalize_blank_lines(_v)
-        current_execution_steps.append(ed)           # 与落库同源(下游 total_steps/error/末条final 取数)
-        # 挂落库权威给遥测统计: final_stats.step_count 据此与 chat_tasks.total_steps 同源等值
-        # 两者共用本列表, preview action 已在上面 return 处剔除, 故天然一致。
-        agent._persisted_steps = current_execution_steps
-        if not _can_persist:
-            return                                    # 落库能力缺失, 已在上方一次性留痕
-        if ai_message_id is None:                     # 任务行未建立时 append_step 必撞 NOT NULL, 记 ERROR 跳过
-            logger.error(f"[Runner] 步骤落库跳过(ai_message_id 缺失): task={task_id}, type={_t}")
-            return
-        _enqueue_step(ed, _step_usage_json(ed))
-
     # 2026-09-11 小欧: final_stats 延后单发(发布铁律 + 方案A 落地)——统计在
     #   react_loop 返回后已全齐; 门禁逐段校验 7 键(缺段绝不发), telemetry 缺失构造 7 键默认合法帧照发(兜底,
     #   折叠必达)
@@ -658,25 +477,19 @@ async def run_agent_in_background(
         #   本步随 publish 自动投递落库, 随后的 flush 保证 final_stats 自身已入 DB,
         #   故前端收到折叠帧即可读 DB(运行期逐步落库已使 DB 全程可读)。
         _fs_seq = await _publish(_fs_dict)  # 落库投递 + 发布
-        await _flush_steps()                 # 保证本步入库(其余在途帧一并排空)
+        await _step_persister.flush()       # 保证本步入库(其余在途帧一并排空)
         logger.info(f"[Runner] final_stats 已发布(task={task_id}, seq={_fs_seq}, status={outcome})")  # 小欧-2026-09-12 追踪点
 
-    # 落库路由注入 buffer.publish 收口 — 小欧 2026-10-01
+    # 落库路由注入 buffer.publish 收口: 队列/消费者/路由归 StepPersister, 本层只 attach。
     #   必须早于首个事件 publish; 本任务首个事件由下方 run_react_cycle 产出, 故此处安全。
     #   buffer 复用(同 task_id 已有 journal_backed 条目)属异常场景, 不补投历史事件。
-    # 落库能力前置校验: 缺失时一次性留痕并停投递(否则每帧一条 ERROR 刷屏, 且内存/DB 静默分叉)。
+    # 2026-10-02 小欧 - 轮次边界 flush(北京老陈定案): 每轮迭代顶 join 一次,
+    #   被打断最多丢本轮(无工具副作用), 不丢已完成轮次。
     _can_persist = db_ops is not None and getattr(db_ops, "append_step", None) is not None
-    if not _can_persist:
-        logger.error(
-            f"[Runner] 落库能力缺失(db_ops.append_step 未注入), step 仅在内存/SSE 不入库: task={task_id}"
-        )
-    else:
-        buffer.persist_sink = _persist_sink
-    _drain_task = asyncio.create_task(_drain_steps())
-    # 2026-10-02 小欧 - 轮次边界 flush(北京老陈定案): _enqueue_step 只入队即返回, 真落库在
-    #   _drain_steps 协程; 进程被杀则队列内帧全丢(实测 task_interrupted 样本 steps 0 行而 Journal 齐)。
-    #   每轮迭代顶 join 一次, 被打断最多丢本轮(无工具副作用), 不丢已完成轮次。
-    buffer.flush_sink = _flush_steps
+    _step_persister = StepPersister(
+        agent=agent, db_ops=db_ops, task_id=task_id, session_id=session_id,
+        ai_message_id=ai_message_id, steps=current_execution_steps, can_persist=_can_persist)
+    _step_persister.attach(buffer)
 
     # 退出分支与DB保存保证 — 小欧 2026-07-13
     # 本函数有 3 个退出路径，无论哪条路径 finally 都会执行 DB 保存：
@@ -708,6 +521,312 @@ async def run_agent_in_background(
 
     if db_ops is not None and getattr(db_ops, "heartbeat_task", None) is not None:
         _heartbeat_task = asyncio.create_task(_heartbeat_loop())
+
+    async def _close_task_client() -> None:
+        """关闭本任务持有的客户端(快照恒私有, 无条件 close)"""
+        #   三分支由 base_service.close/LLMClient.close 兜底: 共享池快照→归还 lease(ref-1, 归零自动关),
+        #   独占池快照→aclose, 单例(relinquish 后 owns=False)→no-op; _is_snapshot 死判据消亡。
+        #   连接顺序: resolve < bg_task 创建 < 本 finally——resolve 抛错时 runner 不执行, 无裸单例入口
+        _snap_client = getattr(agent, "llm_client", None) if agent is not None else None
+        if _snap_client is not None:
+            try:
+                await _snap_client.close()
+                logger.info(f"[Runner] 任务客户端已关闭(task={task_id})")
+            except Exception as _ce:
+                logger.warning(f"[Runner] 关闭任务客户端失败(task={task_id}): {_ce}")
+
+    async def _guard_terminal_step() -> None:
+        """守卫: 兜底补发 FinalStep(覆盖取消 + react_cycle 内部 set_failed 等无 final 路径)"""
+        if not any(
+            isinstance(s, dict) and s.get("type") == "final"
+            for s in current_execution_steps
+        ):
+            _oc, _resp, _et, _em = "failed", "任务执行失败", "agent_operation_error", ""
+            if agent and agent.status == AgentStatus.CANCELLED:
+                # 方案五 G路径: 文案按来源出(orchestrator_error="服务内部异常，任务已终止"), 不再统一"任务已取消"
+                from app.services.task.task_runtime import cancel_terminal_text
+                _oc, _resp, _et, _em = "cancelled", cancel_terminal_text(getattr(agent, "_cancel_source", None)), "", ""
+                logger.info(f"[Runner] 守卫兜底补发取消终态(task={task_id}, source={getattr(agent, '_cancel_source', None)}, text={_resp})")
+            elif agent and agent.status == AgentStatus.COMPLETED:
+                # 防御性: 正常流程成功必有 FinalStep, 此处仅兜底, 不误标 failed
+                _oc, _resp, _et, _em = "completed", "任务执行完成", "", ""
+            else:  # FAILED / RETRYING / SUSPENDED → 读 agent._last_error(error仅SSE不落current_execution_steps)
+                _last_err = getattr(agent, "_last_error", None) if agent else None
+                if _last_err:
+                    _et, _em = _last_err[0] or "agent_operation_error", _last_err[1] or ""
+            # 弃 next_step, 统一 agent 轮数; agent 空防御统一
+            # reasoning 只装思考: 失败/取消/兜底文案已在 response 与 error_message
+            _fs = FinalStep(step=(agent.llm_call_count if agent else None) or 1, response=_resp,
+                            reasoning="", outcome=_oc, error_type=_et, error_message=_em,
+                            cancel_source=(getattr(agent, "_cancel_source", None) if _oc == "cancelled" else ""))
+            _fd = _fs.to_dict()
+            if stream_state is not None and _oc != "completed":
+                stream_state.current_content = _resp or stream_state.current_content
+            await _publish(_fd)
+
+    async def _after_task_memory() -> None:
+        """任务收尾记忆: 规则化摄取兜底 + 异步触发巩固(开关关闭即跳过, 异常只告警)"""
+        try:
+            if not getattr(agent, "_memory_ingested", False):
+                from app.services.memory import ingest as _mem_ingest
+                await _mem_ingest.extract_from_task(task_id)
+        except Exception as _mem_exc:
+            logger.warning(f"[Runner] 记忆摄取失败(task={task_id}): {_mem_exc}")
+        try:
+            from app.services.memory import consolidate as _mem_consolidate
+            _mem_consolidate.schedule_after_task()
+        except Exception as _mem_exc:
+            logger.warning(f"[Runner] 记忆巩固异步触发失败(task={task_id}): {_mem_exc}")
+
+    def _derive_terminal_state(end_type: str):
+        """从 agent.status 推导终态口径 → (end_type, terminal_status, saved_content, saved_thought)"""
+        if end_type == "unknown" and agent is not None:
+            _m = {
+                AgentStatus.COMPLETED: "final",
+                AgentStatus.FAILED: "failed",
+                AgentStatus.CANCELLED: "cancelled",
+                AgentStatus.RETRYING: "failed",
+                AgentStatus.SUSPENDED: "paused",
+            }
+            end_type = _m.get(agent.status, "unknown")
+        _STATUS_MAP = {"final": "completed", "failed": "failed",
+                       "cancelled": "cancelled", "paused": "paused"}
+        # 默认必须用 "failed"(fail-safe), 不能用 "completed": end_type 仅在 agent 为 None 或
+        #   agent.status 不在映射表中时才落到 default, 此时任务并非真正完成; 误标 completed 会让
+        #   崩溃/异常任务在 DB 被当成成功, 前端会话列表与历史回放都显示错误终态。
+        _terminal_status = _STATUS_MAP.get(end_type, "failed")
+        saved_content = stream_state.current_content if stream_state else ""
+        saved_thought = stream_state.current_thought if stream_state else ""
+        # finalize_message 已随 chat_messages 表退役整体移除; 终态 content/status/thought
+        # 由 append_execution_step(step_json) 与 _finalize_task_db(update_task+回填chat_user_message) 承载
+        if agent is not None and stream_state is not None:
+            stream_state.llm_call_count = getattr(agent, "llm_call_count", 0)
+        return end_type, _terminal_status, saved_content, saved_thought
+
+    async def _finalize_task_row(_terminal_status: str, saved_content: str, saved_thought: str) -> bool:
+        """chat_tasks 终态 UPDATE + chat_user_message final 回填 + final_stats + final 压缩登记
+
+        返回是否走到原主链 footer 写入点(True 才由 _finalize_file_persist 写主 footer, 与搬迁前语义一致)。
+        """
+        _footer_main = False
+        if db_ops and db_ops.update_task:
+            try:
+                _terminal = stream_state.current_content if stream_state else ""
+                # total_steps 口径单一真源 count_business_steps——
+                # 与 final_stats.step_count 同函数同数据源, 故两值恒等。
+                # 存量数据不回填(北京老陈定案 2026-10-01: 只改代码不碰存量)。
+                _total = count_business_steps(current_execution_steps)
+                _err_type, _err_msg = "", ""
+                # 复核修复: 原条件 `not stream_state` 恒 False(orchestrator 正常路径 stream_state 恒为
+                #   StreamState 实例 truthy), error_type/error_message 永远提取不到→任务失败时 chat_tasks
+                #   错误信息丢失。改为按终态判定: failed 时从末条 final 实取(异常分支必先 append final_dict)
+                if _terminal_status == "failed" and current_execution_steps:
+                    _last = current_execution_steps[-1]  # 末条 final 取错误, 避免伪 _final_err_type/_final_err_msg
+                    _err_type, _err_msg = str(_last.get("error_type") or ""), str(_last.get("error_message") or "")
+                # 落库 offload 出事件循环: DB 部分(update_task+回填chat_user_message)进 atxn 子线程
+                _final_backfill_ok = {"ok": False}  # 最终答复回填成功标志(atxn 子线程写, 登记门禁读; 回填失败不登记防缺尾写锚)
+                def _finalize_task_db(conn):
+                    # 收尾从 steps 派生工具触达路径(后端权威, 与前端 roundHits 同源同口径),
+                    #   经 update_task 写 tool_paths_json 列; ref_ledger 不经此处
+                    #   (前端 final 帧经扩展 process-events 端点直写, 消时序竞态)
+                    _tool_paths = derive_tool_paths_from_steps(current_execution_steps)
+                    db_ops.update_task(
+                        conn, status=_terminal_status, response=_terminal,
+                        end_time=get_local_iso_timestamp(),
+                        duration=round(time.time() - start_time, 1) if start_time else None,
+                        accumulated_usage=db_ops.query_task_acc(conn, task_id=task_id),  # 从 chat_tasks.task_accumulated_tokens 权威列读出写入, 不再取 agent 内存; update_task 内已 safe_json_dumps, 此处传 dict
+                        llm_call_count=getattr(agent, "llm_call_count", 0),
+                        total_steps=_total, retry_count=getattr(agent, "_retry_count", 0),
+                        error_type=_err_type, error_message=_err_msg,
+                        tool_paths=_tool_paths,
+                        artifacts=getattr(getattr(agent, "telemetry", None), "_artifacts", None))
+
+                    # 任务完成后回填 chat_user_message final 字段
+                    # B组修复: user_message_id 取锚演进后的 builder.current_user_msg_id
+                    #   (B机制注入消息经 _absorb_inbox 落库取真实 uid 演进锚), DB 层 db_ops.user_msg_id 仅兜底
+                    try:
+                        _last_final = None
+                        for _s in (current_execution_steps or [])[::-1]:
+                            if isinstance(_s, dict) and _s.get("type") == "final":
+                                _last_final = _s
+                                break
+                        # 归一: model/provider 两键 → task_model: ModelRef 结构
+                        # 复核修复: 现网 FinalStep 均未传 final_model → 键值为 None,
+                        #   ModelRef(provider=None) 必抛 ValidationError 致回填整体失败(response/reasoning 连带丢失),
+                        #   仅 provider/model 均非空才构造, 否则落 NULL(与旧行为等价)
+                        _tf_p = _last_final.get("provider") if _last_final else None
+                        _tf_m = _last_final.get("model") if _last_final else None
+                        _active_uid = getattr(
+                            getattr(agent, "message_builder", None), "current_user_msg_id", None)
+                        # 锚守卫：仅正整数真 uid 作回填目标;
+                        #   None/0/合成负id(占位锚, WHERE id<0 必落空)一律回落 db_ops.user_msg_id 兜底。
+                        _final_uid = _active_uid if (_active_uid or 0) > 0 else db_ops.user_msg_id
+                        update_user_message_final(
+                            conn,
+                            user_message_id=_final_uid,
+                            task_id=task_id,
+                            response=saved_content or "",
+                            reasoning=saved_thought or "",
+                            outcome=_terminal_status,
+                            task_model=ModelRef(provider=_tf_p, model=_tf_m)
+                                        if (_tf_p and _tf_m) else None,
+                            accumulated_usage=safe_json_dumps(getattr(agent, "accumulated_usage", None)),
+                        )
+                        _final_backfill_ok["ok"] = True
+                    except Exception as _um_e:
+                        _final_backfill_ok["ok"] = False
+                        logger.warning(f"[Runner] 回填chat_user_message final失败(task={task_id}): {_um_e}")
+                # 终态必达防二次cancel(await_shielded)
+                # try/finally 保证无论 status 落库成败, 终态 SSE 必达——DB chat_tasks.status 落库
+                #   (成功则已 terminal)后统一补发 final/final_stats, 根治"SSE final 先到、DB status 后到"
+                #   致前端 StaticStatsBlock 读 detail.status 卡 executing 的竞态
+                _final_db_ok = False
+                try:
+                    # retry_locked=3: 终态 UPDATE 撞锁失败仅被外层 except 记 warning,
+                    #   否则 chat_tasks.status 永不落库 → 任务永久 executing(至下次启动 reconcile 才收尾)
+                    await await_shielded(db.atxn("chat", _finalize_task_db, retry_locked=3))
+                    _final_db_ok = True
+                finally:
+                    # 终态形态发射侧已定(event_log 原位=应转发形态), 不再覆写/补发;
+                    #   await_shielded(status 落库) 与 final_stats 延后单发(DB 就绪信号)保留
+                    _fs_outcome = getattr(agent, "status", None)
+                    _fs_outcome = _fs_outcome.value if _fs_outcome is not None else "failed"
+                    await _publish_final_stats(agent, _fs_outcome)
+                    # final 压缩登记(唯一触发点): 终态步骤与最终答复均已落库成功后, 先同步前置
+                    #   (组装/判定/超窗处理)再登记后台生成, 拼装查 DB 不缺尾; 前置未通过不建后台任务,
+                    #   任一失败不登记(下次 start 老路兜底), 失败只告警不影响终态
+                    if _final_db_ok and _final_backfill_ok.get("ok") and agent is not None:
+                        try:
+                            from app.services.agent.compaction.final_summary import (
+                                mark_final_summary_status,
+                                prepare_final_compaction_outcome,
+                                register_final_compaction,
+                            )
+                            from app.services.task.task_constant import (
+                                FINAL_SUMMARY_STATUS_FAILED,
+                                FINAL_SUMMARY_STATUS_PENDING,
+                                FINAL_SUMMARY_STATUS_SKIPPED,
+                            )
+                            _prepared, _prep_err = prepare_final_compaction_outcome(agent)
+                            if _prepared is None:
+                                if _prep_err:
+                                    logger.warning(f"[final_summary] 前置失败(task={getattr(agent, 'task_id', '')}): {_prep_err}, 下次 start 老路兜底")
+                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_FAILED, _prep_err)
+                                else:
+                                    logger.info(f"[final_summary] 跳过(task={getattr(agent, 'task_id', '')}): 判定未达标或无需压缩")
+                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_SKIPPED)
+                            else:
+                                await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_PENDING)
+                                _reg_task = register_final_compaction(agent, _prepared)
+                                if _reg_task is None:
+                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_SKIPPED)
+                        except Exception as _reg_e:
+                            logger.warning(f"[final_summary] 登记环节失败(终态不受影响): {type(_reg_e).__name__}: {_reg_e!r}", exc_info=True)
+                            try:
+                                from app.services.agent.compaction.final_summary import (
+                                    mark_final_summary_status as _mark_failed,
+                                )
+                                from app.services.task.task_constant import (
+                                    FINAL_SUMMARY_STATUS_FAILED,
+                                )
+                                await _mark_failed(agent, FINAL_SUMMARY_STATUS_FAILED, f"登记环节异常：{type(_reg_e).__name__}: {_reg_e}")
+                            except Exception as _mark_e:
+                                logger.warning(f"[final_summary] 失败状态落库异常(忽略): {type(_mark_e).__name__}: {_mark_e!r}")
+                    elif agent is not None:
+                        logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 终态未落库成功(_final_db_ok={_final_db_ok})或最终答复回填未成功(ok={_final_backfill_ok.get('ok')}), 下次 start 老路兜底")
+                        try:
+                            from app.services.agent.compaction.final_summary import (
+                                mark_final_summary_status as _mark_failed,
+                            )
+                            from app.services.task.task_constant import (
+                                FINAL_SUMMARY_STATUS_FAILED,
+                            )
+                            await _mark_failed(agent, FINAL_SUMMARY_STATUS_FAILED, "任务终态落库或最终答复回填未成功")
+                        except Exception as _mark_e:
+                            logger.warning(f"[final_summary] 失败状态落库异常(忽略): {type(_mark_e).__name__}: {_mark_e!r}")
+                _footer_main = True
+            except Exception as _task_e:
+                logger.warning(f"[Runner] 回填task_id失败: {_task_e}", exc_info=True)
+        return _footer_main
+
+    async def _finalize_file_persist(_terminal_status: str, _footer_main: bool) -> None:
+        """文件 A/B footer 主写(仅原主链到达时) + 幂等兜底"""
+        # 文件A/B footer(终态回填 end_time/status/record_count)
+        #   非DB文件写, 移出DB事务块: 成功路径等价; 失败路径更稳——footer 写失败不再连坐回滚
+        #   update_task 事务, 终态不被文件写失败吞掉
+        _fp = getattr(agent, "file_persist", None)
+        if _footer_main and _fp is not None:
+            try:
+                _fp.finalize(status=_terminal_status)
+            except Exception as _fp_e:
+                logger.warning(f"[Runner] 文件A/B footer 失败(task={task_id}): {_fp_e}")
+        # 兜底: db_ops 缺失/update_task 抛异常时 footer 永不写且 worker 协程悬挂(哨兵永不投递);
+        #   finalize 幂等(_closed 守卫), 主落点已写则此处空转, 零副作用
+        _fp_fb = getattr(agent, "file_persist", None)
+        if _fp_fb is not None and not getattr(_fp_fb, "_closed", False):
+            try:
+                _fp_fb.finalize(status="failed")   # 走到兜底即主终态链路未正常完成
+            except Exception as _fp_e2:
+                logger.warning(f"[Runner] 文件A/B footer 兜底失败(task={task_id}): {_fp_e2}")
+
+    async def _reconcile_token_usage() -> None:
+        """对账告警: token_usage 明细 SUM vs 权威累计列不一致即告警(不阻断)"""
+        # token_usage 明细已前移 _publish 路由实时落库, finally 不再批量插;
+        # 累计列更早前移 react_step 每轮即时写, 此处零 token 写。
+        if db_ops and hasattr(db_ops, 'query_task_acc'):  # 防御: db_ops=None/注入不完整时跳过
+            try:
+                _sum_row, _auth_acc = await db.atxn("chat", lambda conn: (
+                    conn.execute(
+                        "SELECT COALESCE(SUM(total_tokens),0) FROM token_usage WHERE task_id=?",
+                        (task_id,)).fetchone(),
+                    db_ops.query_task_acc(conn, task_id=task_id)))
+                if int(_sum_row[0]) != int(_auth_acc.get("total_tokens") or 0):
+                    logger.warning(
+                        f"[Runner] token对账不一致(task={task_id}): 明细SUM={_sum_row[0]} "
+                        f"权威累计={_auth_acc.get('total_tokens')}")
+            except Exception as _rec_e:
+                logger.warning(f"[Runner] token对账查询失败(task={task_id}): {_rec_e!r}")
+
+    def _close_governance(_terminal_status: str) -> None:
+        """治理终态: chat_tasks 终态已写后落账(先库后事件, 前端对账读权威值)"""
+        #   cancelled 由看护收敛(唯一收敛入口), paused 不是终态, 只有 completed/failed 在此落账。
+        if _terminal_status in ("completed", "failed"):
+            hub.finish(f"chat:{task_id}", _terminal_status)
+
+    async def _cleanup_task_state(_terminal_status: str) -> None:
+        """生命周期清理: 原 openai.py finally 的 task_cleanup 迁入(断线不误删在跑 agent, 由生产者自身收尾调用)
+        去池化: shell 每命令独立子进程跑完即销毁, 无任务级常驻资源需清理。"""
+        await task_cleanup(task_id, getattr(agent, "llm_call_count", 0) if agent else 0,
+                           _terminal_status)
+
+    async def _signal_done_and_save_prompt_log(_terminal_status: str) -> None:
+        """置 done(权威结束信号) + 生产者权威存盘 prompt log + 延迟回收内存缓冲"""
+        if buffer is None:
+            return
+        buffer.done.set()
+        # 追踪关键点: done 置位为本 SSE 流的"权威结束信号"(所有事件含 final_stats 已 publish);
+        #   置位后立即快照缓冲状态供核对——末类型非 final_stats 即 SSE 会被提前关闭的监控点
+        _tail_type = (buffer.event_log[-1] or {}).get("type") if buffer.event_log else "empty"
+        _has_fs = any((e or {}).get("type") == "final_stats" for e in (buffer.event_log or []))
+        logger.info(f"[Runner] done置位(task={task_id}, event_log_len={len(buffer.event_log or [])}, "
+                    f"last_type={_tail_type}, has_final_stats={_has_fs})")
+        # 必须持锁调 notify_all(同 _append), 否则 RuntimeError
+        async with buffer.cond:
+            buffer.cond.notify_all()
+
+        # 生产者权威存盘: 终态 FinalStep 已由守卫补记, 此刻 current_execution_steps 必含终态。
+        _pl = get_prompt_logger()
+        _label_map = {"completed": "已完成", "failed": "异常终止",
+                      "cancelled": "已取消", "paused": "已暂停"}
+        _pl.set_terminal_status(_label_map.get(_terminal_status, "异常终止"))
+        _pl.save()
+
+        try:
+            loop = asyncio.get_event_loop()
+            # 只回收内存缓冲（event_log/cond/done），绝不删除 Journal 里已落库的事件
+            loop.call_later(300, lambda: reclaim_memory_buffer(task_id))
+        except Exception as e:
+            logger.debug(f"reclaim_memory_buffer调度失败: {e}")
 
     # ① 正常结束分支 — 小欧 2026-07-13
     try:
@@ -812,7 +931,7 @@ async def run_agent_in_background(
         # 终态 step 立即落库 + 发布 — 小欧 2026-07-14; 2026-10-01 落库随 publish 自动投递,
         #   step_index 由独立计数器分配(不再依赖内存列表长度, 解 A2/A6)
         await _publish(final_dict)
-        await _flush_steps()               # 终态必达: 后续终态链读 DB/内存统计须与 DB 同源
+        await _step_persister.flush()      # 终态必达: 后续终态链读 DB/内存统计须与 DB 同源
         if stream_state is not None:
             stream_state.current_content = "任务执行失败"  # 兜底: ③路径 response_text 非空, 根治空 bug
         if agent is not None:
@@ -826,327 +945,38 @@ async def run_agent_in_background(
         # 2026-12-08 小欧 - 终态落库前停止心跳, 不留协程泄漏
         if _heartbeat_task is not None:
             _heartbeat_task.cancel()
-        # 关闭本任务持有的客户端(快照恒私有, 无条件 close) — 小欧 2026-09-25
-        #   三分支由 base_service.close/LLMClient.close 兜底: 共享池快照→归还 lease(ref-1, 归零自动关),
-        #   独占池快照→aclose, 单例(relinquish 后 owns=False)→no-op; _is_snapshot 死判据消亡。
-        #   连接顺序: resolve(388) < bg_task 创建(489) < 本 finally——resolve 抛错时 runner 不执行, 无裸单例入口
-        _snap_client = getattr(agent, "llm_client", None) if agent is not None else None
-        if _snap_client is not None:
-            try:
-                await _snap_client.close()
-                logger.info(f"[Runner] 任务客户端已关闭(task={task_id})")
-            except Exception as _ce:
-                logger.warning(f"[Runner] 关闭任务客户端失败(task={task_id}): {_ce}")
-        # === 守卫：兜底补发 FinalStep（覆盖 ②CancelledError + react_cycle 内部 set_failed 等无 final 路径）— 小欧 2026-07-18 ===
-        if not any(
-            isinstance(s, dict) and s.get("type") == "final"
-            for s in current_execution_steps
-        ):
-            _oc, _resp, _et, _em = "failed", "任务执行失败", "agent_operation_error", ""
-            if agent and agent.status == AgentStatus.CANCELLED:
-                # 方案五 G路径(2026-09-08 小欧): 文案按来源出(orchestrator_error="服务内部异常，任务已终止"), 不再统一"任务已取消"
-                from app.services.task.task_runtime import cancel_terminal_text
-                _oc, _resp, _et, _em = "cancelled", cancel_terminal_text(getattr(agent, "_cancel_source", None)), "", ""
-                logger.info(f"[Runner] 守卫兜底补发取消终态(task={task_id}, source={getattr(agent, '_cancel_source', None)}, text={_resp})")  # 2026-09-08 小欧 北京老陈指令: 兜底补发留痕(仅文件, 不双写) — 小欧-2026-09-08
-            elif agent and agent.status == AgentStatus.COMPLETED:
-                # 防御性: 正常流程成功必有 FinalStep, 此处仅兜底, 不误标 failed — 小欧 2026-07-18
-                _oc, _resp, _et, _em = "completed", "任务执行完成", "", ""
-            else:  # FAILED / RETRYING / SUSPENDED → 读 agent._last_error（error仅SSE不落current_execution_steps）
-                _last_err = getattr(agent, "_last_error", None) if agent else None
-                if _last_err:
-                    _et, _em = _last_err[0] or "agent_operation_error", _last_err[1] or ""
-            # 弃 next_step, 统一 agent 轮数; 复核(小欧): agent 空防御统一
-            # reasoning 只装思考: 失败/取消/兜底文案已在 response 与 error_message — 小欧 2026-11-05
-            _fs = FinalStep(step=(agent.llm_call_count if agent else None) or 1, response=_resp,
-                            reasoning="", outcome=_oc, error_type=_et, error_message=_em,
-                            cancel_source=(getattr(agent, "_cancel_source", None) if _oc == "cancelled" else ""))  # 方案五: 取消终态带来源落库/下发 — 小欧 2026-09-08
-            _fd = _fs.to_dict()
-            if stream_state is not None and _oc != "completed":
-                stream_state.current_content = _resp or stream_state.current_content
-            await _publish(_fd)
+        await _close_task_client()
+        await _guard_terminal_step()
 
         # 队列排空后再做终态写 — 小欧 2026-10-01
         #   保证 chat_tasks.total_steps / token 对账与 DB 行数同源(解 A7 口径分叉)
         #   await_shielded 薄壳防 finally 期间再收 cancel 致排空半途而废
         #   此处只排空, 不投哨兵: 下方 _publish_final_stats 仍会经 _publish→persist_sink 投递 final_stats,
         #   消费者提前退出会致其 join 永久挂起(2026-10-01 实测卡死, 哨兵已移至 done.set 前)
-        await await_shielded(_flush_steps())
+        await await_shielded(_step_persister.flush())
 
-        # 记忆摄取(兜底): 正常路径已抽取则跳过; 取消/异常/抽取降级路径在此规则化沉淀情景,
-        #   开关关闭即跳过, 异常只告警不阻塞收尾。
-        try:
-            if not getattr(agent, "_memory_ingested", False):
-                from app.services.memory import ingest as _mem_ingest
-                await _mem_ingest.extract_from_task(task_id)
-        except Exception as _mem_exc:
-            logger.warning(f"[Runner] 记忆摄取失败(task={task_id}): {_mem_exc}")
+        await _after_task_memory()
 
-        # 三期记忆巩固: 任务收尾后异步触发记忆巩固（开关关闭即跳过，异常只告警不阻塞收尾）
-        try:
-            from app.services.memory import consolidate as _mem_consolidate
-            _mem_consolidate.schedule_after_task()
-        except Exception as _mem_exc:
-            logger.warning(f"[Runner] 记忆巩固异步触发失败(task={task_id}): {_mem_exc}")
-
-        # 从 agent.status 推导 end_type — 小欧 2026-07-12 从 stream.py 迁移
-        if end_type == "unknown" and agent is not None:
-            _m = {
-                AgentStatus.COMPLETED: "final",
-                AgentStatus.FAILED: "failed",
-                AgentStatus.CANCELLED: "cancelled",
-                AgentStatus.RETRYING: "failed",
-                AgentStatus.SUSPENDED: "paused",
-            }
-            end_type = _m.get(agent.status, "unknown")
-
-        # 统一保存入口：正常、异常、取消都走这里 — 小欧 2026-06-26
-        # 小欧 2026-07-13: 落 chat_messages.status 列（终态），正常路径依赖该列
-        _STATUS_MAP = {"final": "completed", "failed": "failed",
-                       "cancelled": "cancelled", "paused": "paused"}
-        # 小沈 2026-07-13: 默认必须用 "failed"(fail-safe), 不能用 "completed"。
-        # end_type 仅在 agent 为 None 或 agent.status 不在映射表中时才落到 default;
-        # 此时该任务并非真正完成, 若误标 completed 会让崩溃/异常任务在 DB 被当成成功,
-        # 前端会话列表与历史回放都会显示错误终态。失败默认失败, 完成必须显式完成。
-        _terminal_status = _STATUS_MAP.get(end_type, "failed")
-        saved_content = stream_state.current_content if stream_state else ""
-        saved_thought = stream_state.current_thought if stream_state else ""
-        # finalize_message 已随 chat_messages 表退役整体移除(阶段2 2026-08-27 小欧); 终态 content/status/thought
-        # 由 append_execution_step(step_json) 与 _finalize_task_db(update_task+回填chat_user_message) 承载, 无需此处镜像写
-
-        if agent is not None and stream_state is not None:
-            stream_state.llm_call_count = getattr(agent, "llm_call_count", 0)
+        end_type, _terminal_status, saved_content, saved_thought = _derive_terminal_state(end_type)
 
         # Task 生命周期日志（结束）— 小欧 2026-06-26
         if db_ops and db_ops.log_task_end:
             db_ops.log_task_end(task_id, end_type, start_time, current_execution_steps, agent)
 
-        # chat_tasks 终态 UPDATE — 小欧 2026-08-16
-        if db_ops and db_ops.update_task:
-            try:
-                _terminal = stream_state.current_content if stream_state else ""
-                # total_steps 口径单一真源 count_business_steps——
-                # 与 final_stats.step_count 同函数同数据源, 故两值恒等。
-                # 存量数据不回填(北京老陈定案 2026-10-01: 只改代码不碰存量)。
-                _total = count_business_steps(current_execution_steps)
-                _err_type, _err_msg = "", ""
-                # 复核修复(小欧 2026-08-16): 原条件 `not stream_state` 恒 False(orchestrator 正常路径
-                #   stream_state 恒为 StreamState 实例 truthy), error_type/error_message 永远提取不到→任务失败
-                #   时 chat_tasks 错误信息丢失。改为按终态判定: failed 时从末条 final 实取(异常分支必先 append final_dict)
-                if _terminal_status == "failed" and current_execution_steps:
-                    _last = current_execution_steps[-1]  # 末条 final 取错误, 避免伪 _final_err_type/_final_err_msg
-                    _err_type, _err_msg = str(_last.get("error_type") or ""), str(_last.get("error_message") or "")
-                # 落库 offload 出事件循环(后端卡死修复 小欧 2026-08-24): DB 部分(update_task+回填chat_user_message)进 atxn 子线程
-                _final_backfill_ok = {"ok": False}  # 2026-12-15 小欧 - 最终答复回填成功标志(atxn 子线程写, 登记门禁读; 回填失败不登记防缺尾写锚) — 小欧-2026-12-15
-                def _finalize_task_db(conn):
-                    # 小欧 2026-11-17: 收尾从 steps 派生工具触达路径(后端权威,
-                    #   与前端 roundHits 同源同口径), 经 update_task 写 tool_paths_json 列;
-                    #   ref_ledger 不经此处(前端 final 帧经扩展 process-events 端点直写, 消时序竞态)
-                    _tool_paths = derive_tool_paths_from_steps(current_execution_steps)
-                    db_ops.update_task(
-                        conn, status=_terminal_status, response=_terminal,
-                        end_time=get_local_iso_timestamp(),
-                        duration=round(time.time() - start_time, 1) if start_time else None,
-                        accumulated_usage=db_ops.query_task_acc(conn, task_id=task_id),  # 12.2-Q3/C3: 从chat_tasks.task_accumulated_tokens读出写入,不再取agent内存 — 小欧 2026-08-21; 小欧 2026-08-30 去双重编码: update_task内已调safe_json_dumps, 此处传dict
-                        llm_call_count=getattr(agent, "llm_call_count", 0),
-                        total_steps=_total, retry_count=getattr(agent, "_retry_count", 0),
-                        error_type=_err_type, error_message=_err_msg,
-                        tool_paths=_tool_paths,
-                        artifacts=getattr(getattr(agent, "telemetry", None), "_artifacts", None))
+        _footer_main = await _finalize_task_row(_terminal_status, saved_content, saved_thought)
 
-                    # 核心改动: 任务完成后回填 chat_user_message final 字段 — 小欧 2026-08-19
-                    # B组修复(2026-09-20 小欧): user_message_id 取锚演进后的 builder.current_user_msg_id
-                    #   (B机制注入消息经 _absorb_inbox 落库取真实 uid 演进锚), DB 层 db_ops.user_msg_id 仅兜底
-                    try:
-                        _last_final = None
-                        for _s in (current_execution_steps or [])[::-1]:
-                            if isinstance(_s, dict) and _s.get("type") == "final":
-                                _last_final = _s
-                                break
-                        # 归一(小欧 2026-08-22 报告v1.25 6.3): model/provider 两键 → task_model: ModelRef 结构
-                        # 复核修复: 现网 FinalStep 均未传 final_model → 键值为 None,
-                        #   ModelRef(provider=None) 必抛 ValidationError 致回填整体失败(response/reasoning 连带丢失),
-                        #  仅 provider/model 均非空才构造, 否则落 NULL(与旧行为等价)
-                        _tf_p = _last_final.get("provider") if _last_final else None
-                        _tf_m = _last_final.get("model") if _last_final else None
-                        _active_uid = getattr(
-                            getattr(agent, "message_builder", None), "current_user_msg_id", None)
-                        # 锚守卫：仅正整数真 uid 作回填目标;
-                        #   None/0/合成负id(占位锚, WHERE id<0 必落空)一律回落 db_ops.user_msg_id 兜底。
-                        #   property 补齐后 _active_uid 通常为真 uid, 本守卫防传值失误。
-                        _final_uid = _active_uid if (_active_uid or 0) > 0 else db_ops.user_msg_id
-                        update_user_message_final(
-                            conn,
-                            user_message_id=_final_uid,
-                            task_id=task_id,
-                            response=saved_content or "",
-                            reasoning=saved_thought or "",
-                            outcome=_terminal_status,
-                            task_model=ModelRef(provider=_tf_p, model=_tf_m)
-                                        if (_tf_p and _tf_m) else None,
-                            accumulated_usage=safe_json_dumps(getattr(agent, "accumulated_usage", None)),
-                        )
-                        _final_backfill_ok["ok"] = True
-                    except Exception as _um_e:
-                        _final_backfill_ok["ok"] = False
-                        logger.warning(f"[Runner] 回填chat_user_message final失败(task={task_id}): {_um_e}")
-                # 终态必达防二次cancel(await_shielded, 原 _persist_final)
-                # 2026-09-04 小欧 方案一: try/finally 保证无论 status 落库成败, 终态 SSE 必达——
-                #   DB chat_tasks.status 落库(成功则已 terminal)后统一补发 final/final_stats,
-                #   根治"SSE final 先到、DB status 后到"致前端 StaticStatsBlock 读 detail.status 卡 executing 的竞态
-                _final_db_ok = False
-                try:
-                    # retry_locked=3(小欧 2026-09-29): 终态 UPDATE 撞锁失败仅被下方外层
-                    #   `except Exception as _task_e` 记 warning,
-                    #   chat_tasks.status 永不落库 → 任务永久 executing(前至下次启动 reconcile 才收尾);
-                    #   此处为与 _persist 同级的实证高危写路径, 补齐有限重试。
-                    await await_shielded(db.atxn("chat", _finalize_task_db, retry_locked=3))
-                    _final_db_ok = True
-                finally:
-                    # X2(2026-09-12 小欧): L642-653 覆写/补发段整体删除——终态形态发射侧已定(event_log 原位
-                    #   =应转发形态, 实时 stream_reader 与重连回放读同一形态), 覆写失去作用对象且会逆转终态(G2 复发);
-                    #   await_shielded(status 落库) 与 final_stats 延后单发(DB 就绪信号)保留 — 小欧 2026-09-12
-                    _fs_outcome = getattr(agent, "status", None)
-                    _fs_outcome = _fs_outcome.value if _fs_outcome is not None else "failed"
-                    await _publish_final_stats(agent, _fs_outcome)
-                    # 2026-12-15 小欧 - final 压缩登记(唯一触发点): 终态步骤与最终答复均已落库成功后, 先同步前置(组装/判定/超窗处理, 北京老陈定: 调用前工作都在后台启用前完成)再登记后台生成, 拼装查 DB 不缺尾; 前置未通过不建后台任务, 任一失败不登记(下次 start 老路兜底), 失败只告警不影响终态 — 小欧-2026-12-15
-                    if _final_db_ok and _final_backfill_ok.get("ok") and agent is not None:
-                        try:
-                            from app.services.agent.compaction.final_summary import (
-                                mark_final_summary_status,
-                                prepare_final_compaction_outcome,
-                                register_final_compaction,
-                            )
-                            from app.services.task.task_constant import (
-                                FINAL_SUMMARY_STATUS_FAILED,
-                                FINAL_SUMMARY_STATUS_PENDING,
-                                FINAL_SUMMARY_STATUS_SKIPPED,
-                            )
-                            _prepared, _prep_err = prepare_final_compaction_outcome(agent)
-                            if _prepared is None:
-                                if _prep_err:
-                                    logger.warning(f"[final_summary] 前置失败(task={getattr(agent, 'task_id', '')}): {_prep_err}, 下次 start 老路兜底")
-                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_FAILED, _prep_err)
-                                else:
-                                    logger.info(f"[final_summary] 跳过(task={getattr(agent, 'task_id', '')}): 判定未达标或无需压缩")
-                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_SKIPPED)
-                            else:
-                                await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_PENDING)
-                                _reg_task = register_final_compaction(agent, _prepared)
-                                if _reg_task is None:
-                                    await mark_final_summary_status(agent, FINAL_SUMMARY_STATUS_SKIPPED)
-                        except Exception as _reg_e:
-                            logger.warning(f"[final_summary] 登记环节失败(终态不受影响): {type(_reg_e).__name__}: {_reg_e!r}", exc_info=True)
-                            try:
-                                from app.services.agent.compaction.final_summary import (
-                                    mark_final_summary_status as _mark_failed,
-                                )
-                                from app.services.task.task_constant import (
-                                    FINAL_SUMMARY_STATUS_FAILED,
-                                )
-                                await _mark_failed(agent, FINAL_SUMMARY_STATUS_FAILED, f"登记环节异常：{type(_reg_e).__name__}: {_reg_e}")
-                            except Exception as _mark_e:
-                                logger.warning(f"[final_summary] 失败状态落库异常(忽略): {type(_mark_e).__name__}: {_mark_e!r}")
-                    elif agent is not None:
-                        logger.warning(f"[final_summary] 未登记(task={getattr(agent, 'task_id', '')}): 终态未落库成功(_final_db_ok={_final_db_ok})或最终答复回填未成功(ok={_final_backfill_ok.get('ok')}), 下次 start 老路兜底")
-                        try:
-                            from app.services.agent.compaction.final_summary import (
-                                mark_final_summary_status as _mark_failed,
-                            )
-                            from app.services.task.task_constant import (
-                                FINAL_SUMMARY_STATUS_FAILED,
-                            )
-                            await _mark_failed(agent, FINAL_SUMMARY_STATUS_FAILED, "任务终态落库或最终答复回填未成功")
-                        except Exception as _mark_e:
-                            logger.warning(f"[final_summary] 失败状态落库异常(忽略): {type(_mark_e).__name__}: {_mark_e!r}")
-                # 文件A/B footer(终态回填 end_time/status/record_count) — 小欧 2026-08-23
-                #   非DB文件写, 移出DB事务块(后端卡死修复 offload 小欧 2026-08-24):
-                #   成功路径等价; 失败路径更稳——旧代码 footer 写失败会连坐回滚整个 update_task 事务,
-                #   现 DB 先提交、footer 失败仅告警, 终态不再被文件写失败吞掉
-                _fp = getattr(agent, "file_persist", None)
-                if _fp is not None:
-                    try:
-                        _fp.finalize(status=_terminal_status)
-                    except Exception as _fp_e:
-                        logger.warning(f"[Runner] 文件A/B footer 失败(task={task_id}): {_fp_e}")
-            except Exception as _task_e:
-                logger.warning(f"[Runner] 回填task_id失败: {_task_e}", exc_info=True)
+        await _finalize_file_persist(_terminal_status, _footer_main)
 
-        # 修正(2026-08-23): 兜底——db_ops 缺失/update_task 抛异常时 footer 永不写且
-        #   worker 协程悬挂(哨兵永不投递); 补 finally 级兜底: finalize 幂等(_closed 守卫),
-        #   主落点已写则此处空转, 零副作用 — 小欧 2026-08-23
-        _fp_fb = getattr(agent, "file_persist", None)
-        if _fp_fb is not None and not getattr(_fp_fb, "_closed", False):
-            try:
-                _fp_fb.finalize(status="failed")   # 走到兜底即主终态链路未正常完成
-            except Exception as _fp_e2:
-                logger.warning(f"[Runner] 文件A/B footer 兜底失败(task={task_id}): {_fp_e2}")
+        await _reconcile_token_usage()
 
-        # token_usage 明细已前移 _publish 路由实时落库(2026-10-01), finally 不再批量插;
-        # 累计列更早前移 react_step 每轮即时写, 此处零 token 写。
+        _close_governance(_terminal_status)
 
-        # 对账告警: token_usage明细SUM vs 权威累计列不一致即告警(不阻断) — 小欧 2026-08-21
-        if db_ops and hasattr(db_ops, 'query_task_acc'):  # 防御: db_ops=None/注入不完整时跳过(与 insert_token/update_task 同守卫风格) — 小欧 2026-08-21
-            try:
-                # 落库 offload 出事件循环(后端卡死修复 小欧 2026-08-24)
-                _sum_row, _auth_acc = await db.atxn("chat", lambda conn: (
-                    conn.execute(
-                        "SELECT COALESCE(SUM(total_tokens),0) FROM token_usage WHERE task_id=?",
-                        (task_id,)).fetchone(),
-                    db_ops.query_task_acc(conn, task_id=task_id)))
-                if int(_sum_row[0]) != int(_auth_acc.get("total_tokens") or 0):
-                    logger.warning(
-                        f"[Runner] token对账不一致(task={task_id}): 明细SUM={_sum_row[0]} "
-                        f"权威累计={_auth_acc.get('total_tokens')}")
-            except Exception as _rec_e:
-                logger.warning(f"[Runner] token对账查询失败(task={task_id}): {_rec_e!r}")
+        await _cleanup_task_state(_terminal_status)
 
-        # 2026-12-05 小欧 - 治理终态: 此时 chat_tasks 终态已写(先库后事件, 前端对账读得到权威值);
-        #   cancelled 由看护收敛(唯一收敛入口), paused 不是终态, 只有 completed/failed 在此落账。
-        if _terminal_status in ("completed", "failed"):
-            hub.finish(f"chat:{task_id}", _terminal_status)
+        # 落库消费者收尾: 位置铁律在 finally 最末(done.set 前), 先排空(final_stats 入库)再投哨兵;
+        #   消费者提前退出会致 join 永久挂起 → finally 永不完成 → done 不置位 → SSE 挂死(2026-10-01 实测)。
+        await _step_persister.shutdown()
 
-        # 生命周期清理：原 openai.py finally 的 task_cleanup 迁入此处 — 小欧 2026-07-12
-        # 修复旧 bug：断线时不再误删在跑的 agent（cleanup 由生产者自身在结束时调用）
-        await task_cleanup(task_id, getattr(agent, "llm_call_count", 0) if agent else 0,
-                           _terminal_status)
-
-        # 2026-11-06 小欧 - 去池化: shell 每命令独立子进程跑完即销毁, 无任务级常驻资源需清理, 删除 cleanup_shell_pool_by_task 调用。
-
-        # 落库消费者收尾 — 小欧 2026-10-01
-        #   位置铁律: 必须在本 finally 最末(done.set 前)。此前置于守卫块之后, 而下方
-        #   _publish_final_stats 仍经 _publish→persist_sink 投递 final_stats, 消费者已退出致
-        #   join 永久挂起 → finally 永不完成 → done 不置位 → SSE 挂死(2026-10-01 实测)。
-        #   先排空(final_stats 入库)再投哨兵, 顺序不可颠倒。
-        await await_shielded(_flush_steps())
-        _step_queue.put_nowait(None)      # 哨兵: 消费者收尾退出
-        await await_shielded(_drain_task)
-
-        if buffer is not None:
-            buffer.done.set()
-            # 2026-09-12 小欧 - 追踪关键点: done 置位为本 SSE 流的"权威结束信号"(所有事件含 final_stats 已 publish);
-            #   done 置位后立即快照缓冲状态, 供后续核对——若置位时末类型非 final_stats 即 SSE 会被提前关闭,
-            #   对照 [Runner] final_stats 已发布 seq 定位根源(E2E-X2-01 竞态监控点) — 小欧-2026-09-12
-            _tail_type = (buffer.event_log[-1] or {}).get("type") if buffer.event_log else "empty"
-            _has_fs = any((e or {}).get("type") == "final_stats" for e in (buffer.event_log or []))
-            logger.info(f"[Runner] done置位(task={task_id}, event_log_len={len(buffer.event_log or [])}, "
-                        f"last_type={_tail_type}, has_final_stats={_has_fs})")  # 小欧-2026-09-12 追踪点
-            # 必须持锁调 notify_all(同 _append), 否则 RuntimeError — 小欧 2026-07-13
-            async with buffer.cond:
-                buffer.cond.notify_all()
-
-            # [新] 生产者权威存盘: 终态 FinalStep 已由上方守卫补记(_fd),
-            #      此刻 current_execution_steps 必含终态。 — 小欧 2026-07-18
-            _pl = get_prompt_logger()
-            _label_map = {"completed": "已完成", "failed": "异常终止",
-                          "cancelled": "已取消", "paused": "已暂停"}
-            _pl.set_terminal_status(_label_map.get(_terminal_status, "异常终止"))
-            _pl.save()
-
-            try:
-                loop = asyncio.get_event_loop()
-                # 只回收内存缓冲（event_log/cond/done），绝不删除 Journal 里已落库的事件
-                loop.call_later(300, lambda: reclaim_memory_buffer(task_id))
-            except Exception as e:
-                logger.debug(f"reclaim_memory_buffer调度失败: {e}")
+        await _signal_done_and_save_prompt_log(_terminal_status)
 
 
