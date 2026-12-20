@@ -33,6 +33,8 @@
 # 2026-12-15 小欧 - 锚点与转载尾口径订正: 锚点为同链带摘要最近前序任务行, 下界为其后下一任务首条; 上界为转载时刻 DB 尾排他哨兵(start 尾在当前 pair 前, final 尾在末个已落库 step 后), 两路同一区间加载 — 小欧-2026-12-15
 # 2026-12-20 - 小欧 - 归位: 自 agent_runner._build_history_context 逐字迁入 build_history_context
 #   (锚点增量/全量老路二选一 + 降级守卫), 历史取数决策回归 chat 层; 仅调整归属与文档口径, 逻辑零变化
+# 2026-12-20 - 小欧 - 整改: 迁入函数日志前缀 [Runner]→[build_history_context](与本文件既有
+#   [_collect_turns]/[load_anchor_delta] 前缀惯例一致, 消除迁移后归属误导), 仅日志文案, 逻辑零变化
 """
 history_loader — 会话历史加载(多轮上下文DB读取)
 
@@ -404,7 +406,7 @@ async def build_history_context(db_ops, session_id) -> dict:
             _anchor, _msgs = _res.get("anchor"), _res.get("messages")
             if _res.get("ok") and _anchor:
                 log_and_print(
-                    f"[Runner] 增量摘要锚点命中(锚点task={_anchor.get('task_id')}, "
+                    f"[build_history_context] 增量摘要锚点命中(锚点task={_anchor.get('task_id')}, "
                     f"delta原始{len(_msgs or [])}条) — 只压新增段",
                     level="WARNING",
                 )
@@ -412,6 +414,6 @@ async def build_history_context(db_ops, session_id) -> dict:
             if _res.get("ok"):
                 return {"previous_messages": _msgs} if _msgs else {}
     except Exception as _e:
-        logger.warning(f"[Runner] 摘要锚点/增量加载失败(降级为全量老路): {type(_e).__name__}: {_e!r}")
+        logger.warning(f"[build_history_context] 摘要锚点/增量加载失败(降级为全量老路): {type(_e).__name__}: {_e!r}")
     _prev = db_ops.load_previous(session_id)
     return {"previous_messages": _prev} if _prev else {}

@@ -3,6 +3,8 @@
 # 2026-12-20 - 小欧 - 新建: 自 agent_runner 内嵌落库管线逐字迁入(队列/单消费者/通道路由/
 #   step-token-正文三类写/排空与收尾), 归位为独立子系统; 逻辑与日志文案不变, 仅归属变化。
 #   调用方 agent_runner 只负责构造、attach 与 flush/shutdown。
+# 2026-12-20 - 小欧 - 整改: 日志前缀 [Runner]→[StepPersister](迁移后归属已变, 消除误导),
+#   仅日志文案, 逻辑零变化。
 """
 step_persister — 运行期逐步落库子系统
 
@@ -64,7 +66,7 @@ class StepPersister:
         """挂接事件缓冲: 注入 persist_sink/flush_sink 并启动消费者"""
         if not self._can_persist:
             logger.error(
-                f"[Runner] 落库能力缺失(db_ops.append_step 未注入), step 仅在内存/SSE 不入库: task={self._task_id}"
+                f"[StepPersister] 落库能力缺失(db_ops.append_step 未注入), step 仅在内存/SSE 不入库: task={self._task_id}"
             )
         else:
             buffer.persist_sink = self.persist_sink
@@ -114,7 +116,7 @@ class StepPersister:
         if not self._can_persist:
             return                                    # 落库能力缺失, 已在 attach 一次性留痕
         if self._ai_message_id is None:                # 任务行未建立时 append_step 必撞 NOT NULL, 记 ERROR 跳过
-            logger.error(f"[Runner] 步骤落库跳过(ai_message_id 缺失): task={self._task_id}, type={_t}")
+            logger.error(f"[StepPersister] 步骤落库跳过(ai_message_id 缺失): task={self._task_id}, type={_t}")
             return
         self._enqueue_step(ed, self._step_usage_json(ed))
 
@@ -147,7 +149,7 @@ class StepPersister:
             await db.atxn("chat", lambda conn: self._db_ops.append_step(
                 conn, self._ai_message_id, self._session_id, idx, ed, usage=usage_json), retry_locked=3)
         except Exception as _se:
-            logger.error(f"[Runner] 步骤落库失败(task={self._task_id}, idx={idx}): {_se}")
+            logger.error(f"[StepPersister] 步骤落库失败(task={self._task_id}, idx={idx}): {_se}")
 
     async def _write_token(self, step_no: int, ed: Dict) -> None:
         """token_usage 明细实时落库
@@ -161,7 +163,7 @@ class StepPersister:
                 completion_tokens=int(ed.get("completion_tokens") or 0),
                 total_tokens=int(ed.get("total_tokens") or 0)), retry_locked=3)
         except Exception as _te:
-            logger.error(f"[Runner] token_usage 落库失败(task={self._task_id}, step={step_no}): {_te}")
+            logger.error(f"[StepPersister] token_usage 落库失败(task={self._task_id}, step={step_no}): {_te}")
 
     async def _write_user_message_final(self, response: str, reasoning: str) -> None:
         """chat_user_message 正文实时回填
@@ -179,7 +181,7 @@ class StepPersister:
                 conn, user_message_id=uid, task_id=self._task_id,
                 response=response or "", reasoning=reasoning or ""), retry_locked=3)
         except Exception as _ue:
-            logger.warning(f"[Runner] chat_user_message 实时回填失败(task={self._task_id}): {_ue}")
+            logger.warning(f"[StepPersister] chat_user_message 实时回填失败(task={self._task_id}): {_ue}")
 
     def _enqueue_step(self, ed: Dict, usage_json: Optional[str]) -> None:
         """分配步序号并投递(O(1), 不阻塞事件产生)"""
@@ -213,7 +215,7 @@ class StepPersister:
             except asyncio.CancelledError:
                 raise                      # 停机取消必须透传, 不吞
             except Exception as _de:
-                logger.error(f"[Runner] 落库消费者异常(继续消费, task={self._task_id}): {_de!r}")
+                logger.error(f"[StepPersister] 落库消费者异常(继续消费, task={self._task_id}): {_de!r}")
             finally:
                 self._queue.task_done()
 
@@ -234,14 +236,14 @@ class StepPersister:
                     raise asyncio.TimeoutError()
                 if not _join_t.done() and self._drain_task.done():
                     logger.error(
-                        f"[Runner] 落库消费者已退出(task={self._task_id}, 残留 {self._queue.qsize()} 帧), 终态继续"
+                        f"[StepPersister] 落库消费者已退出(task={self._task_id}, 残留 {self._queue.qsize()} 帧), 终态继续"
                     )
             finally:
                 if not _join_t.done():
                     _join_t.cancel()
         except asyncio.TimeoutError:
             logger.error(
-                f"[Runner] 落库队列排空超时(task={self._task_id}, 残留 {self._queue.qsize()} 帧), 继续终态"
+                f"[StepPersister] 落库队列排空超时(task={self._task_id}, 残留 {self._queue.qsize()} 帧), 继续终态"
             )
 
     async def shutdown(self) -> None:
