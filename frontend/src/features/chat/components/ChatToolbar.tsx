@@ -17,6 +17,7 @@
 // 编辑历史: 2026-12-17 小欧 - 序号角标传迟滞档: 与图标色块共用 freshTierOf/bgTaskFreshAnchorMs(迟滞档同取 WARNING), 消除蓝紫块配蓝号角标 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1: 序号角标迟滞档补重算驱动——原 render 时一次性 freshTierOf 求值无 tick, 任务迟滞(store 无变化不重渲)时角标滞留 INFO 蓝、图标已切 WARNING 蓝紫, 旧疾以时间差残留; 改订阅与图标同一共享秒拍(subscribeFreshTick), 档位集合变化才 setState, 同拍同相消不同步窗口 — 小欧-2026-12-17
 // 编辑历史: 2026-12-20 小欧 - 后台任务图标条隐藏横向滚动条轨道: 与 .bg-icon-strip 类并用(轨道视觉隐藏, overflow-x:auto 滚动与 overscroll-behavior:contain 保留, 滚轮/Shift+滚轮/触控板可滚, 两端渐隐蒙层继续作提示; 其他 .panel-scroll 消费方不受影响) — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - 北京老陈裁定彻底去除图标条横向滚动: 显示数封顶(取最新 BG_ICON_STRIP_CAP, 被隐藏的最旧项以 +N 余量 chip 交代不静默裁切), 容器 overflow-x:hidden(无滚动条/无滚轮/无轨道空间); 撤 edgeFade 两端渐隐提示与其重校验 effect、撤 .bg-icon-strip 隐藏轨道方案(取代 12-20 上午的隐藏轨道做法) — 小欧-2026-12-20
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -54,6 +55,8 @@ import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 const ICON_HIT_BOX = BG_TASK_ICON_BOX + PILL_DENSE_PADDING * 2;
 const ICON_STRIP_PAD_Y = Spacing.XS;
 const ICON_STRIP_H = ICON_HIT_BOX + ICON_STRIP_PAD_Y * 2;
+/** 图标条显示数封顶(取最新 N 个): 北京老陈 2026-12-20 裁定彻底去除横向滚动——超出的最旧图标不静默裁切, 以 +N 余量 chip 交代, 容器 overflow-x:hidden 兜底(常规宽度下不裁) — 小欧-2026-12-20 */
+const BG_ICON_STRIP_CAP = 10;
 
 /** 页面层浮层定位信号: taskKey + 递增序号 */
 export interface BgFloatSignal {
@@ -211,32 +214,9 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
     return subscribeFreshTick(sync);
   }, [renderItems]);
 
-  // 图标区溢出渐隐提示: 可滚动时两端蒙层提示还有图标, 滚到位即隐; 图标增减(长度变化)与容器尺寸变化都重校验 — 小欧-2026-12-17
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [edgeFade, setEdgeFade] = useState({ left: false, right: false });
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const check = (): void => {
-      const overflow = el.scrollWidth - el.clientWidth > 1;
-      const next = {
-        left: overflow && el.scrollLeft > 1,
-        right: overflow && el.scrollLeft < el.scrollWidth - el.clientWidth - 1,
-      };
-      setEdgeFade((prev) =>
-        prev.left === next.left && prev.right === next.right ? prev : next
-      );
-    };
-    check();
-    el.addEventListener('scroll', check, { passive: true });
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener('scroll', check);
-      ro.disconnect();
-    };
-    // 重校验依赖含退场项(原只看 tasks.length, 淡出增减不触发重校验, 溢出渐隐状态失真) — 小欧-2026-12-17
-  }, [renderItems.length]);
+  // 显示数封顶(彻底去滚动): 取最新 BG_ICON_STRIP_CAP 项渲染, 更旧项以 +N 余量 chip 交代; 容器 overflow-x:hidden 兜底 — 北京老陈 2026-12-20 裁定, 小欧-2026-12-20
+  const visibleItems = renderItems.slice(0, BG_ICON_STRIP_CAP);
+  const hiddenOldCount = renderItems.length - visibleItems.length;
 
   return (
     <div
@@ -261,20 +241,19 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
           }}
         >
           <div
-            ref={scrollRef}
-            className="panel-scroll bg-icon-strip"
+            className="panel-scroll"
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: Spacing.MD,
-              overflowX: 'auto',
+              overflowX: 'hidden', // 彻底去滚动: 无滚动条/无滚轮/无轨道空间, 超封顶仅极窄窗口兜底裁切(北京老陈 2026-12-20 裁定) — 小欧-2026-12-20
               overflowY: 'hidden',
               flex: 1,
               minWidth: 0,
               padding: `${ICON_STRIP_PAD_Y}px ${Spacing.XS}px`, // XS 纵向留白: 脉冲环外溢约 7px + 角标防裁切, 与 ICON_STRIP_H 同源 — 小强-2026-12-17
             }}
           >
-            {renderItems.map((it, i) => (
+            {visibleItems.map((it, i) => (
               <span
                 key={it.exiting ? `exit-${it.task.taskKey}` : it.task.taskKey}
                 className={it.exiting ? 'bg-icon-exit' : undefined}
@@ -284,7 +263,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                   // 2026-12-13 小欧 - display:flex 让 PillShell 脱离行盒基线排布改走 alignItems:center 居中 (根因: PillShell inline-flex 按基线进父行盒, svg descent 使图标视觉偏上; 历次改内层无效 — 北京老陈令) — 小欧-2026-12-13
                   display: 'flex',
                   alignItems: 'center',
-                  // 首图标自动左距: 图标群贴靠右侧新建会话按钮向左填充; 超宽时自动边距归零、横向滚动不丢左侧图标 — 小欧 2026-12-12
+                  // 首图标自动左距: 图标群贴靠右侧新建会话按钮向左填充 — 小欧 2026-12-12
                   marginLeft: i === 0 ? 'auto' : undefined,
                 }}
               >
@@ -348,36 +327,21 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                 )}
               </span>
             ))}
+            {hiddenOldCount > 0 && (
+              <span
+                aria-label={`${hiddenOldCount} 个较旧图标未显示`}
+                style={{
+                  flexShrink: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  color: Colors.TEXT.WEAK,
+                  fontSize: FontSize.CAPTION,
+                }}
+              >
+                +{hiddenOldCount}
+              </span>
+            )}
           </div>
-          {/* 溢出渐隐提示: 两端蒙层示意还有图标可滚, 滚到头即隐 — 小欧-2026-12-17 */}
-          {edgeFade.left && (
-            <div
-              aria-hidden
-              style={{
-                position: 'absolute',
-                top: 0,
-                bottom: 0,
-                left: 0,
-                width: Spacing.LG,
-                pointerEvents: 'none',
-                background: `linear-gradient(to right, ${Colors.BG.PRIMARY}, transparent)`,
-              }}
-            />
-          )}
-          {edgeFade.right && (
-            <div
-              aria-hidden
-              style={{
-                position: 'absolute',
-                top: 0,
-                bottom: 0,
-                right: 0,
-                width: Spacing.LG,
-                pointerEvents: 'none',
-                background: `linear-gradient(to left, ${Colors.BG.PRIMARY}, transparent)`,
-              }}
-            />
-          )}
         </div>
       )}
       <Button
