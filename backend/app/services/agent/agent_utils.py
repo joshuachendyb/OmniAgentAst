@@ -32,6 +32,7 @@
 #   2026-12-14 小欧 - get_protected_rounds_from_config 自 split_turn 迁入 (配置取值归阈值域, 逻辑不变, 调用方同步改)
 #   2026-12-15 小欧 - 新增 get_trim_trigger_max_tokens(触发线上限单源读数): trim_trigger_line/trim_exit_budget 两处内联读数收口改调本函数, final 压缩判定共用同一门槛值
 #   2026-12-19 小欧 - 登记订正: trim_trigger_line 适用场景补 final 压缩判定消费方(原「唯一消费方」过期), get_trim_trigger_max_tokens 关联逻辑注明 final 经 trim_trigger_line 间接共用, 并补入 __all__ 与公开登记对齐; 阈值数值口径不变 — 小欧-2026-12-19
+#   2026-12-20 小欧 - get_loop_trim_trigger_threshold 返回值钳制 >=0(小窗口下基准为负时旧值负数流入裁剪目标线, shrink 本就 no-op, 钳制后触发语义不变仅消除负数日志)
 
 """services.agent.agent_utils — agent 域公用函数收口 — 小欧 2026-10-31
 
@@ -123,15 +124,15 @@ def get_loop_trim_trigger_threshold(context_window_tokens: int) -> int:
     使用方法: 传运行时上下文窗口 token 数, 返回触发阈值 token 数。
     输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
     输出: int(trim_budget_base(context_window_tokens) × 调节系数)。
-    前置条件: 无; 预算基准为负时本值亦为负, 即恒触发。
+    前置条件: 无; 预算基准为负时本值钳制为 0(恒触发语义不变: 非空估算 > 0) — 小欧 2026-12-20。
     公式: trim_budget_base(context_window_tokens) × tuning.trim.trigger_ratio; 缺省 TRIM_TRIGGER_RATIO。
     关联逻辑: 预算基准由 trim_budget_base 单点给出(与 trim_history 溢窗判据/队列预算同源),
       本函数只负责「基准 × 调节系数」这一乘积口径。术语: 「调节系数」只服务 loop 裁剪,
       与压缩摘要的「限制系数」(compress_summary_threshold)不得混用。
     取整说明: 与 compress_summary_threshold 同款向下取整, 阈值最多低不到 1 token。
     """
-    return int(trim_budget_base(context_window_tokens) * float(get_config().get(
-        'tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO)))
+    return max(0, int(trim_budget_base(context_window_tokens) * float(get_config().get(
+        'tuning.trim.trigger_ratio', TRIM_TRIGGER_RATIO))))
 
 
 def get_trim_trigger_max_tokens() -> int:

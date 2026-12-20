@@ -21,6 +21,7 @@
 # 2026-12-19 小欧 - 新增 RESULT_DEFAULT_NAMES(result 缺省条目中文名单源)与 PUBLIC_TASK_ITEM_KEYS(公开投影白名单
 #   唯一真源, TaskRecord.to_public_dict 按此输出); 二者随前端契约生成脚本导出, 消除前端手抄镜像
 # 2026-12-20 小欧 - 归位: TASK_HEARTBEAT_INTERVAL_SEC/STALE_SEC 自 chat.storage 迁入(运行中心跳间隔与失联阈值属 task 域), 值不变
+# 2026-12-20 小欧 - 展示键补齐: RUNTIME_DISPLAY_KEYS[shell] 补 output_bytes/sampled_lines(采样器本就附显示名, 白名单缺失致每拍剔名+ERROR)
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -118,7 +119,7 @@ REPLAY_FIELD_RENAMES: Dict[str, Dict[str, Optional[str]]] = {
 
 #: 运行期允许携带展示名(name)的键: 其余键 name 一律剔除(名字只是展示标记, 不挂在逻辑字段上) — 小欧-2026-12-16
 RUNTIME_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
-    KIND_SHELL: frozenset({"tail", "exit_code"}),
+    KIND_SHELL: frozenset({"output_bytes", "sampled_lines", "tail", "exit_code"}),
     KIND_DELEGATE: frozenset({"llm_call_count", "tool_calls", "tool_chain", "current", "artifacts"}),
 }
 

@@ -1278,6 +1278,7 @@ def my_parse_json(json_str):
 | v5.96 | 2026-12-20 09:18:41 | **终态词表/统计帧单源**: §3.16e 新增 `status_table.terminal_status_from_end_type` 与 `agent_telemetry.build_final_stats_fallback`/`FINAL_STATS_REQUIRED_KEYS`（自 `agent_runner._derive_terminal_state`/`_publish_final_stats` 迁入），接线方不再复制映射与帧 schema | 小欧 |
 | v5.97 | 2026-12-20 09:24:16 | **终态写归位**: §3.2 新增 db_ops 能力 `finalize_task`（`stream_orchestrator.build_db_ops` 构造；终态 UPDATE + 回填 chat_user_message final 同一事务，锚守卫/ModelRef/tool_paths 回归 chat 层），`agent_runner._finalize_task_db` 主体迁入；同步删除 runner 侧失效导入 | 小欧 |
 | v5.98 | 2026-12-20 13:09:53 | **三堂会审稳定性整改**: `finalize_task` 缺失补 ERROR 留痕（杜绝静默跳过终态落库）；心跳间隔/失联阈值常量归位 `task_constant`（storage 函数内惰性导入断环）；`StepPersister` 正文回填改经 `db_ops.update_user_message_final` 注入（agent→chat 单向收敛）；`BUILTIN_AGENT_NAMES` 与 `BUILTIN_AGENT_IDS` 导入期守恒断言；新增依赖方向门禁脚本 `scripts/check_import_direction.py`（白名单只减不增） | 小欧 |
+| v5.99 | 2026-12-20 15:33:14 | **8500 日志核查两项源码修复**: `RUNTIME_DISPLAY_KEYS[shell]` 补 `output_bytes/sampled_lines`（与采样器显示名对齐，消除每拍剔名 ERROR 与前端英文键名回落）；`get_loop_trim_trigger_threshold` 返回值钳制 ≥0（小窗口负阈值流入裁剪目标线，行为不变仅消除负数日志） | 小欧 |
 | v5.98 | 2026-12-20 | **遗留问题整改**: `history_loader`/`step_persister` 迁移后日志前缀 `[Runner]` 归位本模块名；本表 v5.64/v5.63 两行归位正确时序 | 小欧 |
 | v5.99 | 2026-12-20 | **版本表行序说明**: 明确顶部升序块/遗留倒序块与历史重复行的检索约定，避免再按位置误判版本时序 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |
