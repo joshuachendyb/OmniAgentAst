@@ -558,6 +558,7 @@ def build_db_ops(*, agent, task_id, session_id, user_message_id, history_root,
             creation_source=creation_source),
         update_task=lambda c, **kw: update_task(c, task_id=task_id, **kw),
         finalize_task=_finalize_task,
+        update_user_message_final=lambda c, **kw: update_user_message_final(c, **kw),  # 正文实时回填口(供 StepPersister 注入)
         heartbeat_task=lambda c: heartbeat_task(c, task_id=task_id),
         insert_token=lambda c, **kw: token_usage_insert(
             c, task_id=task_id, session_id=session_id,

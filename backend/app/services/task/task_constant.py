@@ -20,6 +20,7 @@
 # 2026-12-16 小欧 - 子集守恒导入期断言: RESULT_DEFAULT_KEYS/RUNTIME_DISPLAY_KEYS 漂出白名单时启动期大声失败
 # 2026-12-19 小欧 - 新增 RESULT_DEFAULT_NAMES(result 缺省条目中文名单源)与 PUBLIC_TASK_ITEM_KEYS(公开投影白名单
 #   唯一真源, TaskRecord.to_public_dict 按此输出); 二者随前端契约生成脚本导出, 消除前端手抄镜像
+# 2026-12-20 小欧 - 归位: TASK_HEARTBEAT_INTERVAL_SEC/STALE_SEC 自 chat.storage 迁入(运行中心跳间隔与失联阈值属 task 域), 值不变
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -185,6 +186,10 @@ SUMMARY_TEXT = {
 #: 事件流保活 ping 间隔(秒): /chat/events 端点保活兼断开检测节拍(与正文流、业务心跳三线区分, 数值互不牵连)
 EVENT_STREAM_HEARTBEAT_S = 20
 
+#: 运行中心跳间隔/失联阈值(秒): 任务执行期每 INTERVAL 刷新 chat_tasks.heartbeat_at, 超 STALE 无心跳视为 owner 已死 — 小欧 2026-12-20 自 chat.storage 迁入
+TASK_HEARTBEAT_INTERVAL_SEC = 15
+TASK_HEARTBEAT_STALE_SEC = 120
+
 #: 双 Journal 回放分页大小(单源; lifecycle 与 stream 两 journal 共用) — 小欧 2026-12-13
 JOURNAL_PAGE_SIZE = 500
 
@@ -234,7 +239,7 @@ __all__ = [
     "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",
     "RUNTIME_DISPLAY_KEYS", "RESULT_PAYLOAD_KEYS", "RESULT_DEFAULT_KEYS",
     "RESULT_DEFAULT_NAMES", "PUBLIC_TASK_ITEM_KEYS",
-    "EVENT_STREAM_HEARTBEAT_S", "JOURNAL_PAGE_SIZE",
+    "EVENT_STREAM_HEARTBEAT_S", "TASK_HEARTBEAT_INTERVAL_SEC", "TASK_HEARTBEAT_STALE_SEC", "JOURNAL_PAGE_SIZE",
     "SUMMARY_TEXT",
     "CANCEL_SOURCE_TERMINAL_TEXT",
     "_KIND_DEFAULTS", "_GLOBAL_DEFAULT", "_ZOMBIE_MAX", "_ACTIVE_FALLBACK_SECONDS",

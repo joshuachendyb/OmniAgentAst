@@ -202,6 +202,8 @@
 | `bgTaskFreshAnchorMs` / `freshTierOf` / `FRESH_CRITICAL_RATIO` / `BgFreshTier` | 新鲜度体系单源：锚点 lastBeatAt??startedAt（与失联判定同口径）；档位唯一算术（比值=距锚点时长/(STALE_CYCLES×心跳间隔)，≥0.85 进 critical 取 WARNING 蓝紫）；图标色块与序号角标共用，防两处各自推导不同步 — 小欧-2026-12-17 | task / anchorMs,intervalS,nowMs? | number? / BgFreshTier |
 | `STALE_CYCLES` / `ARIA_SUMMARY_MAX` / `subscribeFreshTick` | 常量与秒拍单源：STALE_CYCLES=3 失联判定拍数（store sweep 与迟滞分母共用）；ARIA_SUMMARY_MAX=80 读屏摘要上限（图标 aria 与浮层 dialog aria 共用）；subscribeFreshTick 共享 1s 秒拍（全站单 interval，图标档位与序号角标同拍同相订阅，末订阅者退订即停表） — 小欧-2026-12-17 | 常量 / fn | 常量 / 退订函数 |te: string, stale?: boolean | string |
 | `labelEntries` / `entryValue` / `entryName` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entryName` 取条目显示名（name 缺省用键名）；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取条目 name — 小欧-2026-12-16 | entries / label | 各条目读视图 / boolean |
+| `shellBaseSection` / `shellOutputRow` / `shellOutputFile`（layout/bgShellBase.ts） | shell 一级差异单源：命令明细分区（输出字节/采样行数/退出码）、终态输出目录行、输出文件取值；与 delegate 一级差异对称分文件，`BgBasePopover` 只留通用行组装 — 小欧-2026-12-20 | task: BgTaskView | PillTipSection? / PillTipRow / string? |
+| `delegateStatusRow` / `delegateOutputRow` / `delegateTitleBase` / `delegateBaseSections`（layout/bgDelegateBase.ts） | delegate 一级差异单源：子任务状态独立行（带语义色）、终态输出摘要行、标题短标识（描述优先）、二级/三级分区组装 — 小欧-2026-12-20 | task: BgTaskView | PillTipRow? / PillTipRow / string / PillTipSection[] |
 
 ### 1.15 页面浮层尺寸常量族（按页面归拢，各域唯一出处）
 
@@ -476,3 +478,4 @@ const myIsCapsDirty = (a: string[], b: string[]) =>
 | v1.23 | 2026-12-17 | §1.14 补登 `bgTaskBadgeColor`（序号角标底色单源，终态/暂停优先于 stale）与 `entryName`（条目显示名读口） | 小欧 |
 | v1.24 | 2026-12-17 | §1.14 补登新鲜度体系单源（`bgTaskFreshAnchorMs`/`freshTierOf`/`FRESH_CRITICAL_RATIO`/`BgFreshTier`/`STALE_CYCLES`/`ARIA_SUMMARY_MAX`/`subscribeFreshTick`），`bgTaskBadgeColor` 签名补 critical 档 | 小欧 |
 | v1.25 | 2026-12-19 16:37:50 | 补登 toast 令牌组（`Size.TOAST_TOP/MAX_W/SHADOW/LINE_HEIGHT/PAD_BLOCK`，`--toast-*` CSS 变量唯一真源）与 §1.15 页面浮层尺寸常量族（`CHAT_TIER`/`CHAT_POPOVER`、`SETTINGS_POPOVER`、`HISTORY_POPOVER`、`MEMORY_POPOVER`、`FILES_POPOVER`、`COMMON_POPOVER`）；`settingsModalWidth` 改四档（含 workspace=640）；`AuthorizationModal` 补 `HITL_TOKENS`；订正 `FontSize`/`FontFamily` 陈旧登记 | 小欧 |
+| v1.26 | 2026-12-20 | §1.14 补登后台浮层 kind 分区单源（`bgShellBase` 与 `bgDelegateBase` 函数组，自 `BgBasePopover` 下沉对称分文件） | 小欧 |

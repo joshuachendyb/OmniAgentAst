@@ -244,6 +244,8 @@
 #   services/agent/step_persister.StepPersister(attach/flush/shutdown), 本层只构造与 attach; 逻辑零变化
 # 2026-12-20 - 小欧 - 终态词表/统计帧归位: end_type→终态词改 status_table.terminal_status_from_end_type 单源;
 #   final_stats 7 键门禁集与兜底帧改 agent_telemetry 单源, 本层不再复制 schema
+# 2026-12-20 - 小欧 - 稳定性整改: 心跳间隔常量改引 task_constant 单源(删 chat.storage 导入);
+#   finalize_task 缺失补 ERROR 留痕(静默跳过会致任务永久 executing 无迹可查)
 # 2026-12-20 - 小欧 - 终态写归位: _finalize_task_db 主体迁至 db_ops.finalize_task(stream_orchestrator 工厂),
 #   本层只计算终态取数并调用; 删除随之失效的 ModelRef/derive_tool_paths/update_user_message_final/
 #   safe_json_dumps/get_local_iso_timestamp 导入
@@ -290,15 +292,13 @@ from app.services.agent.steps import FinalStep  # 小欧 2026-07-18: 加 FinalSt
 from app.services.chat.history_loader import (
     build_history_context,  # 2026-12-20 小欧 - 历史取数决策归位 chat 层
 )
-from app.services.chat.storage import (
-    TASK_HEARTBEAT_INTERVAL_SEC,  # 2026-12-08 小欧 - 运行中心跳间隔
-)
 from app.services.chat.stream_event_journal import (
     append as journal_append,  # 直连兜底注入 Journal sink
 )
 from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
     EVENT_TASK_STARTED,
     KIND_CHAT,
+    TASK_HEARTBEAT_INTERVAL_SEC,  # 运行中心跳间隔(2026-12-20 自 chat.storage 归位本单源)
 )
 from app.services.task.task_gate import chat_task_gate  # 2026-12-20 小欧 - 并发闸门归位 task 层
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 治理台账/终态/取消看护
@@ -604,6 +604,9 @@ async def run_agent_in_background(
         返回是否走到原主链 footer 写入点(True 才由 _finalize_file_persist 写主 footer, 与搬迁前语义一致)。
         """
         _footer_main = False
+        if not (db_ops and getattr(db_ops, "finalize_task", None)):
+            # 终态写能力缺失必须留痕: 静默跳过会让 chat_tasks 永久 executing 且无迹可查 — 小欧 2026-12-20
+            logger.error(f"[Runner] db_ops.finalize_task 未注入, 终态落库跳过(task={task_id})")
         if db_ops and getattr(db_ops, "finalize_task", None):
             try:
                 _terminal = stream_state.current_content if stream_state else ""

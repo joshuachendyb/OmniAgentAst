@@ -22,6 +22,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // 2026-12-20 小欧 - 默认 5s 在组合跑(全量并行)下反复超时误报(store 时序用例本身含 5s 重试等待):
+    //   放宽到 15s 只缓冲负载毛刺, 真挂死仍会以失败暴露 — 小欧-2026-12-20
+    testTimeout: 15000,
     setupFiles: ['./src/tests/setup.ts'],
     // 2026-09-28 小欧 - 挂 live 隔离后端 harness：live-* 用例原直连开发后端 :8000，
     //   可写闭环类直接写真配置（已污染 4 次）。harness 拉专用后端（OMNIAGENT_CONFIG_PATH

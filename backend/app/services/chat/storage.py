@@ -163,6 +163,7 @@
 # 2026-12-15 小欧 - 新增终步摘要状态真源读写: set_final_summary_status(状态落库) / reconcile_pending_final_summary(启动收尾残 pending)
 # 2026-12-15 小欧 - 终步摘要状态词表导入改函数内惰性导入, 断开 storage→task包__init__→task_registry→storage 循环导入 — 小欧-2026-12-15
 # 2026-12-15 小欧 - 终步摘要清扫口径对齐定案: reconcile pending 改置 skipped(重启中断不渲染徽标, 非 failed)
+# 2026-12-20 小欧 - 心跳常量归位: TASK_HEARTBEAT_INTERVAL_SEC/STALE_SEC 迁 task_constant 单源, 本文件改导入复用(值不变)
 """
 storage — 会话存储业务逻辑
 从 conversation_storage.py 移入
@@ -215,9 +216,7 @@ from app.utils.time_utils import (
 # 2026-12-08 小欧 - 执行归属: 进程启动唯一标识 + pid, 写入任务行供启动收尾区分"本进程/他进程"
 _PROCESS_BOOT_ID = uuid.uuid4().hex
 _PROCESS_PID = os.getpid()
-# 心跳间隔与失联阈值: 运行中每 15s 刷新 heartbeat_at, 超 120s 无心跳视为 owner 已死
-TASK_HEARTBEAT_INTERVAL_SEC = 15
-TASK_HEARTBEAT_STALE_SEC = 120
+# 心跳间隔与失联阈值已归 task_constant 单源(TASK_HEARTBEAT_INTERVAL_SEC/STALE_SEC) — 小欧 2026-12-20
 
 # 存储每个session的消息ID
 # key: session_id, value: user_message_id 或 assistant_message_id
@@ -654,6 +653,9 @@ def reconcile_orphaned_tasks(conn: Connection, boot_iso: str) -> int:
     终态复用 failed + error_type=task_interrupted；不新增状态值
     （'interrupted' 已被前端 ToolCallLine 占用为"工具被拒"语义）。
     duration 不补算：被打断无真实耗时，补算即编造。幂等，返回受影响行数。"""
+    # 函数内惰性导入断环(storage→task包__init__→task_registry→storage), 与终步摘要词表同型 — 小欧 2026-12-20
+    from app.services.task.task_constant import TASK_HEARTBEAT_STALE_SEC
+
     now = get_local_iso_timestamp()
     stale_cutoff = (datetime.now() - timedelta(seconds=TASK_HEARTBEAT_STALE_SEC)).isoformat()
     cur = conn.execute(

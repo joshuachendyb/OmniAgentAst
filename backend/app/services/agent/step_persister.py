@@ -3,6 +3,7 @@
 # 2026-12-20 - 小欧 - 新建: 自 agent_runner 内嵌落库管线逐字迁入(队列/单消费者/通道路由/
 #   step-token-正文三类写/排空与收尾), 归位为独立子系统; 逻辑与日志文案不变, 仅归属变化。
 #   调用方 agent_runner 只负责构造、attach 与 flush/shutdown。
+# 2026-12-20 - 小欧 - 正文回填改经 db_ops.update_user_message_final 注入(删 chat.storage 直连, 依赖方向 chat→agent 单向)
 # 2026-12-20 - 小欧 - 整改: 日志前缀 [Runner]→[StepPersister](迁移后归属已变, 消除误导),
 #   仅日志文案, 逻辑零变化。
 """
@@ -25,7 +26,6 @@ from app.db import db
 from app.logger import logger
 from app.logger.prompt_logger import get_prompt_logger
 from app.monitoring.agent_telemetry import SSE_ONLY_TYPES
-from app.services.chat.storage import update_user_message_final
 from app.utils.background_tasks import await_shielded
 from app.utils.json_utils import safe_json_dumps
 from app.utils.text_utils import normalize_blank_lines
@@ -177,7 +177,7 @@ class StepPersister:
         if not uid or uid <= 0:
             return
         try:
-            await db.atxn("chat", lambda conn: update_user_message_final(
+            await db.atxn("chat", lambda conn: self._db_ops.update_user_message_final(
                 conn, user_message_id=uid, task_id=self._task_id,
                 response=response or "", reasoning=reasoning or ""), retry_locked=3)
         except Exception as _ue:
