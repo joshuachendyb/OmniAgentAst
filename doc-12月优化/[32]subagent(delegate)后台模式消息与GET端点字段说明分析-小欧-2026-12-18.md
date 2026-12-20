@@ -2,6 +2,10 @@
 
 > 编写人：小欧　2026-12-18
 
+> 修订：v12　2026-12-20　小欧　摘要示例与说明去残留：全文口径统一到 §1.5 全景、§3.1 示例、§3.2 对照表、§5 承接表、§6 输出区、§8.2.4 三级小结；
+> 修订：v11　2026-12-20　小欧　§3.2/§3.5/§5/§6 摘要口径：`result.summary` 后端不截断（全文），前端折叠显示；
+> 修订：v10　2026-12-20　小欧　§2.2 started 结构：`label` 的 `description`/`prompt` 后端不截断（全文），前端折叠可展开，并记体积权衡；
+> 修订：v9　2026-12-20　小欧　§3.5 补系统通知结构：outcome 四种文本形态、投递参数、落库兜底与三处信息分工；
 > 修订：v8　2026-12-20　小欧　二级字段口径：工具链/summary/产出物前后端均不截断，前端折叠可展开仅显示态；
 >    浮层标题与三级 action 行同口径，基础行摘要前端不二次截断；§7.3 增不截断原则；
 > 修订：v7　2026-12-20　小欧　设计核查整改：第 2/7/8 章逐行对照代码，补全目标态标注（started/heartbeat 子槽、ended runtime、base runtime 视图）、
@@ -122,7 +126,7 @@ delegate 后台模式的消息面与 shell 同构，只有两条通道加三个�
 
       // ── 一级 result：终态结论（仅终态载体出现：终态帧/终态 /result/快照）──
       "result": {
-        "summary":    { "name": "摘要",     "value": "结论前200字" },
+        "summary":    { "name": "摘要",     "value": "结论全文" },
         "error_type": { "name": "错误类型", "value": "<仅失败时出现，成功帧无此键>" }
       },
 
@@ -333,8 +337,8 @@ delegate 涉及的四类业务帧事实键：
   "payload": {
     "label": {
       "agent":       { "name": "类型", "value": "explore" },
-      "description": { "name": "描述", "value": "委托描述（description 前 200 字）" },
-      "prompt":      { "name": "说明", "value": "执行规范（prompt 前 200 字）" }
+      "description": { "name": "描述", "value": "委托描述（全文）" },
+      "prompt":      { "name": "说明", "value": "执行规范（全文）" }
     }
   }
 }
@@ -351,11 +355,13 @@ delegate 涉及的四类业务帧事实键：
 | `started_at_iso` | str | 恒有 | 登记时刻 ISO 串 |
 | `heartbeat_interval_s` | number | 恒有 | 配置 `tuning.task_hub.heartbeat_interval_s`，缺省 20、下限 2；前端据此算失联阈值（3 拍） |
 | `payload.label.agent` | 条目 | 恒有 | `name=类型`，`value` = 子智能体类型 `config.agent_id` |
-| `payload.label.description` | 条目 | 恒有 | `name=描述`，`value` = 委托简述前 200 字 |
-| `payload.label.prompt` | 条目 | 恒有 | `name=说明`，`value` = 执行规范前 200 字（一级基础行，见 §1.6 第 2 项；全文只在父任务的 delegate tool_call 参数中，不在此重复） |
+| `payload.label.description` | 条目 | 恒有 | `name=描述`，`value` = 委托描述全文（后端不截断，前端折叠可展开） |
+| `payload.label.prompt` | 条目 | 恒有 | `name=说明`，`value` = 执行规范全文（后端不截断；一级基础行，见 §1.6 第 2 项；与父任务 delegate tool_call 参数同源，前端折叠可展开） |
 | `payload.tertiary.ref` | 条目 | 目标态恒有 | 三级定位槽（`{provider, id}` 机读定位符，无 name），字段口径与消费见第 8 章（§8.2.2/§8.2.3）；本帧 `tertiary` 仅含 `ref` 一键（子 agent 尚未产步）；现行未下发（见 §1.1） |
 
 生产点：`_delegate_label`（`app/services/agent/subagent_runner.py`）组装 label 三条目（目标态：`tertiary.ref` 由登记处注入，为迁移项，见第 8 章与附录迁移清单；现行未下发），经台账 `event_fields[EVENT_TASK_STARTED]` 注入，`register` 成功后播报；同一份条目表落 `TaskRecord.label` 与公开投影，供快照复用（与本帧同源同形）。不下发 `context`（只宜进键名列表）、`background`（后台模式恒 true，无信息量）、独立 `delegate_id` 双写键（定位已在外壳 `task_id`）。
+
+started 结构的显示与体积口径：`label` 三条目后端均不截断（`description`/`prompt` 全文），前端折叠短显、可展开全文（不截断原则见 §7.3）；代价是 started 帧与 `/bg-tasks` 快照每项都携带 `prompt` 全文，按完整性优先接受；若日后需压缩，应新增引用型字段而不是回退截断。
 
 前端消费：`bgTasksStore.applyEvent` 的**唯一能新建视图**的帧；重复 started 已有视图则直接忽略本帧、绝不冲掉已有遥测；`label` 经 `labelEntries` 解包，`description.value` 为主文本。`payload.tertiary.ref` 的承接与消费见第 8 章（§8.5）。
 
@@ -526,7 +532,7 @@ delegate 涉及的四类业务帧事实键：
 { "event_id": 20, "type": "task_ended", "session_id": "s1",
   "data": { "kind": "delegate", "task_id": "d-…", "owner_task_id": "…",
             "state": "completed", "reason": "", "finished_at_iso": "…",
-            "payload": { "result":  { "summary":    { "name": "摘要", "value": "结论前200字" },
+            "payload": { "result":  { "summary":    { "name": "摘要", "value": "结论全文" },
                                       "error_type": { "name": "错误类型", "value": "<仅失败时出现>" } },
                          "runtime": { "status": { "value": "completed" } } } } }
 
@@ -540,7 +546,7 @@ delegate 涉及的四类业务帧事实键：
                          "session_id": "s1", "label": { "…三条目，见 §2.2…" },
                          "state": "completed", "reason": "", "started_at_iso": "…",
                          "finished_at_iso": "…",
-                         "result": { "summary":    { "name": "摘要", "value": "结论前200字" },
+                         "result": { "summary":    { "name": "摘要", "value": "结论全文" },
                                      "error_type": { "name": "错误类型", "value": "<仅失败时出现>" } } ] } }
 ```
 
@@ -550,12 +556,12 @@ delegate 涉及的四类业务帧事实键：
 
 | 键 | 带 `name` | `value` 类型 | 出现条件 | 口径 |
 |---|---|---|---|---|
-| `summary` | 有（`摘要`，仅真终态带名） | str | 真终态恒有；运行期/取消为缺省空条目 `{value:""}` 且无 `name` | 子 agent 结论原文节选（见下） |
+| `summary` | 有（`摘要`，仅真终态带名） | str | 真终态恒有；运行期/取消为缺省空条目 `{value:""}` 且无 `name` | 子 agent 结论原文全文（见下） |
 | `error_type` | 有（`错误类型`） | str | **仅失败时出现**（成功与取消无此键，不留空值占位） | 细分错误类型（见下），不是 Hub 治理词 `reason` |
 
 逐键说明：
 
-- **`summary.value` 怎么来的**：后台协程执行返回后计算 `_result_summary`（业务路径与回灌父 LLM 的 inbox 全文同源——inbox 给全文，超长由父侧保尾兜底，Hub 台账只存短引用）。正常返回时：成功取结果正文，失败取正文（缺则错误消息，再缺则 message），均截前 200 字、超长加 `…`。未捕获异常路径不取文本，`value` 留空串——异常信息只进 `error_type` 类名与 inbox outcome（矩阵见 §3.3）。另注意与 shell 的 `summary` 不同：shell 是固定结论词表（执行完成/失败/超时…），delegate 是**结论原文节选**，每任务内容不同，前端不得按词表匹配它做判断。
+- **`summary.value` 怎么来的**：后台协程执行返回后计算 `_result_summary`（业务路径与回灌父 LLM 的 inbox 全文同源——两处均存全文、不截断；inbox 的超长保尾是其独立一层兜底）。正常返回时：成功取结果正文，失败取正文（缺则错误消息，再缺则 message），全文原样写入。未捕获异常路径不取文本，`value` 留空串——异常信息只进 `error_type` 类名与 inbox outcome（矩阵见 §3.3）。另注意与 shell 的 `summary` 不同：shell 是固定结论词表（执行完成/失败/超时…），delegate 是**结论原文**，每任务内容不同，前端不得按词表匹配它做判断。
 - **`error_type.value` 怎么来的**：业务失败取执行结果的结构化 `error_type`（缺则 `reason`，再缺则字面 `error`）；未捕获异常取异常类名（如 `TimeoutError`）。它只进 `result` 条目做保真透传，不污染 Hub 治理用的 `reason` 词表——`reason` 只认 `"" / timeout / oversize / killed / error` 五值，delegate 实际产出 `""`/`timeout`/`error`（取消终局另有 `killed`），不出现 `oversize`。
 
 ### 3.3 组合矩阵：四种结局下四个键各是什么
@@ -564,7 +570,7 @@ delegate 涉及的四类业务帧事实键：
 |---|---|---|---|---|
 | `state`（外壳） | `completed` | `failed` | `failed` | `cancelled` |
 | `reason`（外壳） | `""` | `error_type=timeout` 时 `timeout`，其余 `error` | `error` | `""`（按时退出）/ `killed`（看护超时）/ `error`（对账孤儿收敛） |
-| `result.summary` | 有（结论节选） | 有（失败正文节选） | 有条目（`value` 为空串） | 缺省空条目 `{value:""}` |
+| `result.summary` | 有（结论全文） | 有（失败正文全文） | 有条目（`value` 为空串） | 缺省空条目 `{value:""}` |
 | `result.error_type` | **无** | 有 | 有（异常类名） | 无 |
 
 读法：先看 `state` 定结局，再看 `reason` 定治理归类，最后看 `error_type` 定细分原因；成功与取消都不存在 `error_type` 键，前端不得用「无此键」之外的猜测补原因，失败细节文本读 `error_type`（浮层状态行附显）。
@@ -590,7 +596,35 @@ delegate 涉及的四类业务帧事实键：
 
 两级都失败时由 delegate 侧自己兜底：`handle_delegate_completion` 在未交付且 `outcome` 非空时以 `insert_user_message(session_id, content=outcome, msg_kind="system_notice")` 落库（chat 库事务重试 3 次），父任务下次加载历史时吸收；无会话归属则跳过投递只记 warning，落库再失败也只记 warning、不反噬终态落定。
 
-与本章 `summary` 的分工一句话：**同一份结论文本，台账 `result.summary` 是给前端看的前 200 字短引用，系统通知 `outcome` 是给父 LLM 看的全文**；异常路径前端只能从 `error_type` 看到类名，异常正文只存在于通知与 inbox 里。
+与本章 `summary` 的分工一句话：**同一份结论文本，台账 `result.summary` 与系统通知 `outcome` 均为全文**（前者供前端浮层折叠显示，后者供父 LLM 阅读）；异常路径前端只能从 `error_type` 看到类名，异常正文只存在于通知与 inbox 里。
+
+通知结构与字段口径（无 JSON 信封，是「纯文本正文 + 投递参数」两段式）：
+
+```text
+① outcome 文本（后台协程 finally 组装，四种形态）
+   成功  委派subagent[{description}] {delegate_id} 完成: {结论文本}
+   失败  委派subagent[{description}] {delegate_id} 失败: {结论文本|错误消息|message}
+   取消  委派subagent {delegate_id} 因任务取消而终止
+   异常  委派subagent {delegate_id} 失败（{异常类名}）: {异常信息}
+
+② 投递调用（通用路由 deliver_background_result）
+   deliver_background_result(
+       session_id:     str,         # 父会话 id
+       source_task_id: str,         # 父 chat 任务 id
+       notice_id:      str | None,  # "delegate:{delegate_id}"
+       text:           str,         # 即 outcome 全文
+       *, log_tag:    str = "subagent",
+   ) -> bool                        # True=已投递或已落库; False=两级路由都不支持
+
+③ 落库兜底（未交付且 outcome 非空）
+   insert_user_message(session_id, content=outcome, msg_kind="system_notice")
+```
+
+结构说明：通知没有独立的对象字段表，`outcome` 是唯一正文，其余均为投递参数；`notice_id` 只作路由标识（`delegate:{delegate_id}`），不承载状态机。
+三处信息分工：
+`result.summary` 为全文（Hub 台账/前端浮层，前端折叠显示）、
+`outcome` 为全文（父 LLM inbox/系统通知）、
+`error_type` 为异常类名（result 条目，前端只显类名）。
 
 ---
 
@@ -659,7 +693,7 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 | 状态 | `payload.result` 内容 |
 |---|---|
 | 运行中 | 登记缺省条目：`summary:{value:""}`（无 name；补条目时为带名空摘要，读值均空） |
-| 成功终态 | `summary:{name:"摘要", value:"结论前200字…"}` |
+| 成功终态 | `summary:{name:"摘要", value:"结论全文"}` |
 | 失败终态 | 上行 + `error_type:{name:"错误类型", value:"…"}` |
 
 其余键与 §4.3 逐字同口径（二/三级槽终态另附各自 `result` 子槽，见第 7/8 章；无台账 `data=null`）。变化信息只进 `payload` 一槽，禁止平摊回顶层。前端输出区对 delegate 只读 `data.payload.result.summary.value`（§5.2），以 `success` 先验外壳：失败响应走可重试路径、不入终态缓存。
@@ -695,7 +729,7 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 - **状态行**：外层 `state` 文案与 tone 走单源映射；非失联时 `delegateStatus` 与外层 `state` 一致不显、不一致才在状态行尾附「· 子任务{中文相位}」（§2.7.4 词表，未知原样），失联时状态行只显失联文案、不附相位。
 - **基础行**：`label` 条目表按后端顺序渲染（类型/描述/说明，含 `prompt` 一级行，§1.6 第 2 项）；终态「输出结果」行对 delegate 是 `result.summary` 全文（默认折叠、可展开，`title` 全文悬停；前端不二次截断），无摘要时显「（无结果摘要）」。
 - **代理明细分区（二级信息）与三级弹窗**：非 base 内容，字段来源链、组装与渲染规则集中见第 7 章（§7.2–§7.3）与第 8 章（§8.3），本节不重复。
-- **输出区**（`BgOutputPanel`）：delegate 只读 `payload.result.summary.value`（运行期通常为空串，终态为结论节选）；非终态 delegate 不渲染输出区（无摘要也不画占位），shell 运行期照旧读 `tail`。输出区标题与 PillTip 分区标题同级加粗强色（§4.4 的拉取时机不变：展开才拉、终态 LRU 不重拉、失败可重试）。
+- **输出区**（`BgOutputPanel`）：delegate 只读 `payload.result.summary.value`（运行期通常为空串，终态为结论全文）；非终态 delegate 不渲染输出区（无摘要也不画占位），shell 运行期照旧读 `tail`。输出区标题与 PillTip 分区标题同级加粗强色（§4.4 的拉取时机不变：展开才拉、终态 LRU 不重拉、失败可重试）。
 - **标题与读屏**：浮层标题优先 `label.agent` 短标识（无则回落拼接文本），默认短显、悬停或展开见全文（`title` 放全文，前端不丢数据）；图标与浮层 dialog 的 aria-label 统一截 `ARIA_SUMMARY_MAX`（80 字）单源，读屏摘要非数据面，上限属无障碍口径。
 
 ---
@@ -811,7 +845,7 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 | `secondary` 槽 | 无（shell 无独立二级） | 有（`{runtime, result}` 双子槽，见第 7 章） |
 | `tertiary` 槽 | 无（shell 无三级） | 有（`{runtime, result}` + `ref` 定位符，见第 8 章） |
 | `result` 键 | `ref/summary/status` 恒有，`detail/exit_meaning/duration/output` 条件 | `summary` 恒有，`error_type` 仅失败 |
-| 摘要形态 | 固定结论词表（数值另有条目） | 结论原文前 200 字 |
+| 摘要形态 | 固定结论词表（数值另有条目） | 结论原文全文 |
 | 状态三态 | `result.status`（success/warning/error） | 无此键；成败看外壳 `state`，细分看 `error_type` |
 | 输出读口 | `/result` 读 `runtime.tail` | `/result` 读 `result.summary` |
 | 暂停 | 无（`can_pause=false`） | 无（同左） |
@@ -1011,7 +1045,7 @@ sample_delegate_runtime（runtime 四键，唯一生产者）+ finish 组装 art
 |---|---|
 | `step_count` | 采样游标已处理步数 `i`（增量扫步的游标位置，§7.2.1） |
 | `latest_step` | 游标 `last`（最近一个非 chunk 步骤的投影），在二级 `current` 的 `{type, tool, summary}` 上补 `step` 步号即成四键小对象 |
-| `result.step_count` / `result.final_summary` | `finish` 定稿：步数取游标终值，小结取收口步 `final` 的结论节选（与 `result.summary` 同源、可更短） |
+| `result.step_count` / `result.final_summary` | `finish` 定稿：步数取游标终值，小结取收口步 `final` 的结论全文（与 `result.summary` 同源） |
 
 净化与 schema 执法同二级：`TERTIARY_SCHEMA[delegate]` 单源派生白名单（§1.6 第 4 项），`latest_step` 按 `nested` 声明递归净化，采样失败保留最近快照、从未成功为 `null`（§7.2.2 同口径）。
 
