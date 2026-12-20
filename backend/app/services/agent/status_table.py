@@ -5,6 +5,7 @@
 # 2026-11-04 - 小欧 - 删未使用的 typing.Optional(死导入) — 小欧-2026-11-04
 # 2026-11-24 - 商量 - 新增 tracker_terminal_status: AgentStatus→task_tracker 终态值唯一映射源(COMPLETED→success/FAILED→failed/CANCELLED→cancelled, 其余按failed);
 #   病根: 任务收尾曾用 complete_task(success=(status==COMPLETED)) 二值化, 取消被写成 failed, 与 SSE/chat_tasks 分叉
+# 2026-12-20 - 小欧 - 新增 terminal_status_from_end_type: end_type→chat_tasks 终态词表单源(自 agent_runner._STATUS_MAP 迁入), 未命中一律 failed(fail-safe)
 """
 status_table — Agent状态集中管理
 
@@ -174,3 +175,19 @@ def ui_terminal_status(status: AgentStatus) -> str:
     """AgentStatus → 前端/chat_tasks 口径终态值(completed/failed/cancelled) — 商量 2026-11-24
     用途: 生命周期广播 task_ended 的 status 字段(前端 isTerminalStatus 只认这三个值)。"""
     return _UI_TERMINAL_STATUS.get(status, "failed")
+
+
+# end_type(str) → chat_tasks 终态词表 — 2026-12-20 小欧(自 agent_runner._STATUS_MAP 迁入)
+# 与 _UI_TERMINAL_STATUS 词表同源, 但输入是 runner 派生的 end_type 字符串且保留 paused(非终态, 落库可辨)。
+_END_TYPE_TERMINAL = {"final": "completed", "failed": "failed",
+                      "cancelled": "cancelled", "paused": "paused"}
+
+
+def terminal_status_from_end_type(end_type: str) -> str:
+    """end_type → chat_tasks 终态词; 未命中一律 failed
+
+    fail-safe: end_type 仅在 agent 为 None 或 agent.status 不在映射表中时落到 default,
+    此时任务并非真正完成; 若误标 completed, 崩溃/异常任务会在 DB 被当成成功,
+    前端会话列表与历史回放都显示错误终态。失败默认失败, 完成必须显式完成。
+    """
+    return _END_TYPE_TERMINAL.get(end_type, "failed")

@@ -82,6 +82,7 @@
 #   tok 数值改折算显示(北京老陈令): 复用 agent_utils.fmt_tok(≥1M折M/≥1K折K一位, <1000原值), 禁原始数字直显;
 #   变量命名三审归一(北京老陈令): 压缩前源量改 _before_compress_tokens(原名含compressed与压缩后量混淆)、
 #   压缩后量别名 _after_tokens 与 _before_tokens 配对、情况句字符串改 _situation_text、注入量统一全称 _injected_count/_injected_tokens, 名实对齐。
+# 2026-12-20 - 小欧 - 新增 FINAL_STATS_REQUIRED_KEYS/build_final_stats_fallback: final_stats 7 键门禁集与兜底帧结构单源(自 agent_runner._publish_final_stats 迁入), 接线方不再复制 schema; 同轮 import 排序修正(artifacts 多行/局部 import 顺序), 逻辑零变化
 """任务级遥测采集（独立模块，收敛全部监控状态/计算/产出）—— 小欧 2026-08-20
 
 设计定位（北京老陈 2026-08-20 指示：监控代码独立放 app/monitoring/）：
@@ -99,7 +100,11 @@ from app.logger import (  # log_and_print: TASK_END console 打印 — 小健 20
     logger,
 )
 from app.monitoring import storage  # 落库层（独立，storage 内部惰性导入 database 防环）
-from app.utils.artifacts import merge_artifacts, read_declared_artifacts  # 产物契约唯一实现 — 小欧 2026-11-21
+from app.utils.artifacts import (  # 产物契约唯一实现 — 小欧 2026-11-21
+    merge_artifacts,
+    read_declared_artifacts,
+)
+from app.utils.time_utils import get_local_iso_timestamp  # final_stats 兜底帧时间戳同源
 
 # 统计 step_count 时剔除的全部非业务 MetaStep type（与 11.2-B / 12.17 完全一致，单一来源）
 # 2026-10-01 小欧: 提为公开常量 M_SKIP 并由 agent_runner 复用(解 [1] E1/E2)——
@@ -124,6 +129,23 @@ PERSISTED_NON_BIZ_TYPES = frozenset({ # 维度2: 落库(需回放)但不计业�
 M_SKIP = SSE_ONLY_TYPES | PERSISTED_NON_BIZ_TYPES
 assert not (SSE_ONLY_TYPES & PERSISTED_NON_BIZ_TYPES), "两维度互斥, 同一类型不可同时归属"
 _M_SKIP = M_SKIP  # 本模块内原名保持, 零改动既有引用
+
+# final_stats 帧 7 统计键(与 FinalStatsStep 构造门禁同集) — 发布侧门禁单源
+FINAL_STATS_REQUIRED_KEYS = ("duration", "artifacts", "final_status", "tool_stats",
+                             "llm_call_count", "retry_count", "step_count")
+
+
+def build_final_stats_fallback(step: int, outcome: str) -> Dict[str, Any]:
+    """telemetry 缺失/构建失败时的 7 键兜底帧
+
+    结构单源在本模块: 折叠必达(始终有帧)且每键有值;
+    step 由接线方决定(沿用 agent.llm_call_count, 与正常帧对齐)。
+    """
+    return {
+        "type": "final_stats", "step": step, "timestamp": get_local_iso_timestamp(),
+        "duration": 0.0, "artifacts": [], "final_status": outcome,
+        "tool_stats": {}, "llm_call_count": 0, "retry_count": 0, "step_count": 0,
+    }
 
 
 def _model_to_json(_m):
@@ -374,9 +396,9 @@ class TaskTelemetry:
         2026-10-09 小欧: conv 实数只取一次供帧内 conv 段(压缩率分子自 2026-12-16 改实际注入量); 两组互斥填充实(首帧 link 时 conv 全空);
           inject 首帧定稿存槽、第2帧起复用; summary 只在压缩成功时非空; link 判据内联。
         """
-        from app.services.agent.message_builder import MessageBuilder
         # 2026-12-16 小欧: tok 折算复用 agent_utils.fmt_tok 单一真源(与前端 formatTokenK 同口径), 禁原始数字直显 — 北京老陈令
         from app.services.agent.agent_utils import fmt_tok
+        from app.services.agent.message_builder import MessageBuilder
         _mb = self.agent.message_builder
         _conv_count = len(_mb.conversation_history)
         _conv_tokens = MessageBuilder._estimate_tokens(_mb.conversation_history)

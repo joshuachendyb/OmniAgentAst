@@ -242,6 +242,8 @@
 #   _cleanup_task_state/_step_persister.shutdown/_signal_done_and_save_prompt_log), finally 只留编排
 # 2026-12-20 - 小欧 - 落库管线归位: 队列/单消费者/通道路由/三类写/排空收尾迁至
 #   services/agent/step_persister.StepPersister(attach/flush/shutdown), 本层只构造与 attach; 逻辑零变化
+# 2026-12-20 - 小欧 - 终态词表/统计帧归位: end_type→终态词改 status_table.terminal_status_from_end_type 单源;
+#   final_stats 7 键门禁集与兜底帧改 agent_telemetry 单源, 本层不再复制 schema
 """
 agent_runner — agent 后台运行器（与 SSE 传输解耦）
 
@@ -268,10 +270,17 @@ from app.logger import (  # 2026-09-08 小欧: log_and_print 双写(console可�
     logger,
 )
 from app.logger.prompt_logger import get_prompt_logger
-from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源; SSE_ONLY_TYPES 落库侧过滤集已随落库管线迁出
+from app.monitoring.agent_telemetry import (  # total_steps 口径单一真源; final_stats 兜底帧/门禁键单源
+    FINAL_STATS_REQUIRED_KEYS,
+    build_final_stats_fallback,
     count_business_steps,
 )
-from app.services.agent.status_table import AgentStatus, set_cancelled, set_failed
+from app.services.agent.status_table import (
+    AgentStatus,
+    set_cancelled,
+    set_failed,
+    terminal_status_from_end_type,  # 2026-12-20 小欧 - 终态词表单源
+)
 from app.services.agent.step_persister import (
     StepPersister,  # 2026-12-20 小欧 - 落库管线归位独立子系统
 )
@@ -461,15 +470,9 @@ async def run_agent_in_background(
                 logger.error(f"[Runner] final_stats build 失败(task={task_id})，降级走兜底帧: {_build_err}")
                 _tel = None  # 走下方兜底帧逻辑
         if _tel is None:
-            # 极端兜底(telemetry 未初始化): 构造 7 键默认合法帧照发——折叠必达 + 每键有值两不误
-            _fs_dict = {
-                "type": "final_stats", "step": getattr(agent_ref, "llm_call_count", 0), "timestamp": get_local_iso_timestamp(),
-                "duration": 0.0, "artifacts": [], "final_status": outcome,
-                "tool_stats": {}, "llm_call_count": 0, "retry_count": 0, "step_count": 0,
-            }
-        _need = ("duration", "artifacts", "final_status", "tool_stats",
-                 "llm_call_count", "retry_count", "step_count")
-        _missing = [k for k in _need if _fs_dict.get(k) is None]
+            # 极端兜底(telemetry 未初始化): 7 键默认合法帧由遥测模块单源构造
+            _fs_dict = build_final_stats_fallback(getattr(agent_ref, "llm_call_count", 0), outcome)
+        _missing = [k for k in FINAL_STATS_REQUIRED_KEYS if _fs_dict.get(k) is None]
         if _missing:  # build 层已用 getattr 兜底永不产 None 键; 此处抓到即代码 bug, 绝不残发
             logger.error(f"[Runner] final_stats 缺段 {_missing}，拒绝发布(task={task_id})")
             return
@@ -589,12 +592,8 @@ async def run_agent_in_background(
                 AgentStatus.SUSPENDED: "paused",
             }
             end_type = _m.get(agent.status, "unknown")
-        _STATUS_MAP = {"final": "completed", "failed": "failed",
-                       "cancelled": "cancelled", "paused": "paused"}
-        # 默认必须用 "failed"(fail-safe), 不能用 "completed": end_type 仅在 agent 为 None 或
-        #   agent.status 不在映射表中时才落到 default, 此时任务并非真正完成; 误标 completed 会让
-        #   崩溃/异常任务在 DB 被当成成功, 前端会话列表与历史回放都显示错误终态。
-        _terminal_status = _STATUS_MAP.get(end_type, "failed")
+        # fail-safe 由 status_table 单源保证: 未命中一律 failed, 完成必须显式完成
+        _terminal_status = terminal_status_from_end_type(end_type)
         saved_content = stream_state.current_content if stream_state else ""
         saved_thought = stream_state.current_thought if stream_state else ""
         # finalize_message 已随 chat_messages 表退役整体移除; 终态 content/status/thought
