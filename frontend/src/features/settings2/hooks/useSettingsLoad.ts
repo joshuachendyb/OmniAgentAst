@@ -177,7 +177,9 @@ export function useSettingsLoad({
     try {
       const hasMissingValue = Object.entries(state.schema ?? {}).some(
         ([g, grp]) =>
-          (grp.items ?? []).some((it) => state.values[g]?.[it.key] === undefined),
+          (grp.items ?? []).some(
+            (it) => state.values[g]?.[it.key] === undefined
+          )
       );
       if (hasMissingValue) {
         await load({ reset: true });

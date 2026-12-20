@@ -126,7 +126,9 @@ export const SettingRow: React.FC<Props> = ({
       return (
         <span>
           {/* 2026-12-11 小欧 三堂会审整改: 只读长名单(tool_lists 等)行内换行, 防窄屏横溢 — 小欧-2026-12-11 */}
-          <span style={{ fontSize: FontSize.CODE, overflowWrap: 'anywhere' }}>{String(value ?? '')}</span>
+          <span style={{ fontSize: FontSize.CODE, overflowWrap: 'anywhere' }}>
+            {String(value ?? '')}
+          </span>
           <Button
             type="link"
             icon={<CopyIcon />}

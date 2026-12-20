@@ -173,7 +173,11 @@ const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
         <iframe
           title={record.original_name}
           src={blobUrl}
-          style={{ width: '100%', height: `${CHAT_POPOVER.PREVIEW_MEDIA_H_VH}vh`, border: 'none' }}
+          style={{
+            width: '100%',
+            height: `${CHAT_POPOVER.PREVIEW_MEDIA_H_VH}vh`,
+            border: 'none',
+          }}
         />
       ) : (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="预览不可用" />

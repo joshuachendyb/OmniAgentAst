@@ -134,7 +134,8 @@ function sectionOf(group: string, key: string): string | null {
     if (key.startsWith('paths.')) return '工程目录';
     if (key.startsWith('app.')) return '系统参数';
     if (key.startsWith('network.')) return '网络';
-    if (key.startsWith('tool_websearch_') || key.startsWith('tool_subagent_')) return '工具'; // 2026-12-12 小欧 - 子Agent边界文件名迁入系统组工具小节 — 小欧-2026-12-12
+    if (key.startsWith('tool_websearch_') || key.startsWith('tool_subagent_'))
+      return '工具'; // 2026-12-12 小欧 - 子Agent边界文件名迁入系统组工具小节 — 小欧-2026-12-12
     // 2026-11-26 小欧 - server.* 独立「服务」小节(API 文档开关)
     if (key.startsWith('server.')) return '服务';
     if (key === 'system.chat_retention_days') return '数据治理';
@@ -174,7 +175,11 @@ function sectionOf(group: string, key: string): string | null {
   // 2026-11-08 小欧: media 组按语义拆两段 —— 本机图片(上限/压缩) 与 外链(转发/探测地址) — 小欧-2026-11-08
   if (group === 'media') {
     // 2026-12-12 小欧 - public_image_*(图生视频公网化上传端点/代理)归外链小节, 不再误落本机图片 — 小欧-2026-12-12
-    if (key.startsWith('media.remote_url') || key.startsWith('media.probe_') || key.startsWith('media.public_image_'))
+    if (
+      key.startsWith('media.remote_url') ||
+      key.startsWith('media.probe_') ||
+      key.startsWith('media.public_image_')
+    )
       return '外链图片';
     return '本机图片';
   }
