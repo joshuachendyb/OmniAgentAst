@@ -1151,7 +1151,7 @@ def my_parse_json(json_str):
 |--------|------|------|--------|
 | `brace_block_inners` | 顶层大括号块内层文本清单（引号、注释与 `${}` 内花括号不计数；只认 `_brace_events` 块外事件，与 `_split_respect_quotes` 共用同一扫描口） | text: str | List[str] |
 | `executable_block_inners` | 顶层块中块前上下文确定执行的内层文本清单（控制头收尾/块续接符/`try-catch-finally-else-do` 词尾才出，赋值/参数位/定义头等执行不定不出；北京老陈确定性原则：拿不准不下钻） | text: str | List[str] |
-| `split_statements` / `split_pipeline` | 语句/管道切分（块感知：大括号块内不切 `;`/`&&`/`||`/换行/`|`） | text: str | List[str] |
+| `split_statements` / `split_pipeline` | 语句/管道切分（块感知：大括号块内不切 `;`/`&&`/`||`/换行/`|`；`split_statements(text, shell)` 必填三型分派，cmd/bash 单 `&` 亦作分隔且重定向内 `&` 除外，ps 不切保调用符 — 小欧 2026-12-20） | text: str, shell: str | List[str] |
 | `_brace_events` | 块外花括号事件唯一扫描口（内部，供深度计数与块内层提取共用；引号/注释/`${}` 内不产事件，注释跳过走 `_is_comment_start` 同一判据） | text: str | Iterator[tuple] |
 
 > 2026-12-14 小欧 登记：`brace_block_inners` 随花括号块扫描收口首次入清单；深度计数与块提取此前为两份同口径扫描器，已收口为 `_brace_events` 单源。`normalize_persisted_messages` 已迁入 `compaction.assembler` 并公开（见 §3.5），本清单不再记其私有旧名。
@@ -1280,6 +1280,7 @@ def my_parse_json(json_str):
 | v5.98 | 2026-12-20 13:09:53 | **三堂会审稳定性整改**: `finalize_task` 缺失补 ERROR 留痕（杜绝静默跳过终态落库）；心跳间隔/失联阈值常量归位 `task_constant`（storage 函数内惰性导入断环）；`StepPersister` 正文回填改经 `db_ops.update_user_message_final` 注入（agent→chat 单向收敛）；`BUILTIN_AGENT_NAMES` 与 `BUILTIN_AGENT_IDS` 导入期守恒断言；新增依赖方向门禁脚本 `scripts/check_import_direction.py`（白名单只减不增） | 小欧 |
 | v5.99 | 2026-12-20 15:33:14 | **8500 日志核查两项源码修复**: `RUNTIME_DISPLAY_KEYS[shell]` 补 `output_bytes/sampled_lines`（与采样器显示名对齐，消除每拍剔名 ERROR 与前端英文键名回落）；`get_loop_trim_trigger_threshold` 返回值钳制 ≥0（小窗口负阈值流入裁剪目标线，行为不变仅消除负数日志） | 小欧 |
 | v6.00 | 2026-12-20 16:00:00 | **队列预算同步钳制**: `trim_queue_budget` 返回值钳制 ≥0，与触发阈值钳制同口径（基准/队列/触发三口径负值收口一致；出口经既有守卫早退，行为不变） | 小欧 |
+| v6.01 | 2026-12-20 16:07:13 | **cmd/bash 单 & 语句分隔全覆盖**: `lexer.split_statements` 改 shell 必填三型分派（cmd/bash 单 `&` 作分隔、重定向内 `&` 除外、ps 不切）并补头历史；`parse_shell_action`/`parse_kill`/`parse_delete` 三调用方全传 shell（此前仅主解析路径生效，杀/删两链 & 后第二段漏检） | 小欧 |
 | v5.98 | 2026-12-20 | **遗留问题整改**: `history_loader`/`step_persister` 迁移后日志前缀 `[Runner]` 归位本模块名；本表 v5.64/v5.63 两行归位正确时序 | 小欧 |
 | v5.99 | 2026-12-20 | **版本表行序说明**: 明确顶部升序块/遗留倒序块与历史重复行的检索约定，避免再按位置误判版本时序 | 小欧 |
 | v5.62 | 2026-12-11 22:56:37 | **三堂会审整改**: §1.30 分桶键升级 item+part 索引并增整段对账后缀补发（多 part/缺 id 混合不丢不重）、删无消费 phase 透传、非字符串文本守卫、失败错误三要素经 details 交分类器判可重试；移除死助手 `_responses_error_message`/`text_seen` | 小欧 |

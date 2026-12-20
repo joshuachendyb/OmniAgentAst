@@ -52,6 +52,7 @@ r"""shell_parse.lexer — shell 命令词法/预处理层(零权限判定) — �
 2026-12-14 - 小欧 - 花括号扫描收口单源: 新增 _brace_events 块外花括号事件扫描口(引号/${} 跳过规则唯一实现), _split_respect_quotes 深度计数与 brace_block_inners 改共用该事件口, 删除 brace_block_inners 自带扫描循环(此前两份扫描器可静默漂移); 行为由 case 回归(嵌套块/变量花括号/引号内花括号/块内不切分)前后对照不变。
 2026-12-14 - 小欧 - 按北京老陈确定性原则收口: 引号扫描补注释态(# 边界起始整行跳过, 注释内撇号/花括号不再污染块边界); 新增 executable_block_inners 只出块前上下文确定执行的块(控制头/try-catch-finally-else-do/& 调用), 赋值与定义等执行不定块不下钻; is_path_command 认子表达式开括号前缀。拿不准一律不产出(交上层放过), 不猜。
 2026-12-14 - 小欧 - 三审P3-1收口: 壳识别线索注释订正(find 特例已删, shell 形参只作三型分派透传), 代码不变。
+2026-12-20 - 小欧 - cmd/bash 单 & 语句分隔补齐: 新增 _STMT_SEPS_CMD_BASH 与 & 重定向守卫(2>&1/>&/&> 不切), split_statements 改 shell 必填三型分派(ps 不切保调用符), 调用方三处(parse_shell_action/parse_kill/parse_delete)同步传 shell。
 """
 import os
 import re
@@ -103,6 +104,9 @@ _CMD_HINT_RE = re.compile(
 #   2026-10-18 小欧: 补 "\n" 作语句分隔; 换行在 ps/cmd/bash 三壳都终结一条命令,
 #   原 prepare 把 \n 压成空格, 使 `cd C:\safe\nrmdir C:\Windows\Temp` 合并成一条而漏判后者。
 _STMT_SEPS = (";", "&&", "||", "\n")
+# 2026-12-20 小欧 - cmd/bash 下单 & 亦为语句分隔(cmd 顺序执行 / bash 后台), 单列分隔符集;
+#   "&&" 排在 "&" 之前保证优先匹配; ps 的 & 是调用运算符, 仍用 _STMT_SEPS。
+_STMT_SEPS_CMD_BASH = (";", "&&", "||", "&", "\n")
 _PIPE_SEP = "|"
 _TOKEN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|[^\s"\'<>|;&]+')
 
@@ -242,6 +246,12 @@ def _split_respect_quotes(text: str, seps) -> List[str]:
                 if text.startswith(s, i):
                     matched = s
                     break
+        if matched == "&":
+            # 句柄复制(2>&1 / >&)与 &> 重定向中的 & 不是语句分隔 — 小欧-2026-12-20
+            prev = next((c for c in reversed(buf) if not c.isspace()), "")
+            nxt = text[i + 1] if i + 1 < n else ""
+            if prev in (">", "<") or nxt == ">":
+                matched = None
         if matched:
             out.append("".join(buf))
             buf = []
@@ -253,9 +263,14 @@ def _split_respect_quotes(text: str, seps) -> List[str]:
     return [x.strip() for x in out if x.strip()]
 
 
-def split_statements(text: str) -> List[str]:
-    """流水线 [2] 语句拆分: 按 ; && || 与引号外切分 — 小欧 2026-10-18"""
-    return _split_respect_quotes(text, _STMT_SEPS)
+def split_statements(text: str, shell: str) -> List[str]:
+    """流水线 [2] 语句拆分: 按 ; && || 与引号外切分 — 小欧 2026-10-18
+
+    shell 必填三型分派: cmd/bash 时单个 & 也作分隔(cmd 顺序 / bash 后台, 重定向内 & 除外);
+      ps 的 & 是调用运算符不切。shell 取值见 SHELLS(detect_shell 产出); 旧可选缺省已删, 调用方必须传型 — 小欧 2026-12-20。
+    """
+    seps = _STMT_SEPS_CMD_BASH if shell in (CMD, BASH) else _STMT_SEPS
+    return _split_respect_quotes(text, seps)
 
 
 def split_pipeline(statement: str) -> List[str]:

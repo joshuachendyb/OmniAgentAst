@@ -28,6 +28,7 @@
   直达删除解析执行块内下钻, find/robocopy 特例同理; 删除解析内部仍以删动词/特例正则自闸, 非删除恒空 — 小欧-2026-12-14
 2026-12-14 - 小欧 - 三审整改: _parse_segment docstring 同步订正(2026-12-04「非删除命令不进入任何解析器」注记已由上行直达分支修订, 正文补订正行如实表述), 逻辑不变。
 2026-12-14 - 小欧 - 三审P3-1收口: 现行注释旧域订正(find/robocopy 特例已删, 直达分支只剩块内删除下钻), 逻辑不变。
+2026-12-20 - 小欧 - 语句拆分传 shell 三型分派(cmd/bash 单 & 作分隔, 与 lexer.split_statements 必填口径对齐)。
 """
 from typing import List, Optional
 
@@ -114,7 +115,7 @@ def parse_shell_action(command: str, shell_type: Optional[str] = None,
     # 2026-10-19 小欧 - 跨段变量代入: 赋值与使用分属两段时(`$base="E:\x"; if(..){ Remove-Item $base }`),
     #   使用段看不到赋值 → 抽不出路径 → 整条判不出删动作。整条建表后逐段代入即可还原。
     _varmap = lexer.build_var_map(text)
-    for statement in lexer.split_statements(text):
+    for statement in lexer.split_statements(text, shell):
         statement = lexer.substitute_vars(statement, _varmap)
         upstream_reads: List[str] = []
         for segment in lexer.split_pipeline(statement):

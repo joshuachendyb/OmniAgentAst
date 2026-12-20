@@ -42,6 +42,7 @@
   字面 PID 并入 literal 交保护盾; 未定义变量维持 BOUNDED 兜底不误伤。
 
 分层: 本文件只解析杀动作并给目标分类; 不判保护名单、不产 SafetyResult(判定在 shell_process_guard)。
+2026-12-20 - 小欧 - 语句拆分改传 shell 三型分派(cmd/bash 单 & 分隔与主解析同口径, 免第二段杀动作漏检)。
 """
 import re
 from dataclasses import dataclass, field
@@ -532,7 +533,7 @@ def parse_kill_actions(command: str, shell_type: Optional[str] = None) -> List[P
     array_vars = _build_array_vars(command)
     object_vars, self_obj_vars = _build_object_vars(command)
     scalar_pids, scalar_self = _build_scalar_vars(command)
-    for statement in lexer.split_statements(lexer.prepare(command)):
+    for statement in lexer.split_statements(lexer.prepare(command), shell):
         statement = strip_comment(statement, shell)
         if not statement.strip():
             continue

@@ -60,6 +60,7 @@
 - 动态执行(Invoke-Expression、EncodedCommand、网络拉取脚本);
 - 极端引号怪例(反引号转义、单引号双写、here-string)导致的块边界误判。
 静态解析对动态构造原理上不可完备, 本层为多层防线中的路径提取层。
+2026-12-20 - 小欧 - 块内语句拆分改传 shell 三型分派(cmd/bash 单 & 分隔与主解析同口径, 免块内第二段删除漏检)。
 """
 from typing import Dict, List
 
@@ -218,7 +219,7 @@ def parse_delete_action(statement: str, shell: str, cwd, *, _depth: int = 0) -> 
     #   不跨语句合并 flags 猜测严重度(北京老陈确定性原则: 搞不清楚的就放过; 下游 _normalize 合并系存量口径)。
     seen = set()  # actions 初值恒空(特例直调已删), 无预置去重项 — 小欧-2026-12-14 三审P3-2
     for inner in lexer.executable_block_inners(statement):
-        for sub in lexer.split_statements(inner):
+        for sub in lexer.split_statements(inner, shell):
             for act in parse_delete_action(sub, shell, cwd, _depth=_depth + 1):
                 key = (act.path.lower(), act.flags.get("recursive", False), act.flags.get("force", False))
                 if key not in seen:
