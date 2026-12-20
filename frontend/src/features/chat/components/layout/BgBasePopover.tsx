@@ -21,11 +21,12 @@
 // 编辑历史: 2026-12-18 小欧 - 工具停止钮改名「停止」并自浮层底部移至第一行右侧(经 PillTip titleAction 插槽); 中文术语统一「工具停止」以区别对话框的会话取消 — 小欧-2026-12-18
 // 编辑历史: 2026-12-18 小欧 - 文件/组件改名 BgHoverPopover → BgBasePopover(与 bgDelegateSecondary/bgDelegateTertiary 按级命名对应; 本文件是 base 一级主渲染兼分区组装) — 小欧-2026-12-18
 // 编辑历史: 2026-12-20 小欧 - 不截断整改: 基础行输出结果摘要删 60 字短显改全文+PillTip foldable; 标题短显保留但全文经 titleFull 悬停可见(数据不丢) — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - 按 kind 分区下沉: shell 一级差异迁 bgShellBase, delegate 一级差异迁 bgDelegateBase, 本文件只留通用行与分区组装, 逻辑零变化 — 小欧-2026-12-20
 /**
  * BgBasePopover - 单条后台任务浮层(不是同类清单; base 一级信息主渲染 + 二级/三级分区组装; 原名 BgHoverPopover)
  *
- * 只显示这一条活: 一级 base 分区(含 shell 命令明细) + delegate 二级/三级分区(各自独立文件, 三级预留); shell 无二级(此区不渲染) — 小欧-2026-12-18 补明命令明细归一级;
- * 耗时由开始/结束时间本地计算, 浮层打开期间每秒重算(不进 store、不发请求);
+ * 只显示这一条活: 一级 base 分区(通用行 + kind 专属分区, shell/delegate 各自独立文件) + 输出区;
+ * shell 无二级(此区不渲染); 耗时由开始/结束时间本地计算, 浮层打开期间每秒重算(不进 store、不发请求);
  * 术语统一用「代理任务」。
  *
  * @author 小欧
@@ -39,8 +40,18 @@ import {
   type PillTipSection,
 } from '@/components/Layout/PillTip';
 import { BgOutputPanel } from './BgOutputPanel';
-import { delegateSecondarySection } from './bgDelegateSecondary';
-import { delegateTertiarySection } from './bgDelegateTertiary';
+import {
+  shellBaseSection,
+  shellOutputFile,
+  shellOutputRow,
+} from './bgShellBase';
+import {
+  delegateBaseSections,
+  delegateOutputRow,
+  delegateRendersOutput,
+  delegateStatusSuffix,
+  delegateTitleBase,
+} from './bgDelegateBase';
 import {
   BG_TERMINAL,
   bgTasksStore,
@@ -53,12 +64,9 @@ import {
   bgTaskTone,
   entriesRows,
   entriesText,
-  entryName,
-  entryValue,
 } from '@/features/chat/streams/bgTaskState'; // 2026-12-12 小欧 - 状态文案/tone 单源; 2026-12-16 - 条目表读口; 2026-12-17 - aria 摘要上限单源
 import { CHAT_POPOVER } from '@/features/chat/constants/chatPopoverSizes';
 import { bgTaskApi } from '@/services/api/task.api';
-import { formatBytes } from '@/utils/format'; // 2026-12-17 小欧 - 输出字节复用公用函数(裸数→人类可读)
 import {
   Colors,
   FontSize,
@@ -76,18 +84,6 @@ const REASON_TEXT: Record<string, string> = {
 
 /** 后端 elapsed_s 校准阈值: 偏差在此内本地计时不动, 超出才以后端为锚 */
 const ELAPSED_CALIBRATE_THRESHOLD_MS = 3000;
-
-/** delegate 子任务状态→中文(后端下发 AgentStatus.value); 未知原样不臆造 — 小欧-2026-12-17 */
-const DELEGATE_STATUS_LABEL: Record<string, string> = {
-  idle: '空闲',
-  thinking: '思考中',
-  executing: '执行中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  retrying: '重试中',
-  suspended: '已暂停',
-};
 
 /** 浮层标题上限(读屏摘要上限 ARIA_SUMMARY_MAX 引 bgTaskState 单源) — 小欧-2026-12-17
  *  仅显示用: 全文经 PillTip titleFull 悬停可见, 数据不丢 — 小欧-2026-12-20 */
@@ -187,17 +183,8 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
     task.lastBeatAt != null
       ? Math.max(0, Math.floor((nowMs - task.lastBeatAt) / 1000))
       : null;
-  // delegate 子任务状态只作提示附在状态行尾, 不单独成行; 与外层 state 一致时不显(避免重复) — 小欧-2026-12-13
-  const rawDelegateStatus =
-    task.kind === 'delegate' &&
-    typeof task.delegateStatus === 'string' &&
-    task.delegateStatus &&
-    task.delegateStatus !== task.state
-      ? task.delegateStatus
-      : '';
-  const delegateStatusText = rawDelegateStatus
-    ? ` · 子任务${DELEGATE_STATUS_LABEL[rawDelegateStatus] ?? rawDelegateStatus}`
-    : '';
+  // delegate 子任务状态只作提示附在状态行尾, 不单独成行; 与外层 state 一致时不显(避免重复) — 迁 bgDelegateBase
+  const delegateStatusText = delegateStatusSuffix(task);
   const stateText = stale
     ? staleSeconds != null
       ? `疑似失联（已 ${staleSeconds}s 无心跳）`
@@ -256,76 +243,27 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
     if (isTerminal) {
       const ended = timeText(task.finishedAt);
       if (ended) rows.push({ label: '结束时间', value: ended });
-      if (task.kind === 'shell') {
-        const ref = entryValue(task.result, 'ref');
-        const dir =
-          typeof ref === 'string' ? ref.replace(/[\\/][^\\/]*$/, '') : '';
-        rows.push({ label: '输出结果', value: dir || '—', mono: !!dir });
-      } else {
-        const summary = entryValue(task.result, 'summary');
-        const full =
-          typeof summary === 'string' && summary ? summary : '（无结果摘要）';
-        rows.push({
-          label: '输出结果',
-          value: full, // 不截断: 全文入行, 由 PillTip foldable 折叠可展开 — 小欧-2026-12-20
-          title: full,
-          foldable: true,
-        });
-      }
+      if (task.kind === 'shell') rows.push(shellOutputRow(task));
+      else rows.push(delegateOutputRow(task));
     }
     return rows;
   }, [task, stateText, reasonText, isTerminal, nowMs, ownerTitle]);
 
   const sections = useMemo<PillTipSection[] | undefined>(() => {
     if (task.kind === 'shell') {
-      // shell 运行期分区: 心跳/拉取/终态采样三路 payload 同口径读 runtimePayload 条目表(判别键 tail) — 小欧-2026-12-13
-      const rp = task.runtimePayload;
-      const st = rp && 'tail' in rp ? rp : null;
-      const rows: PillTipRow[] = [];
-      if (st) {
-        // 行标签读后端条目 name 单源(前端零硬编码) — 小欧-2026-12-17
-        const bytes = entryValue(st, 'output_bytes');
-        if (typeof bytes === 'number')
-          rows.push({
-            label: entryName(st, 'output_bytes'),
-            value: formatBytes(bytes), // 人类可读(公用函数), 全文提示保留精确字节数 — 小欧-2026-12-17
-            title: `${bytes} B`,
-          });
-        const lines = entryValue(st, 'sampled_lines');
-        const truncated = entryValue(st, 'truncated') === true;
-        if (typeof lines === 'number')
-          rows.push({
-            label: entryName(st, 'sampled_lines'),
-            // truncated=true 时行数仅采样段下界, 必须带标记不冒充精确值 — 小欧-2026-12-13
-            value: truncated ? `≥${lines}（仅采样段）` : `${lines}`,
-          });
-        // tail 内容不在此重复预览: 下方输出区单源渲染同一 tail(限长), 明细区只留元数据 — 小强-2026-12-17
-      }
-      // 退出码唯一显示点: 命令明细区(状态行不再重复拼), 标签读条目 name 单源 — 小欧-2026-12-17
-      if (typeof task.exitCode === 'number' && BG_TERMINAL.has(task.state))
-        rows.push({
-          label: rp ? entryName(rp, 'exit_code') : '退出码',
-          value: `${task.exitCode}`,
-        });
-      return rows.length ? [{ title: '命令明细', rows }] : undefined;
+      const s = shellBaseSection(task);
+      return s ? [s] : undefined;
     }
     if (task.kind !== 'delegate') return undefined;
-    // delegate 二级/三级信息各自独立文件(三级为预留分区, 当前无数据恒不渲染): 浮层只做分区组装 — 小欧-2026-12-16
-    return [
-      delegateSecondarySection(task),
-      delegateTertiarySection(task),
-    ].filter((s): s is PillTipSection => s != null);
+    // delegate 二级/三级各自独立文件组装, 本层只收一级差异分区
+    return delegateBaseSections(task);
   }, [task]);
 
   const kindLabel = task.kind === 'delegate' ? '代理任务' : '命令任务';
   const labelText = entriesText(task.label);
-  // 标题优先短标识(agent), 无则回落整串; 读屏摘要上限 80 字, 全文由浮层承载 — 小欧-2026-12-17
-  const agentRaw =
-    task.kind === 'delegate' ? entryValue(task.label, 'agent') : undefined;
+  // 标题优先短标识(agent), 无则回落整串; 读屏摘要上限 80 字, 全文由浮层承载 — delegate 取数迁 bgDelegateBase
   const titleBase =
-    typeof agentRaw === 'string' && agentRaw.trim()
-      ? agentRaw.trim()
-      : labelText;
+    task.kind === 'delegate' ? delegateTitleBase(task, labelText) : labelText;
   const popTitle = titleBase
     ? titleBase.length > POP_TITLE_MAX
       ? `${titleBase.slice(0, POP_TITLE_MAX)}…`
@@ -403,8 +341,8 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
           {stopError}
         </div>
       )}
-      {/* delegate 非终态无摘要也无 tail: 不渲染输出区, 消「（暂无输出）」低价值占位; shell 运行期有 tail 照旧 — 小欧-2026-12-17 */}
-      {open && (task.kind !== 'delegate' || isTerminal) && (
+      {/* 输出区门按 kind: shell 运行期有 tail 照显; delegate 非终态不渲染(消占位), 门迁 bgDelegateBase */}
+      {open && (task.kind === 'shell' || delegateRendersOutput(isTerminal)) && (
         <div style={{ marginTop: Spacing.SM }}>
           <div
             style={{
@@ -423,10 +361,7 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
             open={open}
             finished={isTerminal}
             outputFile={
-              task.kind === 'shell' &&
-              typeof entryValue(task.result, 'ref') === 'string'
-                ? (entryValue(task.result, 'ref') as string)
-                : undefined
+              task.kind === 'shell' ? shellOutputFile(task) : undefined
             }
           />
         </div>
