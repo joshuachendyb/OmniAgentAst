@@ -60,7 +60,7 @@ def normalize_replayed_event(event_type: str, payload: dict) -> dict:
     """存量旧帧回放归一(幂等): 新格式(已含 payload 子槽)按事实键白名单过滤后直通;
     平铺旧帧按 EVENT_FACT_KEYS 分流——事实键留顶层, 其余内容键并入 payload;
     task_ended 补 result/runtime 子槽, 旧 rc 更名 exit_code 进 payload。 — 小欧-2026-12-13
-    日落: 旧帧归一分支仅兼容存量平铺帧, 2026-12-20 后(旧行按保留期清完)删除, 只留新帧直通。 — 小欧-2026-12-13"""
+    日落: 旧帧归一分支仅兼容存量平铺帧, 待 8500 编译实例重建停产旧键且旧行按保留期清完后删除, 只留新帧直通。 — 小欧-2026-12-13; 2026-12-20 小欧核查条件未满足, 暂缓 — 小欧-2026-12-20"""
     if not isinstance(payload, dict):
         return {}
     from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源

@@ -29,6 +29,8 @@ export const RUNTIME_KEYS = {
 export const RUNTIME_DISPLAY_KEYS = {
   "shell": [
     "exit_code",
+    "output_bytes",
+    "sampled_lines",
     "tail"
   ],
   "delegate": [

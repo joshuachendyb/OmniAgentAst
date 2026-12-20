@@ -109,7 +109,7 @@ RUNTIME_PAYLOAD_KEYS: Dict[str, FrozenSet[str]] = {
 
 #: 存量旧帧→新契约的字段改名单一真源(旧键→新键; 值为 None 表示丢弃该旧键)。
 #: 回放归一(lifecycle_journal)据此把旧帧字段改名后并入 payload, 新帧无旧键则幂等跳过 — 小欧-2026-12-13
-#: 日落: 仅存量旧帧兼容, 事件流水按保留期(默认7天)清理, 2026-12-20 后旧行清完须删除本表及归一旧帧分支 — 小欧-2026-12-13
+#: 日落: 仅存量旧帧兼容, 事件流水按保留期(默认7天)清理, 旧行清完(condition: 8500 编译实例重建停产旧键 + 存量行过期)后删除本表及归一旧帧分支 — 小欧-2026-12-13; 2026-12-20 小欧核查: 条件未满足(旧键今日仍产 21 行/存量 242 行), 暂缓删除
 REPLAY_FIELD_RENAMES: Dict[str, Dict[str, Optional[str]]] = {
     EVENT_HITL_PENDING: {"kind": "hitl_kind"},
     EVENT_HITL_SETTLED: {"kind": "hitl_kind"},

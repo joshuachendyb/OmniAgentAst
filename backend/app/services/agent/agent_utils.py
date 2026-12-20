@@ -123,7 +123,7 @@ def get_loop_trim_trigger_threshold(context_window_tokens: int) -> int:
     适用场景: message_builder._trim_signal 的 abs_trigger 判定(粗估 > 本阈值即触发裁剪)。
     使用方法: 传运行时上下文窗口 token 数, 返回触发阈值 token 数。
     输入: context_window_tokens = MessageBuilder.MAX_CONTEXT_TOKENS(agent_runner 已覆盖为模型 context_length)。
-    输出: int(trim_budget_base(context_window_tokens) × 调节系数)。
+    输出: max(0, int(trim_budget_base(context_window_tokens) × 调节系数))（小窗口钳制下限 0, 见前置条件）。
     前置条件: 无; 预算基准为负时本值钳制为 0(恒触发语义不变: 非空估算 > 0) — 小欧 2026-12-20。
     公式: trim_budget_base(context_window_tokens) × tuning.trim.trigger_ratio; 缺省 TRIM_TRIGGER_RATIO。
     关联逻辑: 预算基准由 trim_budget_base 单点给出(与 trim_history 溢窗判据/队列预算同源),
