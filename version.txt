@@ -1,3 +1,90 @@
+1.18.12
+发布时间: 2026-12-20 16:13:00 - OmniAgent-2026-12-20
+
+## 1.18.12汇总 从上一个 tag v1.18.11(2026-12-16)以来全部 76 个 commit(feat 9 / fix 28 / refactor 21 / docs 17 / perf 1); 本批主线: ①agent运行器治理归位: finally拆11具名步骤、落库管线独立StepPersister、终态写归db_ops.finalize_task、展示键白名单与采样器对齐及阈值/队列预算钳制两项日志核查修复、依赖方向门禁脚本(白名单只减不增); ②后台任务前端: kind分区下沉bgShellBase/bgDelegateBase、delegate子任务状态独立行与计数徽章、输出区收敛shell专用、toast收口与浮层尺寸常量按页归拢、图标条封顶10去横向滚动; ③跨语言契约单源生成: 后端常量唯一真源生成前端TS镜像(gen:contract一句话可跑)、公开投影白名单PUBLIC_TASK_ITEM_KEYS、result缺省条目中文名单源; ④compaction: 三级渐进裁剪落地、成对保护入函数、丢轮开关改函数内读、final判定单点求值与触发线同源; ⑤shell安全: cmd/bash单&分隔三解析链全覆盖、后台shell输出解码探测归一; ⑥文档[21][26][31][32]多轮订正与E2E记录归档
+
+### 1.18.12.1 新增功能
+[feat] feat:prune.py,trim_conv_history.py,FUNCTIONS.md,[24]长ctx模型下的注意力偏离治理方案说明 loop裁剪三级渐进实施(①use_tool_observation+truncate_tool_call_args一组切详情截参数→②compress_long_tool_output压content→③keep_valuable_messages价值丢轮→④现行最旧删除兜底;达标用头部+队列判定保护区不计入/①②达标即停不进④/backward=min_release0保首同尺protect;compress增in_place/ignore_compressed两可选参默认行为不变)+[24]文档重写V3.x(四级渐进口径/逐文件diff/删旧三层流转) - 小欧-2026-12-16
+[feat] feat:prune.py,trim_conv_history.py,FUNCTIONS.md,[24]长ctx模型下的注意力偏离治理方案说明 loop三级渐进实施+成对保护入函数+④兜底O(n²)收口(keep_valuable增protect_user_final_pairs/boundary_final_present两可选参默认关保final不变;trim_history增progressive开关达标用头部+队列判定保护区不计入/①②达标即停不进④/③成对无条件保留防悬空;④改一次预计算删除集合语义不变;compress增in_place/ignore_compressed) - 小欧-2026-12-16
+[feat] feat:prune.py,trim_conv_history.py,message_builder.py,settings_registry.py,config.yaml.example,FUNCTIONS.md,[24]长ctx模型下的注意力偏离治理方案说明 丢轮方法开关+prune缺省读配置(valuable_discard_enabled开③价值丢轮关④最旧删除①②不受影响/use_valuable参数门控③/prune_protect与prune_minimum两键进裁剪组compress缺省读配置非法回落常量) - 小欧-2026-12-16
+[feat] feat:index.css main.tsx stepStyles.ts handler.ts 全局toast规范: 新增TOAST_TOP/MAX_W令牌与CSS变量注入，覆盖antd message全部默认规格(位置/宽度/对齐/字号/圆角/阴影/图标色) - 小欧-2026-12-19
+[feat] feat:chatPopoverSizes.ts QuestionDock.tsx 会话页浮层宽度分档: 新增CHAT_TIER六档280/360/460/560/640/720，各字段引用档位，数值五处调整(问询520→560等) - 小欧-2026-12-19
+[feat] feat:bgTaskContract.ts,bgTasksStore.ts 前端侧后台任务契约对账: 新建契约镜像模块(运行期未知键/缺必键/快照字段告警,按签名去重),接入事件解包口与快照对账口 - 小欧-2026-12-19
+[feat] feat:task_constant.py,task_hub.py,gen-bg-task-contract.py,bgTaskContract.generated.ts,bgTaskContract.ts 后台任务契约跨语言单源: 后端常量为唯一真源生成前端TS镜像,公开投影白名单收口PUBLIC_TASK_ITEM_KEYS - 小欧-2026-12-19
+[feat] feat:package.json 生成命令入口gen:contract与gen:contract:check: 契约生成/校验一句话可跑,配套技术说明文档 - 小欧-2026-12-19
+[feat] feat:PillTip/BgBasePopover/bgDelegateBase/subagent 子代理状态独立行与计数徽章及类型名中文化 - 小欧-2026-12-20
+
+### 1.18.12.2 缺陷修复
+[fix] fix:prune.py,compaction_constants.py,FUNCTIONS.md 超长tool输出摘要保首改保首+保尾(TOOL_SUMMARY_TAIL_CHARS与保首同源500/中略字数明示/头尾重叠短文本跳过防反向膨胀,治尾部报错堆栈与结论丢失;仅start摘要前清洗链路生效) - 小欧-2026-12-16
+[fix] fix:trim_conv_history.py,message_builder.py,FUNCTIONS.md,[24]长ctx模型下的注意力偏离治理方案说明 开关改函数内读(message_builder零改动恢复原样/use_valuable默认None时函数内读valuable_discard_enabled) - 小欧-2026-12-16
+[fix] fix:agent_telemetry.py,start_step.py,initialize_run_state.py,ContextOverviewCard.tsx,task.api.ts 历史上下文情况文案改后端成品句二选一(压缩成功压缩前/后tok折算K/M+压缩率、无压缩直接注入估算tok,复用往次摘要不冒充本轮压缩)/上下文卡片标题行时间只显时分秒/删前端自拼跨任务注入行/落库压缩率分子同源+变量命名三审归一(before/after/situation/injected名实对齐)+bgTaskApi响应类型对齐(state新增,requested类字段改number) - 小欧-2026-12-16
+[fix] fix:shell_background.py,execute_shell_command.py 后台shell输出解码探测归一(utf-8优先/gb18030回退,采样/通知三读口单点收口)+_find_bash排除WindowsApps伪bash(3调用点全生效) - 小欧-2026-12-17
+[fix] fix:ChatToolbar.tsx,BgTaskIcon.tsx,bgTaskState.ts,bgTasksStore.ts 三堂会审7问题整改(H1 recompute双判终态变化通知/M1退场清理定时器独立依赖exiting/M2角标色收口isEffectiveStale且函数内部终态优先/L1 edgeFade随renderItems重校验/L2退场项纯视觉快照键盘读屏不可达/L3 FUNCTIONS_FRONT补登v1.23/L4新鲜度档位删无视觉差异的aging冗余档) - 小欧-2026-12-17
+[fix] fix:PillShell.tsx,PillTip.tsx,ChatToolbar.tsx,BgHoverPopover.tsx,BgOutputPanel.tsx,BgTaskIcon.tsx,BgTaskKindIcon.tsx 会审整改(浮层placement可配+图标右缘余量动态选向/dense命中盒32px抽PILL_DENSE_PADDING单源+图标条40px恒预留防抖/状态序号角标收口BG_TASK_BADGE_BOX同缘/标签列宽自适应48~88删零生产者pre/明细区删重复tail预览输出区删内滚单滚/取消末位右置描边错误独行/输出路径等宽独行可断行+FontFamily.MONO单源) - 小欧-2026-12-17
+[fix] fix:subagent_step_reader.py,bgTaskState.ts,bgTasksStore.ts,ChatToolbar.tsx,BgTaskIcon.tsx,BgHoverPopover.tsx,bgDelegateSecondary.ts,FUNCTIONS_FRONT.md,[29]shell后台任务图标与浮层UI场景线框分析-小欧-2026-12-17.md,[30]delegate后台任务图标与浮层UI场景线框分析-小欧-2026-12-17.md delegate状态采样值纠正(AgentStatus枚举取value)+新鲜度体系单源收口(bgTaskFreshAnchorMs/freshTierOf/FRESH_CRITICAL_RATIO/STALE_CYCLES,图标与序号角标同档critical取WARNING+工具栏共享秒拍同相重算P1)+浮层7节整改(子任务状态中文映射/摘要60字短显+title全文/标题优先agent+aria80字单源ARIA_SUMMARY_MAX/delegate非终态不渲输出区/等宽仅shell)+工具链产出物补title全文+FUNCTIONS_FRONT补登v1.24+shell/delegate线框分析报告 - 小欧-2026-12-18
+[fix] fix:BgBasePopover.tsx,PillTip.tsx,BgTaskIcon.tsx,bgTasksStore.ts,models.py,subagent_runner.py,subagent_step_reader.py,task_hub.py 浮层工具停止钮改名停止并移至标题行右侧(PillTip新增titleAction插槽)+浮层按级改名BgBasePopover(BgHoverPopover更名)+后端采样与结果注释订正(event_extra过期表述/采样失败保留快照/两端点result可见性) - 小欧-2026-12-18
+[fix] fix:FinalSummaryBadge.tsx Tooltip浮层裸字号12归FontSize.SECONDARY令牌，顶栏胶囊浮层字体规范收口 - 小欧-2026-12-19
+[fix] fix:chatPopoverSizes.ts FileDrawer.tsx 附件抽屉左栏宽176→120归常量: 标签实际需约96px，收窄后右栏列表多56px - 小欧-2026-12-19
+[fix] fix:settingsTokens.ts 事项工作区弹窗宽720→640: 收窄至600档代表值，常用路径仍单行、超长折行 - 小欧-2026-12-19
+[fix] fix:index.css toast覆盖三堂会审整改: 选择器加body提特异性、padding改打wrapper防双层、CSS变量加兜底值 - 小欧-2026-12-19
+[fix] fix:final_summary.py,FUNCTIONS.md final触发tok判定与loop裁剪同线整改: should_final_compact删trigger_max_tokens形参增ctx必填改trim_trigger_line唯一真源,调用处_ctx单点定义判定日志打有效触发线与ctx,FUNCTIONS.md登记同步 - 小欧-2026-12-19
+[fix] fix:index.css,main.tsx,handler.ts,chatPopoverSizes.ts,FileDrawer.tsx,FUNCTIONS_FRONT.md等21文件 toast系统收口与浮层常量尾巴整改: 对齐归content恢复居中,外观全量CSS变量单源,时长按长度派生+maxCount全局3接线,左栏189数据定宽+合集名全文提示与长度预校验,删T600与参数三跳中转及11处本地别名,问询回520同宽,settingsTokens注释列级订正,FUNCTIONS_FRONT补登v1.25 - 小欧-2026-12-19
+[fix] fix:chatPopoverSizes.ts,FUNCTIONS_FRONT.md,AGENTS.md 附件抽屉左栏宽度回退120维持上午收窄口径并采纳提交正文必填规则: FILE_DRAWER_NAV_W 189→120(截断改由title全文兜底,不加宽),FUNCTIONS_FRONT登记同步,AGENTS.md提交规则补正文三行要求 - 小欧-2026-12-19
+[fix] fix:main.tsx,bridge.ts,index.css toast视觉验收整改: 距顶top改走message配置(AntdApp message与静态实例各配Size.TOAST_TOP,holder内联样式CSS覆盖无效),内容区选择器补notice提特异性使内距10/16圆角6双层阴影真正生效,删--toast-top死变量 - 小欧-2026-12-19
+[fix] fix:task.api.ts delegate运行期采样类型artifacts改可选: 采样源无产出时不发该键, GET子模型才补缺省空条目 - 小欧-2026-12-19
+[fix] fix:event_bus.py,task_hub.py subagent base信封契约收口: started payload只允许label子槽且校验条目表,status_changed payload必须为空,运行态payload注释与实现对齐 - 小欧-2026-12-19
+[fix] fix:task_constant.py,task_hub.py,chat_routes.py result缺省条目中文名单源: RESULT_DEFAULT_NAMES(ref=输出文件/summary=摘要)由_default_result统一生成,/result端点删delegate专用补名 - 小欧-2026-12-19
+[fix] fix:history_loader,step_persister 迁移后日志前缀[Runner]归位本模块名 - 小欧-2026-12-20
+[fix] fix:task.api.ts 条目表注释键名订正last_message→user_input - 小欧-2026-12-20
+[fix] fix:ChatToolbar,index.css 顶栏后台任务图标条隐藏滚动条轨道(bg-icon-strip,保留横向滚动能力,不影响其他panel-scroll消费方) - 小欧-2026-12-20
+[fix] fix:ChatToolbar,index.css 后台任务图标条彻底去除横向滚动(显示封顶10取最新+余量chip交代,overflow-x:hidden无条无滚无轨道,撤edgeFade渐隐与bg-icon-strip隐藏轨道方案) - 小欧-2026-12-20
+[fix] fix:ChatToolbar.tsx,FUNCTIONS.md 三堂会审复核整改: 余量chip补role=note与title且文案去较旧,版本表补行序说明与v5.99登记 - 小欧-2026-12-20
+[fix] fix:task_constant/agent_utils 8500日志核查两项源码修复 - 小欧-2026-12-20
+[fix] fix:bgTaskContract.generated,task_constant 三堂会审整改:展示键契约重跑生成与日落口径订正 - 小欧-2026-12-20
+[fix] fix:agent_utils trim_queue_budget 同步钳制>=0 与触发阈值同口径 - 小欧-2026-12-20
+[fix] fix:shell_parse/lexer,parse_shell_action,parse_kill,parse_delete cmd/bash单&分隔全覆盖 - 小欧-2026-12-20
+
+### 1.18.12.3 重构与文档
+[refactor] refactor:assembler.py,prune.py,trigger.py,compaction_constants.py,compaction/__init__.py,split_turn.py,message_builder.py,start_step.py,FUNCTIONS.md 清理五个零生产调用备用函数(should_compact_now/use_tool_summary/split_history_window/get_new_messages_since/inject_compressed_summary,分别由_trim_signal/compress_long_tool_output/shrink_to_budget/load_anchor_delta/_build_summary_injection覆盖)+同步删TRIGGER_MAX_MSGS/USE_SUMMARY_MIN_CHARS常量与现行注释;distill_fc_rounds作为final选型否决的轮级蒸馏能力保留 - 小欧-2026-12-16
+[refactor] refactor:task_hub.py,task_constant.py,task_payload.py,subagent_runner.py,BgHoverPopover.tsx,bgDelegateSecondary.ts,bgDelegateTertiary.ts 后台任务条目化整改及delegate二级/三级分文件、终态result去ref - 小欧-2026-12-16
+[refactor] refactor:task_payload.py,task_hub.py,lifecycle_journal.py,bgTaskState.ts 三堂会审18项复核整改(单口校验/回放包表/前端单读口,三级预留保留) - 小欧-2026-12-16
+[refactor] refactor:PillTip.tsx,ChatToolbar.tsx,BgHoverPopover.tsx,BgOutputPanel.tsx,BgTaskAriaLive.tsx,BgTaskIcon.tsx,bgTaskState.ts,bgTasksStore.ts 后台任务图标/浮层/读屏17问题整改(运行期输出单源读store+LRU有界/序列统一startedAt降序终态不跳号/失联锚点回落startedAt/读屏失联两向播报+启动新鲜度门/退出码单显/溢出两端渐隐/预警失联分档/终态清理并入sweepStale5s+350ms淡出退场/档位驱动秒拍N图标不每秒全量重渲/角标色bgTaskBadgeColor单源/formatBytes复用/后端条目补显示名entryName) - 小欧-2026-12-17
+[refactor] refactor:popoverSizes.ts等16文件 会话页浮层尺寸归拢: 新建CHAT_POPOVER常量收口15组件裸数字与局部常量，值零变化 - 小欧-2026-12-19
+[refactor] refactor:popoverSizes.ts Hint.tsx ModelTabInputProbe.tsx 设置页浮层尺寸归拢: 新建SETTINGS_POPOVER常量收口两个tip裸数字，弹窗主尺寸仍走settingsModalWidth - 小欧-2026-12-19
+[refactor] refactor:popoverSizes.ts SessionCleanupModal.tsx 历史页浮层尺寸归拢: 新建HISTORY_POPOVER常量收口清理弹窗与按钮宽 - 小欧-2026-12-19
+[refactor] refactor:chatPopoverSizes.ts等6文件 页面常量文件按页面命名: popoverSizes→各页面专属名，消除同名混淆，同步18处import - 小欧-2026-12-19
+[refactor] refactor:memoryPopoverSizes.ts MemoryEditModal.tsx 记忆页浮层尺寸归拢: 新建MEMORY_POPOVER常量收口编辑弹窗宽，详情抽屉仍走memoryTokens - 小欧-2026-12-19
+[refactor] refactor:filesPopoverSizes.ts PreviewNoticeCard.tsx 文件页浮层尺寸归拢: 新建FILES_POPOVER常量收口说明卡最大宽 - 小欧-2026-12-19
+[refactor] refactor:commonPopoverSizes.ts ShortcutPanel.tsx PushToggleButton.tsx 全局组件浮层尺寸归拢: 新建COMMON_POPOVER常量收口快捷指令弹窗与通知面板宽 - 小欧-2026-12-19
+[refactor] refactor:chatPopoverSizes.ts ModelPicker.tsx ToolCallLine.tsx 会话页宽度例外归拢: 260进常量、460/720经别名引用Size，会话页宽度单一入口可查 - 小欧-2026-12-19
+[refactor] refactor:final_summary.py,agent_utils.py,FUNCTIONS.md final判定单点求值整改: should_final_compact改收调用方trim_trigger_line算好的trigger_line必填回归纯判定,第3级目标线改复用_ctx,线非正打留证日志,100K旧述与唯一消费方表述订正,get_trim_trigger_max_tokens补入__all__,FUNCTIONS.md登记同步 - 小欧-2026-12-19
+[refactor] refactor:subagent_step_reader.py,subagent_runner.py,agent_runner.py,task_registry.py,task_constant.py,PillTip.tsx,bgDelegateSecondary.ts,BgBasePopover.tsx 按设计整改不截断: 后端移除工具链20/产出物10/摘要200/label200/错误正文200五类截断,chat label键改名user_input - 小欧-2026-12-20
+[refactor] refactor:agent_runner/history_loader/background_tasks/task_gate 函数归位(纯搬移, 逻辑零变化) - 小欧-2026-12-20
+[refactor] refactor:agent_runner/step_persister finally步骤化与落库管线归位 - 小欧-2026-12-20
+[refactor] refactor:agent_runner/status_table/agent_telemetry 终态词表与统计帧单源 - 小欧-2026-12-20
+[refactor] refactor:agent_runner/stream_orchestrator 终态写归位db_ops - 小欧-2026-12-20
+[refactor] refactor:前端7源码文件prettier格式归位(存量漂移修复,格式零逻辑变化) - 小欧-2026-12-20
+[refactor] refactor:BgBasePopover/bgShellBase/bgDelegateBase 按kind分区下沉 - 小欧-2026-12-20
+[refactor] refactor:agent_runner/step_persister/storage 三堂会审稳定性整改 - 小欧-2026-12-20
+[docs] docs:[21]shell后台任务前端显示分析说明-小许-2026-12-11.md V1.58订正(§3/4/7/8/9示例JSON与字段表改两槽条目表sampled_lines正名/删顶层exit_code与event_extra/finished_at_iso、§10/11各小节核查标注与正文订正、§12待统一改已落地口吻、§13/14 delegate/chat形状据实) - 小欧-2026-12-16
+[docs] docs:[21]shell后台任务前端显示分析说明-小许-2026-12-11.md V1.67全文JSON数据结构统一为四段式(全字段骨架+字段存在矩阵+各情况实例+逐项说明)并分行缩进,按代码真值订正6项一致性(会话三GET集合键/chat last_message恒有/chat started payload非null/chat current与result payload结构/§8.6.2指向/删残留句) - 小欧-2026-12-17
+[docs] docs:[21]shell后台任务前端显示分析说明-小许-2026-12-11.md V1.68-V1.75订正(ready/ping归属核查并入§8.1时序小节正文/§8.8.2前端消费落点与result.output归一评估判不归一/三处按代码真值订正) - 小欧-2026-12-17
+[docs] docs:[31]后台shell任务前后端信息交换技术设计规范说明-小欧-2026-12-18.md 新建后台shell任务前后端信息交换技术设计规范说明(五章:总体架构与SSE选型/后端执行与事件帧/前端订阅与状态/接口契约与条目表/可靠性与演进,以本地最新代码为准) - 小欧-2026-12-18
+[docs] docs:[31]后台shell任务前后端信息交换技术设计规范说明-小欧-2026-12-18.md,[32]subagent(delegate)后台模式消息与GET端点字段说明分析-小欧-2026-12-18.md [31]补进程外采样技术节(落盘读文件四理由)+[32]新建subagent后台模式八章字段说明(帧与runtime六条目/result两键与系统通知/三GET端点/前端承接与通道矩阵/时序可靠性图/二级信息采集与组装/三级信息采集与落库) - 小欧-2026-12-18
+[docs] docs:[32]subagent(delegate)后台模式消息与GET端点字段说明分析-小欧-2026-12-18.md v5章节分工纯化: 第2-6章只讲base一级技术说明(二级/三级字段口径、示例、承接表全部迁出仅留指针句)、第7章二级增量自含(新增§7.2.5链与当前步单独口径、§7.2.2净化执法细则补全)、第8章三级增量自含(补tertiary.ref字段口径段)、§2.7重构为runtime槽条目收敛RUNTIME_PAYLOAD_KEYS={status}单源、附录迁移清单引用同步 - 小欧-2026-12-19
+[docs] docs:[32]subagent(delegate)后台模式消息与GET端点字段说明分析-小欧-2026-12-18.md,[31]后台shell任务前后端信息交换技术设计规范说明-小欧-2026-12-18.md,[26]Final压缩摘要方案说明-小欧-2026-12-14.md v6双态标注整改: 全文区分现行态六键扁平载体与目标态分槽结构(附录8项迁移勾选位全未落地),ended槽集单源以7.2.3唯一定义,[31]558行加目标态互指注记,[26]加判定线口径沿革注,task_id示例与键数等硬错误行修正,正文过程措辞清理 - 小欧-2026-12-19
+[docs] docs:task_constant.py,gen-bg-task-contract.py 契约生成依赖注释: 常量文件顶部写明参与生成的7个常量/触发条件/命令,生成器过期提示列依赖清单 - 小欧-2026-12-19
+[docs] docs:[32]subagent(delegate)后台模式消息与GET端点字段说明分析-小欧-2026-12-18.md v7设计核查整改: 第2/7/8章逐行对照代码订正双态标注与现行态误述 - 小欧-2026-12-20
+[docs] docs:[32]subagent(delegate)后台模式消息与GET端点字段说明分析-小欧-2026-12-18.md v8字段口径: 工具链/summary/产出物前后端均不截断,前端折叠可展开仅显示态 - 小欧-2026-12-20
+[docs] docs:doc-21 started与bg-tasks示例/对照表/字段说明同步last_message→user_input - 小欧-2026-12-20
+[docs] docs:FUNCTIONS.md 版本表v5.63/v5.64归位正确时序+新增v5.98登记 - 小欧-2026-12-20
+[docs] docs:doc-32 v9~v12修订 result.summary与label全文口径+系统通知结构补全 - 小欧-2026-12-20
+[docs] docs:notes E2E测试执行记录存档(INJ-03注入/P9-01~04空输入与能力问答,全部PASSED) - 小欧-2026-12-20
+[docs] docs:doc-开发规范 [15]跨语言契约生成与运行期对账规范 自notes技术说明迁移并按规范体例改写(头部块+九章+自查清单,版本历史保留v1.0) - 小欧-2026-12-20
+[docs] docs:notes 移除E2E测试执行记录(INJ-03/P9-01~04,已按用户裁定删除,内容不入库保留) - 小欧-2026-12-20
+[docs] docs:doc-测试与审查 E2E测试记录自notes归位至既有E2E归档目录(INJ-03/P9-01~04,内容不变) - 小欧-2026-12-20
+[perf] perf:stepStyles.ts index.css toast最大宽480→320: 短提示窄栏折行不横铺，注释同步 - 小欧-2026-12-19
+
 1.18.11
 发布时间: 2026-12-16 10:24:50 - OmniAgent-2026-12-16
 
