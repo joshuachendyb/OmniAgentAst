@@ -17,6 +17,7 @@
 # 2026-12-21 小欧 - 审计整改: 401/403(鉴权失败)保留订阅并记显式错误(服务端分不清 VAPID 轮换与时钟/配置),
 #   由前端对账发现密钥不符后退订旧端点并重订; 推送补 TTL(pywebpush 默认 0 会让浏览器离线时的通知直接丢弃);
 #   HITL 无会话定位时正文不再出现 "会话 —"。 — 小欧-2026-12-21
+# 2026-12-22 小欧 - 可观测性: 补推送成功与"无目标订阅"日志; 原仅在失败时记录, 无法判断是否推送过。
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -190,6 +191,7 @@ async def _push_one(
                 timeout=10,
                 ttl=_PUSH_TTL_S,
             )
+            logger.info(f"[WebPush] 推送成功 endpoint={sub['endpoint'][:48]}…")
             return None
         except WebPushException as e:
             code = getattr(e.response, "status_code", None)
@@ -230,6 +232,9 @@ async def _process_event(ev: Dict[str, Any]) -> None:
     ev_type = ev.get("type")
     # 2026-12-12 小欧 - 逐订阅并发推送: 单条 10s 超时不再串行拖住整批
     targets = [s for s in subs if _type_enabled(ev_type, data, s["types"])]
+    if not targets:
+        logger.info(f"[WebPush] 无目标订阅(已按三级设置过滤) type={ev_type} subs={len(subs)}")
+        return
     results = await asyncio.gather(
         *(_push_one(s, payload, private_pem, sub_claim) for s in targets),
         return_exceptions=True)
