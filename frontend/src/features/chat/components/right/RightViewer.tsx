@@ -169,6 +169,7 @@
 // 编辑历史: 2026-11-13 商量 - 概览行时间范围改用任务自身权威时刻: 去掉 frames.startTimestamp 传递,
 //   改由后端任务时间为准, 消除与任务实际时刻错位 — 商量-2026-11-13
 // 编辑历史: 2026-11-13 商量 - 字号归位: 硬编码 fontSize 12 → FontSize.SECONDARY(阶梯唯一真源), import 同步补 FontSize — 商量-2026-11-13
+// 编辑历史: 2026-12-21 小欧 - 概览调用链重复修复: REST 等长守卫改 canonical 同域比较(preview 配对剔除), historySteps 恢复 canonical-only — 小欧-2026-12-21
 
 import React, {
   useCallback,
@@ -186,7 +187,7 @@ import {
   type TaskDetail,
 } from '../../../../services/api/task.api';
 import { PipelineRenderer } from '../pipeline';
-import { splitSteps } from '../pipeline/stepFilter';
+import { canonicalSteps, splitSteps } from '../pipeline/stepFilter';
 import { StaticStatsBlock } from './StaticStatsBlock';
 import { TitleBlock } from './TitleBlock'; // 2026-09-11 小欧 M3a(TitleBlock拆分): title 段独立组件 — 小欧-2026-09-11
 import { useTaskInfo } from '../../hooks/useTaskInfo'; // 2026-09-02 小欧: badge 权威派生(running/paused=任务进行), 撑 waiting 三处丢失窗口
@@ -506,17 +507,20 @@ const RightViewer: React.FC<RightViewerProps> = ({
           // 小欧 2026-09-10 S13.4: REST 结果与 settledSteps 等长校验——短则弃，保留 settledSteps 兜底
           // 2026-09-15 小欧 根治: 加回 activeTaskId===serverTaskId 守卫——防跨任务时 settledRef 残留旧快照,
           //   误判"丢尾"用旧快照覆盖新 historySteps, 与 displaySteps 守卫互补 — 小欧-2026-09-15
+          // 小欧 2026-12-21: settled 含 live preview 步, 与 DB canonical 步数比长须同域——先 canonical 化再比较/回落,
+          //   否则预览对使 settled 恒更长误判丢尾, 把预览+正式灌进 historySteps 致概览调用链翻倍 — 小欧-2026-12-21
+          const settledCanonical = canonicalSteps(settledRef.current);
           if (
             activeTaskId === serverTaskId &&
             s.steps.length > 0 &&
-            settledRef.current.length > 0 &&
-            s.steps.length < settledRef.current.length
+            settledCanonical.length > 0 &&
+            s.steps.length < settledCanonical.length
           ) {
             console.warn(
-              `[RV] REST 步骤数(${s.steps.length}) < settledSteps(${settledRef.current.length})，弃用 REST`
+              `[RV] REST 步骤数(${s.steps.length}) < settledSteps(${settledCanonical.length})，弃用 REST`
             );
-            setHistorySteps(toExecutionSteps(settledRef.current));
-            writeFinalResponse(settledRef.current);
+            setHistorySteps(toExecutionSteps(settledCanonical));
+            writeFinalResponse(settledCanonical);
             return;
           }
           if (s.steps.length > 0) {

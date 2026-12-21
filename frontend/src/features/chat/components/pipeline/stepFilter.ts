@@ -7,6 +7,7 @@
 // 编辑历史: 2026-10-11 08:59:04 小欧 - 北京老陈令「拒绝事件同时上 taskInfo 事件列表」: META_STEP_TYPES 补 'rejected'(meta/业务分流归位, 非新增事件类型; rejected 本就在 ProcessEvent['kind'] 且由后端 rejected 帧驱动), 防 pipeline 把 rejected 当业务步渲染致与 deniedTools 点名条同帧双绘 — 小欧-2026-10-11
 // 编辑历史: 2026-11-18 商量 - META_STEP_TYPES 补 question_required/question_resolved: 原进业务流水线但无渲染分支(零产出), hasSteps 误判致查看区空白 — 商量-2026-11-18
 // 编辑历史: 2026-11-19 小欧 - question_required/resolved 合并为 interact, META_STEP_TYPES 同步(否则又踩查看区空白) — 小欧-2026-11-19
+// 编辑历史: 2026-12-21 小欧 - 新增 canonicalSteps: live 域 preview 配对剔除唯一派生(统计/历史域 canonical-only) — 小欧-2026-12-21
 /**
  * pipeline 分流工具
  *
@@ -64,4 +65,26 @@ export const splitSteps = (steps: ExecutionStep[]): SplitResult => {
     else meta.push(s);
   }
   return { business, meta };
+};
+
+/**
+ * live→history 域规范化: 同 step 既有 preview 又有 canonical 时剔 preview;
+ * 全拒轮只有 preview(无 canonical) 时保留(被拒工具唯一行证据); step 缺失不误剔.
+ * preview 属 live 显示域(齿轮先行), 步数/统计语义只能消费 canonical 集 — 小欧-2026-12-21
+ */
+export const canonicalSteps = (steps: ExecutionStep[]): ExecutionStep[] => {
+  const canonicalStepNos = new Set(
+    steps
+      .filter((s) => s.type === 'action' && !s.preview && s.step != null)
+      .map((s) => s.step)
+  );
+  return steps.filter(
+    (s) =>
+      !(
+        s.type === 'action' &&
+        s.preview === true &&
+        s.step != null &&
+        canonicalStepNos.has(s.step)
+      )
+  );
 };
