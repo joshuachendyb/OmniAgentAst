@@ -64,7 +64,7 @@
 # 2026-12-07 小欧 - 缺口③: shell 启动返回的 shell_id/output_file 由错塞 llm_data.metrics 改为归 data
 #   (定位指针, 与 delegate 的 delegate_id 同范式); metrics 只留统计, 结束"内部 id 当标签画"噪音。
 # 2026-12-11 小欧 - 删除 tuning.concurrency.shell_max_background 旧键回退, 并发上限唯一真源 task_hub_kind_max.shell(禁 backward) — 小欧-2026-12-11
-# 2026-12-11 小欧 - 三堂会审整改: _BG_MAX 导入期取值改 _load_bg_max() 健壮归一(null/非数字/小数/布尔回落5) — 小欧-2026-12-11
+# 2026-12-11 小欧 - 整改: _BG_MAX 导入期取值改 _load_bg_max() 健壮归一(null/非数字/小数/布尔回落5) — 小欧-2026-12-11
 # 2026-12-12 小欧 - _load_bg_max 委托全局助手单源归一(含非有限/布尔防御), 本地拷贝删除, 导入期绝不抛错 — 小欧-2026-12-12
 # 2026-12-13 小欧 - 事件字段改统一信封: event_fields 只保留开始事件(label+shell_id 进 payload), 状态/终态专属字段删改 Hub 统一构造(rc 经 event_extra 进 payload); 未用事件常量导入一并删除 — 小欧-2026-12-13
 # 2026-12-13 小欧 - 全链路整改: 终态 finish 的 rc 改名 exit_code 与采样器同名单源(禁双名); _sample_shell_runtime 读文件 OSError 改返回 None(采样失败语义, Hub 保留上次快照不再被零值覆写) — 小欧-2026-12-13
@@ -118,7 +118,7 @@ _TASK_HUB = None
 _TASK_RECORD = None
 
 # 物理闸门上限仍在导入期冻结, Hub 逻辑配额可热更, 实际上限 = min(二者)。
-# 2026-12-11 小欧 - 三堂会审整改: 导入期取值健壮化 — null/非数字/小数/布尔一律回落 5, 杜绝 int() 在导入期抛错拖垮整应用启动 — 小欧-2026-12-11
+# 2026-12-11 小欧 - 整改: 导入期取值健壮化 — null/非数字/小数/布尔一律回落 5, 杜绝 int() 在导入期抛错拖垮整应用启动 — 小欧-2026-12-11
 def _load_bg_max() -> int:
     # 2026-12-12 小欧 - 委托全局助手单源(含 .inf/bool/小数防御), 导入期绝不抛错
     from app.utils.coerce import coerce_nonneg_int

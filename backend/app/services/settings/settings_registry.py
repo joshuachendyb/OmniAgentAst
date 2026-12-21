@@ -170,20 +170,20 @@ key 全局唯一，加载自检重复直接拒启。
     2026-12-11 小欧 - llm.sampling.reasoning_effort 全局下拉增 default 缺省哨兵选项: 选 default 时全局不注入该字段、走各上游缺省档(对齐 opencode variant="default"→undefined; 后端 base_service 已按此翻译, 本项仅放行保存与界面可选); 模型可调档位列表(DEFAULT_PARAM_OPTIONS)不加 default、少数派真值仍只许模型级配置 — 小欧-2026-12-11
     2026-12-11 小欧 - 配置对账整改: 补登记 tuning.refs.* 四项 / tuning.task_hub.heartbeat_interval_s;
       模板补齐 media 四项 / security 两项; security.hitl.tool_lists.* 四项 readonly=True 真只读; 删除死配置 tuning.agent.plugins_dir; 旧键不留(禁 backward) — 小欧-2026-12-11
-    2026-12-11 小欧 - 三堂会审整改: media 四项与 tool_lists 字面量不回填模板(缺省跟随常量真源/名单恒取工具常量, 防双真源漂移);
+    2026-12-11 小欧 - 整改: media 四项与 tool_lists 字面量不回填模板(缺省跟随常量真源/名单恒取工具常量, 防双真源漂移);
       readonly 项前端渲染订正为 span+复制(SettingRow), 原"禁用 textarea"注释不实已改 — 小欧-2026-12-11
     2026-12-12 小欧 - 子Agent边界文件名设置项自 tuning 组迁入 system 组「工具」小节, 键名 tuning.subagent.baseline_filename → tool_subagent_baseline_filename(与 tool_websearch_* 同规), 旧键废弃不留兼容 — 小欧-2026-12-12
     2026-12-12 小欧 - logging.debug/logging.level 自 general 组迁入 system 组运维日志节(与日志文件三项及日志目录同处, 键名不变)；general 15→13 项 — 小欧-2026-12-12
     2026-12-12 小欧 - HITL 计时五键按组名进键名前缀规范改名 security.hitl.timing.*(旧键 tuning.hitl.* 废弃不留别名, 消费方同步)；general 再出两项至 tuning.agent 改键后 13→11 项 — 小欧-2026-12-12
-    2026-12-12 小欧 - 废弃 tuning.agent.max_chunks_without_promote 设置项(名不副实且正常路径永不触发, 三堂会审裁定): ChunkBuffer 直读常量 MAX_CHUNKS_BEFORE_STOP, 行为不变 — 小欧-2026-12-12
+    2026-12-12 小欧 - 废弃 tuning.agent.max_chunks_without_promote 设置项(名不副实且正常路径永不触发): ChunkBuffer 直读常量 MAX_CHUNKS_BEFORE_STOP, 行为不变 — 小欧-2026-12-12
     2026-12-12 小欧 - 设置归组定版: tuning.hitl 五键迁入 security 组 HTL 人工确认小节(键名不变, 同域同 Tab); security.access_token 两项自 appearance 组迁入 security 组登录与准入小节(键名不变); agent.subagent 两键改名 tuning.agent.subagent_* 迁入 tuning 组智能体行为小节(旧键废弃); general 13→11 项 — 小欧-2026-12-12
     2026-12-12 小欧 - reasoning_effort 全局下拉 options 改引 app.constants.REASONING_EFFORTS 单源(与 model_service.DEFAULT_PARAM_OPTIONS 共用同一份四值表, 禁再手写字面量) — 小欧-2026-12-12
     2026-12-12 小欧 - 裁剪冷却轮次登记 tuning.trim.cooldown_rounds 上设置页(message_builder 构造冷却器改读配置, 缺键回落常量, 下一个任务生效); 死常量 TRIM_TARGET_RATIO 删除(全仓无消费方) — 小欧-2026-12-12
-    2026-12-12 小欧 - 裁剪阈值调节系数 tuning.trim.trigger_ratio 范围下限 0.5→0.01(北京老陈裁定, 保持不动; 上限 0.95) — 小欧-2026-12-12
+    2026-12-12 小欧 - 裁剪阈值调节系数 tuning.trim.trigger_ratio 范围下限 0.5→0.01(保持不动; 上限 0.95) — 小欧-2026-12-12
     2026-12-12 小欧 - tuning.trim.trigger_ratio 缺省 0.8→0.5(与常量 TRIM_TRIGGER_RATIO 同步) — 小欧-2026-12-12
-    2026-12-12 小欧 - 三堂会审整改: C3/T1 预留死常量组整体删除; 六个备用函数取消统一导出; Trim 段注释与冷却生效时机同步订正 — 小欧-2026-12-12
-    2026-12-12 小欧 - tuning.trim.cooldown_rounds 缺省 2→5(北京老陈裁定, 与常量 COOLDOWN_ROUNDS 同步) — 小欧-2026-12-12
-    2026-12-12 小欧 - tuning.trim.trigger_ratio 缺省 0.5→0.7、tuning.trim.keep_recent_rounds 缺省 5→10(北京老陈裁定, 与常量 TRIM_TRIGGER_RATIO/KEEP_RECENT_ROUNDS 同步; 对齐行业 60-80% 触发区间与逐字保留尾部实证结论) — 小欧-2026-12-12
+    2026-12-12 小欧 - 整改: C3/T1 预留死常量组整体删除; 六个备用函数取消统一导出; Trim 段注释与冷却生效时机同步订正 — 小欧-2026-12-12
+    2026-12-12 小欧 - tuning.trim.cooldown_rounds 缺省 2→5(与常量 COOLDOWN_ROUNDS 同步) — 小欧-2026-12-12
+    2026-12-12 小欧 - tuning.trim.trigger_ratio 缺省 0.5→0.7、tuning.trim.keep_recent_rounds 缺省 5→10(与常量 TRIM_TRIGGER_RATIO/KEEP_RECENT_ROUNDS 同步; 对齐行业 60-80% 触发区间与逐字保留尾部实证结论) — 小欧-2026-12-12
     2026-12-12 小欧 - 新增 tuning.trim.trigger_max_tokens(缺省100000, 范围10000-1000000): 大窗口模型(1M/4M)触发线封顶, agent_utils.trim_trigger_line 单点取小, 出口 trim_exit_budget 同上限收口 — 小欧-2026-12-12
     2026-12-15 小欧 - loop 模板键语义订正: 说明与标签由任务执行中增量改为 final 收尾总结与任务收尾, 键名不变 — 小欧-2026-12-15
 
@@ -445,7 +445,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         #   只读展示, 不支持设置页修改 —— registry/template 默认值取 tool_constants 判定名单, 展示与判定同源;
         #   若放开编辑会让"展示归类"与"实际放行/拦截"两套口径漂移, 故 readonly=True。
         # 2026-10-20 小欧 - 显示样式统一(北京老陈令): type 由 readonly 改 textarea + 保留 readonly=True;
-        #   2026-12-11 小欧 三堂会审订正: 前端 SettingRow 对 readonly 项恒渲染 span+复制按钮(不分 textarea);
+        #   2026-12-11 小欧 订正: 前端 SettingRow 对 readonly 项恒渲染 span+复制按钮(不分 textarea);
         #   后端 _item_data 对 tool_lists 恒返 registry 默认(=工具常量), update_settings 仍因 readonly 不生效。
         _item("security.hitl.tool_lists.read", "textarea", "只读工具名单",
               ", ".join(sorted(_READ_PATH_TOOLS)),
@@ -707,19 +707,19 @@ GROUPS: Dict[str, Dict[str, Any]] = {
         # --- 上下文裁剪 Trim（每轮评估，10 键）— 小欧-2026-10-25；冷却轮次登记 — 小欧-2026-12-12；渐进裁剪三键 — 小欧-2026-12-16
         _item("tuning.trim.max_rounds", "int", "裁剪历史触发轮", 100, range_=[1, 10000],
               notice="用于计算消息数上限(msg_ceiling=max_rounds×2+5)，超出即触发裁剪；调大保留更多原始信息，调小更早裁旧"),
-        _item("tuning.trim.trigger_ratio", "float", "裁剪阈值调节系数", 0.7, range_=[0.01, 0.95],  # 2026-12-12 小欧 - 下限 0.5→0.01、缺省 0.8→0.5→0.7(北京老陈裁定, 对齐行业 60-80% 区间) — 小欧-2026-12-12
+        _item("tuning.trim.trigger_ratio", "float", "裁剪阈值调节系数", 0.7, range_=[0.01, 0.95],  # 2026-12-12 小欧 - 下限 0.5→0.01、缺省 0.8→0.5→0.7(对齐行业 60-80% 区间) — 小欧-2026-12-12
               notice="裁剪入口阈值=budget_base×系数(一次方)；裁剪出口队列预算=budget_base×系数²(二次方)；调小更早触发且队列预算更小，调大更晚触发且队列预算更大"),
         # 2026-12-12 小欧 - 触发线上限: 大窗口模型(1M/4M)触发线封顶, 不再随窗口等比放大(北京老陈定案) — 小欧-2026-12-12
         _item("tuning.trim.trigger_max_tokens", "int", "触发线上限", 100000, range_=[10000, 1000000],
               notice="大窗口模型(1M/4M)的有效触发线 = min(预算基准×调节系数, 本值)，防触发线随窗口等比放大；出口预算同源取小，不高于本值。调小=更早裁剪，调大=更晚裁剪"),
         _item("tuning.trim.compaction_buffer", "int", "上下文预留空间", 20000, range_=[1000, 100000],
               notice="裁剪预算中扣除的输出预留；不足则裁完 messages 已逼近 context_length"),
-        _item("tuning.trim.keep_recent_rounds", "int", "最近工具轮保护数", 10, range_=[5, 20],  # 2026-12-12 小欧 - 缺省 5→10(北京老陈裁定, 对齐逐字保留尾部实证结论); 标签/说明按口径整改 — 小欧-2026-12-12
+        _item("tuning.trim.keep_recent_rounds", "int", "最近工具轮保护数", 10, range_=[5, 20],  # 2026-12-12 小欧 - 缺省 5→10(对齐逐字保留尾部实证结论); 标签/说明按口径整改 — 小欧-2026-12-12
               notice="裁剪历史时，最近 N 个工具调用轮原样保留、永不删除；一个工具轮 = FC 工具步(assistant.tool_calls+tool)，即一次助手调工具＋工具返回结果。N 越大，越近的上下文越完整，可裁的旧内容越少。范围 5-20"),
         _item("tuning.trim.tools_token_reserve", "int", "tools 定义预留", 30000, range_=[5000, 80000],
               notice="tools schema 占用的输入 token 预留；不足则 messages 裁至预算仍会超 context_length 致LLM报400错误"),
         # 2026-12-12 小欧 - 裁剪冷却轮数登记上页面(原仅代码常量 COOLDOWN_ROUNDS 无配置键) — 小欧-2026-12-12
-        _item("tuning.trim.cooldown_rounds", "int", "裁剪冷却轮次", 5, range_=[0, 20],  # 2026-12-12 小欧 - 缺省 2→5(北京老陈裁定, 与常量 COOLDOWN_ROUNDS 同步) — 小欧-2026-12-12
+        _item("tuning.trim.cooldown_rounds", "int", "裁剪冷却轮次", 5, range_=[0, 20],  # 2026-12-12 小欧 - 缺省 2→5(与常量 COOLDOWN_ROUNDS 同步) — 小欧-2026-12-12
               notice="裁剪成功后，接下来多少轮内不再重复裁剪（防连续轮次反复动刀抖动）；0=不冷却、每次触发都裁；调大=裁剪更疏但超限窗口更长；任务开始时读取，改后下一个任务生效（2026-12-12 小欧补注）"),
         # 2026-12-16 小欧 - 渐进裁剪三键: 总开关(开=切详情压内容价值丢轮三级渐进, 关=纯最旧删除) + 压工具输出两门槛(缺省回落常量) — 小欧-2026-12-16
         _item("tuning.trim.valuable_discard_enabled", "bool", "价值丢轮开关", True,

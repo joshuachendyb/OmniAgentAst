@@ -11,14 +11,14 @@
 // 编辑历史: 2026-12-13 小欧 - 图标上下不居中根治(北京老陈令): 包图标 span 加 display:flex+alignItems:center, 让 PillTrigger 脱离行盒基线排布(inline-flex 按基线坐进父行盒, svg descent 使图标偏上)改走 flex 居中; 历次改内层 svg 不治本 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 新建会话按钮钉死最右(北京老陈令: 图标只准在按钮左侧向左生长, 按钮必须最右侧纹丝不动): 按钮加 marginLeft:auto 自身靠右, 不再借图标区 flex:1 顶着(无任务时图标区不渲染按钮即漂左) — 小欧-2026-12-13
 // 编辑历史: 2026-12-17 小欧 - 图标序列统一 startedAt 降序(终态瞬间不换位/序号不跳号); 终态移除 350ms 原位淡出退场(bg-icon-exit); 图标区可滚动时两端渐隐提示; 序号角标色改单源 bgTaskBadgeColor 随状态分档 — 小欧-2026-12-17
-// 编辑历史: 2026-12-17 小欧 - 会审整改M1/M2/L1/L2: 退场清理定时器独立依赖[exiting](原挂[tasks]被并发变化取消致 exiting 项 DOM 永久残留); 序号角标失联口径收口 isEffectiveStale(终态+stale 残留不再误显失联橘红, 与图标本体同色); 退场项改纯视觉快照(aria-hidden 灰化块, 键盘/读屏不可达); edgeFade 随 renderItems 增减重校验 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 整改: 退场清理定时器独立依赖[exiting](原挂[tasks]被并发变化取消致 exiting 项 DOM 永久残留); 序号角标失联口径收口 isEffectiveStale(终态+stale 残留不再误显失联橘红, 与图标本体同色); 退场项改纯视觉快照(aria-hidden 灰化块, 键盘/读屏不可达); edgeFade 随 renderItems 增减重校验 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 图标区纵向 padding SM→MD 给脉冲环/角标留白防裁切; 序号角标 12→14px 高与状态角标同级可辨 — 小强-2026-12-17
-// 编辑历史: 2026-12-17 小强 - 会审整改M1/L4/L5: 图标条纵向留白 MD→XS(去与 dense 内边距双重补偿)并用 ICON_STRIP_H 在外层恒预留防顶栏抖动; 序号角标落回命中盒边(右/下 0, 与状态角标同右缘)且尺寸引 BG_TASK_BADGE_BOX 单源 — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 整改: 图标条纵向留白 MD→XS(去与 dense 内边距双重补偿)并用 ICON_STRIP_H 在外层恒预留防顶栏抖动; 序号角标落回命中盒边(右/下 0, 与状态角标同右缘)且尺寸引 BG_TASK_BADGE_BOX 单源 — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 序号角标传迟滞档: 与图标色块共用 freshTierOf/bgTaskFreshAnchorMs(迟滞档同取 WARNING), 消除蓝紫块配蓝号角标 — 小欧-2026-12-17
-// 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1: 序号角标迟滞档补重算驱动——原 render 时一次性 freshTierOf 求值无 tick, 任务迟滞(store 无变化不重渲)时角标滞留 INFO 蓝、图标已切 WARNING 蓝紫, 旧疾以时间差残留; 改订阅与图标同一共享秒拍(subscribeFreshTick), 档位集合变化才 setState, 同拍同相消不同步窗口 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 整改: 序号角标迟滞档补重算驱动——原 render 时一次性 freshTierOf 求值无 tick, 任务迟滞(store 无变化不重渲)时角标滞留 INFO 蓝、图标已切 WARNING 蓝紫, 旧疾以时间差残留; 改订阅与图标同一共享秒拍(subscribeFreshTick), 档位集合变化才 setState, 同拍同相消不同步窗口 — 小欧-2026-12-17
 // 编辑历史: 2026-12-20 小欧 - 后台任务图标条隐藏横向滚动条轨道: 与 .bg-icon-strip 类并用(轨道视觉隐藏, overflow-x:auto 滚动与 overscroll-behavior:contain 保留, 滚轮/Shift+滚轮/触控板可滚, 两端渐隐蒙层继续作提示; 其他 .panel-scroll 消费方不受影响) — 小欧-2026-12-20
-// 编辑历史: 2026-12-20 小欧 - 北京老陈裁定彻底去除图标条横向滚动: 显示数封顶(取最新 BG_ICON_STRIP_CAP, 被隐藏的最旧项以 +N 余量 chip 交代不静默裁切), 容器 overflow-x:hidden(无滚动条/无滚轮/无轨道空间); 撤 edgeFade 两端渐隐提示与其重校验 effect、撤 .bg-icon-strip 隐藏轨道方案(取代 12-20 上午的隐藏轨道做法) — 小欧-2026-12-20
-// 编辑历史: 2026-12-20 小欧 - 三堂会审复核整改: 余量 chip 补 role=note 与 title(aria-label 挂 generic span 部分读屏不播报), 文案去「较旧」(退场窗口内计数含淡出项, 不断言新旧) — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - 彻底去除图标条横向滚动(口径定版): 显示数封顶(取最新 BG_ICON_STRIP_CAP, 被隐藏的最旧项以 +N 余量 chip 交代不静默裁切), 容器 overflow-x:hidden(无滚动条/无滚轮/无轨道空间); 撤 edgeFade 两端渐隐提示与其重校验 effect、撤 .bg-icon-strip 隐藏轨道方案(取代 12-20 上午的隐藏轨道做法) — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - 整改: 余量 chip 补 role=note 与 title(aria-label 挂 generic span 部分读屏不播报), 文案去「较旧」(退场窗口内计数含淡出项, 不断言新旧) — 小欧-2026-12-20
 // 编辑历史: 2026-12-21 小欧 - 三级弹窗接线(北京老陈定案点击开右侧500宽弹窗): 有tertiary.ref的delegate图标click开BgDelegateDrawer并先关浮层, 选中态以ref快照存(任务离窗仍可拉存量) — 小欧-2026-12-21
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
@@ -58,7 +58,7 @@ import { Colors, FontSize, Radius, Spacing } from '@/utils/stepStyles';
 const ICON_HIT_BOX = BG_TASK_ICON_BOX + PILL_DENSE_PADDING * 2;
 const ICON_STRIP_PAD_Y = Spacing.XS;
 const ICON_STRIP_H = ICON_HIT_BOX + ICON_STRIP_PAD_Y * 2;
-/** 图标条显示数封顶(取最新 N 个): 北京老陈 2026-12-20 裁定彻底去除横向滚动——超出的最旧图标不静默裁切, 以 +N 余量 chip 交代, 容器 overflow-x:hidden 兜底(常规宽度下不裁) — 小欧-2026-12-20 */
+/** 图标条显示数封顶(取最新 N 个): 2026-12-20 口径定版彻底去除横向滚动——超出的最旧图标不静默裁切, 以 +N 余量 chip 交代, 容器 overflow-x:hidden 兜底(常规宽度下不裁) — 小欧-2026-12-20 */
 const BG_ICON_STRIP_CAP = 10;
 
 /** 页面层浮层定位信号: taskKey + 递增序号 */
@@ -186,7 +186,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
     ].sort((a, b) => byStartedDesc(a.task, b.task));
   }, [tasks, exiting]);
 
-  // 迟滞档角标重算驱动(三堂会审 P1): 订阅与图标本体同一共享秒拍(同拍同相, 消秒级不同步窗口),
+  // 迟滞档角标重算驱动: 订阅与图标本体同一共享秒拍(同拍同相, 消秒级不同步窗口),
   //  仅档位集合变化才 setState(不引入每秒全量重渲); 无运行中目标时不订阅 — 小欧-2026-12-17
   const [criticalKeys, setCriticalKeys] = useState<ReadonlySet<string>>(
     () => new Set<string>()
@@ -225,7 +225,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
     return subscribeFreshTick(sync);
   }, [renderItems]);
 
-  // 显示数封顶(彻底去滚动): 取最新 BG_ICON_STRIP_CAP 项渲染, 更旧项以 +N 余量 chip 交代; 容器 overflow-x:hidden 兜底 — 北京老陈 2026-12-20 裁定, 小欧-2026-12-20
+  // 显示数封顶(彻底去滚动): 取最新 BG_ICON_STRIP_CAP 项渲染, 更旧项以 +N 余量 chip 交代; 容器 overflow-x:hidden 兜底 — 口径定版(2026-12-20), 小欧-2026-12-20
   const visibleItems = renderItems.slice(0, BG_ICON_STRIP_CAP);
   const hiddenOldCount = renderItems.length - visibleItems.length;
 
@@ -257,7 +257,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
               display: 'flex',
               alignItems: 'center',
               gap: Spacing.MD,
-              overflowX: 'hidden', // 彻底去滚动: 无滚动条/无滚轮/无轨道空间, 超封顶仅极窄窗口兜底裁切(北京老陈 2026-12-20 裁定) — 小欧-2026-12-20
+              overflowX: 'hidden', // 彻底去滚动: 无滚动条/无滚轮/无轨道空间, 超封顶仅极窄窗口兜底裁切(2026-12-20 口径定版) — 小欧-2026-12-20
               overflowY: 'hidden',
               flex: 1,
               minWidth: 0,

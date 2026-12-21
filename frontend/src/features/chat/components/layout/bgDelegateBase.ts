@@ -1,7 +1,7 @@
 // 编辑历史:
 // 2026-12-20 小欧 - 新建: 自 BgBasePopover 迁入 delegate 一级差异(子任务状态后缀/输出结果摘要/
 //   标题短标识/agent/二级三级组装/输出区门), 与 shell 一级差异对称分文件。逻辑逐字搬移, 零行为变化。
-// 2026-12-20 小欧 - UI 整改: 子任务状态改独立行(带语义色, 状态行只显外层; 12-13"只附状态行尾"旧口径经裁定推翻); 标题改任务描述优先(最有信息量, 次选类型名); 删 delegateRendersOutput(delegate 输出区整体移除, summary 由 base 行单显)
+// 2026-12-20 小欧 - UI 整改: 子任务状态改独立行(带语义色, 状态行只显外层; 12-13"只附状态行尾"旧口径已作废); 标题改任务描述优先(最有信息量, 次选类型名); 删 delegateRendersOutput(delegate 输出区整体移除, summary 由 base 行单显)
 // 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): 新增delegateLlmRow(base行, 行名优先一级runtime条目name), 自二级徽章迁来 — 小欧-2026-12-20
 // 2026-12-21 小欧 - 补error_type读口(文档对账发现): 终态输出结果行在摘要后附一行错误类型(后端保真下发此前前端无人消费) — 小欧-2026-12-21
 /**
@@ -35,7 +35,7 @@ const DELEGATE_STATUS_LABEL: Record<string, string> = {
 };
 
 /** delegate 子任务状态独立行: 状态行只显外层状态, 子任务状态单独成行带语义色;
- *  与外层 state 一致时不显(避免重复)。旧"只附状态行尾"口径(2026-12-13)经北京老陈裁定全量整改推翻 — 小欧-2026-12-20 */
+ *  与外层 state 一致时不显(避免重复)。旧"只附状态行尾"口径(2026-12-13)已作废(现行口径取代) — 小欧-2026-12-20 */
 export function delegateStatusRow(task: BgTaskView): PillCardRow | null {
   const raw =
     task.kind === 'delegate' &&

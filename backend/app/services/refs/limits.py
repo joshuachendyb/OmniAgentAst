@@ -8,7 +8,7 @@
 #   resolve_limits, 与常量域分家; 收口至 app/constants(REF_*_RATIO), 本文件只做取值+钳制,
 #   配置键 tuning.refs.* 仍可覆盖, 数值零变更 — 小欧-2026-10-31
 # 2026-11-03 小欧 - 阈值比例非法回落默认 WARNING→INFO(配置容错) — 小欧-2026-11-03
-# 2026-12-11 小欧 - 三堂会审整改: 四比例增单调钳制 single<=total<=reject, 交叉违规取相邻合法值并告警(手改 YAML 同样生效) — 小欧-2026-12-11
+# 2026-12-11 小欧 - 整改: 四比例增单调钳制 single<=total<=reject, 交叉违规取相邻合法值并告警(手改 YAML 同样生效) — 小欧-2026-12-11
 # 2026-12-12 小欧 - _ratio_of 补防御: bool 拒绝(true 被 float() 当 1.0)、非有限过滤(.inf) — 小欧-2026-12-12
 """services.refs.limits — 引用预算阈值的唯一真源
 
@@ -95,7 +95,7 @@ def resolve_limits(context_length: int, scope: str = "first") -> RefLimits:
     _total_r = _ratio_of(cfg, "total_ratio", REF_TOTAL_RATIO)
     _reject_r = _ratio_of(cfg, "reject_ratio", REF_REJECT_RATIO)
     _interject_r = _ratio_of(cfg, "interject_ratio", REF_INTERJECT_RATIO)
-    # 2026-12-11 小欧 三堂会审整改: 单调约束 single<=total<=reject — 交叉配置(设置页逐项校验管不到)
+    # 2026-12-11 小欧 整改: 单调约束 single<=total<=reject — 交叉配置(设置页逐项校验管不到)
     #   在此统一钳制并告警, 防止合计小于单条这类自相矛盾的预算生效。
     if not (_single_r <= _total_r <= _reject_r):
         logger.warning(

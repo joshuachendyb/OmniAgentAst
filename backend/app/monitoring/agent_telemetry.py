@@ -62,7 +62,7 @@
 # 2026-10-10 - 小欧 _inject_frame 空模板四键→五键(增 content_link_mode): 该键随双字段拆分一并入库,
 #   保持"未发首帧就发后续帧"时返回形状与"无注入"同形, 不靠调用方分支(DRY)。
 
-# 2026-10-26 小欧 三堂会审 DRY: _injected_count/_injected_tokens 抽取为 _get_injected_facts 方法(原两处重复 getattr+or 链)
+# 2026-10-26 小欧 DRY: _injected_count/_injected_tokens 抽取为 _get_injected_facts 方法(原两处重复 getattr+or 链)
 
 # 2026-10-26 小沈 - build_history_context_step 增顶层 content 构造(北京老陈令): 首帧算 content=userinput[10]+压缩情况
 #   (无历史/直接注入/压缩模型[provider/model] 三态), 存槽 _first_frame_content, 后续帧从槽读保持不变; 槽位随 telemetry 实例每任务新建(天然隔离)。 — 小沈-2026-10-26
@@ -87,7 +87,7 @@
 # 2026-12-21 16:16:03 小欧 - 北京老陈令: 「对话上下文」标题右侧两行文案合并为一行, 时间留前端渲染,
 #   时间后文案全由后端组装——身份句(简化「第N轮对话」)+ 上下文条数 + 估算token + 占窗率(后端取
 #   MAX_CONTEXT_TOKENS, 与 usage 帧 context_window 同源), 前端零拼接; 历史上下文段不动
-# 2026-12-21 19:51:02 小欧 - 三堂会审修复: 占窗率取整改 int(x+0.5) 对齐前端 Math.round(half up),
+# 2026-12-21 19:51:02 小欧 - 修复: 占窗率取整改 int(x+0.5) 对齐前端 Math.round(half up),
 #   原 Python round 为 half to even(22.5→22, 前端 23), 消除 x.5 边界差 1 个百分点
 """任务级遥测采集（独立模块，收敛全部监控状态/计算/产出）—— 小欧 2026-08-20
 

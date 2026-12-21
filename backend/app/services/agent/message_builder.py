@@ -136,7 +136,7 @@
 # 2026-12-12 小欧 大窗口触发线与出口封顶: 入口 trim_trigger_line=min(基准×系数, trigger_max_tokens), 出口 trim_exit_budget=min(队列预算, 上限×系数²); keep_recent_rounds 缺省 10、trigger_ratio 缺省 0.7 — 小欧-2026-12-12
 # 2026-12-14 小欧 - 保护轮数改调 get_protected_rounds_from_config (原 resolve_protect_rounds 改名, 逻辑不变)
 # 2026-12-14 小欧 - get_protected_rounds_from_config 调用改自 agent_utils (函数迁域同步, 本行补登)
-# 2026-12-14 小欧 - P3-4 整改: get_protected_rounds_from_config 惰性导入提顶层(与同块阈值函数同源, agent_utils 为叶子模块无环), 逻辑不变
+# 2026-12-14 小欧 - 整改: get_protected_rounds_from_config 惰性导入提顶层(与同块阈值函数同源, agent_utils 为叶子模块无环), 逻辑不变
 """
 MessageBuilder — conversation_history 状态管理器
 

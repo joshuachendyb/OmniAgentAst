@@ -3,7 +3,7 @@
 
 编辑历史:
   2026-12-11 小欧 - 新建: 配置键三方对账(registry/模板/真实配置/.get 读取) — 小欧-2026-12-11
-  2026-12-11 小欧 - 三堂会审整改: 消除自证循环(别名接收者追踪+动态键前缀检查+解析失败计失败+
+  2026-12-11 小欧 - 整改: 消除自证循环(别名接收者追踪+动态键前缀检查+解析失败计失败+
     真实配置缺键降为告警+tool_lists 常量漂移校验+不引私有函数) — 小欧-2026-12-11
   2026-12-12 小欧 - 默认值三方比对(registry vs 模板)+refs 子键字面量扫查+别名不动点追踪+冻结态模板路径订正 — 小欧-2026-12-12
 """
@@ -53,7 +53,7 @@ TEMPLATE_EXEMPTIONS: Dict[str, str] = {
     "paths.project_root": "runtime readonly value injected by settings service",
     "paths.record_conv": "runtime readonly value injected by settings service",
     "paths.record_tool": "runtime readonly value injected by settings service",
-    # 以下为三堂会审整改定案: 模板故意不落字面量, 避免与常量真源双写漂移(2026-12-11 小欧)
+    # 以下为定案口径: 模板故意不落字面量, 避免与常量真源双写漂移(2026-12-11 小欧)
     "media.video_inline_limit_mb": "default follows attachment-size source constant, not hardcoded in template",
     "media.audio_inline_limit_mb": "default follows attachment-size source constant, not hardcoded in template",
     "media.public_image_upload_url": "default from app.constants, template keeps commented example",
@@ -188,7 +188,7 @@ def scan_get_calls(app_dir: Path) -> tuple[List[GetCall], List[str]]:
             source = path.read_text(encoding="utf-8-sig")  # 容忍源码 BOM(解释器同口径), 其余解码错误仍计失败
             tree = ast.parse(source)
         except (OSError, UnicodeDecodeError, SyntaxError) as exc:
-            # 2026-12-11 小欧 三堂会审整改: 解析失败计失败, 不再静默跳过造成假绿
+            # 2026-12-11 小欧 整改: 解析失败计失败, 不再静默跳过造成假绿
             errors.append(f"unparseable: {path.relative_to(BACKEND_ROOT)}: {exc}")
             continue
         aliases = _collect_aliases(tree)
@@ -248,7 +248,7 @@ def check_config_registry(
     for key in sorted(registry_keys - template_keys - set(TEMPLATE_EXEMPTIONS)):
         failures.append(f"registry key missing from template: {key}")
     # 真实配置缺键走 registry/常量缺省是合法态(本机未落盘而已), 降为告警;
-    # 2026-12-11 小欧 三堂会审整改: 不再用 40+ 豁免清单掩盖, 仅旧键残留仍计失败(迁移门禁)
+    # 2026-12-11 小欧 整改: 不再用 40+ 豁免清单掩盖, 仅旧键残留仍计失败(迁移门禁)
     for key in sorted(registry_keys - real_keys):
         warnings.append(f"registry key absent from real config (default applies): {key}")
     for key in sorted(template_keys - registry_keys - set(TEMPLATE_EXEMPTIONS)):

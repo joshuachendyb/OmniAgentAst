@@ -10,7 +10,7 @@
 #   2026-12-11 小欧 reasoning done 兜底对齐 opencode onReasoningDone: reasoning_text.done/reasoning_summary_text.done/reasoning.done 整段仅全程无推理增量时入推理通道, 补 reasoning.delta 别名增量 — 小欧 2026-12-11
 #   2026-12-11 小欧 逐 item 去重(Bug A/B/C/D/E 整治): 文本/推理增量与整段标记改按 item_id 分桶(原全局布尔致 done-only 三连发、多 message 后段丢失、completed 只取首条), 多 part 文本全段拼接 — 小欧 2026-12-11
 #   2026-12-11 小欧 终态与保真补齐: refusal 归一为正文、message phase 帧透传(回放仍不带 phase 防 muse 拒)、sidecar 带 reasoning_text 内容并用流式摘要补全、usage 保留 cached/reasoning 明细、failed 状态 meta.error_message 供消费侧抛错 — 小欧 2026-12-11
-#   2026-12-11 小欧 三堂会审整改: 分桶键升级 item+output/content/summary 索引并增整段对账后缀补发(多 part/缺 id 混合形态不丢不重)、删无消费的 phase 透传与帧内 phase 字段、非字符串文本守卫、usage 明细非 dict 守卫、失败错误三要素(code/type)透传供分类器判可重试 — 小欧 2026-12-11
+#   2026-12-11 小欧 整改: 分桶键升级 item+output/content/summary 索引并增整段对账后缀补发(多 part/缺 id 混合形态不丢不重)、删无消费的 phase 透传与帧内 phase 字段、非字符串文本守卫、usage 明细非 dict 守卫、失败错误三要素(code/type)透传供分类器判可重试 — 小欧 2026-12-11
 #   2026-12-11 小欧 提交后复审: 推理整段有索引对账候选取同 item 同 part 全部 kind 累积, 修 delta/done kind 漂移致整段重发(探针 S1/S2 实测复现, summary/text 内容相同即已送达) — 小欧 2026-12-11
 
 import json
@@ -124,7 +124,7 @@ def _chat_frame(delta: Dict, *, finish_reason: Optional[str] = None,
 
 
 def _unsent_suffix(full: str, candidates) -> str:
-    """整段快照相对已送达累积文本的未送达后缀: 快照以某累积为前缀→补差段; 快照已被累积包含→""(已送达); 否则整段 — 小欧 2026-12-11 三堂会审"""
+    """整段快照相对已送达累积文本的未送达后缀: 快照以某累积为前缀→补差段; 快照已被累积包含→""(已送达); 否则整段 — 小欧 2026-12-11"""
     _best = ""
     for _c in candidates:
         if _c and full.startswith(_c) and len(_c) > len(_best):
@@ -141,7 +141,7 @@ class _DeltaFoldState:
     """responses 流 chat delta 折叠状态(逐 part 文本/推理去重表/工具建档表/参数去重集) — 小欧 2026-09-24 v3.7.1
     函数化(主循环瘦身): 集中承载逐帧 emit 的去重状态, 供 _fold_emit_delta 单点读写。
     2026-12-11 改逐 item 分桶: 原全局布尔标记跨 message 污染(后一 message done 整段被误丢)且整段发出不置位致三连发, 改按 item_id 分桶对齐 opencode 逐 item 去重。
-    2026-12-11 三堂会审再升级: 分桶键改 (item 桶, part_index); part_index 缺失时回落 item 桶、item 亦缺失时回落匿名桶 "" 并以累积文本对账兜底 id 缺失混合形态; text_joined/reasoning_joined 供整段快照只补未送达后缀 — 小欧 2026-12-11"""
+    2026-12-11 再升级: 分桶键改 (item 桶, part_index); part_index 缺失时回落 item 桶、item 亦缺失时回落匿名桶 "" 并以累积文本对账兜底 id 缺失混合形态; text_joined/reasoning_joined 供整段快照只补未送达后缀 — 小欧 2026-12-11"""
 
     __slots__ = ("text_delta_parts", "text_full_parts", "text_acc", "text_joined",
                  "reasoning_delta_parts", "reasoning_full_parts", "reasoning_acc",
@@ -176,7 +176,7 @@ class _DeltaFoldState:
 
 
 def _part_index(data: Dict) -> str:
-    """事件 part 定位键(output_index:content_index:summary_index, 三者皆缺 → "") — 小欧 2026-12-11 三堂会审: 同 item 多 part 靠它分桶, 全缺时回落 item 桶由累积对账兜底。"""
+    """事件 part 定位键(output_index:content_index:summary_index, 三者皆缺 → "") — 小欧 2026-12-11: 同 item 多 part 靠它分桶, 全缺时回落 item 桶由累积对账兜底。"""
     if not any(_k in data for _k in ("output_index", "content_index", "summary_index")):
         return ""
     return ":".join(str(data.get(_k, "")) for _k in ("output_index", "content_index", "summary_index"))

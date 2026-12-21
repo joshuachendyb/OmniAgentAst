@@ -1,5 +1,7 @@
 // 编辑历史: 2026-11-18 小欧 - 历史页批量清理弹窗: 预览→确认两段式, 在跑任务跳过提示,
 //   天数可选 7/10/30/90 默认 30, 执行后回调清理 Store 与刷新列表 — 小欧-2026-11-18
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 历史页浮层尺寸归拢(值零变化, 12-19), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import { useEffect, useState } from 'react';
 import { Alert, Checkbox, Modal, Select, Spin, Tag, Typography } from 'antd';
 import {

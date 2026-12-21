@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 2026-12-11 小欧 - 文件迁入 promptassets/ 固定目录: _resolve_path 优先新解析点, 根目录旧位置仅作迁移回退并告警 — 小欧-2026-12-11
-# 2026-12-11 小欧 - 三堂会审整改: 删除根目录旧位置回退链(迁移结束), 文件只认 promptassets/, 缺失仍 fail-closed 空清单 — 小欧-2026-12-11
+# 2026-12-11 小欧 - 整改: 删除根目录旧位置回退链(迁移结束), 文件只认 promptassets/, 缺失仍 fail-closed 空清单 — 小欧-2026-12-11
 # 2026-12-12 小欧 - 解码防御: 四处读取改 utf-8-sig 且捕获 UnicodeError(BOM 不再静默空清单, GBK 不再击穿注册期) — 小欧-2026-12-12
 # 2026-12-12 小欧 - deny 侧收口: 基线不可读/解码失败/无 frontmatter 时 allow 仍空但保留硬编码最小禁令, 分类/具名禁令不再同步清空(fail-open) — 小欧-2026-12-12
 # 2026-12-12 小欧 - 配置键随设置页归组迁移: tuning.subagent.baseline_filename → tool_subagent_baseline_filename(系统组工具小节), 旧键废弃 — 小欧-2026-12-12

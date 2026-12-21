@@ -11,7 +11,7 @@
 # 2026-12-13 小欧 - 注明回放归一日落: 旧平铺帧仅存量兼容, 事件流水按 journal_retention_days(默认7天)清理, 2026-12-20 后旧行已清完须删除旧帧归一分支与 REPLAY_FIELD_RENAMES, 只留新帧白名单直通(保留期被调大则按配置重算删除日) — 小欧-2026-12-13
 # 2026-12-14 小欧 - 回放归一: result/runtime/label 旧帧平铺值逐项包条目; 改名落到事实键的字段回顶层; 顶层 exit_code 收进 result 槽 — 小欧-2026-12-14
 # 2026-12-16 小欧 - 回放 label 旧字符串包成 {text: 条目} 条目表与前端读口对齐(原少包一层致回放期标题丢失); _entry 复用 plain 单口并补类型 — 小欧-2026-12-16
-# 2026-12-20 小欧 - 三堂会审整改: 旧ended帧回放补二级迁移(_migrate_legacy_secondary按SECONDARY_SCHEMA把旧runtime二级键分区搬入secondary, 幂等); 新帧直通与平铺旧帧两分支共用 — 小欧-2026-12-20
+# 2026-12-20 小欧 - 整改: 旧ended帧回放补二级迁移(_migrate_legacy_secondary按SECONDARY_SCHEMA把旧runtime二级键分区搬入secondary, 幂等); 新帧直通与平铺旧帧两分支共用 — 小欧-2026-12-20
 import json
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple

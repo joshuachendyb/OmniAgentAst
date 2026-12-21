@@ -1,5 +1,7 @@
 // 编辑历史: 2026-12-03 小欧 - 新建: 记忆条目编辑弹窗(标题/正文/主题), 提交走 revise 候选制修正,
 //   成功/失败文案由父组件按后端 change_type/reason 如实提示, 弹窗只负责收集字段与校验非空。
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 记忆页浮层尺寸归拢(值零变化, 12-19), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { useEffect } from 'react';
 import { Form, Input, Modal } from 'antd';
 import { MEMORY_POPOVER } from '@/features/memory/constants/memoryPopoverSizes';

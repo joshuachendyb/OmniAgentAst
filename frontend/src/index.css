@@ -56,7 +56,7 @@
  *   (实测首行时间戳跑到屏幕外); 两处调用方都已关箭头, 不存在"箭头指按钮"的横向约束 — 小欧-2026-11-18 */
 /* 编辑历史: 2026-12-19 小欧 - 全局 toast(message)位置/宽度规范: 新增 --toast-top/--toast-max-w 两令牌 + .ant-message 覆盖,
  *   统一错误/警告提示弹出框距顶 24px、最大宽 480px(与中档浮层同宽, 长文案不撑满视口) — 小欧-2026-12-19 */
-/* 编辑历史: 2026-12-19 小欧 - 三堂会审整改 toast 覆盖: 选择器加 body 前缀提特异性(antd cssinjs 后注入, 同特异性平局会输)、
+/* 编辑历史: 2026-12-19 小欧 - 整改 toast 覆盖: 选择器加 body 前缀提特异性(antd cssinjs 后注入, 同特异性平局会输)、
  *   padding 目标由 notice 改 wrapper(antd padding 在 wrapper 上, 误打 notice 会叠双层)、变量加兜底值 — 小欧-2026-12-19 */
 /* 编辑历史: 2026-12-19 小欧 - toast 覆盖全量变量化: wrapper 去 text-align 改 content 左对齐(居中卡片内文本左对齐); top/最大宽/背景/边框/圆角/双层阴影/文字色/字号/行高/两层 padding/图标 margin 与字号/四档图标色全部改消费 --toast-* 变量(去 fallback, 值由 main.tsx 注入, 唯一真源 stepStyles); 覆盖清单注释改如实列举被覆盖项与沿用 antd 的继承项 — 小欧-2026-12-19 */
 :root {

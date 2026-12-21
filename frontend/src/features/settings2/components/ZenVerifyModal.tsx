@@ -14,6 +14,8 @@
 
 //   2026-11-09 小欧 - 删未使用的 FontWeight/settingsModalWidth import（归一 SettingsModal 后遗留）— 小欧-2026-11-09
 //   2026-11-09 小欧 - 删两路分歧提示里被 padding 简写覆盖的死声明 paddingLeft — 小欧-2026-11-09
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 全站 panel-scroll 滚动容器与色板调深收口波及(12-12 系列), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { useEffect, useState } from 'react';
 import { Button, Divider, Empty, Tag } from 'antd';
 import { SettingsModal } from '@/theme/SettingsModal'; // 2026-10-10 小欧: 2个只读弹窗归一到设置页壳

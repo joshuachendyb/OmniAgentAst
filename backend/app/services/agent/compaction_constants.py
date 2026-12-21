@@ -65,10 +65,10 @@
                         之后, 值写成 SPLIT_TURN_MAX_ASSISTANT_CHARS // 8(禁写死 500)——上游门限一调, 保首随之等比;
                         头注边界同步订正(去掉已迁出的 CHARS_PER_TOKEN / 已删的 MAX_CONTEXT_TOKENS/MAX_CONTEXT_RATIO)。
                         — 小欧-2026-10-31
-  2026-12-12 小欧 TRIM_TRIGGER_RATIO 缺省 0.8→0.5(北京老陈裁定, 与 registry 默认 tuning.trim.trigger_ratio 同值; 范围下限同步放至 0.01) — 小欧-2026-12-12
-  2026-12-12 小欧 三堂会审删除 C3/T1 预留死常量组(TRIGGER_T1_RATIO/TRIGGER_T3_RATIO/TRIM_TARGET_RATIO/KEEP_TAIL_ROUNDS, 全仓零消费) — 小欧-2026-12-12
-  2026-12-12 小欧 COOLDOWN_ROUNDS 缺省 2→5(北京老陈裁定, 与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
-  2026-12-12 小欧 TRIM_TRIGGER_RATIO 缺省 0.5→0.7(北京老陈裁定, 与 registry 默认同值; 对齐行业 60-80% 触发区间) — 小欧-2026-12-12
+  2026-12-12 小欧 TRIM_TRIGGER_RATIO 缺省 0.8→0.5(与 registry 默认 tuning.trim.trigger_ratio 同值; 范围下限同步放至 0.01) — 小欧-2026-12-12
+  2026-12-12 小欧 删除 C3/T1 预留死常量组(TRIGGER_T1_RATIO/TRIGGER_T3_RATIO/TRIM_TARGET_RATIO/KEEP_TAIL_ROUNDS, 全仓零消费) — 小欧-2026-12-12
+  2026-12-12 小欧 COOLDOWN_ROUNDS 缺省 2→5(与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
+  2026-12-12 小欧 TRIM_TRIGGER_RATIO 缺省 0.5→0.7(与 registry 默认同值; 对齐行业 60-80% 触发区间) — 小欧-2026-12-12
   2026-12-12 小欧 新增 TRIM_TRIGGER_MAX_TOKENS(=100000): 大窗口模型(1M/4M)触发线与出口封顶, 可由 tuning.trim.trigger_max_tokens 覆盖(范围 10000-1000000) — 小欧-2026-12-12
   2026-12-14 小欧 SUMMARY_FEED_MAX_CHARS 改名 SUMMARY_TOOL_CONTENT_MAX_CHARS (值不变、配置键不变); 新增 SUMMARY_PREFIX_PREVIOUS/CURRENT 摘要来源前缀常量自 start_step 迁入单一真源 — 小欧-2026-12-14
   2026-12-15 小欧 摘要来源标签改独占一行收尾(北京老陈定): SUMMARY_PREFIX_PREVIOUS/CURRENT 改以冒号空格加换行收尾(标签一行、正文下一行顶格), 渲染形态与旧常量加换行一致
@@ -91,7 +91,7 @@ START_LIMIT_RATIO = 0.5
 #       ② 裁剪出口队列预算=预算×系数²(二次方), 队列只能用此预算
 #       与裁剪预算同源单口径 — 小欧 2026-10-25
 #       2026-12-12 小欧: 大窗口下①与出口再取 100K 封顶(见 TRIM_TRIGGER_MAX_TOKENS), ②式本身不变。
-TRIM_TRIGGER_RATIO = 0.7  # 2026-12-12 小欧 - 缺省 0.8→0.5→0.7(北京老陈裁定, 与 registry 默认同值; 对齐行业 60-80% 区间) — 小欧-2026-12-12
+TRIM_TRIGGER_RATIO = 0.7  # 2026-12-12 小欧 - 缺省 0.8→0.5→0.7(与 registry 默认同值; 对齐行业 60-80% 区间) — 小欧-2026-12-12
 # 意义: loop 触发线上限(token) — 大窗口模型(1M/4M 级)下触发线不再随窗口等比放大, 有效触发线 = min(基准×系数, 本值)。
 # 依据: 北京老陈 2026-12-12 定案; 超过约 100K 后继续放大的长上下文对推理收益有限, 早裁更省。
 # 可选范围: 由 tuning.trim.trigger_max_tokens 覆盖, 设置页范围 10000-1000000, 缺省 100000。
@@ -105,8 +105,8 @@ TOOLS_TOKEN_RESERVE = 30000
 # 意义: loop 裁剪"最近 N 个 FC 工具轮硬保护"轮数(北京老陈 2026-10-25 定案): 最近 N 个工具轮
 #   (assistant(tool_calls)+其全部 tool 结果) 不进裁剪列表, 第 N+1 轮起才允许按 token 预算裁;
 #   防 loop 进行中裁掉当前推理的直接上下文(上一步调了什么/得到什么)致推理断裂, 亦防裁剪抖动。
-#   配置 tuning.trim.keep_recent_rounds, 取值范围 5-20, 默认 10(2026-12-12 北京老陈裁定 5→10, 对齐逐字保留尾部实证结论)。 — 小欧 2026-10-25
-KEEP_RECENT_ROUNDS = 10  # 2026-12-12 小欧 - 缺省 5→10(北京老陈裁定, 与 registry 默认同值) — 小欧-2026-12-12
+#   配置 tuning.trim.keep_recent_rounds, 取值范围 5-20, 默认 10(2026-12-12 缺省 5→10, 对齐逐字保留尾部实证结论)。 — 小欧 2026-10-25
+KEEP_RECENT_ROUNDS = 10  # 2026-12-12 小欧 - 缺省 5→10(与 registry 默认同值) — 小欧-2026-12-12
 # 2026-10-31 小欧 CHARS_PER_TOKEN 迁出本文件(北京老陈令): 该系数是 token 估算的换算底数,
 #   定义位置必须与估算代码同址 → 现唯一定义在 agent_utils.py 的 estimate_tokens 正上方;
 #   消费方(message_builder / compaction.prune / refs.limits)一律从 agent_utils 导入, 本文件不再定义。
@@ -120,7 +120,7 @@ TEMP_HISTORY_CHAR_LIMIT = 50000
 START_COMPACTION_ENABLED = True
 
 # ---- C3/T1 预留触发比组已整体删除 ———————————————————————————
-# 2026-12-12 小欧 三堂会审删除: TRIGGER_T1_RATIO/TRIGGER_T3_RATIO/TRIM_TARGET_RATIO/KEEP_TAIL_ROUNDS 全仓零消费方(仅定义与注释), 连带本块说明一并清除 — 小欧-2026-12-12
+# 2026-12-12 小欧 - 删除: TRIGGER_T1_RATIO/TRIGGER_T3_RATIO/TRIM_TARGET_RATIO/KEEP_TAIL_ROUNDS 全仓零消费方(仅定义与注释), 连带本块说明一并清除 — 小欧-2026-12-12
 
 # ---- 剪枝(C3/Prune) ———————————————————————————————
 # 意义: PRUNE_MINIMUM_TOKENS/剪枝至少需释放的 token, 不足则跳过防抖动; PRUNE_PROTECT_TOKENS/保护近期工具输出细节阈值。
@@ -191,7 +191,7 @@ SUMMARY_PRUNE_TOOL_OUTPUT = True  # 默认开(北京老陈 2026-10-07 裁定接�
 
 # ---- 冷却(Cooldown) ——————————————————————————————
 # 意义: COOLDOWN_ROUNDS/压缩后冷却轮次, 防连续轮次反复压缩抖动(尤其 C4 每次 1 次 LLM 调用)。
-# 默认值依据: 2 轮冷却足以避开连续触发又不延迟过度(14.9.6 K2)。2026-12-12 小欧 - 缺省 2→5(北京老陈裁定, 与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
+# 默认值依据: 2 轮冷却足以避开连续触发又不延迟过度(14.9.6 K2)。2026-12-12 小欧 - 缺省 2→5(与 registry 默认 tuning.trim.cooldown_rounds 同步) — 小欧-2026-12-12
 # 可选范围: 0=每次评估不冷却, 越大越保守(降 LLM 成本但压缩滞后); 建议 1~5。
 COOLDOWN_ROUNDS = 5  # 压缩后冷却轮次(防连续轮次反复压缩抖动, 尤其 C4 每次 1 次 LLM 调用, 14.9.6 K2) — 小欧-2026-12-12
 

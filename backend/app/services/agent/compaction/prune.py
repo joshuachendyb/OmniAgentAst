@@ -6,7 +6,7 @@
 #                        t1_compress_observations 实现为通用字符串级摘要兜底(去 per-tool 模板过度设计,
 #                        14.9.6 明示 t1_reuse_summary 强推荐替代逐工具模板; 本版为无 _summary 时的兜底)
 #   2026-08-17 小健 补全: 各函数 docstring 补全适用场景/使用方法/前置条件/输入输出, 常量注释补意义/依据/可选范围
-#                        (043ed9c54, 对齐老陈函数名符其实要求), 并清除模块头残留措辞
+#                        (对齐函数名符其实要求), 并清除模块头残留措辞
 #   2026-08-17 小健 改名: 8 函数名符其实——prune_tool_outputs→clear_tool_outputs, t1_reuse_summary→use_tool_summary,
 #                        t1_compress_observations→compress_long_tool_output, value_first_prune→keep_valuable_messages;
 #                        模块级注释/函数关系/设计文档引用同步, 编辑历史保留原名(历史事实)
@@ -216,7 +216,7 @@ def compress_long_tool_output(messages: List[Dict],
 
     设计文档: compress_long_tool_output Tool-Summary + 14.9.6 C2——不依赖工具层 stash 的 `_summary`,
     直接用内容首段+尾段+中略字数生成"一行摘要"(零 per-tool 模板, 去 14.7 指出的过度设计)。
-    2026-12-16 小欧 - 保尾理由: 报错堆栈/最终状态常在尾部, 只保首段的旧摘要会丢结论([25] 实测三方法均丢 AssertionError); 短文本头尾重叠会反向膨胀, 跳过不压。
+    2026-12-16 小欧 - 保尾理由: 报错堆栈/最终状态常在尾部, 只保首段的旧摘要会丢结论(实测三方法均丢 AssertionError); 短文本头尾重叠会反向膨胀, 跳过不压。
     """
     # 缺省门槛读配置(设置页可调, 非法值回落常量; 显式传参的调用方不受此键影响) — 小欧-2026-12-16
     if min_release is None:

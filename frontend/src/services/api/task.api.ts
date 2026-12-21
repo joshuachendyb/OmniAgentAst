@@ -36,7 +36,7 @@
 // 编辑历史: 2026-12-16 小欧 - 后台任务契约改条目表(BgTaskField/BgTaskEntries)与两槽 payload(runtime/result); 会话任务集合键 items/count; 新增 cancelBgTask
 // 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): BgTaskRuntimePayloadDelegate增llm_call_count, BgTaskSecondaryRuntimeDelegate删该字段(二级runtime收敛三键) — 小欧-2026-12-20
 // 编辑历史: 2026-12-21 小欧 - 三级落地: 新增BgTaskTertiaryPayload/Ref/Runtime类型与三槽挂载, 新增getExecutionSteps全量步读取口(右侧500宽弹窗数据源) — 小欧-2026-12-21
-// 编辑历史: 2026-12-21 小欧 - 三堂会审整改P1: 删上行重复封装(端点直返非信封, 与既有executionApi.getTaskSteps同口重复且形状误判), 弹窗改复用既有读取口 — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - 整改: 删上行重复封装(端点直返非信封, 与既有executionApi.getTaskSteps同口重复且形状误判), 弹窗改复用既有读取口 — 小欧-2026-12-21
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 

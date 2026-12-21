@@ -143,12 +143,12 @@
 # 2026-12-14 小欧 - strip_history_msgs 迁入 compaction.assembler 单源(本模块改 import 复用, 逻辑原样; 上方 2026-10-30 历史行中的迁入注记回滚还原, 本行补登)。
 # 2026-12-14 小欧 - 公开化改名同步: strip_history_msgs→normalize_persisted_messages, _strip_summary_labels→assembler.remove_leading_summary_source_labels (前缀常量迁 compaction_constants 并保留 re-export), 两个摘要生成函数/估算函数/阈值函数/保护轮数函数同步改名 (名副其实, 逻辑不变)
 # 2026-12-14 小欧 - remove_leading_summary_source_labels 调用改自 compaction.summary, get_protected_rounds_from_config 调用改自 agent_utils (函数迁域同步, 本行补登)
-# 2026-12-14 小欧 - P3-4/P3-1/P2-1 整改: get_protected 惰性导入提顶层(agent_utils 叶子无环); 现行注释旧域 split_turn/assembler 改现行落点 agent_utils/summary; normalize「start/final 共用」订正为现行唯一消费者=start(final 压缩未落码, 设计见[26]), 逻辑不变
-# 2026-12-14 小欧 - 三审整改: _assemble_anchor_delta docstring 阈值函数参数称 (ctx) 改现行 context_window_tokens, 逻辑不变
-# 2026-12-15 小欧 - 头部历史三段条目按日期挪位 (2026-10-07 修复条、2026-10-08 裁定条、2026-10-25 降级条各归其时序位置, 内容原样保留)
+# 2026-12-14 小欧 - 整改: get_protected 惰性导入提顶层(agent_utils 叶子无环); 现行注释旧域 split_turn/assembler 改现行落点 agent_utils/summary; normalize「start/final 共用」订正为现行唯一消费者=start(final 压缩未落码, 落点见现行域), 逻辑不变
+# 2026-12-14 小欧 - 整改: _assemble_anchor_delta docstring 阈值函数参数称 (ctx) 改现行 context_window_tokens, 逻辑不变
+# 2026-12-15 小欧 - 头部历史三段条目按日期挪位 (2026-10-07 修复条、2026-10-08 口径条、2026-10-25 降级条各归其时序位置, 内容原样保留)
 # 2026-12-15 小欧 - 头部历史归位续: 2026-10-19 摘要进度播报条自 2026-10-08 与 2026-10-12 之间移至 2026-10-14 与 2026-10-24 之间 (内容原样保留)
 # 2026-12-15 小欧 - 摘要标签格式改常量自带换行收尾(北京老陈定): _prefix_summary 不再额外加换行, 两标签渲染形态不变(标签一行、正文下一行顶格)
-# 2026-12-16 小欧 - 变量命名三审归一(北京老陈令): _apply_injection_facts 写入的压缩前源量属性由 _compressed_source_tokens 改名 _before_compress_tokens(名实对齐: 值是压缩前源量, 原名含compressed与压缩后量混淆), 仅改名零逻辑变更 — 小欧-2026-12-16
+# 2026-12-16 小欧 - 变量命名归一(北京老陈令): _apply_injection_facts 写入的压缩前源量属性由 _compressed_source_tokens 改名 _before_compress_tokens(名实对齐: 值是压缩前源量, 原名含compressed与压缩后量混淆), 仅改名零逻辑变更 — 小欧-2026-12-16
 # 2026-12-20 小欧 - 文档口径同步: 头部链路描述的历史取数入口由 agent_runner._build_history_context 改为 history_loader.build_history_context(函数已归位 chat 层), 逻辑不变
 """
 start_step — start 任务输入装配完整过程(单一模块, 一个入口)
@@ -180,7 +180,7 @@ from app.services.agent.agent_utils import (
     get_protected_rounds_from_config,  # 2026-12-14 小欧迁域在案: 保护轮数配置取值唯一真源(agent_utils)
 )
 from app.services.agent.compaction.assembler import (
-    normalize_persisted_messages,  # 2026-12-14 小欧: 剥离归一自本模块迁出, 现行唯一消费者=start 路径(final 压缩未落码, 设计见[26])
+    normalize_persisted_messages,  # 2026-12-14 小欧: 剥离归一自本模块迁出, 现行唯一消费者=start 路径(final 压缩未落码, 落点见现行域)
 )
 from app.services.agent.compaction.summary import remove_leading_summary_source_labels
 from app.services.agent.compaction_constants import (

@@ -3,7 +3,7 @@
 // 编辑历史: 2026-12-19 小欧 - 镜像改为消费生成物 bgTaskContract.generated.ts(真源后端常量, 脚本 gen-bg-task-contract.py),
 //   本文件不再手写键表, 只留运行期对账逻辑与采样器行为备注 — 小欧-2026-12-19
 // 编辑历史: 2026-12-20 小欧 - delegate 一级 runtime 收敛为 status: artifacts 移出可选键, 新增二级 runtime/result 对账
-// 编辑历史: 2026-12-20 小欧 - 三堂会审整改: checkSecondary改按kind查生成表(删delegate硬编码早退), 二级result可选键改显式表(artifacts无产出省略的采样器行为单点声明) — 小欧-2026-12-20
+// 编辑历史: 2026-12-20 小欧 - 整改: checkSecondary改按kind查生成表(删delegate硬编码早退), 二级result可选键改显式表(artifacts无产出省略的采样器行为单点声明) — 小欧-2026-12-20
 // 编辑历史: 2026-12-21 小欧 - 三级对账: checkSecondary抽通用checkSlotEntries供二/三级runtime/result四口共用, 新增checkTertiaryRuntime/Result(三级result可选键final_summary单点声明) — 小欧-2026-12-21
 
 /**

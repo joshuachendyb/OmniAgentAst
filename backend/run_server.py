@@ -78,6 +78,8 @@
 #     授权边界与提示词静默降级; 与 OmniAgent.md 同按 mtime 刷新, 保留用户改过的更新版本。
 #   2026-11-29 小欧 - _deploy_resources 增部署 CloseOmniAgent.bat: 停服兜底脚本随包进 _internal/,
 #     启动期部署到 exe 同级供双击一键停服; 与 OmniAgent.md 同按 mtime 刷新, 保留用户改过的端口配置。
+#   2026-12-21 小欧 - 补登近10天变更条目: 删根目录旧位置回退链(12-11), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 # ============================================================================
 import argparse
 import shutil
@@ -223,7 +225,7 @@ def _deploy_resources(base: Path) -> None:
     _deploy_one(src_base / "config.yaml.example", base / "config.yaml.example", "config.yaml.example")
     # OmniAgent.md — 项目规则文件注入 System Prompt; 缺失时程序只建空文件 → 规则不生效
     _deploy_one(src_base / "OmniAgent.md", base / "OmniAgent.md", "OmniAgent.md")
-    # 子Agent边界主文件在 promptassets/(下方部署块), 根目录旧副本已于三堂会审整改删除 — 小欧 2026-12-11
+    # 子Agent边界主文件在 promptassets/(下方部署块), 根目录旧副本已删除 — 小欧 2026-12-11
     # promptassets/ — 摘要模板与子Agent边界固定目录; 逐文件按 mtime 刷, 保留用户改动 — 小欧 2026-12-11
     _src_pa = src_base / "promptassets"
     if _src_pa.is_dir():

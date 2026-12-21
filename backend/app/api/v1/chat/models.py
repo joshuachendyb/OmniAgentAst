@@ -26,7 +26,7 @@
 # 2026-12-18 小欧 - 订正 BgTaskPayload 与 delegate 子模型三处描述(两端点 result 可见性、artifacts/current 缺省口径; 仅注释与字段描述, 模型不变) — 小欧-2026-12-18
 # 2026-12-20 小欧 - 二级主槽: delegate 一级 runtime 收敛为 status, 新增 BgTaskDelegateSecondaryRuntime 与 BgTaskSecondary{runtime,result};
 #   BgTaskPayload/BgTaskItem 并列 secondary; 字段集与 SECONDARY_SCHEMA 导入期断言守恒
-# 2026-12-20 小欧 - 三堂会审整改: 删恒真断言(派生表与schema自比)改BgTaskSecondary字段集断言并移除无用导入; 订正两槽过期描述为三槽 — 小欧-2026-12-20
+# 2026-12-20 小欧 - 整改: 删恒真断言(派生表与schema自比)改BgTaskSecondary字段集断言并移除无用导入; 订正两槽过期描述为三槽 — 小欧-2026-12-20
 # 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): BgTaskDelegatePayload增llm_call_count(与status并列一级runtime), BgTaskDelegateSecondaryRuntime删该字段(二级runtime收敛三键) — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级落地: 新增BgTaskTertiary{runtime,result,ref}与最新步/定位符子模型, BgTaskPayload/BgTaskItem并列tertiary(快照只带ref), 字段集与TERTIARY_SCHEMA导入期断言守恒 — 小欧-2026-12-21
 # 2026-12-21 小欧 - _payload_by_kind收口: 子槽归属改按SECONDARY_SCHEMA/TERTIARY_SCHEMA登记派生, 子模型改单点注册表查取(删散落kind=="delegate"硬编码, 新kind登记schema+注册表一处补齐) — 小欧-2026-12-21

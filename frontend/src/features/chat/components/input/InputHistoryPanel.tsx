@@ -5,6 +5,8 @@
 //   仓库令牌化约定); PANEL_W/PANEL_MAX_H 补来源注释, 避免下一个人以为是随手写的数字
 // 2026-11-13 商量 - 间距归一: 标题与条目、分组之间的距离改由父容器 gap 承担(删标题 marginBottom),
 //   条目行高补足改走全站控件刻度 CONTROL_HEIGHT_SM — 商量-2026-11-13
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 浮层尺寸常量收口与按页改名(值零变化, 12-19 系列), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { useEffect, useState } from 'react';
 import { Button, Empty, Popover, Space } from 'antd';
 import { HistoryOutlined } from '@ant-design/icons';

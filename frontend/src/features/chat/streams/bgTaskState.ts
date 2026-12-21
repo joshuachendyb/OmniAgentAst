@@ -2,7 +2,7 @@
 // 编辑历史: 2026-12-16 小欧 - 新增载荷条目读口(entryValue/entryText/entriesText/entriesRows): label/result/runtime 均为后端组装的条目表, 前端只按序渲染 name+value, 零映射零猜测 — 小欧-2026-12-16
 // 编辑历史: 2026-12-16 小欧 - entriesEqual 改名+值深比判等(原只比值文本, name 变更与 1/"1" 型异值漏判); labelEntries 删字符串死分支(后端回放归一单源包表, 前端不再双读) — 小欧-2026-12-16
 // 编辑历史: 2026-12-17 小欧 - 新增 bgTaskBadgeColor: 序号角标(白字小号)底色唯一真源, 用胶囊深档令牌保白字对比, 随状态分档不再恒蓝 — 小欧-2026-12-17
-// 编辑历史: 2026-12-17 小欧 - 会审整改M2: bgTaskBadgeColor 内部终态/暂停优先于 stale(与 isEffectiveStale 同口径, 防调用方裸传 stale 误显失联色); 调用方失联口径统一收口 isEffectiveStale — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 整改: bgTaskBadgeColor 内部终态/暂停优先于 stale(与 isEffectiveStale 同口径, 防调用方裸传 stale 误显失联色); 调用方失联口径统一收口 isEffectiveStale — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 新鲜度档位单源 freshTierOf + 锚点 bgTaskFreshAnchorMs(图标与序号角标同档); bgTaskBadgeColor 增 critical 档取 WARNING(白字 8.25:1), 消除迟滞蓝紫块配蓝号角标 — 小欧-2026-12-17
 import { Colors } from '@/utils/stepStyles'; // 2026-12-17 小欧 - 修正相对路径错误(原 './stepStyles' 指向不存在的 streams/stepStyles, 构建必炸)
 import type { BgTaskEntries, BgTaskField } from '@/services/api/task.api';

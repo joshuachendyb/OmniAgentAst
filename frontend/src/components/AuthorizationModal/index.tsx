@@ -117,6 +117,8 @@
 // 编辑历史: 2026-11-27 小欧 - AuthorizationRequest 增 trustScope(后端授权目录真值): 操作范围行优先直接显示,
 //   仅无路径确认回退 truncateDir; 原对已是目录的 trustPath 再剥末段会显示成上一级 — 小欧-2026-11-27
 // 编辑历史: 2026-11-27 小欧 - 增 trustPaths: 一条命令多目标时逐行列出全部授权目录, 用户只点一次全授 — 小欧-2026-11-27
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 全站 panel-scroll 滚动容器与色板调深收口波及(12-12 系列), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React from 'react';
 import { Button, Checkbox } from 'antd';
 import {

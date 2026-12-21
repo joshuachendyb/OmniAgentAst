@@ -14,6 +14,8 @@
 // 编辑历史: 2026-10-11 01:44:36 小欧 - 后果块缩进值列成组, 说明行加下边框分层(说明行与变更组同左边距同灰度会糊成一块) — 小欧-2026-10-11
 // 编辑历史: 2026-11-29 商量 - 弹窗根挂 thin-switch 类: 开关瘦扁规格按作用域类承载后, portal 内 switch 不再被后代选择器覆盖,
 //   故把类挂到 Modal rootClassName, 弹窗内开关与设置页/通知面板保持同一规格 — 商量-2026-11-29
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 全站 panel-scroll 滚动容器与色板调深收口波及(12-12 系列), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import type { CSSProperties, ReactNode } from 'react';
 import { Modal } from 'antd';
 import type { ButtonProps } from 'antd';

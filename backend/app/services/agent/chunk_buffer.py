@@ -11,7 +11,7 @@ ChunkBuffer — chunk拼接、阈值检测、flush管理 — 小沈 2026-05-25
 # 【3.9修复 北京老陈 2026-05-31】阈值统一从constants.py读取
 # 2026-09-22 小欧 - constants.py 配置化迁移：import 改别名 + __init__ 默认值改读 tuning 配置
 # 2026-09-23 小欧 - 删死链 should_promote/max_consecutive（历史接口全仓零调用，tuning.agent.max_consecutive_chunks 配置同步删除）; __init__ 仅保留 max_chunks_before_stop
-# 2026-12-12 小欧 - 设置项 tuning.agent.max_chunks_without_promote 废弃(名不副实且正常路径永不触发, 见三堂会审): 直读代码常量 MAX_CHUNKS_BEFORE_STOP, 行为与原缺省一致 — 小欧-2026-12-12
+# 2026-12-12 小欧 - 设置项 tuning.agent.max_chunks_without_promote 废弃(名不副实且正常路径永不触发): 直读代码常量 MAX_CHUNKS_BEFORE_STOP, 行为与原缺省一致 — 小欧-2026-12-12
 from app.constants import MAX_CHUNKS_BEFORE_STOP
 
 

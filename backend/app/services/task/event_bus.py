@@ -22,7 +22,7 @@
 # 2026-12-13 小欧 - publish_for_task 形参 payload 改名 extra(实际语义=并入 data 顶层的额外键, HITL 传 {"payload":{...}} 得内容子槽), 消形参名与内容子槽撞义 — 小欧-2026-12-13
 # 2026-12-14 小欧 - 信封校验: 事实键须齐全且不超事实+控制面键(心跳可带 hb_seq); task_ended payload 严格 result/runtime 两槽并校验条目表, 心跳 payload 只允许 runtime
 # 2026-12-19 小欧 - 信封校验补 started/status_changed 槽白名单: started payload 只允许 label 且须为条目表, status_changed payload 必须为空(前端不消费); 原只有 ended/心跳受槽校验, 契约宽于消费面即漂移入口
-# 2026-12-20 小欧 - 三堂会审整改: 二级槽执法改精确键集(secondary 在场时子槽须逐字齐全, 与Hub恒形产出面同口径, 杜绝空槽/缺子槽宽松帧) — 小欧-2026-12-20
+# 2026-12-20 小欧 - 整改: 二级槽执法改精确键集(secondary 在场时子槽须逐字齐全, 与Hub恒形产出面同口径, 杜绝空槽/缺子槽宽松帧) — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级槽执法: started允许tertiary{ref定位符}、心跳允许tertiary{runtime}、终态允许tertiary{result}, 子槽键集精确校验与二级同口径 — 小欧-2026-12-21
 # 2026-12-21 小欧 - started三级ref补kind执法: 按data.kind查TERTIARY_REF_PROVIDERS(无登记拒发/provider不符拒发), 与心跳/终态同口径; 心跳子槽键集改按schema槽声明派生(无runtime槽的kind拒发) — 小欧-2026-12-21
 """

@@ -335,7 +335,7 @@ S1: execute_shell_command — 执行Shell命令（引擎版）— 小欧 2026-07
 
 # 2026-12-13 小欧 - 再订正: UTF8 模式下 (False) 同样返 utf-8(不取 ANSI), 上述判定有误;
 #   bat 编码改 _bat_encoding() 取 GetOEMCP 真值(cmd 实际代码页), 前台/后台两写入点共用。
-#   三堂会审同步: 顶部 cmd 分支流程图 [入] 行同步为 _bat_encoding(), 与代码一致。
+#   同步: 顶部 cmd 分支流程图 [入] 行同步为 _bat_encoding(), 与代码一致。
 
 
 import locale

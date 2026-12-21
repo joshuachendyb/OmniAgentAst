@@ -29,6 +29,8 @@
 // 编辑历史: 2026-10-14 小欧 - 删本地 formatSize 改用公用 @/utils/format 的 formatBytes（DRY）。
 //   可见变化: ≥10MB 的文件由 "1024.0 MB" 改显 "1.0 GB"（原单位封顶 MB，GB 级会显示成没法读的数字）；<10MB 不变。
 // 编辑历史: 2026-10-22 小欧 - CODE_FONT 硬编码 'Consolas, Menlo, monospace' 收敛到 FontFamily.MONO 令牌(DRY) — 小欧-2026-10-22
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 近10天同批浮层常量收口波及(值零变化), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { useCallback, useMemo, useState } from 'react';
 import { Button, Spin } from 'antd';
 import { FileDoneOutlined, FileTextOutlined } from '@ant-design/icons';

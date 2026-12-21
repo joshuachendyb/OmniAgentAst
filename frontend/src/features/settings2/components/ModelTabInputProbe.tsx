@@ -1,6 +1,8 @@
 // 编辑历史: 2026-11-11 小欧 - 新建：输入能力验证行统一渲染（图片/视频/音频三行合并，自 ModelTabMediaProbe
 //   + ModelTabModalityProbe 吸收归一；差异全部由 inputProbeView 以数据表达，本组件零 kind 分支）— 小欧-2026-11-11
 // 2026-11-11 小欧 - 注释勘误: VerdictBadge caption "输出能力"→"输入能力"(输入验证行结论词) — 小欧-2026-11-11
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 设置页浮层尺寸归拢(值零变化, 12-19), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React from 'react';
 import { Button, Tooltip } from 'antd';
 import { SETTINGS_POPOVER } from '@/features/settings2/constants/settingsPopoverSizes';

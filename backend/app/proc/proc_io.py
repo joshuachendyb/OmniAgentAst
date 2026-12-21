@@ -24,7 +24,7 @@
 
 # 2026-12-13 小欧 - 订正同日自动解码契约破口: stdout/stderr 恢复纯文本(subprocess.run 等价),
 #   元组进 stdout 会让全部 `in`/str 调用方静默失效(阶段五契约测试实证), 属退化非新契约。
-#   三堂会审再订正: verdict 全仓零消费方, 不挂 stdout_verdict/stderr_verdict 属性(YAGNI), _decode_out 直返文本。
+#   再订正: verdict 全仓零消费方, 不挂 stdout_verdict/stderr_verdict 属性(YAGNI), _decode_out 直返文本。
 
 
 """proc_io — 零线程子进程管道 I/O — 小欧 2026-11-04

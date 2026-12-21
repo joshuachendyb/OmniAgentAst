@@ -4,6 +4,8 @@
 // 2026-12-02 21:45:21 小欧 - 溯源区补范围引用(scope_ref): 表格范围列只留 scope 标签, 会话ID 在此完整可见。
 // 2026-12-03 小欧 - 接入编辑: 新增 onEdit 透传 MemoryItemActions, 详情抽屉可直接编辑正文/标题/主题。
 // 2026-12-03 opencode - 接入彻底删除: 新增 onPurge 透传 MemoryItemActions, 详情抽屉可直接物理删除(不可恢复)。
+// 2026-12-21 小欧 - 补登近10天变更条目: 近10天同批浮层常量收口波及(值零变化), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { useEffect, useState } from 'react';
 import { Alert, Drawer, Spin, Tag, Timeline, Typography } from 'antd';
 import type { MemoryAuditEntry, MemoryItem } from '@/services/api/memory.api';

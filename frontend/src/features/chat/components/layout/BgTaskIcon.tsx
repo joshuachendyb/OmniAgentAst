@@ -9,12 +9,12 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 失联口径收口 isEffectiveStale(暂停/终态不算失联); 阶段着色抽 resolvePhaseColor 纯函数; 终态文案改引 BG_STATE_LABEL 单源(与浮层/工具行一致, 删本地副本); 删 void tick 哑表达式与 tooltip 哑值; 删 pointerup 切换(交互归 PillTrigger 统一模型) — 小欧-2026-12-12
 // 编辑历史: 2026-12-16 小欧 - 无障碍文案的 label 经 entriesText 拼接
 // 编辑历史: 2026-12-17 小欧 - 秒拍改档位驱动(useFreshnessTier): 档变才 setState, N 图标不再每秒全量重渲, 暂停/失联/终态直接退订; 失联计时锚点回落 startedAt(与 sweepStale 同口径, 无首拍心跳不再恒显最新鲜); critical 预警改 WARNING 蓝紫、stale 经 tone 单源 ORANGE_RED(与浮层 alert 同色), 两档不再撞色; ICON_CSS 增 bg-icon-exit 淡出动画类(供工具栏终态移除退场) — 小欧-2026-12-17
-// 编辑历史: 2026-12-17 小欧 - 会审整改L4: 新鲜度档位收敛为两档(删 aging 档)——原三档中 aging(0.5~0.85)与 fresh 同色 INFO 视觉无差异属设计冗余, 删档后三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 整改: 新鲜度档位收敛为两档(删 aging 档)——原三档中 aging(0.5~0.85)与 fresh 同色 INFO 视觉无差异属设计冗余, 删档后三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 图标群右锚定故浮层改 bottomRight 向左展开(防最右图标出界); 状态角标 12→14px 提可辨性; 补 :focus-visible 2px 环与全站同规格 — 小强-2026-12-17
-// 编辑历史: 2026-12-17 小强 - 会审整改L5/观察①: 状态角标盒改引 BG_TASK_BADGE_BOX 单源; 浮层方位按图标右缘到视口左缘余量动态选(足则 bottomRight 向左, 否则 bottomLeft, antd autoAdjust 兜底) — 小强-2026-12-17
+// 编辑历史: 2026-12-17 小强 - 整改: 状态角标盒改引 BG_TASK_BADGE_BOX 单源; 浮层方位按图标右缘到视口左缘余量动态选(足则 bottomRight 向左, 否则 bottomLeft, antd autoAdjust 兜底) — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 新鲜度档位/锚点改引 bgTaskState 单源(与序号角标同档); aria-label 摘要上限 80 字截断(防长命令读屏冗长, 全文由浮层承载) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 修正档位重算调用名 tierOf→freshTierOf(单源函数名), 恢复类型检查 — 小欧-2026-12-17
-// 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1/P3/P4: 删本地 FreshTier 类型改引 BgFreshTier 单源; 秒拍机制改订阅 bgTaskState.subscribeFreshTick 共享单源(与工具栏序号角标同拍同相); aria 摘要 80 字改引 ARIA_SUMMARY_MAX 单源 — 小欧-2026-12-17
+// 编辑历史: 2026-12-17 小欧 - 整改: 删本地 FreshTier 类型改引 BgFreshTier 单源; 秒拍机制改订阅 bgTaskState.subscribeFreshTick 共享单源(与工具栏序号角标同拍同相); aria 摘要 80 字改引 ARIA_SUMMARY_MAX 单源 — 小欧-2026-12-17
 // 编辑历史: 2026-12-18 小欧 - 浮层组件改名引用同步 BgHoverPopover → BgBasePopover(按级命名与二级/三级对应) — 小欧-2026-12-18
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽: delegate浮层根宽放宽一档(PILL_CARD_DELEGATE_ROOT_MAX_W), 方位余量阈值与popover根宽同步按kind取 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 三级弹窗分流(北京老陈定案点击开右侧500宽弹窗): 鼠标click归onActivate开弹窗(关antd浮层click触发), 键盘Enter/Space恒切浮层(详细信息经浮层底栏按钮), onOpenTertiary透传浮层 — 小欧-2026-12-21

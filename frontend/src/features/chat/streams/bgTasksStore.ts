@@ -36,15 +36,15 @@
  * 编辑历史: 2026-12-14 小欧 - elapsedS 增加接收时刻 elapsedAt(心跳/拉取/对账三路同口径保留), 供浮层以后端 elapsed_s 为锚校准本地计时; 仅新增字段, 不改既有判变与解包逻辑 — 小欧-2026-12-14
  * 编辑历史: 2026-12-16 小欧 - 载荷两槽条目表: applyRuntimePayload 解包 runtime/result, 逻辑读取取条目 value; label/result 改条目表并参与判等
  * 编辑历史: 2026-12-17 小欧 - 失联锚点回落: 无心跳任务以 startedAt 为锚参与 sweep 判定(started 后进程崩溃且 ended 丢失不再恒显最新鲜, 最长 60s 内可判失联); 终态保留窗清理抽公用 purgeExpiredTerminal 并入 sweepStale(5s 精度, 不再等 60s 周期对账); 未知任务收到事件/心跳 = started 丢失信号, 10s 节流立即对账补齐 — 小欧-2026-12-17
- * 编辑历史: 2026-12-17 小欧 - 会审整改H1: recompute 通知条件扩展为"活跃变化||终态变化"(sameViews 双判)——原实现终态项增删(保留窗清理/对账重建)在活跃集合无变化时被 sameViews(current) 短路吞掉通知, useTerminalTasks/useBgTaskByKey 订阅者拿不到重取信号, 终态图标永久滞留、淡出退场失效; terminalCache 改 recompute 即时构建(不再 lazy 置 null) — 小欧-2026-12-17
- * 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P5: STALE_CYCLES 失联拍数改引 bgTaskState 单源(与新鲜度迟滞阈值分母共用, 删本地硬编码副本) — 小欧-2026-12-17
+ * 编辑历史: 2026-12-17 小欧 - 整改: recompute 通知条件扩展为"活跃变化||终态变化"(sameViews 双判)——原实现终态项增删(保留窗清理/对账重建)在活跃集合无变化时被 sameViews(current) 短路吞掉通知, useTerminalTasks/useBgTaskByKey 订阅者拿不到重取信号, 终态图标永久滞留、淡出退场失效; terminalCache 改 recompute 即时构建(不再 lazy 置 null) — 小欧-2026-12-17
+ * 编辑历史: 2026-12-17 小欧 - 整改: STALE_CYCLES 失联拍数改引 bgTaskState 单源(与新鲜度迟滞阈值分母共用, 删本地硬编码副本) — 小欧-2026-12-17
  * 编辑历史: 2026-12-18 小欧 - 订正三处二级注释(六项三路同口径承接、二级随帧与 /current 给; 仅注释, 逻辑不变) — 小欧-2026-12-18
  * 编辑历史: 2026-12-20 小欧 - 二级主槽: 六项改由 payload.secondary.runtime/result 承接(一级 runtime 只剩 status), 条目整表另存 secondaryPayload 供行名优先取; 快照 secondary.result 作断线重建的 artifacts 兜底真源 — 小欧-2026-12-20
- * 编辑历史: 2026-12-20 小欧 - 三堂会审整改: delegateCurrent的null清空分支删除(current缺键/值null均保留旧值, 与GET子模型补缺省null条目同口径; 采样器last游标只增不重置的合法null仅首步前旧值本空) — 小欧-2026-12-20
- * 编辑历史: 2026-12-20 小欧 - 北京老陈裁定选A: current条目value为null恢复整项置null(合原定口径, 上行删除作废); 缺键仍保留旧值 — 小欧-2026-12-20
+ * 编辑历史: 2026-12-20 小欧 - 整改: delegateCurrent的null清空分支删除(current缺键/值null均保留旧值, 与GET子模型补缺省null条目同口径; 采样器last游标只增不重置的合法null仅首步前旧值本空) — 小欧-2026-12-20
+ * 编辑历史: 2026-12-20 小欧 - 口径定版(选A): current条目value为null恢复整项置null(合原定口径, 上行删除作废); 缺键仍保留旧值 — 小欧-2026-12-20
  * 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): llm_call_count改由一级runtime承接供base行, 二级runtime解包收敛三键 — 小欧-2026-12-20
  * 编辑历史: 2026-12-21 小欧 - 三级承接落地: 解包口增tertiary.runtime进度/最新步与result终态小结, started帧与快照对账承接tertiary.ref(快照只带ref, 其余旧值留存) — 小欧-2026-12-21
- * 编辑历史: 2026-12-21 小欧 - 全链三堂会审整改: 空条目表=语义缺席不触发契约对账(消终态空tertiary.result误告警) — 小欧-2026-12-21
+ * 编辑历史: 2026-12-21 小欧 - 整改: 空条目表=语义缺席不触发契约对账(消终态空tertiary.result误告警) — 小欧-2026-12-21
  */
 
 import { useSyncExternalStore } from 'react';
@@ -237,7 +237,7 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
           next.toolChain = toolChain.filter(
             (t): t is string => typeof t === 'string'
           );
-        // current缺键保留旧值; 条目在而value为null时整项置null(合法null仅首步前, 北京老陈裁定合原口径) — 小欧-2026-12-20
+        // current缺键保留旧值; 条目在而value为null时整项置null(合法null仅首步前, 合原口径) — 小欧-2026-12-20
         const cur = secRuntime.current?.value;
         if (cur != null && typeof cur === 'object') {
           const c = cur as {

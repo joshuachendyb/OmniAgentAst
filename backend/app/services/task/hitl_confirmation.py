@@ -20,13 +20,13 @@
 #   security.hitl_timeout(config.yaml优先, HITL_TIMEOUT 默认120兜底), 与真HITL确认超时同源。
 # 2026-09-03 - 小欧 - HITL全链路补日志: create_confirmation/wait_for_confirmation/resolve_confirmation
 #   _cleanup_stale_confirmations 四处关键路径补info/warning日志, 改前静默返回False无法排查confirm_id去向
-# 2026-10-11 - 小欧 - 等待超时日志措辞去歧义: 等待结束处日志原写"[HITL] 确认超时", 易被读成
-#   "工具执行慢", 改写为"确认窗口已关闭(未获人工授权)"。expired 返回值/键名/超时时长来源均不变,
-#   仅日志措辞; 该措辞经 safety_gate 转译为 rejected.content 反馈给 LLM(同批 safety_gate 改动) — 小欧 2026-10-11
 # 2026-09-04 小健 第1阶段拆分: 内联落库逻辑→import trust.save_session_trust
 #   [改法] resolve_confirmation内联落库逻辑替换为 from app.safety.trust import save_session_trust(路径已订正为终态; 日期/署名/描述原样)
 #   [效果] DRY(落库逻辑集中在trust.py), hitl_confirmation.py职责更单一
 # 2026-09-22 小欧 - constants.py 配置化迁移：import HITL 常量改别名 + 使用点改读 tuning 配置
+# 2026-10-11 - 小欧 - 等待超时日志措辞去歧义: 等待结束处日志原写"[HITL] 确认超时", 易被读成
+#   "工具执行慢", 改写为"确认窗口已关闭(未获人工授权)"。expired 返回值/键名/超时时长来源均不变,
+#   仅日志措辞; 该措辞经 safety_gate 转译为 rejected.content 反馈给 LLM(同批 safety_gate 改动) — 小欧 2026-10-11
 # 2026-10-14 小欧 - save_session_trust 改从 app.safety.trust 导入
 # 2026-10-18 小欧 - 旧键残留修复: _cleanup_stale_confirmations 读口未随 security 分组迁移改名 ——
 #   security.hitl_timeout → security.hitl.timeout; 改前 registry 只出后者, 本处恒读不到(恒走常量),

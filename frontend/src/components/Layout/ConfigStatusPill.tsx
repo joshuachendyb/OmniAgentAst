@@ -11,6 +11,8 @@
 // 编辑历史: 2026-11-02 小欧 - 浮层改白卡片(color+styles.body)并删指向不存在id的aria-describedby死属性 — 小欧-2026-11-02
 // 编辑历史: 2026-11-03 小欧 - 收口: 浮层卡片/容器栅格/hover 交 PillTrigger, 删本文件 HOVER_BG 与根宽重算 — 小欧-2026-11-03
 // 编辑历史: 2026-11-03 小欧 - 字号归 PillTrigger 统一定(12), 本文件文字只留语义色 — 小欧-2026-11-03
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 高级UI综合整改波及(PillCard/PillTrigger 正名与 delegate 分宽收口, 12-21), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from 'antd';
 import type { BadgeProps } from 'antd';

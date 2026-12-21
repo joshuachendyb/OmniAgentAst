@@ -1,5 +1,7 @@
 // 编辑历史: 2026-11-09 小欧 - 新建：设置页提示呈现层（HelpLabel 虚线可点标签 + TipContent 多行提示容器），消除页面内 4 份同款内联样式 — 小欧-2026-11-09
 // 编辑历史: 2026-11-13 商量 - 字重归位: 硬编码 fontWeight 600 → FontWeight.BOLD, import 同步补 FontWeight — 商量-2026-11-13
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 设置页浮层尺寸归拢(值零变化, 12-19), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React from 'react';
 import { Tooltip } from 'antd';
 import { SETTINGS_POPOVER } from '@/features/settings2/constants/settingsPopoverSizes';

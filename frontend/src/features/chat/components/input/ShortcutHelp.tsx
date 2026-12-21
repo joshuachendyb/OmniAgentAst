@@ -9,6 +9,8 @@
 //   「输入技巧」浮层入口(单一职责), 常驻入口承担打字后/受阻态的持续可发现性 — 商量-2026-11-13
 // 2026-11-13 商量 - 间距归一: 分组/条目间距改由父容器 gap 承担(删 marginBottom 与条目 padding 叠加),
 //   行高改走全站标准 LineHeight.DENSE, 内距改走 controlScale 的 CONTROL_PADDING — 商量-2026-11-13
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 浮层尺寸常量收口与按页改名(值零变化, 12-19 系列), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Popover } from 'antd';

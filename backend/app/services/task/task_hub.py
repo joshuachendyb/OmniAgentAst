@@ -58,7 +58,7 @@
 # 2026-12-20 小欧 - 二级主槽落地: 采样扁平表按 SECONDARY_SCHEMA 分区(一级 runtime=status, 二级 runtime=四键); TaskRecord 增
 #   secondary_runtime/secondary_result; 心跳与 /current 下发 payload.secondary.runtime, 终态帧/ /result 同构, 快照仅投影 artifacts;
 #   终态 result 按 slot 拆分(artifacts 入二级 result), 净化器抽通用 _sanitize_entries 供两级共用(DRY)
-# 2026-12-20 小欧 - 三堂会审整改: 空表净化不再误报未知kind(shell二级分区恒空致每拍ERROR的根因, 单点收口于_sanitize_entries);
+# 2026-12-20 小欧 - 整改: 空表净化不再误报未知kind(shell二级分区恒空致每拍ERROR的根因, 单点收口于_sanitize_entries);
 #   _runtime_state docstring补二级快照口径; 新增函数docstring补署名日期 — 小欧-2026-12-20
 # 2026-12-20 小欧 - LLM轮数归一级后二级runtime收敛三键(分区与导入期断言自动跟进, 逻辑不变); _sanitize_runtime_payload docstring同步 — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级落地: TaskRecord增tertiary_runtime/result/ref三字段(快照只投影ref), 采样三分区(新增tertiary.runtime), finish/_converge按运行时快照步数+一级summary同源组装tertiary.result定稿, 终态帧并列tertiary{result}; 嵌套净化放行latest_step.step(int) — 小欧-2026-12-21

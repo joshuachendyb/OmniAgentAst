@@ -49,7 +49,7 @@
  * 编辑历史: 2026-12-21 16:16:03 小欧 - 北京老陈令: 「对话上下文」标题右侧两行文案合并为一行,
  *   时间仍前端渲染(与历史段共用 timeOnlyText 保证一致), 时间后文案改由后端 conv.content 整句组装
  *   (身份句+条数+估算token+占窗率); 删前端 usedPct 计算与 convPart 拼接及 contextWindow prop, 前端零拼接; 历史上下文段不动
- * 编辑历史: 2026-12-21 19:51:02 小欧 - 三堂会审格式修复: 对话段内注释第三行缩进归位(原 2 空格破坏排版), 零逻辑变化
+ * 编辑历史: 2026-12-21 19:51:02 小欧 - 格式修复: 对话段内注释第三行缩进归位(原 2 空格破坏排版), 零逻辑变化
  */
 import React, { useState } from 'react';
 import type { ContextOverviewFrame } from '@/types/sse';

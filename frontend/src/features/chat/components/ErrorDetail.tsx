@@ -14,6 +14,8 @@
 //   (label→SECONDARY / value→PRIMARY「值>label」/ 错误类型码与堆栈→CODE / 标题 15px 游离半档→SUBHEAD) — 小欧-2026-11-12
 // 编辑历史: 2026-11-13 商量 - 字重与字号归位: fontWeight 600 → FontWeight.BOLD, fontSize 14 → FontSize.PRIMARY,
 //   import 同步补 FontWeight — 商量-2026-11-13
+// 编辑历史: 2026-12-21 小欧 - 补登近10天变更条目: 全站 panel-scroll 滚动容器与色板调深收口波及(12-12 系列), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+
 import React, { memo } from 'react';
 import { formatSafeTimestamp } from '@/utils/time'; // 2026-08-28 小欧 合并time模块: formatSafeTimestamp统一至utils/time.ts
 import { Colors, FontSize, FontWeight } from '@/utils/stepStyles';

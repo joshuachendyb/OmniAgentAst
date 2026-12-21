@@ -27,7 +27,7 @@
 #   NESTED_RUNTIME_KEYS[delegate] 子形状迁入 schema; 二级与一级键集互斥在导入期断言
 # 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): llm_call_count自SECONDARY_SCHEMA迁回一级runtime(与status并列, base行显示),
 #   二级runtime收敛三键(current/tool_calls/tool_chain), schema注册四键; 采样器产出不变, 仅Hub分区归属调整 — 小欧-2026-12-20
-# 2026-12-20 小欧 - 三堂会审整改: 二级派生自洽导入期断言(slot只许runtime/result, 双槽互斥且并集恰为schema全键; slot写错导入期失败而非运行期静默丢失) — 小欧-2026-12-20
+# 2026-12-20 小欧 - 整改: 二级派生自洽导入期断言(slot只许runtime/result, 双槽互斥且并集恰为schema全键; slot写错导入期失败而非运行期静默丢失) — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级信息落地(北京老陈定案右侧500宽弹窗看step): 新增TERTIARY_SCHEMA[delegate]三键(step_count双槽同名终值/最新步/终态小结)与派生键集类型嵌套带名表, PUBLIC投影增tertiary(ref定位符) — 小欧-2026-12-21
 # 2026-12-21 小欧 - KISS全局整改: 删空表NESTED_RUNTIME_KEYS(净化器直查每kind嵌套派生表)、嵌套子字段类型入schema(nested_types派生)、三级provider字面量单源TERTIARY_REF_PROVIDERS — 小欧-2026-12-21
 """
@@ -182,7 +182,7 @@ RUNTIME_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
 #: 每个 kind 的二级内容注册表: 键→{slot, name, type, nested?}。slot=runtime 的键随心跳/拉取
 #: 每拍覆盖, slot=result 的键只在终态载体一次性写入; 键的时间语义是 schema 的一部分, 新增键必须显式选槽。
 #: 二级白名单、Pydantic 子模型、前端解包映射与行序均由本表单源派生。未注册的 kind 无二级槽。
-#: 不设 max: 链与产出物均不截断(§7.2.5 以完整审计信息优先), 折叠只是前端显示态。 — 小欧-2026-12-20
+#: 不设 max: 链与产出物均不截断(以完整审计信息优先), 折叠只是前端显示态。 — 小欧-2026-12-20
 SECONDARY_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
     KIND_DELEGATE: {
         "current": {"slot": "runtime", "name": "当前动作", "type": "dict?",
