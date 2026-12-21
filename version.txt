@@ -1,3 +1,39 @@
+1.18.13
+发布时间: 2026-12-22 07:50:00 - OmniAgent-2026-12-22
+
+## 1.18.13汇总 从上一个 tag v1.18.12(2026-12-20)以来全部 25 个 commit(feat 7 / fix 11 / refactor 4 / docs 2 / test 1); 本批主线: ①Web Push 通知全链路收口: 订阅链路 10 项缺陷整改(SW就绪超时/密钥轮换重订/关闭以本地退订为准/401-403保留订阅并显式报错/三级设置缓存与对账/pushsubscriptionchange自愈/TTL24h/失败反馈)+订阅设置提示音开关与按类型图标(payload转silent)+推送成功与无目标订阅日志; ②后台任务 delegate 二级/三级信息全链落地: 二级主槽与三级step落库采集、右侧500宽Drawer自绘滚动与3s自刷新跟随最新、Pill/浮层高级UI综合整改与组件正名、子槽按kind派生执法、bg任务链KISS全局整改; ③子代理运行器: 后台委托LLM客户端生命周期与父解耦、context_length缺省兜底与窗口同步、子客户端派生提升为LLM核心层公用口; ④前端细节: 占窗率取整前后端对齐、概览调用链preview配对剔除; ⑤文档与清理: [32]文档多轮代码对账、存量lint清理、近10天提交注释与编辑历史审查
+
+### 1.18.13.1 新增功能
+[feat] feat:task_constant,task_hub,models,lifecycle_journal,bgTasksStore,[32]文档 二级主槽落地与三堂会审整改(LLM轮数归一级/取消artifacts可达/旧帧回放迁移) - 小欧-2026-12-20
+[feat] feat:PillCard,PillTrigger,BgBasePopover,bgDelegateSecondary 高级UI综合整改与组件正名(delegate分宽/工具链尾窗/停止双确认) - 小欧-2026-12-21
+[feat] feat:BgDelegateDrawer,task_constant,task_hub,subagent_step_reader 三级step信息落地(右侧500宽弹窗)与落库/采集缺陷整改 - 小欧-2026-12-21
+[feat] feat:BgDelegateDrawer 弹窗自刷新节拍3s(独立于20s心跳) - 小欧-2026-12-21
+[feat] feat:BgDelegateDrawer,[32]文档,ContextOverviewCard,agent_telemetry 抽屉跟随最新与重渲优化、上下文文案合并 - 小欧-2026-12-21
+[feat] feat:webpush_sink 补推送成功与无目标订阅日志(原仅失败时记录) - 小欧-2026-12-22
+[feat] feat:push_routes,webpush_sink,pushSubscribe 提示音开关与通知分类图标全链路 - 小欧-2026-12-22
+
+### 1.18.13.2 缺陷修复
+[fix] fix:BgDelegateDrawer,[32]文档 第8章三级实现与文档对账整改(终态结论去重/文档12处差异回写) - 小欧-2026-12-21
+[fix] fix:bgTasksStore,BgDelegateDrawer,[32]文档 三级全链三堂会审整改(空表不误告警/首拉水位竞态/口径订正) - 小欧-2026-12-21
+[fix] fix:event_bus,[32]文档 三堂会审整改: 子槽执法按kind派生(无schema的kind拒发secondary/tertiary), 步数口径文档回写逐行计数 - 小欧-2026-12-21
+[fix] fix:三堂会审真问题KISS整改 started三级ref按kind执法/Hub槽位派生对齐/Drawer水位达标消费与终态对账/models注册表收口/[32]文档与FUNCTIONS回写 - 小欧-2026-12-21
+[fix] fix:RightViewer,stepFilter 概览调用链preview配对剔除 - 小欧-2026-12-21
+[fix] fix:subagent_runner 后台委托LLM客户端生命周期与父解耦(独占自有客户端与连接池) - 小欧-2026-12-21
+[fix] fix:BgDelegateDrawer,[32] 三堂会审整改:补滚动容器编辑历史、重试补loading、onScroll注释订正、文档补跟随最新 - 小欧-2026-12-21
+[fix] fix:agent_telemetry,ContextOverviewCard 占窗率取整对齐前端Math.round + 注释缩进归位 - 小欧-2026-12-21
+[fix] fix:base_service,child_client,subagent_runner context_length缺省兜底+子代理窗口同步MAX_CONTEXT_TOKENS - 小欧-2026-12-21
+[fix] fix:通知订阅全链路10项缺陷整改(SW就绪超时/密钥轮换重订/关闭以本地退订为准/401-403保留订阅并显式报错/三级设置缓存与对账/pushsubscriptionchange自愈/TTL24h/HITL无会话文案/settings按endpoint精确查询/失败用户反馈) - 小欧-2026-12-21
+[fix] fix:pushSubscribe 轮换失败清旧端点+POST订阅body收口 - 小欧-2026-12-21
+
+### 1.18.13.3 重构与文档
+[refactor] refactor:bg任务链 KISS全局整改(schema派生收口/槽位单口/Drawer重挂载) - 小欧-2026-12-21
+[refactor] refactor:BgDelegateDrawer 滚动容器改自绘(ref直取+onScroll原生冒泡, 去querySelector监听) - 小欧-2026-12-21
+[refactor] refactor:child_client,FUNCTIONS,StaticStatsBlock 子客户端派生提升为LLM核心层公用口+工具链参数宽翻倍 - 小欧-2026-12-21
+[refactor] refactor: 存量lint清理(import排序I001/空行空白W293, 无逻辑变更) - 小欧-2026-12-21
+[docs] docs:[32]文档,bgDelegateBase 全文一二级与代码对账整改(v14)补error_type读口 - 小欧-2026-12-21
+[docs] docs: 近10天提交注释与编辑历史审查整改(去过程标记/文档号, 补登缺失条目, 归位乱序) - 小欧-2026-12-21
+[test] test:test_e2e_96_webpush_sound WebPush提示音开关与通知载荷真实后端集成用例 - 小欧-2026-12-22
+
 1.18.12
 发布时间: 2026-12-20 16:13:00 - OmniAgent-2026-12-20
 
