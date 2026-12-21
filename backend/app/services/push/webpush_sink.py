@@ -18,6 +18,8 @@
 #   由前端对账发现密钥不符后退订旧端点并重订; 推送补 TTL(pywebpush 默认 0 会让浏览器离线时的通知直接丢弃);
 #   HITL 无会话定位时正文不再出现 "会话 —"。 — 小欧-2026-12-21
 # 2026-12-22 小欧 - 可观测性: 补推送成功与"无目标订阅"日志; 原仅在失败时记录, 无法判断是否推送过。
+# 2026-12-22 小欧 - 通知信息丰富化: 按类型给图标(HITL 另加常驻+操作按钮), 提示音开关随订阅下发 silent; 仅带定位不带正文的隐私性质不变。
+# 2026-12-22 小欧 - 载荷构造提为模块级函数(silent 逐订阅注入可独立验证), HITL 图标改字典回退防未知 kind 抛错; import 多行归一。
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -28,7 +30,10 @@ from app.logger import logger
 from app.services.push import DEFAULT_TYPES
 from app.services.push.vapid import load_vapid, subject
 from app.services.task.event_bus import bus
-from app.services.task.task_constant import EVENT_HITL_PENDING, EVENT_TASK_ENDED  # 2026-12-13 小欧 - 收口至 task_constant 单源
+from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
+    EVENT_HITL_PENDING,
+    EVENT_TASK_ENDED,
+)
 
 _ALLOWED = {EVENT_TASK_ENDED, EVENT_HITL_PENDING}
 _TERMINAL_TITLE = {
@@ -38,6 +43,16 @@ _TERMINAL_TITLE = {
 }
 # 浏览器离线时推送服务可保留的时长: pywebpush 默认 ttl=0 会直接丢弃离线通知 — 小欧-2026-12-21
 _PUSH_TTL_S = 24 * 60 * 60
+# 通知图标按语义分流(192x192 PNG, 与 PWA 图标同尺寸); 未知状态回退通用铃铛
+_TERMINAL_ICON = {
+    "completed": "/notify-completed.png",
+    "failed": "/notify-failed.png",
+    "cancelled": "/notify-cancelled.png",
+}
+_HITL_ICON = {
+    "question": "/notify-hitl-question.png",
+    "confirm": "/notify-hitl-confirm.png",
+}
 
 
 def _short(sid: Optional[str]) -> str:
@@ -89,10 +104,17 @@ async def _resolve_session_id(owner_task_id: str, sid: Optional[str]) -> Optiona
 async def _read_subs() -> List[Dict[str, Any]]:
     def _q(conn):
         rows = conn.execute(
-            "SELECT endpoint, p256dh, auth, enabled_types FROM webpush_subscriptions"
+            "SELECT endpoint, p256dh, auth, enabled_types, sound_enabled "
+            "FROM webpush_subscriptions"
         ).fetchall()
         return [
-            {"endpoint": r[0], "p256dh": r[1], "auth": r[2], "types": _parse_types(r[3])}
+            {
+                "endpoint": r[0],
+                "p256dh": r[1],
+                "auth": r[2],
+                "types": _parse_types(r[3]),
+                "sound": bool(r[4]),
+            }
             for r in rows
         ]
 
@@ -136,6 +158,10 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
             "task_id": data.get("task_id"),
             "hitl_id": hitl_id,
             "kind": kind,
+            "icon": _HITL_ICON.get(kind, "/icon-192.png"),
+            # 等人工介入的通知不应自动消失(Windows 支持 requireInteraction)
+            "requireInteraction": True,
+            "actions": [{"action": "open", "title": "打开会话" if sid else "打开"}],
         }
     if t == EVENT_TASK_ENDED:
         state = data.get("state") or "completed"
@@ -151,8 +177,14 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
             "session_id": sid,
             "task_id": data.get("owner_task_id"),
             "status": state,
+            "icon": _TERMINAL_ICON.get(state, "/icon-192.png"),
         }
     return None
+
+
+def _payload_for(item: Dict[str, Any], sound: bool) -> str:
+    """通知载荷: 注入逐订阅提示音偏好(silent = not sound), 其余字段整批共享 — 小欧 2026-12-22"""
+    return json.dumps({**item, "silent": not sound}, ensure_ascii=False)
 
 
 async def _delete_sub(endpoint: str) -> None:
@@ -228,15 +260,15 @@ async def _process_event(ev: Dict[str, Any]) -> None:
         return
     _, private_pem = load_vapid()
     sub_claim = subject()
-    payload = json.dumps(item, ensure_ascii=False)
     ev_type = ev.get("type")
     # 2026-12-12 小欧 - 逐订阅并发推送: 单条 10s 超时不再串行拖住整批
     targets = [s for s in subs if _type_enabled(ev_type, data, s["types"])]
     if not targets:
         logger.info(f"[WebPush] 无目标订阅(已按三级设置过滤) type={ev_type} subs={len(subs)}")
         return
+
     results = await asyncio.gather(
-        *(_push_one(s, payload, private_pem, sub_claim) for s in targets),
+        *(_push_one(s, _payload_for(item, s["sound"]), private_pem, sub_claim) for s in targets),
         return_exceptions=True)
     for sub, res in zip(targets, results):
         if isinstance(res, Exception):

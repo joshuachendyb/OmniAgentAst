@@ -141,6 +141,7 @@
 #   _ensure_column 同源幂等补列; 供启动收尾区分"本进程 / 他活实例 / 已死实例", 防多实例共享库时误标对方运行中任务。
 # 2026-12-15 小欧 - chat_tasks 增终步摘要状态两列(final_summary_status/final_summary_error): 新建 DDL 与存量库幂等补列
 # 2026-12-15 小欧 - 终步摘要状态列默认空串对齐定案: 新建与补列均 NOT NULL DEFAULT '', 存量 NULL 行补列后回填空串(未发生语义)
+# 2026-12-22 小欧 - import 块补标准库与本地包分隔空行; 清理存量 SQL 字符串内空白行(W293), 无逻辑变更。
 """
 db_initializer — 数据库初始化
 
@@ -150,7 +151,10 @@ db_initializer — 数据库初始化
 import json as _json
 import re
 import sqlite3
+
 from app.logger import logger
+
+
 def init_chat_db(get_conn):
     """初始化聊天数据库"""
     with get_conn("chat") as conn:
@@ -371,13 +375,15 @@ def init_chat_db(get_conn):
             );
 
             -- 2026-11-29 小欧 - WebPush 订阅表: endpoint 主键天然幂等覆盖, 按 device 归属;
-            --   enabled_types 为三级开关(终态/待确认/待回答); 失效订阅(410/404)直接删行
+            --   enabled_types 为三级开关(终态/待确认/待回答); sound_enabled 为提示音开关(1=响, 0=静音);
+            --   失效订阅(410/404)直接删行
             CREATE TABLE IF NOT EXISTS webpush_subscriptions (
                 endpoint      TEXT PRIMARY KEY,
                 p256dh        TEXT NOT NULL,
                 auth          TEXT NOT NULL,
                 device_id     TEXT NOT NULL,
                 enabled_types TEXT NOT NULL DEFAULT '["task_ended","hitl_confirm","hitl_question"]',
+                sound_enabled INTEGER NOT NULL DEFAULT 1,
                 created_at    TEXT NOT NULL,
                 updated_at    TEXT NOT NULL
             );
@@ -521,6 +527,8 @@ def init_chat_db(get_conn):
         #   附件条目投喂时按 id 恢复附件语义, 不再降格为普通文件引用
         _ensure_column(conn, "material_pack_items", "kind", "TEXT")
         _ensure_column(conn, "material_pack_items", "attachment_id", "TEXT")
+        # 2026-12-22 小欧 - WebPush 提示音开关落列(存量库幂等补): 1=响(默认, 存量行零退化), 0=静音
+        _ensure_column(conn, "webpush_subscriptions", "sound_enabled", "INTEGER NOT NULL DEFAULT 1")
         # 11.1 增强: 复核新增列确已落库, 缺失则显式抛出, 避免后续 SELECT/UPDATE 隐性 OperationalError 致任务链崩溃 — 小欧 2026-08-20
         _verify_acc_columns(conn)
 
@@ -967,7 +975,7 @@ def init_operations_db(get_conn):
                 rolled_back_at TEXT,  -- 本地ISO无Z
                 sequence_number INTEGER DEFAULT 0
             );
-            
+
             CREATE INDEX IF NOT EXISTS idx_operations_session ON file_operations(task_id);
             CREATE INDEX IF NOT EXISTS idx_operations_created ON file_operations(created_at);
         ''')

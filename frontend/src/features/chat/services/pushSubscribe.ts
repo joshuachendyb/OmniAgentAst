@@ -7,6 +7,7 @@
 //   — 小欧-2026-12-21
 // 2026-12-21 22:05:02 小欧 - 三堂会审修复: reconcilePush 轮换/重订失败也清旧端点(finally)防后端留脏行;
 //   抽 postSubscribe 收口 POST /push/subscribe 的 body 两处重复构造 — 小欧-2026-12-21
+// 2026-12-22 小欧 - 设置模型统一为 { types, sound }: 提示音开关与三级开关同源读写; 本地缓存同步兼容。
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
 
@@ -23,8 +24,15 @@ export const DEFAULT_PUSH_TYPES: PushType[] = [
   'hitl_question',
 ];
 
+/** 订阅设置: 三级开关 + 提示音开关(后端订阅行为权威) */
+export interface PushSettings {
+  types: PushType[];
+  sound: boolean;
+}
+
 // 三级开关本地缓存: 后端订阅行被删/读取失败时的兜底, 与 device_id 同属本浏览器
 const TYPES_CACHE_KEY = 'omniagent_push_types';
+const SOUND_CACHE_KEY = 'omniagent_push_sound';
 // SW ready 永不 reject: 注册失败时必须自超时, 否则开关永久转圈
 const SW_READY_TIMEOUT_MS = 8000;
 
@@ -67,6 +75,23 @@ function writeTypesCache(types: PushType[]): void {
     localStorage.setItem(TYPES_CACHE_KEY, JSON.stringify(types));
   } catch {
     // 隐私模式/配额满: 缓存失败不影响主流程
+  }
+}
+
+function readSoundCache(): boolean | null {
+  try {
+    const raw = localStorage.getItem(SOUND_CACHE_KEY);
+    return raw === null ? null : raw === '1';
+  } catch {
+    return null;
+  }
+}
+
+function writeSoundCache(sound: boolean): void {
+  try {
+    localStorage.setItem(SOUND_CACHE_KEY, sound ? '1' : '0');
+  } catch {
+    // 同上
   }
 }
 
@@ -175,7 +200,12 @@ async function postSubscribe(
   return fetch(`${API_BASE_URL}/push/subscribe`, {
     method: 'POST',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endpoint, keys, enabled_types: saved }),
+    body: JSON.stringify({
+      endpoint,
+      keys,
+      enabled_types: saved.types,
+      sound_enabled: saved.sound,
+    }),
   });
 }
 
@@ -258,8 +288,8 @@ async function dropEndpoint(endpoint: string): Promise<void> {
   }
 }
 
-/** 读三级开关: 后端订阅行为权威; 无订阅行或网络失败时用本地缓存, 不用默认值覆盖偏好 */
-export async function getPushSettings(): Promise<PushType[]> {
+/** 读设置: 后端订阅行为权威; 无订阅行或网络失败时用本地缓存, 不用默认值覆盖偏好 */
+export async function getPushSettings(): Promise<PushSettings> {
   try {
     const res = await fetch(`${API_BASE_URL}/push/settings`, {
       headers: authHeaders(),
@@ -267,34 +297,52 @@ export async function getPushSettings(): Promise<PushType[]> {
     if (res.ok) {
       const data = (await res.json()) as {
         enabled_types?: string[];
+        sound_enabled?: boolean;
         subscribed?: boolean;
       };
-      // subscribed=false: 后端无订阅行(已关闭/被清理), 返回值只是默认全开, 不可当用户偏好
+      // subscribed=false: 后端无订阅行(已关闭/被清理), 返回值只是默认值, 不可当用户偏好
       if (data.subscribed !== false) {
         const types = (data.enabled_types ?? []).filter(
           (t): t is PushType => typeof t === 'string' && t in PUSH_TYPES
         );
+        const sound = data.sound_enabled !== false;
         writeTypesCache(types);
-        return types;
+        writeSoundCache(sound);
+        return { types, sound };
       }
     }
   } catch {
     // 网络失败: 落到缓存
   }
-  return readTypesCache() ?? DEFAULT_PUSH_TYPES;
+  return {
+    types: readTypesCache() ?? DEFAULT_PUSH_TYPES,
+    sound: readSoundCache() ?? true,
+  };
 }
 
-/** 写三级开关: 空数组=全关; 返回后端确认后的值 */
-export async function setPushSettings(types: PushType[]): Promise<PushType[]> {
+/** 写设置: 空 types=全关; 返回后端确认后的值 */
+export async function setPushSettings(
+  next: PushSettings
+): Promise<PushSettings> {
   const res = await fetch(`${API_BASE_URL}/push/settings`, {
     method: 'PUT',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled_types: types }),
+    body: JSON.stringify({
+      enabled_types: next.types,
+      sound_enabled: next.sound,
+    }),
   });
   if (!res.ok) throw new Error(`保存通知设置失败: ${res.status}`);
-  const data = (await res.json()) as { enabled_types?: string[] };
-  const saved = (data.enabled_types ?? types) as PushType[];
-  writeTypesCache(saved);
+  const data = (await res.json()) as {
+    enabled_types?: string[];
+    sound_enabled?: boolean;
+  };
+  const saved: PushSettings = {
+    types: (data.enabled_types ?? next.types) as PushType[],
+    sound: data.sound_enabled ?? next.sound,
+  };
+  writeTypesCache(saved.types);
+  writeSoundCache(saved.sound);
   return saved;
 }
 

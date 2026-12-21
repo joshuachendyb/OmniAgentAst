@@ -6,6 +6,8 @@
 //   2026-11-29 商量 - 三堂会审修正: 挂载拉取补失败兜底(防 unhandled rejection); 清理注释中的问题序号。
 //   2026-12-21 小欧 - 审计整改: 失败不再只落 console, 用全局 message 给用户可见反馈;
 //     关闭失败保持开启态(不谎报已关); 挂载与回前台时对账订阅(VAPID 轮换/后端丢行自愈)。 — 小欧-2026-12-21
+//   2026-12-22 小欧 - 设置面板增提示音开关(与服务端 sound_enabled 同源); 三级开关/提示音统一为 { types, sound } 读写。
+//   2026-12-22 小欧 - 设置读写收口: 合并同构的 changeTypes/changeSound 为 changeSettings, 统一 { types, sound } 事务。
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Checkbox, Popover, Switch, Typography } from 'antd';
 import { BellFilled, BellOutlined } from '@ant-design/icons';
@@ -24,6 +26,7 @@ import {
   PUSH_TYPES,
   reconcilePush,
   setPushSettings,
+  type PushSettings,
   type PushType,
 } from '@/features/chat/services/pushSubscribe';
 import { getMessage } from '@/lib/antd/bridge';
@@ -35,6 +38,12 @@ const PushToggleButton: React.FC = () => {
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [types, setTypes] = useState<PushType[]>(DEFAULT_PUSH_TYPES);
+  const [sound, setSound] = useState(true);
+
+  const applySettings = useCallback((s: PushSettings) => {
+    setTypes(s.types);
+    setSound(s.sound);
+  }, []);
 
   // 挂载与回前台时对账: 订阅态以浏览器为准, 后端丢行/VAPID 轮换在此自愈。
   const refresh = useCallback(async () => {
@@ -46,11 +55,11 @@ const PushToggleButton: React.FC = () => {
         );
       }
       setOn(enabled);
-      setTypes(await getPushSettings());
+      applySettings(await getPushSettings());
     } catch (e) {
       console.warn('[push] 读取通知设置失败', e);
     }
-  }, []);
+  }, [applySettings]);
 
   useEffect(() => {
     void refresh();
@@ -72,7 +81,7 @@ const PushToggleButton: React.FC = () => {
         }
         const ok = await enablePush();
         setOn(ok);
-        if (ok) setTypes(await getPushSettings());
+        if (ok) applySettings(await getPushSettings());
         else if (Notification.permission === 'denied') {
           getMessage().warning('通知权限已被浏览器拒绝, 请在站点设置中允许');
         } else {
@@ -91,13 +100,13 @@ const PushToggleButton: React.FC = () => {
     }
   };
 
-  const changeTypes = async (next: PushType[]) => {
-    const prev = types;
-    setTypes(next);
+  const changeSettings = async (next: PushSettings) => {
+    const prev = { types, sound };
+    applySettings(next);
     try {
-      setTypes(await setPushSettings(next));
+      applySettings(await setPushSettings(next));
     } catch (e) {
-      setTypes(prev);
+      applySettings(prev);
       getMessage().error(e instanceof Error ? e.message : '保存通知设置失败');
     }
   };
@@ -142,14 +151,35 @@ const PushToggleButton: React.FC = () => {
             disabled={!on}
             checked={types.includes(k)}
             onChange={(e) =>
-              void changeTypes(
-                e.target.checked ? [...types, k] : types.filter((t) => t !== k)
-              )
+              void changeSettings({
+                types: e.target.checked
+                  ? [...types, k]
+                  : types.filter((t) => t !== k),
+                sound,
+              })
             }
           >
             {PUSH_TYPES[k]}
           </Checkbox>
         ))}
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: Gap.INLINE,
+        }}
+      >
+        <Text type="secondary" style={{ fontSize: FontSize.SMALL }}>
+          通知提示音
+        </Text>
+        <Switch
+          size="small"
+          checked={sound}
+          disabled={!on}
+          onChange={(v) => void changeSettings({ types, sound: v })}
+        />
       </div>
     </div>
   );
