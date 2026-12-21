@@ -63,6 +63,7 @@
 # 2026-12-20 小欧 - LLM轮数归一级后二级runtime收敛三键(分区与导入期断言自动跟进, 逻辑不变); _sanitize_runtime_payload docstring同步 — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级落地: TaskRecord增tertiary_runtime/result/ref三字段(快照只投影ref), 采样三分区(新增tertiary.runtime), finish/_converge按运行时快照步数+一级summary同源组装tertiary.result定稿, 终态帧并列tertiary{result}; 嵌套净化放行latest_step.step(int) — 小欧-2026-12-21
 # 2026-12-21 小欧 - KISS全局整改: 嵌套类型声明进schema派生(_sanitize_entries按声明执法, 删NESTED_RUNTIME_KEYS); _payload_slots加terminal参数与_ended_payload双构造合一; 新增secondary_result_of与tertiary_result_of对称窄口 — 小欧-2026-12-21
+# 2026-12-21 小欧 - _payload_slots子槽改按派生键集产出: 无runtime/result键的二级/三级kind不产对应子槽, 与event_bus校验同口径(消runtime-only三级kind产出/校验互斥) — 小欧-2026-12-21
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -788,16 +789,23 @@ class TaskHub:
             payload["result"] = result if result is not None else {}
         if kind in RUNTIME_PAYLOAD_KEYS or terminal:
             payload["runtime"] = runtime
+        # 子槽按派生键集产出(无对应槽键的kind不产该子槽), 与event_bus按kind校验同口径 — 小欧-2026-12-21
         if kind in SECONDARY_SCHEMA:
-            sec: Dict[str, Any] = {"runtime": secondary_runtime}
-            if secondary_result is not None or terminal:
+            sec: Dict[str, Any] = {}
+            if SECONDARY_RUNTIME_KEYS.get(kind):
+                sec["runtime"] = secondary_runtime
+            if secondary_result is not None or (terminal and SECONDARY_RESULT_KEYS.get(kind)):
                 sec["result"] = secondary_result if secondary_result is not None else {}
-            payload["secondary"] = sec
+            if sec:
+                payload["secondary"] = sec
         if kind in TERTIARY_SCHEMA:
-            ter: Dict[str, Any] = {"runtime": tertiary_runtime} if not terminal else {}
-            if tertiary_result is not None or terminal:
+            ter: Dict[str, Any] = {}
+            if not terminal and TERTIARY_RUNTIME_KEYS.get(kind):
+                ter["runtime"] = tertiary_runtime
+            if tertiary_result is not None or (terminal and TERTIARY_RESULT_KEYS.get(kind)):
                 ter["result"] = tertiary_result if tertiary_result is not None else {}
-            payload["tertiary"] = ter
+            if ter:
+                payload["tertiary"] = ter
         return payload or None
 
     @classmethod

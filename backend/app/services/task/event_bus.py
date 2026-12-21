@@ -24,6 +24,7 @@
 # 2026-12-19 小欧 - 信封校验补 started/status_changed 槽白名单: started payload 只允许 label 且须为条目表, status_changed payload 必须为空(前端不消费); 原只有 ended/心跳受槽校验, 契约宽于消费面即漂移入口
 # 2026-12-20 小欧 - 三堂会审整改: 二级槽执法改精确键集(secondary 在场时子槽须逐字齐全, 与Hub恒形产出面同口径, 杜绝空槽/缺子槽宽松帧) — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级槽执法: started允许tertiary{ref定位符}、心跳允许tertiary{runtime}、终态允许tertiary{result}, 子槽键集精确校验与二级同口径 — 小欧-2026-12-21
+# 2026-12-21 小欧 - started三级ref补kind执法: 按data.kind查TERTIARY_REF_PROVIDERS(无登记拒发/provider不符拒发), 与心跳/终态同口径; 心跳子槽键集改按schema槽声明派生(无runtime槽的kind拒发) — 小欧-2026-12-21
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -65,6 +66,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名�
     FINAL_SUMMARY_STATUSES,
     PERSISTED_EVENT_TYPES,
     SECONDARY_SCHEMA,
+    TERTIARY_REF_PROVIDERS,
     TERTIARY_SCHEMA,
 )
 from app.services.task.task_payload import validate_entries
@@ -93,7 +95,11 @@ def assert_single_worker() -> None:
 #: 校验子槽键集按 kind 由其 schema 派生(不在场返回 None=该 kind 无此级, 出现即违约):
 #: 心跳只带 runtime 槽; 终态二级带 schema 槽声明并集、三级带 result 槽。全局并集会错误放行无 schema 的 kind(如 shell)。 — 小欧-2026-12-21
 def _heartbeat_slot_keys(kind: Any, schema: Dict[str, Dict[str, Dict[str, Any]]]) -> Optional[frozenset[str]]:
-    return frozenset({"runtime"}) if kind in schema else None
+    # 按schema槽声明派生: 无runtime/both槽的kind心跳也不得带该级子槽(与Hub产出面同口径) — 小欧-2026-12-21
+    spec = schema.get(kind)
+    if not spec or not any(s["slot"] in ("runtime", "both") for s in spec.values()):
+        return None
+    return frozenset({"runtime"})
 
 
 def _ended_secondary_keys(kind: Any) -> Optional[frozenset[str]]:
@@ -158,6 +164,9 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
                 if not isinstance(ter, dict) or set(ter.keys()) != {"ref"}:
                     return False
                 if not _validate_tertiary_ref(ter["ref"]):
+                    return False
+                # kind执法(与心跳/终态同口径): 无三级定位符登记的kind拒发tertiary, provider须与登记一致 — 小欧-2026-12-21
+                if TERTIARY_REF_PROVIDERS.get(data.get("kind")) != ter["ref"]["provider"]:
                     return False
     if event_type == EVENT_TASK_STATUS_CHANGED:
         if payload:

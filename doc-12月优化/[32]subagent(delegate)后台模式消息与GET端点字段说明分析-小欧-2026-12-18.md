@@ -1067,9 +1067,9 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 | 键 | 取数来源 |
 |---|---|
-| `step_count` | 落库口径逐行计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）每落库事件计一次，与 §8.4 GET 条数**精确**同口径（同一步同类型发两次事件也各计一行，与库内行数一致）；弹窗无「加载前一个数、加载后变小」的跳变 |
+| `step_count` | 采样已处理口径逐行计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）对游标已处理事件每行计一次，与 §8.4 GET **同谓词**口径；落库为异步队列在飞时该值可暂时高于库内行数（落库失败或唯一索引去重时亦可永久高于），故仅作进度近似，弹窗以 GET 的 `total` 为最终真值（未达标不消费水位、终态强制对账拉取） |
 | `latest_step` | 游标 `last`（最近一个**落库**步骤的投影，SSE-only 步不刷新），在二级 `current` 的 `{type, tool, summary}` 上补 `step` 步号即成四键小对象 |
-| `result.step_count` / `result.final_summary` | `finish`/取消收敛定稿：步数取最近成功采样快照的 `step_count` 条目值（落库口径计数；终采失败保留上次快照时可能落后一拍），小结取一级 `result.summary` 条目值（同源） |
+| `result.step_count` / `result.final_summary` | `finish`/取消收敛定稿：步数取最近成功采样快照的 `step_count` 条目值（采样已处理口径计数；终采失败保留上次快照时可能落后一拍），小结取一级 `result.summary` 条目值（同源） |
 
 净化与 schema 执法同二级：`TERTIARY_SCHEMA[delegate]` 单源派生白名单（§1.6 第 4 项），`latest_step` 按 `nested` 声明递归净化，采样失败保留最近快照、从未成功为 `null`（§7.2.2 同口径）。
 
@@ -1107,7 +1107,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 本节已落地（2026-12-21）：`tertiary.ref` + `tertiary.runtime` + `tertiary.result` 已下发并由 `BgTaskView.tertiaryRef/tertiaryStepCount/tertiaryLatestStep/tertiaryFinalSummary` 承接；`bgDelegateTertiary` 浮层分区仍恒空（弹窗不进浮层分区，见 §8.3.1），弹窗组件为新文件 `BgDelegateDrawer`：
 
 1. **点击分流**（已落地）：hover 浮层（一、二级）保持不动，click 开右侧 500 宽弹窗（`BgTaskIcon.onActivate` 由工具栏按 `tertiaryRef` 有无接线，键盘 Enter 仍开浮层、详细过程经浮层底栏按钮到达）；
-2. **弹窗拉取与渲染**（已落地）：以 `tertiaryRef.id` 为入参经读取口（`execution_steps` → §8.4）拉一次存量（单 provider 暂不分派），按 §8.3.2 简化规则渲染（每轮 text 正文+toolcall+执行 content）；随后消费 `tertiaryLatestStep` 步号增长时以 `since_index` 增量续拉合并（按 `step_index` 去重守序，不逐拍重拉全量），头显已加载/总数、两者不符提示「部分步骤未能加载」，终态 `tertiaryFinalSummary` 钉顶；
+2. **弹窗拉取与渲染**（已落地）：以 `tertiaryRef.id` 为入参经读取口（`execution_steps` → §8.4）拉一次存量（单 provider 暂不分派），按 §8.3.2 简化规则渲染（每轮 text 正文+toolcall+执行 content）；随后消费 `tertiaryStepCount` 步数增长时以 `since_index` 增量续拉合并（按 `step_index` 去重守序，不逐拍重拉全量；拉取后库内 `total` 未达该步数时不消费水位、下一拍心跳重试），头显已加载/总数、两者不符提示「部分步骤未能加载」，终态到达强制对账拉取一次，`tertiaryFinalSummary` 钉顶；
 3. **空态与降级**（已落地）：`tertiaryRef` 缺失（旧任务或快照未含）时弹窗入口不渲染，不臆造定位符；任务离保留窗后凭打开瞬间快照的 ref 仍可拉存量。
 
 任何界面都不得把二/三级混画、也不得臆造三级字段。
@@ -1119,7 +1119,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 按 [31] 规范 5.2.5「先定义真源常量，再接执法者，最后写生产代码」，本次整改的同步变更点一次列全。勾选状态与代码对账日期 2026-12-21（`secondary` 与 `tertiary` 均已落地）：
 
 1. [x] **真源常量**的 secondary 部分（`task_constant.py`）：`RUNTIME_PAYLOAD_KEYS[delegate]` 收敛为 `{status, llm_call_count}`（LLM轮数归一级）；`SECONDARY_SCHEMA[delegate]` 四键（`slot: runtime|result`/`name`/`type`/`nested` 声明，§1.6 第 4 项）已注册，键集、类型表、带名白名单、嵌套白名单全部由 schema 派生并导入期断言守恒，不再另立平行常量；`TERTIARY_SCHEMA[delegate]`（`step_count` 双槽同名/`latest_step`/`final_summary` 三键）已注册 [x]；`RESULT_PAYLOAD_KEYS[delegate]` 不变；`EVENT_FACT_KEYS` 事实键不变（`secondary`/`tertiary` 在 payload 内，不动事实键白名单）。
-2. [x] **信封校验门**的 secondary 部分：`task_started.payload` = `{label}`；`task_heartbeat.payload` 允许 `{runtime, secondary}`（delegate；`secondary` 仅 `runtime` 子槽）；`task_ended.payload` 允许 `{result, runtime, secondary}`（delegate；`secondary` 双子槽），子槽键集精确校验；`tertiary` 部分（`started{label, tertiary{ref}}`、heartbeat `tertiary{runtime}`、ended `tertiary{result}`，精确子槽校验）已落地 [x]。
+2. [x] **信封校验门**的 secondary 部分：`task_started.payload` = `{label}`；`task_heartbeat.payload` 允许 `{runtime, secondary}`（delegate；`secondary` 仅 `runtime` 子槽）；`task_ended.payload` 允许 `{result, runtime, secondary}`（delegate；`secondary` 双子槽），子槽键集精确校验；`tertiary` 部分（`started{label, tertiary{ref}}` 按 `kind` 查 `TERTIARY_REF_PROVIDERS` 执法——无登记 kind 拒发 `tertiary`、`provider` 与登记不符拒发；heartbeat `tertiary{runtime}`、ended `tertiary{result}` 按 `kind` 从 `TERTIARY_SCHEMA` 派生子槽键集——无该槽声明拒发，精确子槽校验）已落地 [x]。
 3. [x] **采样器**的 secondary 部分（`subagent_step_reader.py`）：`sample_delegate_runtime` 产出五键经 Hub 分区——`status`/`llm_call_count` 归一级 `runtime`、三键（`current`/`tool_calls`/`tool_chain`）归 `secondary.runtime`（同一游标，§8.2.4）；`artifacts` 已自采样链移除，改由 `finish`（取消经 `terminal_result`）组装写入 `secondary.result`；`{step_count, latest_step}` 归 `tertiary.runtime` 与 `tertiary.result`（步数定稿取游标已处理数、小结与一级 `summary` 同源）已落地 [x]。
 4. [x] **登记与投影**的 secondary 部分：`TaskRecord` 增 `secondary_runtime`/`secondary_result` 双快照，公开投影 `to_public_dict()` 终态投影 `secondary={result:{artifacts}}`（无产出为 `null`）；登记处注入 `payload.tertiary.ref{provider,id}`（后台入口预生成 `sub_task_id`，与登记同源）与投影 `tertiary={ref}`（delegate 项）已落地 [x]。
 5. [x] **Pydantic 子模型**的 secondary 部分：`BgTaskDelegatePayload`（`{status, llm_call_count}`）、`BgTaskDelegateSecondaryRuntime`（三键）、`BgTaskSecondary`（`{runtime, result}` 双子槽，由 schema 派生键集）、`BgTaskDelegateCurrent` 均 `extra="forbid"` 并与常数导入期断言守恒，快照项模型含 `secondary` 键；`BgTaskTertiary`（`{runtime, result, ref}`）与快照项 `tertiary` 键已落地 [x]。

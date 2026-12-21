@@ -29,6 +29,7 @@
 # 2026-12-20 小欧 - 三堂会审整改: 删恒真断言(派生表与schema自比)改BgTaskSecondary字段集断言并移除无用导入; 订正两槽过期描述为三槽 — 小欧-2026-12-20
 # 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): BgTaskDelegatePayload增llm_call_count(与status并列一级runtime), BgTaskDelegateSecondaryRuntime删该字段(二级runtime收敛三键) — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级落地: 新增BgTaskTertiary{runtime,result,ref}与最新步/定位符子模型, BgTaskPayload/BgTaskItem并列tertiary(快照只带ref), 字段集与TERTIARY_SCHEMA导入期断言守恒 — 小欧-2026-12-21
+# 2026-12-21 小欧 - _payload_by_kind收口: 子槽归属改按SECONDARY_SCHEMA/TERTIARY_SCHEMA登记派生, 子模型改单点注册表查取(删散落kind=="delegate"硬编码, 新kind登记schema+注册表一处补齐) — 小欧-2026-12-21
 
 """
 models — 从 chat_router.py 拷出
@@ -53,7 +54,9 @@ from app.services.task.task_constant import (
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
     SECONDARY_RUNTIME_KEYS,
+    SECONDARY_SCHEMA,
     TERTIARY_RUNTIME_KEYS,
+    TERTIARY_SCHEMA,
 )
 
 
@@ -190,6 +193,17 @@ assert set(BgTaskSecondary.model_fields) == {"runtime", "result"}
 assert set(BgTaskTertiaryRuntime.model_fields) == TERTIARY_RUNTIME_KEYS[KIND_DELEGATE]
 assert set(BgTaskTertiary.model_fields) == {"runtime", "result", "ref"}
 # 2026-12-21 小欧 - KISS整改: 删无消费嵌套子模型 BgTaskDelegateCurrent/BgTaskDelegateLatestStep 与其守恒断言(嵌套键集由schema派生表唯一真源, 子模型从未被字段引用)
+# kind->子模型单点注册表(_payload_by_kind查取): 新kind补子模型时在此一处登记, 校验器不再按kind字面量散落分支 — 小欧-2026-12-21
+_RUNTIME_MODELS: Dict[str, Any] = {
+    KIND_SHELL: BgTaskShellPayload,
+    KIND_DELEGATE: BgTaskDelegatePayload,
+}
+_SECONDARY_RUNTIME_MODELS: Dict[str, Any] = {
+    KIND_DELEGATE: BgTaskDelegateSecondaryRuntime,
+}
+_TERTIARY_RUNTIME_MODELS: Dict[str, Any] = {
+    KIND_DELEGATE: BgTaskTertiaryRuntime,
+}
 
 
 class BgTaskPayload(BaseModel):
@@ -258,36 +272,39 @@ class BgTaskRuntimeState(BaseModel):
         data = dict(value)
         payload = dict(data["payload"])
         kind = data.get("kind")
+        # 一级 runtime 按注册表收严; 未登记 kind 不静默吞: 记错留痕后置 null(新 kind 漏登记模型时大声失败) — 小欧-2026-12-14
         raw = payload.get("runtime")
-        if kind == "shell":
-            payload["runtime"] = BgTaskShellPayload.model_validate(raw) if raw is not None else None
-        elif kind == "delegate":
-            payload["runtime"] = BgTaskDelegatePayload.model_validate(raw) if raw is not None else None
+        model = _RUNTIME_MODELS.get(kind) if isinstance(kind, str) else None
+        if model is not None:
+            payload["runtime"] = model.model_validate(raw) if raw is not None else None
         else:
-            # 未知 kind 不静默吞: 记错留痕后置 null(新 kind 漏登记模型时大声失败) — 小欧-2026-12-14
             if raw is not None:
                 logger.error(f"[BgTaskRuntimeState] 未知 kind={kind!r} 的 runtime 置 null, task_id={data.get('task_id')}")
             payload["runtime"] = None
-        sec = payload.get("secondary")
-        if isinstance(sec, dict):
-            sec = dict(sec)
-            # 二级槽只属登记了 schema 的 kind; 子槽 runtime 同样按 kind 收严
-            sec["runtime"] = (BgTaskDelegateSecondaryRuntime.model_validate(sec["runtime"])
-                              if kind == "delegate" and isinstance(sec.get("runtime"), dict)
-                              else None)
-            payload["secondary"] = sec if kind == "delegate" else None
-        elif sec is not None:
-            payload["secondary"] = None
-        # 三级槽同理: 只属登记了 TERTIARY_SCHEMA 的 kind(delegate), runtime 子槽按 kind 收严; ref/result 原样过子模型 — 小欧-2026-12-21
-        ter = payload.get("tertiary")
-        if isinstance(ter, dict):
-            ter = dict(ter)
-            ter["runtime"] = (BgTaskTertiaryRuntime.model_validate(ter["runtime"])
-                              if kind == "delegate" and isinstance(ter.get("runtime"), dict)
-                              else None)
-            payload["tertiary"] = ter if kind == "delegate" else None
-        elif ter is not None:
-            payload["tertiary"] = None
+        # 二/三级槽归属按 schema 登记派生(不再硬编码kind字面量), runtime 子槽按注册表收严; 已登记无模型且runtime在场记错置null — 小欧-2026-12-21
+        for slot_key, schema, models in (
+            ("secondary", SECONDARY_SCHEMA, _SECONDARY_RUNTIME_MODELS),
+            ("tertiary", TERTIARY_SCHEMA, _TERTIARY_RUNTIME_MODELS),
+        ):
+            sub = payload.get(slot_key)
+            if not isinstance(kind, str) or kind not in schema:
+                if sub is not None:
+                    payload[slot_key] = None
+                continue
+            if not isinstance(sub, dict):
+                if sub is not None:
+                    payload[slot_key] = None
+                continue
+            sub = dict(sub)
+            sub_model = models.get(kind)
+            sub_raw = sub.get("runtime")
+            if sub_model is not None and isinstance(sub_raw, dict):
+                sub["runtime"] = sub_model.model_validate(sub_raw)
+            else:
+                if sub_model is None and sub_raw is not None:
+                    logger.error(f"[BgTaskRuntimeState] kind={kind!r} 已登记{slot_key} schema 但未注册子模型, runtime 置 null, task_id={data.get('task_id')}")
+                sub["runtime"] = None
+            payload[slot_key] = sub
         data["payload"] = payload
         return data
 

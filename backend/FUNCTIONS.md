@@ -728,6 +728,15 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `build_final_stats_fallback` | 7 键默认合法帧（折叠必达且每键有值） | step: int, outcome: str | Dict[str, Any] |
 | `FINAL_STATS_REQUIRED_KEYS` | final_stats 发布门禁键集（与 FinalStatsStep 构造门禁同集） | —（常量） | tuple |
 
+### 3.16f Hub 二级/三级终态窄口（`app/services/task/task_hub.py`）
+
+单条终态结果条目表副本口（对称窄口）：`/result` 端点并入 payload 时只经此口取数，不直接读台账记录内部字段；无台账返回空表。
+
+|| 函数 | 功能 | 参数 | 返回值 |
+||---|---|---|---|
+|| `secondary_result_of` | 二级终态结果条目表副本（供 `/result` 并入 `payload.secondary.result`） | task_key: str | Dict[str, Any] |
+|| `tertiary_result_of` | 三级终态结果条目表副本（供 `/result` 并入 `payload.tertiary.result`；无三级为空表） | task_key: str | Dict[str, Any] |
+
 ### 3.17 记忆系统（`app/services/memory/`）(2026-11-29 新增 §一期, 小欧 [63]; 2026-11-30 二期扩充; 2026-12-01 小欧 签名核对订正)
 
 一期只读派生，零新表。程序记忆（同类历史任务的可复跑步骤）+ 情景记忆（断点续跑/失败教训/决策溯源/唤醒续跑）经 `db.atxn("chat")` 子线程取数，按 scope 分档预算裁剪后产出 `role=system` 消息，由 `start_step` 的 `_build_injected_msgs` 唯一装配出口追加；开关关闭/任何异常一律返回空结果零退化。二期落库（`memory_items`/`memory_audit`/`memory_injection_log` + 双 FTS + 六触发器）：候选制门控写入、混合检索、语义/画像读取与观测反馈。三期巩固五步（去重/冲突/提炼/衰减/归档）与可选向量/两跳增强，默认关。记忆工具为两件套（`search_memory`/`create_memory`），统一返回 `{data,llm_data}` 契约。
