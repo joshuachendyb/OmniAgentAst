@@ -84,6 +84,9 @@
 #   压缩后量别名 _after_tokens 与 _before_tokens 配对、情况句字符串改 _situation_text、注入量统一全称 _injected_count/_injected_tokens, 名实对齐。
 # 2026-12-20 - 小欧 - 新增 FINAL_STATS_REQUIRED_KEYS/build_final_stats_fallback: final_stats 7 键门禁集与兜底帧结构单源(自 agent_runner._publish_final_stats 迁入), 接线方不再复制 schema; 同轮 import 排序修正(artifacts 多行/局部 import 顺序), 逻辑零变化
 # 2026-12-21 - 小欧 - 新增 is_persisted_step_type 落库谓词单源(主Persister/子sink共用, rejected仅子链例外), 两链过滤逻辑收敛防漂移 — 小欧-2026-12-21
+# 2026-12-21 16:16:03 小欧 - 北京老陈令: 「对话上下文」标题右侧两行文案合并为一行, 时间留前端渲染,
+#   时间后文案全由后端组装——身份句(简化「第N轮对话」)+ 上下文条数 + 估算token + 占窗率(后端取
+#   MAX_CONTEXT_TOKENS, 与 usage 帧 context_window 同源), 前端零拼接; 历史上下文段不动
 """任务级遥测采集（独立模块，收敛全部监控状态/计算/产出）—— 小欧 2026-08-20
 
 设计定位（北京老陈 2026-08-20 指示：监控代码独立放 app/monitoring/）：
@@ -416,17 +419,32 @@ class TaskTelemetry:
         _linked = meta.get("context_link_mode") == "linked"
 
         if step > 0:
-            _conv_content = f"第{step}轮的对话历史上下文信息"
+            _conv_identity = f"第{step}轮"
             # inject 组首帧已定稿存槽, 第2帧起直接复用, 此处不重算(YAGNI)
             _link_mode_content = ""
         elif _linked:
             # link 首帧 conv/inject 互斥: 本帧身份归 inject 组, conv 侧全空
-            _conv_content = ""
+            _conv_identity = ""
             # 2026-12-16 小欧: 身份文字只留「第N个link任务, 连续任务」(北京老陈令, 后接 compressed 成品句)
             _link_mode_content = (f"第{meta.get('context_link_index') or 1}个续聊任务.")
         else:
-            _conv_content = "独立任务,不注入历史上下文"
+            _conv_identity = "独立任务,不注入历史上下文"
             _link_mode_content = ""
+        # 2026-12-21 16:16:03 小欧 - 北京老陈令: 「对话上下文」标题右侧两行合并为一行, 时间留前端,
+        #   时间后文案后端全组装(身份句 + 条数 + 估算token + 占窗率), 前端零拼接直显;
+        #   窗口取 message_builder.MAX_CONTEXT_TOKENS(与 usage 帧 context_window 同源, react_step.py:574)。
+        _conv_content: str = _conv_identity
+        if _conv_identity:
+            _conv_segments: List[str] = []
+            if _conv_count:
+                _conv_segments.append(f"上下文{_conv_count}条")
+            if _conv_tokens:
+                _conv_segments.append(f"估算约{fmt_tok(_conv_tokens).removesuffix('tok')}")
+            _window = int(getattr(_mb, "MAX_CONTEXT_TOKENS", 0) or 0)
+            if _window > 0 and _conv_tokens:
+                _conv_segments.append(f"占窗率 {round((_conv_tokens / _window) * 100)}%")
+            if _conv_segments:
+                _conv_content += " · " + " · ".join(_conv_segments)
         # conv 实填当且仅当非"首帧link任务"(§3.1.1.1 总原则: 两组互斥)
         if step == 0 and _linked:
             _conv = {"content": "", "message_count": "", "estimated_tokens": "", "truncated": ""}

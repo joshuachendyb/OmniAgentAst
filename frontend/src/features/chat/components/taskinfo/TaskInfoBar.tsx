@@ -92,6 +92,8 @@
 // 编辑历史: 2026-11-19 小欧 - 计划清单来源由 useScheduleList(步骤流派生)改读 store.scheduleList(notice 写入);
 //   历史态(detail 非空)仍不渲染入口, 避免两套事实 — 小欧-2026-11-19
 // 编辑历史: 2026-11-24 商量 - 第三位(动态状态)截断宽度 25→19 汉字宽(300→228px): 收窄其显示最大宽度 — 商量-2026-11-24
+// 2026-12-21 16:16:03 小欧 - 北京老陈令: 「对话上下文」浮层卡片不再接收 contextWindow prop
+//   (占窗率改由后端 conv.content 整句组装), 删该传参; info.contextWindow 仍供右组占窗率胶囊使用, 不变
 /**
  * TaskInfoBar - 输入框上方任务信息条（taskinfo slot，当前任务动态实时唯一位置）
  *
@@ -615,7 +617,6 @@ const TaskInfoBar: React.FC<TaskInfoBarProps> = ({
           <ContextOverviewCard
             overview={info.overview}
             isLiveContext={info.isLiveContext}
-            contextWindow={info.contextWindow}
           />
           {/* 10-占窗率 — G8: 本轮P/窗口, 恒≤100%; DOT 在条件内, null 时不渲染防悬空 */}
           {windowUsePct != null && (

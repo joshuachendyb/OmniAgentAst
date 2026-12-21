@@ -46,6 +46,9 @@
  * 编辑历史: 2026-12-16 21:21 小欧 - 历史上下文情况文案改后端成品句直显(北京老陈令): 删前端自拼的跨任务注入数据行,
  *   标题行只显后端 compressed 一句(二选一: 压缩成功三数/无压缩直接注入tok); 后端生成文案前端只渲染不合成。
  *   两段标题行时间改只显 HH:MM:SS(formatTimeHMS), 浮层顶部加粗行保留完整日期时间 — 小欧-2026-12-16
+ * 编辑历史: 2026-12-21 16:16:03 小欧 - 北京老陈令: 「对话上下文」标题右侧两行文案合并为一行,
+ *   时间仍前端渲染(与历史段共用 timeOnlyText 保证一致), 时间后文案改由后端 conv.content 整句组装
+ *   (身份句+条数+估算token+占窗率); 删前端 usedPct 计算与 convPart 拼接及 contextWindow prop, 前端零拼接; 历史上下文段不动
  */
 import React, { useState } from 'react';
 import type { ContextOverviewFrame } from '@/types/sse';
@@ -75,8 +78,6 @@ interface Props {
   overview: ContextOverviewFrame | null;
   /** false = 历史任务：弹框只显历史上下文段（DB 首帧回放，无对话上下文段） — 小欧 2026-10-09 */
   isLiveContext: boolean;
-  /** 当前任务模型上下文窗口(usage 帧带来)；缺失则不显占窗率 — 小欧 2026-10-04 */
-  contextWindow?: number | null;
 }
 
 /**
@@ -130,7 +131,6 @@ const SectionHead: React.FC<{
 export const ContextOverviewCard: React.FC<Props> = ({
   overview,
   isLiveContext,
-  contextWindow,
 }) => {
   const [open, setOpen] = useState(false);
 
@@ -147,8 +147,9 @@ export const ContextOverviewCard: React.FC<Props> = ({
     ? convTokens
     : (injectCtx?.injected_estimated_tokens ?? '');
   const summary = injectCtx?.summary ?? '';
-  const count = convCtx?.message_count ?? '';
   // 2026-10-10 小欧: 身份标识按段拆分 —— 对话段读 conv.content, 历史段读 inject.content_link_mode
+  // 2026-12-21 16:16:03 小欧 - 北京老陈令: 两行合并为一行, conv.content 现为后端组装的
+  //   时间后完整文案(身份句+条数+估算token+占窗率), 前端零拼接, 原样直显
   const convContentText = convCtx?.content ?? '';
   const linkModeText = injectCtx?.content_link_mode ?? '';
   const injectCount = injectCtx?.injected_message_count ?? '';
@@ -164,12 +165,6 @@ export const ContextOverviewCard: React.FC<Props> = ({
     timestampText && rawTimestamp ? formatTimeHMS(rawTimestamp) : '';
   // 2026-10-10 小欧: 历史段状态点只表"有无注入"(有绿/无灰) —— 不解析 compressed 判失败(不拆成品)
 
-  // 2026-10-04 小欧: 装入条数 + 估算 token + 占窗率 同行; 占窗率=估算 token / 窗口, 窗口缺失则不显
-  // 2026-10-09 小欧: tokens 为 "" 时不得算("" != null 恒真, ""/窗口=0 会误显 0%)
-  const usedPct =
-    typeof convTokens === 'number' && contextWindow
-      ? Math.round((convTokens / contextWindow) * 100)
-      : null;
   // 2026-10-10 小欧 修复「历史上下文」整段空白:
   //   原门控是 injectCount —— 而 injected_message_count 在"无注入"时后端给 0/'' (agent_telemetry
   //   :381 `_inj_count` 与 :407 未 link 分支的 ''), 于是整段输出 null, 把 content_link_mode /
@@ -180,30 +175,6 @@ export const ContextOverviewCard: React.FC<Props> = ({
   const hasInjectInfo = Boolean(
     injectCount || injectTokens || linkModeText || compressedText || summary
   );
-  // 2026-12-16 小欧: 跨任务注入数据行已删(北京老陈令) —— 注入量信息改由后端 compressed 成品句携带, 前端不再自拼第二行
-  const convPart =
-    count || tokens ? (
-      <div>
-        {count ? (
-          <span title="上下文全部消息条数（含本轮提问与工具调用），非仅历史对话">
-            上下文 {count} 条
-          </span>
-        ) : null}
-        {count && tokens ? <span> · </span> : null}
-        {tokens ? <span>估算Token约 {formatTokenK(tokens)}</span> : null}
-        {/* 占窗率: 分子是 MessageBuilder 粗估 token, 与 TaskInfoBar 的 prompt token 不同口径,
- 故标注(估算)并在 title 里说明, 避免用户误当精确值。 */}
-        {usedPct != null ? (
-          <span
-            title={`按估算 token ${convTokens} ÷ 窗口 ${contextWindow} 计算，非 LLM 实测 prompt`}
-          >
-            {' · 占窗率(估算) '}
-            {usedPct}%
-          </span>
-        ) : null}
-      </div>
-    ) : null;
-
   // 2026-10-10 历史任务也挂弹框(原"只显行不挂弹框"已废止), 弹框内只显历史上下文段
   const metric = (
     <MetricItem
@@ -286,7 +257,9 @@ export const ContextOverviewCard: React.FC<Props> = ({
           {/* 2026-10-09: 对话上下文段仅实时任务可见 —— conv 是逐轮水位, 历史任务不定格显示 */}
           {isLiveContext && (
             <>
-              {/* 2026-10-10 小欧 本段身份标识读 conv 组 —— 与历史段各读各的, 不再显同一句 */}
+              {/* 2026-10-10 小欧 本段身份标识读 conv 组 —— 与历史段各读各的, 不再显同一句
+                  2026-12-21 16:16:03 小欧 - 北京老陈令: 时间(timeOnlyText)+后端组装文案(convContentText)
+                  同一行直显, 原第二行数据行已并入后端文案, 前端零拼接 */}
               <SectionHead dotColor={Colors.PRIMARY} title="对话上下文">
                 {timeOnlyText && (
                   <span
@@ -309,11 +282,9 @@ export const ContextOverviewCard: React.FC<Props> = ({
                   </span>
                 )}
               </SectionHead>
-              {/* 2026-10-10 数据行按 HEAD_LABEL_WIDTH 缩进, 起点与标题行右侧文字对齐;
- 值为 null 不渲染(否则被容器 gap 撑出空白带) */}
-              {convPart && (
-                <div style={{ paddingLeft: HEAD_LABEL_WIDTH }}>{convPart}</div>
-              )}
+              {/* 2026-12-21 16:16:03 小欧 - 北京老陈令: 原第二行数据行已并入后端 conv.content 整句,
+                  前端不再自拼, 标题右侧一行直显(timeOnlyText + convContentText);
+ 历史上下文段不动 */}
               {/* 2026-10-10 截断警示归对话段内 —— truncated 是 conv_context 的字段,
  原挂在卡片最底下, 历史任务(无对话段)就落到了历史上下文下面, 归属错了 */}
               {ctxState === 'truncated' && (

@@ -1079,7 +1079,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 - **形态**：点击图标 → 右侧向左弹出 500px 窄 Drawer（北京老陈定案：必然500宽、无遮罩可边看边操作聊天区，盖过浮层），与 hover 浮层（一、二级）手势分离；键盘 Enter 仍开浮层，详细过程经浮层底栏「详细过程」按钮到达；弹窗内实时显示 subagent 的 step 过程。
 - **打开**：以 `tertiaryRef.id` 为入参拉一次全量存量 steps 渲染。现只有一个读取口 `execution_steps`（§8.4），前端暂未建 provider 分派表——新增 provider 时才加单条分派，不提前抽象。
-- **实时**：之后随心跳 `tertiary.runtime` 的步数（`step_count`）增长，按已加载最大 `step_index` 以 `since_index` **增量续拉**并合并（按 `step_index` 去重守序；不逐拍重拉全量、不逐拍轮询）。头上显示「已加载/总数」，两者不符时提示「部分步骤未能加载」——该提示只反映增量未拉齐的瞬时窗口；真丢步时库内总数同样减少，需后端降级标记外露才能感知，不在本提示范围。
+- **实时（双触发，均走同一增量拉取）**：①弹窗打开期间按自刷新节拍 `DRAWER_REFRESH_MS=3000` 定时以 `since_index` 增量续拉（独立于20s心跳，取3秒兼顾即时感与索引查询成本；在飞请求跳过本拍，无新行时保留原引用不重渲）；②心跳 `tertiary.runtime.step_count` 增长时立即补拉（若自刷新正在飞则本拍跳过，3秒内会补齐）。二者共用按 `step_index` 去重守序的合并，不逐拍重拉全量。头上显示「已加载/总数」，两者不符时提示「部分步骤未能加载」——该提示只反映增量未拉齐的瞬时窗口；真丢步时库内总数同样减少，需后端降级标记外露才能感知，不在本提示范围。
 - **终态**：`tertiary.result` 到达后钉顶显示累计步数与终态小结（含错误类型），列内 `final` 卡不再重复；此后无心跳，自然停止续拉。
 - **角标**：未落地（二期）——步数进度现行只在弹窗头显示，图标步数角标待后续。
 
@@ -1107,7 +1107,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 本节已落地（2026-12-21）：`tertiary.ref` + `tertiary.runtime` + `tertiary.result` 已下发并由 `BgTaskView.tertiaryRef/tertiaryStepCount/tertiaryLatestStep/tertiaryFinalSummary` 承接；`bgDelegateTertiary` 浮层分区仍恒空（弹窗不进浮层分区，见 §8.3.1），弹窗组件为新文件 `BgDelegateDrawer`：
 
 1. **点击分流**（已落地）：hover 浮层（一、二级）保持不动，click 开右侧 500 宽弹窗（`BgTaskIcon.onActivate` 由工具栏按 `tertiaryRef` 有无接线，键盘 Enter 仍开浮层、详细过程经浮层底栏按钮到达）；
-2. **弹窗拉取与渲染**（已落地）：以 `tertiaryRef.id` 为入参经读取口（`execution_steps` → §8.4）拉一次存量（单 provider 暂不分派），按 §8.3.2 简化规则渲染（每轮 text 正文+toolcall+执行 content）；随后消费 `tertiaryStepCount` 步数增长时以 `since_index` 增量续拉合并（按 `step_index` 去重守序，不逐拍重拉全量；拉取后库内 `total` 未达该步数时不消费水位、下一拍心跳重试），头显已加载/总数、两者不符提示「部分步骤未能加载」，终态到达强制对账拉取一次，`tertiaryFinalSummary` 钉顶；
+2. **弹窗拉取与渲染**（已落地）：以 `tertiaryRef.id` 为入参经读取口（`execution_steps` → §8.4）拉一次存量（单 provider 暂不分派），按 §8.3.2 简化规则渲染（每轮 text 正文+toolcall+执行 content）；随后按打开期间3秒自刷新节拍 + 心跳步数增长双触发以 `since_index` 增量续拉合并（按 `step_index` 去重守序，在飞跳过、无新行保留原引用不重渲、不逐拍重拉全量；拉取后库内 `total` 未达该步数时不消费水位、下一拍重试），头显已加载/总数、两者不符提示「部分步骤未能加载」，终态到达强制对账拉取一次，`tertiaryFinalSummary` 钉顶；
 3. **空态与降级**（已落地）：`tertiaryRef` 缺失（旧任务或快照未含）时弹窗入口不渲染，不臆造定位符；任务离保留窗后凭打开瞬间快照的 ref 仍可拉存量。
 
 任何界面都不得把二/三级混画、也不得臆造三级字段。

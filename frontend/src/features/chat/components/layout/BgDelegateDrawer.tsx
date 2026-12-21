@@ -41,6 +41,8 @@ import {
 
 /** 弹窗打开期间的自刷新节拍(ms): 独立于心跳(默认20s), 只做增量索引查询; 取3s兼顾即时感与开销, 需调只改此值 */
 const DRAWER_REFRESH_MS = 3000;
+/** 跟随最新: 用户距底部在此像素内视为"在底部", 新步到达时自动滚到底; 上翻超此距离则不打扰 */
+const FOLLOW_BOTTOM_THRESHOLD_PX = 24;
 
 /** 不入列表的步类型(落库但非业务过程): final_stats 单独提炼统计尾行 */
 const SKIP_TYPES = new Set([
@@ -233,14 +235,23 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   const fetchSeqRef = useRef(0);
   const inFlightRef = useRef(false);
   const liveSeenCountRef = useRef(0);
+  // 跟随最新: 开关默认开, atBottomRef 由滚动事件维护(用户上翻看历史时置 false, 自动跟随让位) — 小欧-2026-12-21
+  const [followLatest, setFollowLatest] = useState(true);
+  const atBottomRef = useRef(true);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   // 首拉成功标记: 首拉在飞时到达的心跳不消费水位, 完成后据此重算一次(切任务由父级key重挂载清零) — 小欧-2026-12-21
   const [firstLoaded, setFirstLoaded] = useState(false);
   /** 增量拉取: since 之后的行追加合并(按 step_index 去重守序); 返回是否达标: HTTP成功且(未给target或库内total>=target), 供水位提交判定 — 小欧-2026-12-21 */
   const fetchSteps = useCallback(
-    async (id: string, target?: number): Promise<boolean> => {
+    async (
+      id: string,
+      target?: number,
+      showLoading = false
+    ): Promise<boolean> => {
       const seq = ++fetchSeqRef.current;
       inFlightRef.current = true;
-      setLoading(true);
+      // 仅首拉显示 loading: 3秒空拍若每次翻转 loading 会多两次无谓重渲(Profiler 实测) — 小欧-2026-12-21
+      if (showLoading) setLoading(true);
       setLoadError('');
       try {
         // 复用既有 executionApi.getTaskSteps(端点直返{task_id,steps,count,total}, 非统一信封);
@@ -274,7 +285,8 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
               Math.max(m, typeof s.step_index === 'number' ? s.step_index : m),
             -1
           );
-          return merged;
+          // 无新行时保留原引用(React 跳过重渲): 3秒自刷新空拍不再重渲整张步骤表 — 小欧-2026-12-21
+          return merged.length === prev.length ? prev : merged;
         });
         setFirstLoaded(true);
         // 达标才算成功供水位提交: total为库内真值, 未达target说明落库在飞, 不消费水位待下拍重试 — 小欧-2026-12-21
@@ -286,7 +298,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
       } finally {
         if (seq === fetchSeqRef.current) {
           inFlightRef.current = false;
-          setLoading(false);
+          if (showLoading) setLoading(false);
         }
       }
     },
@@ -296,7 +308,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   // 打开即首拉(切任务由父级 key 重挂载保证全新实例, 无需重置清表逻辑) — 小欧-2026-12-21
   useEffect(() => {
     if (!open || !refId) return;
-    void fetchSteps(refId);
+    void fetchSteps(refId, undefined, true); // 首拉显示 loading, 后续增量静默 — 小欧-2026-12-21
   }, [open, refId, fetchSteps]);
 
   // 实时补齐触发改游标步数增长(逐step递增, 轮内新步也可见): 首拉未完成不消费水位,
@@ -307,6 +319,8 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
     if (!open || !refId || liveStepCount == null) return;
     if (!firstLoaded) return;
     if (liveStepCount <= liveSeenCountRef.current) return;
+    // 自刷新正在飞则本拍不重复请求(增量结果等价, 3秒内自刷新会补齐) — 小欧-2026-12-21
+    if (inFlightRef.current) return;
     const target = liveStepCount;
     void fetchSteps(refId, target).then((ok) => {
       if (ok)
@@ -338,6 +352,46 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         );
     });
   }, [open, refId, firstLoaded, isTerminal, liveStepCount, fetchSteps]);
+
+  // 新步到达时若开关开且用户原在底部, 滚到最新(用 steps.length 作依赖, 无新行不触发) — 小欧-2026-12-21
+  useEffect(() => {
+    if (!followLatest || !atBottomRef.current) return;
+    const el = bodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [steps.length, followLatest]);
+
+  const onBodyScroll = useCallback((): void => {
+    const el = bodyRef.current;
+    if (!el || el.scrollHeight === 0) return;
+    atBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight <=
+      FOLLOW_BOTTOM_THRESHOLD_PX;
+  }, []);
+
+  // Drawer body 是真实滚动容器: 挂载/打开后按 rootClassName 取到并挂 scroll 监听; 卸载时清理 — 小欧-2026-12-21
+  useEffect(() => {
+    if (!open) return;
+    let el: HTMLDivElement | null = null;
+    let raf = 0;
+    const attach = (): void => {
+      el = document.querySelector<HTMLDivElement>(
+        '.bg-delegate-drawer .ant-drawer-body'
+      );
+      if (el) {
+        bodyRef.current = el;
+        el.addEventListener('scroll', onBodyScroll, { passive: true });
+        onBodyScroll();
+      } else {
+        raf = requestAnimationFrame(attach); // Drawer 挂载动画期间元素可能未就绪
+      }
+    };
+    attach();
+    return () => {
+      cancelAnimationFrame(raf);
+      if (el) el.removeEventListener('scroll', onBodyScroll);
+      bodyRef.current = null;
+    };
+  }, [open, onBodyScroll]);
 
   const descRaw = task ? entryValue(task.label, 'description') : undefined;
   const titleText =
@@ -393,11 +447,39 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
       placement="right"
       width={500}
       mask={false}
+      rootClassName="bg-delegate-drawer"
       zIndex={1100}
       open={open}
       onClose={onClose}
       title={titleText}
       styles={{ body: { padding: `${Spacing.LG}px ${Spacing.XL}px` } }}
+      extra={
+        <button
+          type="button"
+          aria-pressed={followLatest}
+          onClick={() => {
+            const next = !followLatest;
+            setFollowLatest(next);
+            if (next) {
+              const el = bodyRef.current;
+              if (el) el.scrollTop = el.scrollHeight;
+              atBottomRef.current = true;
+            }
+          }}
+          style={{
+            padding: `${Spacing.XS / 2}px ${Spacing.XS}px`,
+            background: followLatest ? Colors.BG.TERTIARY : 'none',
+            border: `1px solid ${Colors.BORDER.LIGHT}`,
+            borderRadius: Radius.SM,
+            fontFamily: 'inherit',
+            fontSize: FontSize.CAPTION,
+            color: followLatest ? Colors.TEXT.STRONG : Colors.TEXT.MUTED,
+            cursor: 'pointer',
+          }}
+        >
+          {followLatest ? '✓ 跟随最新' : '跟随最新'}
+        </button>
+      }
     >
       <div
         style={{
