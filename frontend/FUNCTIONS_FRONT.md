@@ -203,7 +203,7 @@
 | `STALE_CYCLES` / `ARIA_SUMMARY_MAX` / `subscribeFreshTick` | 常量与秒拍单源：STALE_CYCLES=3 失联判定拍数（store sweep 与迟滞分母共用）；ARIA_SUMMARY_MAX=80 读屏摘要上限（图标 aria 与浮层 dialog aria 共用）；subscribeFreshTick 共享 1s 秒拍（全站单 interval，图标档位与序号角标同拍同相订阅，末订阅者退订即停表） — 小欧-2026-12-17 | 常量 / fn | 常量 / 退订函数 |te: string, stale?: boolean | string |
 | `labelEntries` / `entryValue` / `entryName` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entryName` 取条目显示名（name 缺省用键名）；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取 secondaryPayload 条目 name（runtime/result 两子槽合并整表）；LLM轮数已归一级 runtime 条目 — 小欧-2026-12-20 | entries / label | 各条目读视图 / boolean |
 | `shellBaseSection` / `shellOutputRow` / `shellOutputFile`（layout/bgShellBase.ts） | shell 一级差异单源：命令明细分区（输出字节/采样行数/退出码）、终态输出目录行、输出文件取值；与 delegate 一级差异对称分文件，`BgBasePopover` 只留通用行组装 — 小欧-2026-12-20 | task: BgTaskView | PillCardSection? / PillCardRow / string? |
-| `delegateStatusRow` / `delegateLlmRow` / `delegateOutputRow` / `delegateTitleBase` / `delegateBaseSections`（layout/bgDelegateBase.ts） | delegate 一级差异单源：子任务状态独立行（带语义色）、LLM轮数 base 行、终态输出摘要行、标题短标识（描述优先）、二级/三级分区组装 — 小欧-2026-12-20 | task: BgTaskView | PillCardRow? / PillCardRow / string / PillCardSection[] |
+| `delegateStatusRow` / `delegateLlmRow` / `delegateOutputRow` / `delegateTitleBase` / `delegateBaseSections`（layout/bgDelegateBase.ts） | delegate 一级差异单源：子任务状态独立行（带语义色）、LLM轮数 base 行、终态输出摘要行（失败附错误类型）、标题短标识（描述优先）、二级/三级分区组装 — 小欧-2026-12-20 | task: BgTaskView | PillCardRow? / PillCardRow / string / PillCardSection[] |
 
 ### 1.15 页面浮层尺寸常量族（按页面归拢，各域唯一出处）
 

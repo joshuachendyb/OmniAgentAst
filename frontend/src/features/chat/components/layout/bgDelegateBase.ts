@@ -3,6 +3,7 @@
 //   标题短标识/agent/二级三级组装/输出区门), 与 shell 一级差异对称分文件。逻辑逐字搬移, 零行为变化。
 // 2026-12-20 小欧 - UI 整改: 子任务状态改独立行(带语义色, 状态行只显外层; 12-13"只附状态行尾"旧口径经裁定推翻); 标题改任务描述优先(最有信息量, 次选类型名); 删 delegateRendersOutput(delegate 输出区整体移除, summary 由 base 行单显)
 // 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): 新增delegateLlmRow(base行, 行名优先一级runtime条目name), 自二级徽章迁来 — 小欧-2026-12-20
+// 2026-12-21 小欧 - 补error_type读口(文档对账发现): 终态输出结果行在摘要后附一行错误类型(后端保真下发此前前端无人消费) — 小欧-2026-12-21
 /**
  * bgDelegateBase - delegate 一级信息分区渲染。
  *
@@ -73,11 +74,16 @@ export function delegateBaseSections(task: BgTaskView): PillCardSection[] {
   );
 }
 
-/** delegate 终态输出结果行: 一句话结论全文(不截断, 由 PillCard foldable 折叠可展开) */
+/** delegate 终态输出结果行: 一句话结论全文(不截断, PillCard foldable折叠可展开); 失败时行尾附错误类型(后端error_type保真条目的唯一前端读口) — 小欧-2026-12-21 */
 export function delegateOutputRow(task: BgTaskView): PillCardRow {
   const summary = entryValue(task.result, 'summary');
-  const full =
+  const base =
     typeof summary === 'string' && summary ? summary : '（无结果摘要）';
+  const errorType = entryValue(task.result, 'error_type');
+  const full =
+    typeof errorType === 'string' && errorType
+      ? `${base}\n错误类型：${errorType}`
+      : base;
   return { label: '输出结果', value: full, title: full, foldable: true };
 }
 
