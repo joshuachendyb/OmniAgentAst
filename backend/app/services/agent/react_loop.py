@@ -82,6 +82,8 @@
 # 2026-12-09 小欧 - 重试双限计数拆分: _retry_count 改统计总计(落库保真不清零) + 新增 _consecutive_retry_errors 连续门禁(上限3, 进展轮归零), 累计上限10 — 小欧-2026-12-09
 # 2026-12-10 小欧 - 三堂P2整改: 连续门禁归零改为任何成功步即清零(原仅工具轮清零, 纯推理/正常答复成功步不打断连续链条); 异常路径补工具已执行时的先归零后计错 — 小欧-2026-12-10
 # 2026-12-15 小欧 - final 压缩登记移出本模块收尾: _finalize_cycle 时终态尚未落库, 异步拼装查 DB 会缺末步与最终答复; 改由 agent_runner 终态落库成功后登记(终态已落定口径) — 小欧-2026-12-15
+# 2026-12-21 小欧 - 存量 lint 清理: import 排序(I001), 无逻辑变更
+
 """react_loop — ReAct 循环核心(薄调度)
 
 职责: 循环调度 + 状态推进，业务逻辑在 handlers/(action_handler/answer_handler)
@@ -116,7 +118,10 @@ from app.services.agent.steps import (  # ThoughtStartStep 首发射点已于 20
     MetaStep,
 )
 from app.services.chat import storage
-from app.services.task.task_state import get_stream_buffer, is_cancel_requested  # 商量 2026-11-24: 同步取消标记(收尾补终态用)
+from app.services.task.task_state import (  # 商量 2026-11-24: 同步取消标记(收尾补终态用)
+    get_stream_buffer,
+    is_cancel_requested,
+)
 
 
 def to_input_items(refs: list | None) -> list:

@@ -57,6 +57,7 @@
 #   bash 通道读系统目录按矩阵放行(装打印机需查看 spool\drivers / Program Files\Canon);
 #   删/写线判定零改动, SCOPE_FORBIDDEN_SYSTEM 仍用于 cwd 禁止执行。
 # 2026-12-21 小欧 - 补登近10天变更条目: 删谓词正则与路由/观测特例分支(12-14), 分级铁律不变, 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+# 2026-12-21 小欧 - 存量 lint 清理: import 排序(I001), 无逻辑变更
 
 """
 shell_path_check — shell 命令路径检查(通道 B, 动作清单消费层)
@@ -80,6 +81,7 @@ from app.safety.path_dir_lists import (  # 2026-10-19 小欧 - 目录名单收�
 from app.safety.safety_result import SafetyLevel, SafetyResult  # 契约: 安全层单源
 from app.safety.shell_parse import parse_shell_action
 from app.safety.shell_parse.action import DELETE_KIND, READ_KIND, WRITE_KIND, PathAction
+
 # shell_has_destructive_delete 已删(北京老陈令删繁, 谓词正则删除) — 小欧-2026-12-14
 
 # shell 元字符: 出现即视为畸形路径, 通道 B fail-closed 硬拦(> < | 与换行 \r \n)

@@ -79,6 +79,7 @@
 #   2026-11-29 小欧 - _deploy_resources 增部署 CloseOmniAgent.bat: 停服兜底脚本随包进 _internal/,
 #     启动期部署到 exe 同级供双击一键停服; 与 OmniAgent.md 同按 mtime 刷新, 保留用户改过的端口配置。
 #   2026-12-21 小欧 - 补登近10天变更条目: 删根目录旧位置回退链(12-11), 仅补登历史条目, 行为不变 — 小欧-2026-12-21
+#   2026-12-21 小欧 - 存量 lint 清理: import 排序(I001)与空行空白(W293), 无逻辑变更
 
 # ============================================================================
 import argparse
@@ -203,7 +204,7 @@ def _deploy_one(src: Path, dst: Path, name: str, force: bool = False) -> None:
 
 def _deploy_resources(base: Path) -> None:
     """打包后资源部署: 把 _internal/ 里的必备文件拷到 exe 同级 — 小欧 2026-10-24
-    
+
     PyInstaller onedir 模式下 datas 只落到 _internal/，但程序运行时期望这些文件在 exe 同级。
     本函数在启动时自动完成部署，无需手动收尾拷贝。
 
@@ -493,6 +494,7 @@ def main() -> None:
         _logger.warning(f"[proc_host] 启动期拉起宿主失败(请求时自动重建): {_e}")
 
     import app.main as _app_main  # 供PyInstaller静态收集业务第三方依赖, 同时取 app 对象供编程式启动
+
     # 小欧 - 2026-09-27：把 forwarded_allow_ips 注入应用层。
     #   应用层原先自己读 FORWARDED_ALLOW_IPS 环境变量，与 uvicorn 各读一次可能不一致
     #   （命令行启动时应用层读不到、只看到默认值）。改为同源注入，两边不可能分叉，
