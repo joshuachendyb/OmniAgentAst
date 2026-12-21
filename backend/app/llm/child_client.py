@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # 编辑历史: 2026-12-21 小欧 - 新建: 自 subagent_runner 提升为公用(北京老陈问询"可共享"), 所有权判定与子客户端派生收口一处。
+# 2026-12-21 小欧 - 裸 LLMClient 派生分支补挂 context_length(env 已解析窗口): 此前裸 client 无此属性, 子智能体侧 getattr 取空恒用默认窗口 — 小欧 2026-12-21
 """child_client - 派生独立 LLM 客户端(生命周期与父解耦)的唯一公用口。
 
 消费方: subagent_runner(后台委托必须独占, 前台同回合可共享父池); 未来任何后台模式
@@ -53,7 +54,9 @@ def derive_child_llm_client(parent_llm, model_ref: Any, env: dict, *,
     if callable(snapshot):
         return snapshot(model_ref, shared_client=shared_client, inherit_missing=False, **env)
     from app.llm.client_sdk import create_llm_client
-    return create_llm_client(llm_model=model_ref, api_key=env["api_key"], shared_client=shared_client)
+    _bare = create_llm_client(llm_model=model_ref, api_key=env["api_key"], shared_client=shared_client)
+    _bare.context_length = env.get("context_length")  # 裸 LLMClient 无窗口属性, 挂 env 已解析值供子智能体裁剪赋值读 — 小欧 2026-12-21
+    return _bare
 
 
 __all__ = ["needs_own_llm_client", "derive_child_llm_client"]

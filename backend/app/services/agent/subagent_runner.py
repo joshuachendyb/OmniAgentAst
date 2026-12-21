@@ -97,6 +97,7 @@
   2026-12-21 小欧 - 三级ref出生即定: 后台入口预生成sub_task_id传入执行体(登记started.payload.tertiary.ref与快照投影同源), 前台内部生成不变 — 小欧-2026-12-21
   2026-12-21 小欧 - 落库审查整改: 子步session_id贯通(后台/前台降级两路均传入)使保留清理可按会话回收; sink改以共用谓词过滤+atxn重试3次+失败上抛缓冲层(不再吞没其重试与降级标记); sub_task_id熵6位→12位hex(两生成点同式)防碰撞串扰 — 小欧-2026-12-21
   2026-12-21 小欧 - 后台委托客户端生命周期修复(实测 delegate 因父任务收尾关池而 "client has been closed" 失败): 所有权判定与子客户端派生收口公用模块 app/llm/child_client(needs_own_llm_client/derive_child_llm_client), 后台消费者恒独占自有LLMClient与连接池(不与父跨生命周期借池), 由自身finally关闭; 未来后台模式同法复用 — 小欧-2026-12-21
+  2026-12-21 小欧 - 子智能体上下文窗口对齐: 构造后按 _llm_client.context_length 赋值 message_builder.MAX_CONTEXT_TOKENS, 修复裁剪/超窗压缩恒按默认 262144 判定 — 小欧-2026-12-21
 
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
@@ -818,6 +819,11 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
             allow_delegate=_allow_nested,   # 嵌套委托许可走构造期显式形参，运行器按 agent.allow_delegate 读取
             system_prompt_prefix=_system_prompt,  # 子智能体brief + prompt 参数，整条作 system 消息
         )
+        # 裁剪/压缩窗口按子模型真实上下文长度赋值(message_builder 默认 262144 仅主链 agent_runner 覆盖) — 小欧 2026-12-21
+        _child_ctx = getattr(_llm_client, "context_length", None)
+        if _child_ctx:
+            sub_agent.message_builder.MAX_CONTEXT_TOKENS = _child_ctx
+
         # 声明式权限 ruleset 挂到 agent，tool_executor 执行工具前读它判定（含通配路径规则）— 小欧 2026-11-29
         sub_agent._permissions = config.permissions
         if holder is not None:

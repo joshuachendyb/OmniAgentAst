@@ -113,6 +113,8 @@
 # 2026-12-11 小欧 - 全局缺省与模型个性分层停发: Responses 端点模型在无个性覆盖时不再注入全局 reasoning_effort/temperature/top_p(停发发生在合并层、来源在此可辨), 有个性值照常进入请求体; 个性值="default"(含 reasoning.effort="default")按缺省哨兵摘除该键(不选变体不覆盖, 对齐 opencode variant="default"→undefined) — 小欧 2026-12-11
 # 2026-12-11 小欧 - 推理档位字符串大小写归一: 合并层对全局与个性 reasoning_effort(含 reasoning.effort)做 strip+lower 后再比哨兵/出网(上游枚举严格小写, 手改配置大小写写错自动纠正; temperature/top_p 的 default 哨兵判定同口径大小写不敏感) — 小欧 2026-12-11
 # 2026-12-12 小欧 - 哨兵谓词改调适配基类单源 is_default_sentinel(空串并入, 本地内联删除); snapshot docstring 明示跨端点须传 inherit_missing=False(默认值不变, 同模型调用方依赖默认沿用) — 小欧-2026-12-12
+# 2026-12-21 小欧 - context_length 构造兜底: 入参 None 时回落 llm.context_length_default/DEFAULT_CONTEXT_LENGTH, 保证主链与子智能体裁剪窗口恒有值(此前直构实例可为 None 致消费方守卫跳过赋值恒用构造默认) — 小欧 2026-12-21
+# 2026-12-21 19:51:02 小欧 - ruff I001 修复: is_default_sentinel 导入归位到 app.llm.adapters 之后, 零逻辑变化
 """
 LLM 核心模块 — BaseAIService
 
@@ -136,6 +138,7 @@ from typing import (  # 2026-11-04 小欧: 删未使用的 Any(死导入) — �
 import httpx
 
 from app.config import get_config
+from app.constants import DEFAULT_CONTEXT_LENGTH as _D_CONTEXT_LENGTH
 from app.constants import DEFAULT_READ_TIMEOUT as _D_READ_TIMEOUT  # 重试退避参数 — 小欧 2026-10-28
 from app.constants import LLM_MAX_TOKENS as _D_MAX_TOKENS
 from app.constants import LLM_STREAM_MAX_RETRIES as _D_STREAM_MAX_RETRIES
@@ -147,6 +150,9 @@ from app.constants import STREAM_TOTAL_TIMEOUT as _D_STREAM_TOTAL_TIMEOUT
 from app.db.models.chat_models import ModelRef  # 归一: 模型身份唯一结构 — 小欧 2026-08-22
 from app.llm.adapters import (
     get_provider_adapter,  # 端点判定唯一来源(Responses 原生模型识别) — 小欧 2026-12-11
+)
+from app.llm.adapters.base import (
+    is_default_sentinel,  # 2026-12-12 小欧 - 哨兵判定单源(空串并入), 本模块不再自写谓词
 )
 from app.llm.client_sdk import (  # client_lease 注解 — 小欧-2026-09-25
     SharedClientLease,
@@ -170,7 +176,6 @@ from app.logger import logger
 from app.utils.astream import (
     aclose_stream,  # 2026-10-08 小欧 - 提前退出时关上游 SDK 异步流(防连接池泄漏) — 小欧-2026-10-08
 )
-from app.llm.adapters.base import is_default_sentinel  # 2026-12-12 小欧 - 哨兵判定单源(空串并入), 本模块不再自写谓词
 from app.utils.json_utils import _normalize_tool_params, _try_fix_incomplete_json, parse_json
 
 
@@ -270,7 +275,7 @@ class BaseAIService:
             if isinstance(_rsn, dict) and _is_sentinel(_rsn.get("effort")):
                 merged_params.pop("reasoning", None)
         self.extra_body_params = merged_params
-        self.context_length = context_length
+        self.context_length = context_length if context_length is not None else (get_config().get("llm.context_length_default", _D_CONTEXT_LENGTH) or _D_CONTEXT_LENGTH)  # 2026-12-21 小欧 - None 兜底全局默认, 与 parse_model_params 窗口尾部同源 — 小欧 2026-12-21
         self._llm_sdk = None
         self._shared_client = shared_client  # 2026-09-20 小欧 C1: 构造期定论, 杜绝"先建独占池再注入"竞态 — 小欧-2026-09-20
         self._client_lease = client_lease   # 共享池 lease(close 时归还, 归零由 ConnectionScope 关) — 小欧-2026-09-25
