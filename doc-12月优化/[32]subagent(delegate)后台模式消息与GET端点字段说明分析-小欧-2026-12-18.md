@@ -1067,7 +1067,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 | 键 | 取数来源 |
 |---|---|
-| `step_count` | 落库口径去重计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）且 `(步号, 类型)` 去重（预览与 canonical 同键只计一次），与 §8.4 GET 条数同口径；弹窗无「加载前一个数、加载后变小」跳变 |
+| `step_count` | 落库口径去重计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）且 `(步号, 类型)` 去重（预览与 canonical 同键只计一次），与 §8.4 GET 条数**近似**同口径（采样按步去重、落库按事件序号，同一步同类型发两次事件时可能相差一行）；弹窗无「加载前一个数、加载后变小」的常态跳变 |
 | `latest_step` | 游标 `last`（最近一个**落库**步骤的投影，SSE-only 步不刷新），在二级 `current` 的 `{type, tool, summary}` 上补 `step` 步号即成四键小对象 |
 | `result.step_count` / `result.final_summary` | `finish`/取消收敛定稿：步数取最近成功采样快照的 `step_count` 条目值（落库口径计数；终采失败保留上次快照时可能落后一拍），小结取一级 `result.summary` 条目值（同源） |
 
@@ -1079,7 +1079,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 - **形态**：点击图标 → 右侧向左弹出 500px 窄 Drawer（北京老陈定案：必然500宽、无遮罩可边看边操作聊天区，盖过浮层），与 hover 浮层（一、二级）手势分离；键盘 Enter 仍开浮层，详细过程经浮层底栏「详细过程」按钮到达；弹窗内实时显示 subagent 的 step 过程。
 - **打开**：以 `tertiaryRef.id` 为入参拉一次全量存量 steps 渲染。现只有一个读取口 `execution_steps`（§8.4），前端暂未建 provider 分派表——新增 provider 时才加单条分派，不提前抽象。
-- **实时**：之后随心跳 `tertiary.runtime` 的步数（`step_count`）增长，按已加载最大 `step_index` 以 `since_index` **增量续拉**并合并（按 `step_index` 去重守序；不逐拍重拉全量、不逐拍轮询）。头上显示「已加载/总数」，两者不符时提示「部分步骤未能加载」。
+- **实时**：之后随心跳 `tertiary.runtime` 的步数（`step_count`）增长，按已加载最大 `step_index` 以 `since_index` **增量续拉**并合并（按 `step_index` 去重守序；不逐拍重拉全量、不逐拍轮询）。头上显示「已加载/总数」，两者不符时提示「部分步骤未能加载」——该提示只反映增量未拉齐的瞬时窗口；真丢步时库内总数同样减少，需后端降级标记外露才能感知，不在本提示范围。
 - **终态**：`tertiary.result` 到达后钉顶显示累计步数与终态小结（含错误类型），列内 `final` 卡不再重复；此后无心跳，自然停止续拉。
 - **角标**：未落地（二期）——步数进度现行只在弹窗头显示，图标步数角标待后续。
 

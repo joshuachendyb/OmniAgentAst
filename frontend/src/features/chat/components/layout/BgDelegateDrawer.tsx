@@ -2,6 +2,7 @@
 // 2026-12-21 小欧 - 新建: delegate 三级详细过程右侧弹窗(500宽, 北京老陈定案): 打开拉全量落库steps存量渲染(每轮text正文+toolcall+执行content简化渲染), 心跳latest_step步号增长时重拉补齐(缺口同覆盖), 终态小结钉顶; 不渲染params大对象/回显全量/data-result(简化铁律) — 小欧-2026-12-21
 // 2026-12-21 小欧 - 三堂会审整改: P1改复用既有executionApi.getTaskSteps(端点直返形状, 删自造信封封装); P2实时触发改游标步数增长(含轮内新步); P3拉取序号守卫防并发回滚 — 小欧-2026-12-21
 // 2026-12-21 小欧 - 第8章差异整改: 终态结论去重(钉顶小结在场时列内final卡不重复, 错误类型并入钉顶块) — 小欧-2026-12-21
+// 2026-12-21 小欧 - 全链三堂会审整改: 首拉在飞不消费水位(loadedTick完成后重算)、切任务清头部总数, 消漏步窗口与旧值闪现 — 小欧-2026-12-21
 /**
  * BgDelegateDrawer - delegate 三级信息弹窗(右侧500宽): 点击图标(有ref时)或浮层「详细过程」按钮打开。
  *
@@ -226,6 +227,8 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   const liveSeenCountRef = useRef(0);
 
   const totalRef = useRef(0);
+  // 首拉完成计数: 首拉在飞时到达的心跳不消费水位(否则新步要等下一次计数变化), 完成后据此重算一次 — 小欧-2026-12-21
+  const [loadedTick, setLoadedTick] = useState(0);
   /** 增量拉取: since 之后的行追加合并(按 step_index 去重守序), 断号与 total 不符时提示部分步骤未保存 — 小欧-2026-12-21 */
   const fetchSteps = useCallback(async (id: string): Promise<void> => {
     const seq = ++fetchSeqRef.current;
@@ -266,6 +269,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         return merged;
       });
       loadedRefIdRef.current = id;
+      setLoadedTick((t) => t + 1);
     } catch (e) {
       if (seq !== fetchSeqRef.current) return;
       setLoadError(e instanceof Error ? e.message : String(e));
@@ -279,18 +283,21 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
     if (loadedRefIdRef.current !== refId) {
       liveSeenCountRef.current = 0;
       loadedMaxIndexRef.current = -1;
+      totalRef.current = 0; // 切任务先清总数, 防头部短暂显示上一任务的值
       void fetchSteps(refId);
     }
   }, [open, refId, fetchSteps]);
 
-  // 实时补齐触发改游标步数增长(逐step递增, 轮内新步也可见; 先消费水位再拉, 拉取中再增长由下个心跳再触发) — 小欧-2026-12-21
+  // 实时补齐触发改游标步数增长(逐step递增, 轮内新步也可见): 首拉未完成不消费水位(loadedTick 完成后再比对),
+  //   拉取中再增长由下个心跳再触发 — 小欧-2026-12-21
   const liveStepCount = task?.tertiaryStepCount;
   useEffect(() => {
     if (!open || !refId || liveStepCount == null) return;
+    if (loadedRefIdRef.current !== refId) return;
     if (liveStepCount <= liveSeenCountRef.current) return;
     liveSeenCountRef.current = liveStepCount;
-    if (loadedRefIdRef.current === refId) void fetchSteps(refId);
-  }, [open, refId, liveStepCount, fetchSteps]);
+    void fetchSteps(refId);
+  }, [open, refId, liveStepCount, loadedTick, fetchSteps]);
 
   const descRaw = task ? entryValue(task.label, 'description') : undefined;
   const titleText =

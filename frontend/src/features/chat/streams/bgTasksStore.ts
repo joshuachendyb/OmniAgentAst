@@ -44,6 +44,7 @@
  * 编辑历史: 2026-12-20 小欧 - 北京老陈裁定选A: current条目value为null恢复整项置null(合原定口径, 上行删除作废); 缺键仍保留旧值 — 小欧-2026-12-20
  * 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): llm_call_count改由一级runtime承接供base行, 二级runtime解包收敛三键 — 小欧-2026-12-20
  * 编辑历史: 2026-12-21 小欧 - 三级承接落地: 解包口增tertiary.runtime进度/最新步与result终态小结, started帧与快照对账承接tertiary.ref(快照只带ref, 其余旧值留存) — 小欧-2026-12-21
+ * 编辑历史: 2026-12-21 小欧 - 全链三堂会审整改: 空条目表=语义缺席不触发契约对账(消终态空tertiary.result误告警) — 小欧-2026-12-21
  */
 
 import { useSyncExternalStore } from 'react';
@@ -222,8 +223,11 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
         ...(secRuntime ?? {}),
         ...(secResult ?? {}),
       };
-    if (secRuntime) checkSecondaryRuntime(next.kind, secRuntime);
-    if (secResult) checkSecondaryResult(next.kind, secResult);
+    // 空条目表=语义缺席(终态帧可带 secondary.result={}): 不触发契约对账与误告警 — 小欧-2026-12-21
+    if (secRuntime && Object.keys(secRuntime).length)
+      checkSecondaryRuntime(next.kind, secRuntime);
+    if (secResult && Object.keys(secResult).length)
+      checkSecondaryResult(next.kind, secResult);
     if (next.kind === 'delegate') {
       if (secRuntime) {
         const toolCalls = entryValue(secRuntime, 'tool_calls');
@@ -270,8 +274,11 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
       ter.result != null && typeof ter.result === 'object'
         ? (ter.result as BgTaskEntries)
         : null;
-    if (terRuntime) checkTertiaryRuntime(next.kind, terRuntime);
-    if (terResult) checkTertiaryResult(next.kind, terResult);
+    // 空条目表=语义缺席(无采样取消收敛的终态帧带 tertiary.result={}): 不误报缺必键 — 小欧-2026-12-21
+    if (terRuntime && Object.keys(terRuntime).length)
+      checkTertiaryRuntime(next.kind, terRuntime);
+    if (terResult && Object.keys(terResult).length)
+      checkTertiaryResult(next.kind, terResult);
     if (next.kind === 'delegate') {
       if (terRuntime) {
         const sc = entryValue(terRuntime, 'step_count');
