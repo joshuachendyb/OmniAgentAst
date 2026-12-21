@@ -4,6 +4,7 @@
 // 2026-12-21 小欧 - 第8章差异整改: 终态结论去重(钉顶小结在场时列内final卡不重复, 错误类型并入钉顶块) — 小欧-2026-12-21
 // 2026-12-21 小欧 - 全链三堂会审整改: 首拉在飞不消费水位(loadedTick完成后重算)、切任务清头部总数, 消漏步窗口与旧值闪现 — 小欧-2026-12-21
 // 2026-12-21 小欧 - 头部补进行轮数(LLM N 轮, 取一级 runtime 承接的 llmCallCount 与浮层同源) — 小欧-2026-12-21
+// 2026-12-21 小欧 - 打开期间自刷新节拍 DRAWER_REFRESH_MS=3s(独立于20s心跳, 增量索引查询, 在飞跳过, 终态停表) — 小欧-2026-12-21
 // 2026-12-21 小欧 - KISS全局整改: 父级key按refId重挂载灭切任务整类问题(删重置清表)、总数改state、水位成功后提交(失败不消费)、删loadedRefIdRef/loadedTick影子状态 — 小欧-2026-12-21
 // 2026-12-21 小欧 - 水位达标消费: step_count为采样已处理口径(落库在飞时高于库内), 拉取后total未达target不消费水位待下拍重试, 终态到强制对账拉取一次; 增量失败只显横幅不整表错误屏 — 小欧-2026-12-21
 /**
@@ -37,6 +38,9 @@ import {
   Spacing,
   getStepLabel,
 } from '@/utils/stepStyles';
+
+/** 弹窗打开期间的自刷新节拍(ms): 独立于心跳(默认20s), 只做增量索引查询; 取3s兼顾即时感与开销, 需调只改此值 */
+const DRAWER_REFRESH_MS = 3000;
 
 /** 不入列表的步类型(落库但非业务过程): final_stats 单独提炼统计尾行 */
 const SKIP_TYPES = new Set([
@@ -227,6 +231,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   const [total, setTotal] = useState(0);
   const loadedMaxIndexRef = useRef(-1);
   const fetchSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
   const liveSeenCountRef = useRef(0);
   // 首拉成功标记: 首拉在飞时到达的心跳不消费水位, 完成后据此重算一次(切任务由父级key重挂载清零) — 小欧-2026-12-21
   const [firstLoaded, setFirstLoaded] = useState(false);
@@ -234,6 +239,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   const fetchSteps = useCallback(
     async (id: string, target?: number): Promise<boolean> => {
       const seq = ++fetchSeqRef.current;
+      inFlightRef.current = true;
       setLoading(true);
       setLoadError('');
       try {
@@ -278,7 +284,10 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         setLoadError(e instanceof Error ? e.message : String(e));
         return false;
       } finally {
-        if (seq === fetchSeqRef.current) setLoading(false);
+        if (seq === fetchSeqRef.current) {
+          inFlightRef.current = false;
+          setLoading(false);
+        }
       }
     },
     []
@@ -304,6 +313,16 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         liveSeenCountRef.current = Math.max(liveSeenCountRef.current, target);
     });
   }, [open, refId, liveStepCount, firstLoaded, fetchSteps]);
+
+  // 自刷新节拍(mode 独立于20s心跳): 弹窗打开期间按更细节拍做增量拉取(索引查询, 成本低), 终态停表;
+  //   心跳只作兜底触发。节拍值集中一处, 需要时可再调或接设置项。 — 小欧-2026-12-21
+  useEffect(() => {
+    if (!open || !refId || !firstLoaded || isTerminal) return;
+    const timer = setInterval(() => {
+      if (!inFlightRef.current) void fetchSteps(refId);
+    }, DRAWER_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [open, refId, firstLoaded, isTerminal, fetchSteps]);
 
   // 终态对账: 心跳停止后水位触发不再来, 终态到强制拉取一次以库内total为准并消费水位(去重致total恒<target时以库为准不再等) — 小欧-2026-12-21
   const terminalReconciledRef = useRef(false);
