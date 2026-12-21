@@ -360,38 +360,13 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
     if (el) el.scrollTop = el.scrollHeight;
   }, [steps.length, followLatest]);
 
-  const onBodyScroll = useCallback((): void => {
-    const el = bodyRef.current;
-    if (!el || el.scrollHeight === 0) return;
+  const onBodyScroll = (e: React.UIEvent<HTMLDivElement>): void => {
+    const el = e.currentTarget;
+    if (el.scrollHeight === 0) return;
     atBottomRef.current =
       el.scrollHeight - el.scrollTop - el.clientHeight <=
       FOLLOW_BOTTOM_THRESHOLD_PX;
-  }, []);
-
-  // Drawer body 是真实滚动容器: 挂载/打开后按 rootClassName 取到并挂 scroll 监听; 卸载时清理 — 小欧-2026-12-21
-  useEffect(() => {
-    if (!open) return;
-    let el: HTMLDivElement | null = null;
-    let raf = 0;
-    const attach = (): void => {
-      el = document.querySelector<HTMLDivElement>(
-        '.bg-delegate-drawer .ant-drawer-body'
-      );
-      if (el) {
-        bodyRef.current = el;
-        el.addEventListener('scroll', onBodyScroll, { passive: true });
-        onBodyScroll();
-      } else {
-        raf = requestAnimationFrame(attach); // Drawer 挂载动画期间元素可能未就绪
-      }
-    };
-    attach();
-    return () => {
-      cancelAnimationFrame(raf);
-      if (el) el.removeEventListener('scroll', onBodyScroll);
-      bodyRef.current = null;
-    };
-  }, [open, onBodyScroll]);
+  };
 
   const descRaw = task ? entryValue(task.label, 'description') : undefined;
   const titleText =
@@ -447,12 +422,19 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
       placement="right"
       width={500}
       mask={false}
-      rootClassName="bg-delegate-drawer"
       zIndex={1100}
       open={open}
       onClose={onClose}
       title={titleText}
-      styles={{ body: { padding: `${Spacing.LG}px ${Spacing.XL}px` } }}
+      // 滚动收敛到自包容器: Drawer body 不滚(overflow hidden), 免全局 DOM 查询/多实例串扰 — 小欧-2026-12-21
+      styles={{
+        body: {
+          padding: `${Spacing.LG}px ${Spacing.XL}px`,
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        },
+      }}
       extra={
         <button
           type="button"
@@ -481,118 +463,130 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         </button>
       }
     >
+      {/* 自包滚动容器: ref 直取, onScroll 原生冒泡无需手工监听/清理; 多实例各自独立 — 小欧-2026-12-21 */}
       <div
+        ref={bodyRef}
+        onScroll={onBodyScroll}
         style={{
-          display: 'flex',
-          gap: Spacing.SM,
-          alignItems: 'center',
-          fontSize: FontSize.SECONDARY,
-          color: Colors.TEXT.SECONDARY,
-          marginBottom: Spacing.SM,
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          overflowX: 'hidden',
         }}
       >
-        {/* 进行轮数前置(北京老陈定序), 取一级 runtime 承接的 llmCallCount(与浮层 LLM轮数行同源) — 小欧-2026-12-21 */}
-        {typeof task?.llmCallCount === 'number' ? (
-          <span>LLM {task.llmCallCount} 轮 ·</span>
-        ) : null}
-        <span>
-          步数{' '}
-          {steps.length > 0 ? steps.length : (task?.tertiaryStepCount ?? 0)}
-          {total > steps.length ? ` / ${total}` : ''}
-        </span>
-        {total > steps.length ? (
-          <span style={{ color: Colors.WARNING }}>· 部分步骤未能加载</span>
-        ) : null}
-        {task ? <span>· {task.state}</span> : null}
-        {task?.stale ? (
-          <span style={{ color: Colors.WARNING }}>· 疑似失联</span>
-        ) : null}
-      </div>
-      {pinnedSummary ? (
         <div
           style={{
-            background: Colors.BG.SECONDARY,
-            borderRadius: Radius.SM,
-            padding: `${Spacing.SM}px ${Spacing.MD}px`,
-            marginBottom: Spacing.MD,
-            fontSize: FontSize.SECONDARY,
-            lineHeight: 1.6,
-            color: Colors.TEXT.STRONG,
-            overflowWrap: 'anywhere',
-          }}
-        >
-          <div
-            style={{ color: Colors.TEXT.MUTED, marginBottom: Spacing.XS / 2 }}
-          >
-            终态小结
-          </div>
-          {pinnedSummary}
-          {finalErrorType ? (
-            <div style={{ marginTop: Spacing.XS, color: Colors.ERROR_TEXT }}>
-              错误类型：{finalErrorType}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {loading && steps.length === 0 ? (
-        <div style={{ padding: `${Spacing.XL}px 0`, textAlign: 'center' }}>
-          <Spin />
-        </div>
-      ) : loadError && visibleSteps.length === 0 ? (
-        <div
-          style={{
-            fontSize: FontSize.SECONDARY,
-            color: Colors.ERROR_TEXT,
-            lineHeight: 1.6,
-          }}
-        >
-          <div>{loadError}</div>
-          {retryButton}
-        </div>
-      ) : visibleSteps.length === 0 ? (
-        <div
-          style={{
+            display: 'flex',
+            gap: Spacing.SM,
+            alignItems: 'center',
             fontSize: FontSize.SECONDARY,
             color: Colors.TEXT.SECONDARY,
-            padding: `${Spacing.XL}px 0`,
-            textAlign: 'center',
+            marginBottom: Spacing.SM,
           }}
         >
-          {isTerminal ? '无步骤记录' : '采集中…'}
-        </div>
-      ) : (
-        <div>
-          {/* 增量拉取失败横幅: 已加载步骤不隐藏, 只提示并可重试 — 小欧-2026-12-21 */}
-          {loadError ? (
-            <div
-              style={{
-                fontSize: FontSize.SECONDARY,
-                color: Colors.ERROR_TEXT,
-                lineHeight: 1.6,
-                marginBottom: Spacing.SM,
-              }}
-            >
-              <div>{loadError}</div>
-              {retryButton}
-            </div>
+          {/* 进行轮数前置(北京老陈定序), 取一级 runtime 承接的 llmCallCount(与浮层 LLM轮数行同源) — 小欧-2026-12-21 */}
+          {typeof task?.llmCallCount === 'number' ? (
+            <span>LLM {task.llmCallCount} 轮 ·</span>
           ) : null}
-          {visibleSteps.map((s, i) => (
-            <StepCard key={`${strOf(s, 'step')}-${i}`} step={s} />
-          ))}
-          {statsParts.length ? (
-            <div
-              style={{
-                padding: `${Spacing.SM}px 0`,
-                fontSize: FontSize.SECONDARY,
-                color: Colors.TEXT.SECONDARY,
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {statsParts.join(' · ')}
-            </div>
+          <span>
+            步数{' '}
+            {steps.length > 0 ? steps.length : (task?.tertiaryStepCount ?? 0)}
+            {total > steps.length ? ` / ${total}` : ''}
+          </span>
+          {total > steps.length ? (
+            <span style={{ color: Colors.WARNING }}>· 部分步骤未能加载</span>
+          ) : null}
+          {task ? <span>· {task.state}</span> : null}
+          {task?.stale ? (
+            <span style={{ color: Colors.WARNING }}>· 疑似失联</span>
           ) : null}
         </div>
-      )}
+        {pinnedSummary ? (
+          <div
+            style={{
+              background: Colors.BG.SECONDARY,
+              borderRadius: Radius.SM,
+              padding: `${Spacing.SM}px ${Spacing.MD}px`,
+              marginBottom: Spacing.MD,
+              fontSize: FontSize.SECONDARY,
+              lineHeight: 1.6,
+              color: Colors.TEXT.STRONG,
+              overflowWrap: 'anywhere',
+            }}
+          >
+            <div
+              style={{ color: Colors.TEXT.MUTED, marginBottom: Spacing.XS / 2 }}
+            >
+              终态小结
+            </div>
+            {pinnedSummary}
+            {finalErrorType ? (
+              <div style={{ marginTop: Spacing.XS, color: Colors.ERROR_TEXT }}>
+                错误类型：{finalErrorType}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {loading && steps.length === 0 ? (
+          <div style={{ padding: `${Spacing.XL}px 0`, textAlign: 'center' }}>
+            <Spin />
+          </div>
+        ) : loadError && visibleSteps.length === 0 ? (
+          <div
+            style={{
+              fontSize: FontSize.SECONDARY,
+              color: Colors.ERROR_TEXT,
+              lineHeight: 1.6,
+            }}
+          >
+            <div>{loadError}</div>
+            {retryButton}
+          </div>
+        ) : visibleSteps.length === 0 ? (
+          <div
+            style={{
+              fontSize: FontSize.SECONDARY,
+              color: Colors.TEXT.SECONDARY,
+              padding: `${Spacing.XL}px 0`,
+              textAlign: 'center',
+            }}
+          >
+            {isTerminal ? '无步骤记录' : '采集中…'}
+          </div>
+        ) : (
+          <div>
+            {/* 增量拉取失败横幅: 已加载步骤不隐藏, 只提示并可重试 — 小欧-2026-12-21 */}
+            {loadError ? (
+              <div
+                style={{
+                  fontSize: FontSize.SECONDARY,
+                  color: Colors.ERROR_TEXT,
+                  lineHeight: 1.6,
+                  marginBottom: Spacing.SM,
+                }}
+              >
+                <div>{loadError}</div>
+                {retryButton}
+              </div>
+            ) : null}
+            {visibleSteps.map((s, i) => (
+              <StepCard key={`${strOf(s, 'step')}-${i}`} step={s} />
+            ))}
+            {statsParts.length ? (
+              <div
+                style={{
+                  padding: `${Spacing.SM}px 0`,
+                  fontSize: FontSize.SECONDARY,
+                  color: Colors.TEXT.SECONDARY,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {statsParts.join(' · ')}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
     </Drawer>
   );
 };
