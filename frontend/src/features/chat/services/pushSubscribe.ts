@@ -5,6 +5,8 @@
 //   开启时校验 applicationServerKey, VAPID 轮换后退订旧端点并重订; 三级开关落本地缓存兜底,
 //   后端无行/读取失败不再用默认全开覆盖; SW ready 加超时; 新增订阅轮换回传同步与启动对账。
 //   — 小欧-2026-12-21
+// 2026-12-21 22:05:02 小欧 - 三堂会审修复: reconcilePush 轮换/重订失败也清旧端点(finally)防后端留脏行;
+//   抽 postSubscribe 收口 POST /push/subscribe 的 body 两处重复构造 — 小欧-2026-12-21
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
 
@@ -164,20 +166,27 @@ async function fetchAppServerKey(): Promise<Uint8Array<ArrayBuffer> | null> {
   }
 }
 
+/** POST /push/subscribe 唯一出口: endpoint + keys + 已存三级开关, 收口两处重复 body 构造 — 小欧 2026-12-21 */
+async function postSubscribe(
+  endpoint: string,
+  keys: { p256dh: string; auth: string }
+): Promise<Response> {
+  const saved = await getPushSettings();
+  return fetch(`${API_BASE_URL}/push/subscribe`, {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint, keys, enabled_types: saved }),
+  });
+}
+
 async function saveSubscription(sub: PushSubscription): Promise<void> {
   const json = sub.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
     throw new Error('订阅信息不完整');
   }
-  const saved = await getPushSettings();
-  const res = await fetch(`${API_BASE_URL}/push/subscribe`, {
-    method: 'POST',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      endpoint: json.endpoint,
-      keys: json.keys,
-      enabled_types: saved,
-    }),
+  const res = await postSubscribe(json.endpoint, {
+    p256dh: json.keys.p256dh,
+    auth: json.keys.auth,
   });
   if (!res.ok) throw new Error(`保存订阅失败: ${res.status}`);
 }
@@ -207,19 +216,23 @@ export async function reconcilePush(): Promise<boolean> {
   const appKey = await fetchAppServerKey();
   const currentKey = sub.options?.applicationServerKey;
   let staleEndpoint: string | null = null;
-  if (appKey && currentKey && !sameKey(currentKey, appKey)) {
-    staleEndpoint = sub.endpoint;
-    await sub.unsubscribe();
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: appKey,
-    });
+  try {
+    if (appKey && currentKey && !sameKey(currentKey, appKey)) {
+      staleEndpoint = sub.endpoint;
+      await sub.unsubscribe();
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appKey,
+      });
+    }
+    if ((await isEndpointRegistered(sub.endpoint)) === false) {
+      await saveSubscription(sub);
+    }
+    return true;
+  } finally {
+    // 2026-12-21 22:05:02 小欧 - 轮换/重订失败也必须清旧端点, 防后端留脏订阅行待 410 才清
+    if (staleEndpoint) await dropEndpoint(staleEndpoint);
   }
-  if ((await isEndpointRegistered(sub.endpoint)) === false) {
-    await saveSubscription(sub);
-  }
-  if (staleEndpoint) await dropEndpoint(staleEndpoint);
-  return true;
 }
 
 export async function disablePush(): Promise<void> {
@@ -301,14 +314,7 @@ export function initPushSubscriptionSync(): void {
     const endpoint = data.subscription?.endpoint;
     const keys = data.subscription?.keys;
     if (!endpoint || !keys?.p256dh || !keys.auth) return;
-    void getPushSettings()
-      .then((saved) =>
-        fetch(`${API_BASE_URL}/push/subscribe`, {
-          method: 'POST',
-          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ endpoint, keys, enabled_types: saved }),
-        })
-      )
+    void postSubscribe(endpoint, { p256dh: keys.p256dh, auth: keys.auth })
       .then((res) => {
         if (!res.ok) console.warn('[push] 同步轮换订阅失败', res.status);
       })
