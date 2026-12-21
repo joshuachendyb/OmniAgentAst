@@ -986,6 +986,8 @@ edit 与 MultiEdit(工具注册名; 实现函数 multi_edit)共用同一份纯�
 | `get_provider_adapter` | provider 适配层唯一查询口(注册表分派, 未注册回落默认单例)；**消费点 2 处**: client_sdk 组头/门禁/body 转换, model_service 组 Authorization。新 provider 接入 = `_ADAPTERS` 加一行 + adapters/ 加文件, 其余代码零改动 | provider: str | ProviderAdapter |
 | `ProviderAdapter` | 适配基类(普通 class + 全 staticmethod, 非 Protocol/ABC 故无强制实现约束), 7 钩子默认行为==现状: `static_headers`(仅 Authorization) / `per_request_headers`(空) / `ensure_gate_body`(原样) / `endpoint_for`("/chat/completions") / `force_stream`(False) / `to_responses_body`(原样) / `error_message_map`(空)。**边界**: 只承载 HTTP 接缝差异与门禁 body/端点路由; schema/reasoning/工具别名属全局层绝不 provider 化 | — | Dict / bool / body |
 | `OpenCliAdapter` | opencli 网关适配器(Responses 原生模型 muse-*/subq-savant-* 前缀通配全量走 /responses: 文本/图片/文件/音频/视频块、工具定义与调用/结果完整转换, 文件只发 input_file.file_data 绝不带 file_id; 其余保持 Chat) | — | Dict(Chat body → Responses body) |
+| `needs_own_llm_client` | 客户端所有权判定单一真源(llm/child_client.py): 生命周期可长于父的后台消费者恒独占(不与父跨生命周期借池, 父收尾关池不影响子), 前台跨端点/换模型亦独占, 否则共享父客户端; 未来后台模式传 background=True 即复用 | background: bool, cross_endpoint: bool, model_differs: bool | bool |
+| `derive_child_llm_client` | 派生独立 LLM 客户端(llm/child_client.py): 优先父 BaseAIService.snapshot()(保 StreamChunk 语义与 close 三分支), 裸 LLMClient 退回 create_llm_client; share_parent_pool=True 复用父连接池(生命周期同父), False 独占新池(生命周期自持, 调用方 finally close) | parent_llm, model_ref: ModelRef, env: dict, *, share_parent_pool: bool | BaseAIService 快照 / LLMClient |
 
 
 ---

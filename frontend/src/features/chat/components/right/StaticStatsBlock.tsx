@@ -52,6 +52,7 @@
 //   与概览行状态/时长同属低频信息, 判定无价值) 与任务级 P/C/T 主值行(与 TitleBlock 完全重复);
 //   保留概览行没有的会话级/链级, 由两行合并为一行(中点 · 分隔, 窄栏自动换行);
 //   两者皆空时整块不渲染, 不留孤立分隔线 — 小欧-2026-11-27
+// 编辑历史: 2026-12-21 小欧 - 工具调用链参数省略宽 PARAM_MAX_W 320→640 翻倍(可见字符约×2) — 小欧-2026-12-21
 
 /**
  * StaticStatsBlock - 任务结束静态统计块（右侧查看区底部）
@@ -101,7 +102,7 @@ import { collectArtifact } from '@/features/refs/uploadAttachment';
 const CHIP_RADIUS = 2; // 工具汇总 chip 圆角(Radius.SM=4 偏大, chip 用更小)
 const CHAIN_ROW_GAP = Spacing.XS / 2; // 工具调用链行间距(Spacing.XS 半档)
 const SEQ_COL_W = 20; // 工具调用链序号列宽
-const PARAM_MAX_W = 320; // 工具调用链参数省略最大宽(对齐 TaskInfoBar 位2 收窄口径)
+const PARAM_MAX_W = 640; // 工具调用链参数省略最大宽(2026-12-21 由320翻倍, 可见字符约×2)
 const ART_INDEX_W = 16; // 产出物序号列宽
 const ERR_PAD_Y = 2; // 错误警示条纵向内边距
 
