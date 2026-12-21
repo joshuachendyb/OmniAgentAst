@@ -14,6 +14,8 @@
 # 2026-12-18 小欧 - 订正 docstring 一句后果表述(采样返回 None 时调用方保留最近快照, 非「前端不画二级区」; 逻辑不变) — 小欧-2026-12-18
 # 2026-12-20 小欧 - artifacts 退出运行期采样: 键归二级 result 子槽, 改由 finish/取消收敛一次性写入; 采样器只产 runtime 四键+status — 小欧-2026-12-20
 # 2026-12-20 小欧 - LLM轮数归一级: 采样器产出不变(status/llm_call_count供一级runtime, current/tool_calls/tool_chain供二级runtime), 归属由Hub分区键集决定 — 小欧-2026-12-20
+# 2026-12-21 小欧 - 三级轻量增量同链产出: 游标补latest(带步号的最近步投影, 与last同源同刻更新)与step_count(游标已处理步数i), 随扁平表上路经Hub分区归tertiary.runtime — 小欧-2026-12-21
+# 2026-12-21 小欧 - 采集审查整改C1/C2: step_count改按落库谓词且(步号,类型)去重计数(与GET条数同口径, 消三口径跳变); latest_step只在落库步上刷新(不再指向未落库的SSE-only步) — 小欧-2026-12-21
 """子智能体二级聚合与运行期采样(只读, 不改任何状态)。
 
 边界: 只从既有数据抽轻量聚合, 不落库、不取锁、不 await; 工具链数据源是持久化步骤,
@@ -22,6 +24,7 @@
 from typing import Any, Dict, List, Optional
 
 from app.logger import logger
+from app.monitoring.agent_telemetry import is_persisted_step_type
 from app.services.task.task_payload import field, plain
 
 
@@ -110,15 +113,17 @@ def artifacts_paths(sub_agent) -> List[str]:
 
 
 def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """运行期二级采样: 同步、廉价、不改状态; 调用方持锁串行推进游标, 防并发错乱。
+    """运行期采样(二级明细+三级轻量增量同链产出): 同步、廉价、不改状态; 调用方持锁串行推进游标, 防并发错乱。
 
     由 adapter 经台账采样回调注册, 心跳循环与单条只读口共用;
-    cursor 是增量游标({"i","seen","chain","last"}), 只处理新增步骤, 不每拍全扫;
+    cursor 是增量游标({"i","seen","chain","last","latest"}), 只处理新增步骤, 不每拍全扫;
+    latest 与 last 同源同刻更新仅多带步号; step_count 为落库口径去重计数(与 GET 条数同口径) — 小欧-2026-12-21;
     子智能体为 None(尚未建出/已回收)或异常时返回 None, 调用方(_runtime_state)保留最近成功快照、不造假。
 
     链=尝试集: action(预览或 canonical)与 rejected(拦截/拒绝/超时)同纳入, 按
     (步号, 工具名) 有序去重——同一步预览先到、canonical 后到为执行子集、rejected
     补被拦截项, 去重后单计且顺序为尝试顺序; 与终态 build_tool_chain 同口径。
+    step_count 按落库谓词且(步号,类型)去重(与 GET 落库条数同口径), latest_step 只认落库步。
     """
     try:
         if sub_agent is None:
@@ -128,10 +133,14 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
         cur.setdefault("seen", set())
         cur.setdefault("chain", [])
         cur.setdefault("last", None)
+        cur.setdefault("latest", None)
+        # persisted_seen: 落库口径去重集(步号,类型) — 与 GET 落库条数同口径(预览/canonical 同键只计一次) — 小欧-2026-12-21
+        cur.setdefault("persisted_seen", set())
         steps = getattr(sub_agent, "steps", None) or []
         i = int(cur.get("i", 0))
         seen = cur["seen"]
         chain = cur["chain"]
+        persisted_seen = cur["persisted_seen"]
         while i < len(steps):
             step_dict = _as_step_dict(steps[i])
             i += 1
@@ -143,7 +152,12 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
                     continue
                 seen.add(key)
                 chain.append(name)
-            if stype and stype != "chunk":
+            # 落库谓词单源(子链口径): 预览帧与 SSE-only 步不入计数/不入最新步, rejected 例外保留
+            if (not step_dict.get("_live_only")
+                    and is_persisted_step_type(stype, allow_rejected=True)):
+                pkey = (step_no, stype)
+                if pkey not in persisted_seen:
+                    persisted_seen.add(pkey)
                 tool = ""
                 tools = step_dict.get("tools")
                 if isinstance(tools, list) and tools and isinstance(tools[0], dict):
@@ -153,6 +167,10 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
                 summary = str(step_dict.get("summary") or step_dict.get("response") or "")
                 cur["last"] = {"type": stype, "tool": tool,
                                "summary": summary}
+                # 三级最新步与 last 同源同刻, 仅多带步号(步号缺失回落已处理下标) — 小欧-2026-12-21
+                cur["latest"] = {"step": step_no if isinstance(step_no, int)
+                                 and not isinstance(step_no, bool) else i - 1,
+                                 "type": stype, "tool": tool, "summary": summary}
         cur["i"] = i
         # 2026-12-17 小欧 - 状态取枚举 value, 避免 str(AgentStatus.X) 变成 "AgentStatus.X" 裸枚举名上报前端
         raw_status = getattr(sub_agent, "status", "") or ""
@@ -163,6 +181,9 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
             "tool_chain": field("工具链", chain),
             "current": field("当前动作", cur.get("last")),
             "status": plain(str(status)),
+            # 三级轻量增量同链产出(Hub三分区归tertiary.runtime): 步数=落库口径去重计数, 最新步与current同源 — 小欧-2026-12-21
+            "step_count": plain(len(persisted_seen)),
+            "latest_step": plain(cur.get("latest")),
         }
         return payload
     except Exception as exc:

@@ -61,6 +61,7 @@
 # 2026-12-20 小欧 - 三堂会审整改: 空表净化不再误报未知kind(shell二级分区恒空致每拍ERROR的根因, 单点收口于_sanitize_entries);
 #   _runtime_state docstring补二级快照口径; 新增函数docstring补署名日期 — 小欧-2026-12-20
 # 2026-12-20 小欧 - LLM轮数归一级后二级runtime收敛三键(分区与导入期断言自动跟进, 逻辑不变); _sanitize_runtime_payload docstring同步 — 小欧-2026-12-20
+# 2026-12-21 小欧 - 三级落地: TaskRecord增tertiary_runtime/result/ref三字段(快照只投影ref), 采样三分区(新增tertiary.runtime), finish/_converge按运行时快照步数+一级summary同源组装tertiary.result定稿, 终态帧并列tertiary{result}; 嵌套净化放行latest_step.step(int) — 小欧-2026-12-21
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -113,6 +114,12 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     SECONDARY_RUNTIME_KEYS,
     SECONDARY_SCHEMA,
     TERMINAL,
+    TERTIARY_DISPLAY_KEYS,
+    TERTIARY_NESTED_KEYS,
+    TERTIARY_PAYLOAD_TYPES,
+    TERTIARY_RESULT_KEYS,
+    TERTIARY_RUNTIME_KEYS,
+    TERTIARY_SCHEMA,
 )
 from app.services.task.task_payload import field as payload_field
 from app.services.task.task_payload import validate_entry
@@ -156,6 +163,10 @@ class TaskRecord:
     # 二级子槽最近快照与终态结果: runtime 每拍覆盖(失败保留), result 仅终态载体写入。
     secondary_runtime: Optional[Dict[str, Any]] = None
     secondary_result: Dict[str, Any] = field(default_factory=dict)
+    # 三级子槽最近快照与终态定稿及定位符: runtime 每拍覆盖(失败保留), result 终态组装写入, ref 出生即定(adapter登记时填)。
+    tertiary_runtime: Optional[Dict[str, Any]] = None
+    tertiary_result: Dict[str, Any] = field(default_factory=dict)
+    tertiary_ref: Optional[Dict[str, Any]] = None
     hb_seq: int = 0
     hb_next: float = 0.0
     # adapter 提供的取消收敛结果补充口: 取消时 finish 不会执行, result 仍是登记默认值,
@@ -193,6 +204,8 @@ class TaskRecord:
             # 快照只投影二级 result(artifacts): 断线重建的产出物兜底真源; runtime 不进快照
             "secondary": ({"result": {k: dict(v) for k, v in self.secondary_result.items()}}
                           if self.secondary_result else None),
+            # 快照只投影三级 ref 定位符: 断线重建后弹窗入口兜底; runtime/result 不进快照
+            "tertiary": ({"ref": dict(self.tertiary_ref)} if self.tertiary_ref else None),
         }
         return {key: values[key] for key in PUBLIC_TASK_ITEM_KEYS}
 
@@ -470,6 +483,8 @@ class TaskHub:
             _result.update(result)
         # 二级 result 键(artifacts)归 secondary.result, 一级 result 保留其余键(同一事实只留一处)
         _primary_result, _secondary_result = self._split_secondary_result(_kind, _result)
+        _summary_entry = _primary_result.get("summary")
+        _summary_value = _summary_entry.get("value") if isinstance(_summary_entry, dict) else None
         try:
             if state not in ("completed", "failed"):
                 logger.warning(f"[TaskHub] finish 拒收 {state}(cancelled 唯一入口是 cancel)")
@@ -494,7 +509,9 @@ class TaskHub:
                             result=self._sanitize_result_payload(_kind, dict(_primary_result)),
                             runtime=None, secondary_runtime=None,
                             secondary_result=self._sanitize_secondary_result(
-                                _kind, _secondary_result)),
+                                _kind, _secondary_result),
+                            tertiary_result=self._sanitize_tertiary_result(
+                                _kind, self._assemble_tertiary_result(_kind, None, _summary_value))),
                     }
                 elif rec.state in TERMINAL:
                     # 僵尸项执行体回报: 看护已强制 cancelled, 但槽位仍被僵尸持有。
@@ -511,6 +528,9 @@ class TaskHub:
                     rec.result = self._sanitize_result_payload(rec.kind, dict(_primary_result))
                     rec.secondary_result = self._sanitize_secondary_result(
                         rec.kind, _secondary_result)
+                    rec.tertiary_result = self._sanitize_tertiary_result(
+                        rec.kind, self._assemble_tertiary_result(
+                            rec.kind, rec.tertiary_runtime, _summary_value))
                     rec.finished_at = time.monotonic()
                     rec.finished_at_iso = datetime.now().isoformat()
                     rec.handle = None
@@ -524,16 +544,25 @@ class TaskHub:
                 try:
                     _final = rec.sample()
                     if _final is not None:
-                        _main, _sec = self._partition_sample(rec.kind, _final)
+                        _main, _sec, _ter = self._partition_sample(rec.kind, _final)
                         _clean = self._sanitize_runtime_payload(rec.kind, _main)
                         _sec_clean = self._sanitize_secondary_runtime(rec.kind, _sec)
+                        _ter_clean = self._sanitize_tertiary_runtime(rec.kind, _ter)
                         if _clean is not None:
                             rec.runtime_payload = _clean
                             data["payload"]["runtime"] = _clean   # 终态采样回填同一 payload 的 runtime 子槽
                         if _sec_clean is not None and "secondary" in data["payload"]:
                             rec.secondary_runtime = _sec_clean
                             data["payload"]["secondary"]["runtime"] = _sec_clean
-                        if _clean is None and _sec_clean is None:
+                        if _ter_clean is not None:
+                            rec.tertiary_runtime = _ter_clean
+                            # 终采步数刷新三级定稿(同帧 result 子槽与台账同值) — 小欧-2026-12-21
+                            rec.tertiary_result = self._sanitize_tertiary_result(
+                                rec.kind, self._assemble_tertiary_result(
+                                    rec.kind, _ter_clean, _summary_value))
+                            if "tertiary" in data["payload"]:
+                                data["payload"]["tertiary"]["result"] = dict(rec.tertiary_result)
+                        if _clean is None and _sec_clean is None and _ter_clean is None:
                             logger.error(f"[TaskHub] 终态采样无合法键, 保留最近心跳值 {task_key}")
                 except Exception as exc:
                     logger.warning(f"[TaskHub] 终态采样失败 {task_key}: {exc!r}")
@@ -710,20 +739,22 @@ class TaskHub:
         return clean
 
     @staticmethod
-    def _partition_sample(kind: str, raw: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-        """把采样器扁平条目表按 schema 分到一级 runtime 与二级 runtime — 小欧-2026-12-20。
+    def _partition_sample(kind: str, raw: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+        """把采样器扁平条目表按 schema 分到一级 runtime、二级 runtime 与三级 runtime — 小欧-2026-12-20。
 
         分区在净化前完成: 否则一层会把另一层的合法键误报为白名单外(噪声 + 误导)。
-        两层都不认识的键记 error 一次(不静默)。
+        三层都不认识的键记 error 一次(不静默)。
         """
         main_keys = RUNTIME_PAYLOAD_KEYS.get(kind, frozenset())
         sec_keys = SECONDARY_RUNTIME_KEYS.get(kind, frozenset())
+        ter_keys = TERTIARY_RUNTIME_KEYS.get(kind, frozenset())
         main = {k: v for k, v in raw.items() if k in main_keys}
         sec = {k: v for k, v in raw.items() if k in sec_keys}
-        unknown = set(raw) - main_keys - sec_keys
+        ter = {k: v for k, v in raw.items() if k in ter_keys}
+        unknown = set(raw) - main_keys - sec_keys - ter_keys
         if unknown:
             logger.error(f"[TaskHub] 采样条目表含未知键已剔除 kind={kind} dropped={sorted(unknown)}")
-        return main, sec
+        return main, sec, ter
 
     @staticmethod
     def _split_secondary_result(kind: str, entries: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -739,11 +770,13 @@ class TaskHub:
     def _payload_slots(kind: str, result: Optional[Dict[str, Any]] = None,
                        runtime: Optional[Dict[str, Any]] = None,
                        secondary_runtime: Optional[Dict[str, Any]] = None,
-                       secondary_result: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-        """payload 槽集单一构造口: 一级 {result?, runtime?}, 有二级 schema 的 kind 并列 secondary — 小欧-2026-12-20。
+                       secondary_result: Optional[Dict[str, Any]] = None,
+                       tertiary_runtime: Optional[Dict[str, Any]] = None,
+                       tertiary_result: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """payload 槽集单一构造口: 一级 {result?, runtime?}, 有二级 schema 并列 secondary, 有三级 schema 并列 tertiary — 小欧-2026-12-20。
 
-        result=None 表示该载体不带一级 result(心跳//current); secondary_result=None 表示不带二级
-        result(仅终态载体带)。无任何槽返回 None, 不造假空槽。
+        result=None 表示该载体不带一级 result(心跳//current); secondary_result/tertiary_result=None 表示不带
+        二级/三级 result(仅终态载体带)。无任何槽返回 None, 不造假空槽。
         """
         payload: Dict[str, Any] = {}
         if result is not None:
@@ -755,13 +788,19 @@ class TaskHub:
             if secondary_result is not None:
                 sec["result"] = secondary_result
             payload["secondary"] = sec
+        if kind in TERTIARY_SCHEMA:
+            ter: Dict[str, Any] = {"runtime": tertiary_runtime}
+            if tertiary_result is not None:
+                ter["result"] = tertiary_result
+            payload["tertiary"] = ter
         return payload or None
 
     @staticmethod
     def _ended_payload(kind: str, result: Dict[str, Any], runtime: Optional[Dict[str, Any]],
                        secondary_runtime: Optional[Dict[str, Any]],
-                       secondary_result: Dict[str, Any]) -> Dict[str, Any]:
-        """task_ended 的 payload: 信封要求 result/runtime 两键恒在(可为空表/null), 二级槽有 schema 才并列 — 小欧-2026-12-20。
+                       secondary_result: Dict[str, Any],
+                       tertiary_result: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """task_ended 的 payload: 信封要求 result/runtime 两键恒在(可为空表/null), 二级槽有 schema 才并列双子槽, 三级槽有 schema 并列 result 子槽 — 小欧-2026-12-20。
 
         与心跳//current 不同, 终态帧不允许缺 runtime 键(信封执法按两槽精确校验), 故不复用 _payload_slots。
         """
@@ -771,6 +810,8 @@ class TaskHub:
                 "runtime": secondary_runtime,
                 "result": secondary_result,
             }
+        if kind in TERTIARY_SCHEMA:
+            payload["tertiary"] = {"result": tertiary_result or {}}
         return payload
 
     @classmethod
@@ -830,7 +871,11 @@ class TaskHub:
             sub_clean: Dict[str, Any] = {}
             bad = []
             for sub_key, sub_value in sub.items():
-                if sub_key in sub_allowed and isinstance(sub_value, str):
+                # latest_step.step 是步号int(三级嵌套唯一非str子字段, 放行int剔bool); 其余子字段恒str — 小欧-2026-12-21
+                if sub_key in sub_allowed and (
+                        isinstance(sub_value, str)
+                        or (sub_key == "step" and isinstance(sub_value, int)
+                            and not isinstance(sub_value, bool))):
                     sub_clean[sub_key] = sub_value
                 else:
                     bad.append(sub_key)
@@ -867,12 +912,46 @@ class TaskHub:
             "secondary.result")
         return clean or {}
 
+    @classmethod
+    def _sanitize_tertiary_runtime(cls, kind: str, payload: Any) -> Optional[Dict[str, Any]]:
+        """三级 runtime 子槽执法: 键集/类型/嵌套/带名全部由 TERTIARY_SCHEMA 派生 — 小欧-2026-12-21。"""
+        return cls._sanitize_entries(
+            kind, payload, TERTIARY_RUNTIME_KEYS.get(kind),
+            TERTIARY_PAYLOAD_TYPES.get(kind, {}), TERTIARY_NESTED_KEYS.get(kind, {}),
+            TERTIARY_DISPLAY_KEYS.get(kind, frozenset()), "tertiary.runtime")
+
+    @classmethod
+    def _sanitize_tertiary_result(cls, kind: str, payload: Any) -> Dict[str, Any]:
+        """三级 result 子槽执法: 非法项剔除; 返回空表而非 None(区分"存在但未定稿") — 小欧-2026-12-21。"""
+        if not payload:
+            return {}
+        clean = cls._sanitize_entries(
+            kind, payload, TERTIARY_RESULT_KEYS.get(kind),
+            TERTIARY_PAYLOAD_TYPES.get(kind, {}), {}, TERTIARY_DISPLAY_KEYS.get(kind, frozenset()),
+            "tertiary.result")
+        return clean or {}
+
+    @staticmethod
+    def _assemble_tertiary_result(kind: str, tertiary_runtime: Optional[Dict[str, Any]],
+                                  summary_value: Any) -> Dict[str, Any]:
+        """三级终态定稿组装: step_count 取运行时快照条目值(终采/保留同一口径), final_summary 取一级 summary 条目值(同源); 无步数样本且无摘要则空表 — 小欧-2026-12-21。"""
+        if kind not in TERTIARY_SCHEMA:
+            return {}
+        out: Dict[str, Any] = {}
+        step_entry = (tertiary_runtime or {}).get("step_count")
+        if isinstance(step_entry, dict) and isinstance(step_entry.get("value"), int) \
+                and not isinstance(step_entry.get("value"), bool):
+            out["step_count"] = {"value": step_entry["value"]}
+        if isinstance(summary_value, str) and summary_value:
+            out["final_summary"] = payload_field("终态小结", summary_value)
+        return out
+
     def _runtime_state(self, rec: TaskRecord) -> Dict[str, Any]:
         """统一运行态快照: 恒定外壳 + 单一 payload(判别键=kind) — 小欧-2026-12-20。
 
         payload 由 adapter 注册的采样回调给扁平条目表, 经 _partition_sample 按 schema 分区:
-        一级 runtime 与二级 secondary.runtime 各入各槽(仅登记了采样形状的 kind);
-        无回调/采样失败/从未成功时对应子槽为 None, 不造假; 两槽最近成功快照独立保留在台账上,
+        一级 runtime、二级 secondary.runtime 与三级 tertiary.runtime 各入各槽(仅登记了采样形状的 kind);
+        无回调/采样失败/从未成功时对应子槽为 None, 不造假; 各槽最近成功快照独立保留在台账上,
         单槽采样失败不冲另一槽, 终态后单条只读口仍能返回终态快照。
         未登记采样形状的 kind(chat)整个 payload 为 None, 不造假空槽。
         """
@@ -884,14 +963,17 @@ class TaskHub:
                 logger.warning(f"[TaskHub] 采样失败 {rec.task_key}: {exc!r}")
                 raw = None
         if raw is not None:
-            # 扁平采样表按 schema 分区: 一级 runtime 与二级 runtime 各入各槽, 失败/空表保留最近快照
-            _main, _sec = self._partition_sample(rec.kind, raw)
+            # 扁平采样表按 schema 分区: 一级/二级/三级 runtime 各入各槽, 失败/空表保留最近快照
+            _main, _sec, _ter = self._partition_sample(rec.kind, raw)
             _clean = self._sanitize_runtime_payload(rec.kind, _main)
             if _clean is not None:
                 rec.runtime_payload = _clean
             _sec_clean = self._sanitize_secondary_runtime(rec.kind, _sec)
             if _sec_clean is not None:
                 rec.secondary_runtime = _sec_clean
+            _ter_clean = self._sanitize_tertiary_runtime(rec.kind, _ter)
+            if _ter_clean is not None:
+                rec.tertiary_runtime = _ter_clean
         # 2026-12-14 小欧 - 终态耗时冻结: 终态取 finished_at 截止, 运行期才取当前时刻
         end_at = (rec.finished_at
                   if rec.state in TERMINAL and rec.finished_at is not None
@@ -904,7 +986,8 @@ class TaskHub:
             # 仅登记了采样形状的 kind 才有 payload.runtime; chat 无采样模型 → payload 整体 null, 不造假空槽
             "payload": self._payload_slots(
                 rec.kind, runtime=rec.runtime_payload,
-                secondary_runtime=rec.secondary_runtime),
+                secondary_runtime=rec.secondary_runtime,
+                tertiary_runtime=rec.tertiary_runtime),
             "heartbeat_interval_s": self.heartbeat_interval_s(),
         }
         return data
@@ -964,6 +1047,12 @@ class TaskHub:
         except Exception as exc:
             logger.warning(f"[TaskHub] describe 治理故障: {task_key} {exc!r}")
             return None
+
+    def tertiary_result_of(self, task_key: str) -> Dict[str, Any]:
+        """单条三级终态结果条目表副本(供 /result 并入 payload.tertiary.result; 无台账/无三级为空表) — 小欧-2026-12-21。"""
+        with self._lock:
+            rec = self._records.get(task_key)
+            return {k: dict(v) for k, v in rec.tertiary_result.items()} if rec is not None else {}
 
     def _start_heartbeat(self) -> None:
         try:
@@ -1058,14 +1147,15 @@ class TaskHub:
             rec.event_fields.get(EVENT_TASK_STATUS_CHANGED))
 
     def _ended_data(self, rec: TaskRecord, state: str, reason: str) -> Dict[str, Any]:
-        """终态载荷单一构造口: 外壳事实键 + payload 含一级 result/runtime 与二级双子槽。"""
+        """终态载荷单一构造口: 外壳事实键 + payload 含一级 result/runtime 与二级双子槽、三级 result 子槽。"""
         return {
             "kind": rec.kind, "task_id": rec.local_id, "owner_task_id": rec.owner_task_id,
             "state": state, "reason": reason, "finished_at_iso": rec.finished_at_iso or "",
             "payload": self._ended_payload(
                 rec.kind, result=dict(rec.result), runtime=rec.runtime_payload,
                 secondary_runtime=rec.secondary_runtime,
-                secondary_result=dict(rec.secondary_result)),
+                secondary_result=dict(rec.secondary_result),
+                tertiary_result=dict(rec.tertiary_result)),
         }
 
     # ── 内部: 播报 ─────────────────────────────────────────────
@@ -1211,6 +1301,7 @@ class TaskHub:
         # 收敛前终态采样(锁外): 取消收敛的 runtime 不再用陈旧心跳残值; 采不到/违约保留最近快照 — 小欧-2026-12-13
         _converge_main = None
         _converge_secondary = None
+        _converge_tertiary = None
         _converge_result: Dict[str, Any] = {}
         _converge_secondary_result: Dict[str, Any] = {}
         with self._lock:
@@ -1225,9 +1316,10 @@ class TaskHub:
             try:
                 _cand = _sample_fn()
                 if _cand is not None:
-                    _m, _s = self._partition_sample(_kind, _cand)
+                    _m, _s, _t = self._partition_sample(_kind, _cand)
                     _converge_main = self._sanitize_runtime_payload(_kind, _m)
                     _converge_secondary = self._sanitize_secondary_runtime(_kind, _s)
+                    _converge_tertiary = self._sanitize_tertiary_runtime(_kind, _t)
             except Exception as exc:
                 logger.warning(f"[TaskHub] 收敛终态采样失败 {key}: {exc!r}")
         if _tr_fn is not None:
@@ -1250,6 +1342,13 @@ class TaskHub:
             if _converge_secondary_result:
                 rec.secondary_result = self._sanitize_secondary_result(
                     rec.kind, {**rec.secondary_result, **_converge_secondary_result})
+            # 三级定稿同 finish 口径: 步数取收敛终采(或保留快照), 小结取一级 summary 条目值 — 小欧-2026-12-21
+            _ter_now = _converge_tertiary if _converge_tertiary is not None else rec.tertiary_runtime
+            _sum_entry = rec.result.get("summary")
+            rec.tertiary_result = self._sanitize_tertiary_result(
+                rec.kind, self._assemble_tertiary_result(
+                    rec.kind, _ter_now,
+                    _sum_entry.get("value") if isinstance(_sum_entry, dict) else None))
             rec.finished_at = time.monotonic()
             rec.finished_at_iso = datetime.now().isoformat()
             if state == "cancelled":
@@ -1259,6 +1358,8 @@ class TaskHub:
                 rec.runtime_payload = _converge_main   # 收敛前终态采样落台账(与 finish 同口径, 供 /current 终态快照) — 小欧-2026-12-13
             if _converge_secondary is not None:
                 rec.secondary_runtime = _converge_secondary
+            if _converge_tertiary is not None:
+                rec.tertiary_runtime = _converge_tertiary
             rec.sample = None      # 收敛即断开采样闭包(与 finish 一致), 防持引用泄漏 — 小欧 2026-12-07
             kind = rec.kind
             if keep_slot:

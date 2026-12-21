@@ -23,6 +23,7 @@
 # 2026-12-14 小欧 - 信封校验: 事实键须齐全且不超事实+控制面键(心跳可带 hb_seq); task_ended payload 严格 result/runtime 两槽并校验条目表, 心跳 payload 只允许 runtime
 # 2026-12-19 小欧 - 信封校验补 started/status_changed 槽白名单: started payload 只允许 label 且须为条目表, status_changed payload 必须为空(前端不消费); 原只有 ended/心跳受槽校验, 契约宽于消费面即漂移入口
 # 2026-12-20 小欧 - 三堂会审整改: 二级槽执法改精确键集(secondary 在场时子槽须逐字齐全, 与Hub恒形产出面同口径, 杜绝空槽/缺子槽宽松帧) — 小欧-2026-12-20
+# 2026-12-21 小欧 - 三级槽执法: started允许tertiary{ref定位符}、心跳允许tertiary{runtime}、终态允许tertiary{result}, 子槽键集精确校验与二级同口径 — 小欧-2026-12-21
 """
 event_bus — 生命周期事件总线（内存实时广播 + 持久可靠流）
 
@@ -88,17 +89,23 @@ def assert_single_worker() -> None:
 
 
 def _validate_secondary_slot(sec: Any, expected: frozenset[str]) -> bool:
-    """二级主槽形状执法: dict, 键集与 expected 逐字一致(在场即恒形双子槽/单子槽, 空表与缺子槽拒发), 各子槽为条目表或 None(空表合法) — 小欧-2026-12-20。"""
+    """二级/三级主槽形状执法(共用): dict, 键集与 expected 逐字一致(在场即恒形子槽, 空表与缺子槽拒发), 各子槽为条目表或 None(空表合法) — 小欧-2026-12-20。"""
     if not isinstance(sec, dict) or set(sec.keys()) != expected:
         return False
     return all(v is None or validate_entries(v) for v in sec.values())
 
 
+def _validate_tertiary_ref(ref: Any) -> bool:
+    """三级定位符执法: {provider,id} 双非空str(机读身份非条目表) — 小欧-2026-12-21。"""
+    return (isinstance(ref, dict) and set(ref.keys()) == {"provider", "id"}
+            and all(isinstance(ref[k], str) and ref[k] for k in ("provider", "id")))
+
+
 def validate_event_envelope(event_type: str, data: Any) -> bool:
     """统一信封执法: 业务事件事实键齐全且不超事实+控制面键, payload 为 None/dict;
-    task_started 的 payload 只含 label 子槽且为条目表; task_status_changed 的 payload 必须为空
+    task_started 的 payload 只含 label 子槽且为条目表, 可另带 tertiary{ref} 定位符; task_status_changed 的 payload 必须为空
     (状态变化无附加内容, 前端不消费); task_ended 的 payload 必须含 result/runtime 两子槽(条目表/null),
-    可另带 secondary{runtime,result}; 心跳 payload 只含 runtime, 可另带 secondary{runtime}。未知事件类型
+    可另带 secondary{runtime,result} 与 tertiary{result}; 心跳 payload 只含 runtime, 可另带 secondary{runtime} 与 tertiary{runtime}。未知事件类型
     只要求 data 为 dict 且 payload 键(若有)形状合法。 — 小欧-2026-12-14
     2026-12-19 小欧 - 补 started/status_changed 槽白名单: 此前仅 ended/心跳受执法, started 可夹带任意
     子槽而前端只消费 label, status_changed 载荷前端完全不消费, 契约宽于消费面即漂移入口。"""
@@ -119,26 +126,35 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
             return False
     if event_type == EVENT_TASK_STARTED:
         if payload is not None:
-            if set(payload.keys()) - {"label"}:
+            if set(payload.keys()) - {"label", "tertiary"}:
                 return False
             if payload.get("label") is not None and not validate_entries(payload["label"]):
                 return False
+            if payload.get("tertiary") is not None:
+                ter = payload["tertiary"]
+                if not isinstance(ter, dict) or set(ter.keys()) != {"ref"}:
+                    return False
+                if not _validate_tertiary_ref(ter["ref"]):
+                    return False
     if event_type == EVENT_TASK_STATUS_CHANGED:
         if payload:
             return False
     if event_type == EVENT_TASK_HEARTBEAT:
         if payload is not None:
-            if set(payload.keys()) - {"runtime", "secondary"}:
+            if set(payload.keys()) - {"runtime", "secondary", "tertiary"}:
                 return False
             if payload.get("runtime") is not None and not validate_entries(payload["runtime"]):
                 return False
             if payload.get("secondary") is not None and not _validate_secondary_slot(
                     payload["secondary"], frozenset({"runtime"})):
                 return False
+            if payload.get("tertiary") is not None and not _validate_secondary_slot(
+                    payload["tertiary"], frozenset({"runtime"})):
+                return False
     if event_type == EVENT_TASK_ENDED:
         if (not isinstance(payload, dict)
                 or not {"result", "runtime"} <= set(payload.keys())
-                or set(payload.keys()) - {"result", "runtime", "secondary"}):
+                or set(payload.keys()) - {"result", "runtime", "secondary", "tertiary"}):
             return False
         if not validate_entries(payload["result"]):
             return False
@@ -146,6 +162,9 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
             return False
         if payload.get("secondary") is not None and not _validate_secondary_slot(
                 payload["secondary"], frozenset({"runtime", "result"})):
+            return False
+        if payload.get("tertiary") is not None and not _validate_secondary_slot(
+                payload["tertiary"], frozenset({"result"})):
             return False
     return True
 

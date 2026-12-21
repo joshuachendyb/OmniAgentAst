@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# 编辑历史: 2026-12-21 小欧 - 子步存量兜底: session_id 贯通前落库的子步 session 为空串永不匹配会话清理, 按创建时间过期一并删除防孤儿累积 — 小欧-2026-12-21
 """chat_history.db 保留期清理（数据治理）— 小欧 2026-11-03
 
 设计（KISS-DIRECT）：
@@ -16,6 +17,7 @@ async def retention_cleanup_chat(retention_days: int) -> int:
     days = int(retention_days)
     from app.db import db as _db
     cutoff = (datetime.now() - timedelta(days=days)).isoformat(sep=" ")
+    cutoff_t = (datetime.now() - timedelta(days=days)).isoformat()
     def _q(conn):
         # 先删流事件（无 FK 约束，显式清理防孤儿）
         conn.execute(
@@ -28,6 +30,11 @@ async def retention_cleanup_chat(retention_days: int) -> int:
             "DELETE FROM chat_task_steps WHERE session_id IN "
             "(SELECT id FROM chat_sessions WHERE COALESCE(updated_at, created_at) < ?)",
             (cutoff,))
+        # 子步存量兜底(session_id='' 历史行按创建时间过期删, 防永不回收孤儿) — 小欧-2026-12-21
+        conn.execute(
+            "DELETE FROM chat_task_steps WHERE session_id = '' "
+            "AND julianday(created_at) < julianday(?)",
+            (cutoff_t,))
         conn.execute(
             "DELETE FROM chat_tasks WHERE session_id IN "
             "(SELECT id FROM chat_sessions WHERE COALESCE(updated_at, created_at) < ?)",

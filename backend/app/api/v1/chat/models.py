@@ -28,6 +28,7 @@
 #   BgTaskPayload/BgTaskItem 并列 secondary; 字段集与 SECONDARY_SCHEMA 导入期断言守恒
 # 2026-12-20 小欧 - 三堂会审整改: 删恒真断言(派生表与schema自比)改BgTaskSecondary字段集断言并移除无用导入; 订正两槽过期描述为三槽 — 小欧-2026-12-20
 # 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): BgTaskDelegatePayload增llm_call_count(与status并列一级runtime), BgTaskDelegateSecondaryRuntime删该字段(二级runtime收敛三键) — 小欧-2026-12-20
+# 2026-12-21 小欧 - 三级落地: 新增BgTaskTertiary{runtime,result,ref}与最新步/定位符子模型, BgTaskPayload/BgTaskItem并列tertiary(快照只带ref), 字段集与TERTIARY_SCHEMA导入期断言守恒 — 小欧-2026-12-21
 
 """
 models — 从 chat_router.py 拷出
@@ -53,6 +54,8 @@ from app.services.task.task_constant import (
     RUNTIME_PAYLOAD_TYPES,
     SECONDARY_NESTED_KEYS,
     SECONDARY_RUNTIME_KEYS,
+    TERTIARY_NESTED_KEYS,
+    TERTIARY_RUNTIME_KEYS,
 )
 
 
@@ -158,6 +161,44 @@ class BgTaskSecondary(BaseModel):
         default=None, description="二级终态结果条目表(artifacts); 非终态载体无此键")
 
 
+class BgTaskDelegateLatestStep(BaseModel):
+    """delegate 三级最新步投影(与 TERTIARY_NESTED_KEYS 及前端承接对齐): 步号+类型+工具+摘要 — 小欧-2026-12-21。"""
+    model_config = ConfigDict(extra="forbid")
+
+    step: int = Field(default=0, description="步号")
+    type: str = Field(default="", description="步骤类型")
+    tool: str = Field(default="", description="该步首个工具名")
+    summary: str = Field(default="", description="该步摘要全文")
+
+
+class BgTaskTertiaryRef(BaseModel):
+    """三级定位符(机读身份非遥测条目): provider 映射读取口, id 为子任务落库键 — 小欧-2026-12-21。"""
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(default="", description="读取口提供者类型(如 execution_steps)")
+    id: str = Field(default="", description="定位 id(子任务落库键)")
+
+
+class BgTaskTertiaryRuntime(BaseModel):
+    """delegate 三级 runtime 子槽(与 TERTIARY_SCHEMA 及前端承接对齐): 步数进度+最新步 — 小欧-2026-12-21。"""
+    model_config = ConfigDict(extra="forbid")
+
+    step_count: BgTaskField = Field(default_factory=BgTaskField, description="游标已处理步数(运行期进度近似, 全量以GET步数清单为准)")
+    latest_step: BgTaskField = Field(default_factory=BgTaskField, description="最新步条目(value为{step,type,tool,summary}或null)")
+
+
+class BgTaskTertiary(BaseModel):
+    """三级子槽: runtime(轻量增量)+result(终态定稿)+ref(定位符); 各载体只带其一, 键集由 TERTIARY_SCHEMA 声明 — 小欧-2026-12-21。"""
+    model_config = ConfigDict(extra="forbid")
+
+    runtime: Optional[BgTaskTertiaryRuntime] = Field(
+        default=None, description="三级运行轻量增量(心跳//current); 采不到为 null")
+    result: Optional[Dict[str, BgTaskField]] = Field(
+        default=None, description="三级终态定稿条目表(step_count/final_summary); 非终态载体无此键")
+    ref: Optional[BgTaskTertiaryRef] = Field(
+        default=None, description="三级定位符(started/快照); 机读身份非遥测条目")
+
+
 # 2026-12-13 小欧 - 子模型字段集与 RUNTIME_PAYLOAD_KEYS 导入期断言守恒: 漂移在导入期大声失败, 不靠运行期静默剔除; 类型表键集一并守恒 — 小欧-2026-12-13
 assert set(BgTaskShellPayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_SHELL]
 assert set(BgTaskDelegatePayload.model_fields) == RUNTIME_PAYLOAD_KEYS[KIND_DELEGATE]
@@ -166,6 +207,10 @@ assert set(RUNTIME_PAYLOAD_TYPES[KIND_DELEGATE]) == RUNTIME_PAYLOAD_KEYS[KIND_DE
 # 2026-12-20 小欧 - 二级子模型与 SECONDARY_SCHEMA 同样导入期守恒(runtime键集/二级槽字段集/嵌套子形状), 漂移在导入期失败
 assert set(BgTaskDelegateSecondaryRuntime.model_fields) == SECONDARY_RUNTIME_KEYS[KIND_DELEGATE]
 assert set(BgTaskSecondary.model_fields) == {"runtime", "result"}
+# 2026-12-21 小欧 - 三级子模型与 TERTIARY_SCHEMA 同样导入期守恒(runtime键集/最新步嵌套/三级槽字段集), 漂移在导入期失败
+assert set(BgTaskTertiaryRuntime.model_fields) == TERTIARY_RUNTIME_KEYS[KIND_DELEGATE]
+assert set(BgTaskDelegateLatestStep.model_fields) == TERTIARY_NESTED_KEYS[KIND_DELEGATE]["latest_step"]
+assert set(BgTaskTertiary.model_fields) == {"runtime", "result", "ref"}
 # 2026-12-13 小欧 - 嵌套子形状同样导入期守恒: 顶层有断言而嵌套没有时, Hub 白名单与 GET 子模型漂移只能靠运行期 500 发现 — 小欧-2026-12-13
 assert (set(BgTaskDelegateCurrent.model_fields)
         == SECONDARY_NESTED_KEYS[KIND_DELEGATE]["current"])
@@ -181,6 +226,8 @@ class BgTaskPayload(BaseModel):
         default=None, description="终态结果条目表; /current 无此键, /result 运行期为缺省空条目")
     secondary: Optional[BgTaskSecondary] = Field(
         default=None, description="二级子槽 {runtime, result}; 心跳//current 只带 runtime, 终态帧另带 result")
+    tertiary: Optional[BgTaskTertiary] = Field(
+        default=None, description="三级子槽 {runtime, result, ref}; 心跳//current 只带 runtime, 终态帧另带 result, started/快照带 ref")
 
 
 class BgTaskItem(BaseModel):
@@ -199,6 +246,8 @@ class BgTaskItem(BaseModel):
         description="终态结果条目表(缺省按 kind 从 RESULT_DEFAULT_KEYS 派生, delegate 无 ref)")
     secondary: Optional[BgTaskSecondary] = Field(
         default=None, description="二级子槽(快照只投影 result 的 artifacts); 无二级能力为 null")
+    tertiary: Optional[BgTaskTertiary] = Field(
+        default=None, description="三级子槽(快照只投影 ref 定位符); 无三级能力为 null")
 
     @model_validator(mode="before")
     @classmethod
@@ -227,7 +276,7 @@ class BgTaskRuntimeState(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _payload_by_kind(cls, value: Any) -> Any:
-        """按 kind 把 runtime 与 secondary.runtime 收严为对应子模型; 未知 kind 置 null 不造假 — 小欧 2026-12-14。"""
+        """按 kind 把 runtime、secondary.runtime 与 tertiary.runtime 收严为对应子模型; 未知 kind 置 null 不造假 — 小欧 2026-12-14。"""
         if not isinstance(value, dict) or not isinstance(value.get("payload"), dict):
             return value
         data = dict(value)
@@ -253,6 +302,16 @@ class BgTaskRuntimeState(BaseModel):
             payload["secondary"] = sec if kind == "delegate" else None
         elif sec is not None:
             payload["secondary"] = None
+        # 三级槽同理: 只属登记了 TERTIARY_SCHEMA 的 kind(delegate), runtime 子槽按 kind 收严; ref/result 原样过子模型 — 小欧-2026-12-21
+        ter = payload.get("tertiary")
+        if isinstance(ter, dict):
+            ter = dict(ter)
+            ter["runtime"] = (BgTaskTertiaryRuntime.model_validate(ter["runtime"])
+                              if kind == "delegate" and isinstance(ter.get("runtime"), dict)
+                              else None)
+            payload["tertiary"] = ter if kind == "delegate" else None
+        elif ter is not None:
+            payload["tertiary"] = None
         data["payload"] = payload
         return data
 

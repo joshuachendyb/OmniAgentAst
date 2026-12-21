@@ -25,7 +25,7 @@ from typing import Dict, List, Optional
 from app.db import db
 from app.logger import logger
 from app.logger.prompt_logger import get_prompt_logger
-from app.monitoring.agent_telemetry import SSE_ONLY_TYPES
+from app.monitoring.agent_telemetry import is_persisted_step_type
 from app.utils.background_tasks import await_shielded
 from app.utils.json_utils import safe_json_dumps
 from app.utils.text_utils import normalize_blank_lines
@@ -91,7 +91,7 @@ class StepPersister:
         落库的步(含 preview 过滤与 final 长短分流决策)即"业务步"权威集合 —— 统计口径亦取自此,
         保证 chat_tasks.total_steps 与 final_stats.step_count 同源等值。"""
         _t = ed.get("type", "")
-        if _t in SSE_ONLY_TYPES:
+        if not is_persisted_step_type(_t):
             if _t == "usage":
                 self._queue.put_nowait(("token", int(ed.get("step") or 0), ed))   # 明细实时落库
             return                                    # 仅 SSE 不落 chat_task_steps

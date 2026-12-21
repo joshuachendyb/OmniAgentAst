@@ -204,6 +204,7 @@
 | `labelEntries` / `entryValue` / `entryName` / `entryText` / `entriesText` / `entriesRows` / `entriesEqual` | 后台任务载荷条目读口：label/result/runtime 均为后端组装条目表，前端按序渲染 name+value；`entryName` 取条目显示名（name 缺省用键名）；`entriesEqual` 按键集+name+值深比判等；`delegateSecondarySection`（layout/bgDelegateSecondary.ts）值读 store 解包字段、名取 secondaryPayload 条目 name（runtime/result 两子槽合并整表）；LLM轮数已归一级 runtime 条目 — 小欧-2026-12-20 | entries / label | 各条目读视图 / boolean |
 | `shellBaseSection` / `shellOutputRow` / `shellOutputFile`（layout/bgShellBase.ts） | shell 一级差异单源：命令明细分区（输出字节/采样行数/退出码）、终态输出目录行、输出文件取值；与 delegate 一级差异对称分文件，`BgBasePopover` 只留通用行组装 — 小欧-2026-12-20 | task: BgTaskView | PillCardSection? / PillCardRow / string? |
 | `delegateStatusRow` / `delegateLlmRow` / `delegateOutputRow` / `delegateTitleBase` / `delegateBaseSections`（layout/bgDelegateBase.ts） | delegate 一级差异单源：子任务状态独立行（带语义色）、LLM轮数 base 行、终态输出摘要行（失败附错误类型）、标题短标识（描述优先）、二级/三级分区组装 — 小欧-2026-12-20 | task: BgTaskView | PillCardRow? / PillCardRow / string / PillCardSection[] |
+| `BgDelegateDrawer`（layout/BgDelegateDrawer.tsx） | delegate 三级详细过程右侧500宽弹窗：打开经既有 `executionApi.getTaskSteps` 拉全量落库steps（端点直返形状）、逐轮text+toolcall+执行content简化渲染、游标步数增长重拉补齐、终态小结钉顶；入口为图标click（有ref时）与浮层底栏「详细过程」 — 小欧-2026-12-21 | task / refId / open / onClose | ReactNode |
 
 ### 1.15 页面浮层尺寸常量族（按页面归拢，各域唯一出处）
 

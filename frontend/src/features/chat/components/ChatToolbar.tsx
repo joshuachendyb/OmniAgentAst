@@ -19,6 +19,7 @@
 // 编辑历史: 2026-12-20 小欧 - 后台任务图标条隐藏横向滚动条轨道: 与 .bg-icon-strip 类并用(轨道视觉隐藏, overflow-x:auto 滚动与 overscroll-behavior:contain 保留, 滚轮/Shift+滚轮/触控板可滚, 两端渐隐蒙层继续作提示; 其他 .panel-scroll 消费方不受影响) — 小欧-2026-12-20
 // 编辑历史: 2026-12-20 小欧 - 北京老陈裁定彻底去除图标条横向滚动: 显示数封顶(取最新 BG_ICON_STRIP_CAP, 被隐藏的最旧项以 +N 余量 chip 交代不静默裁切), 容器 overflow-x:hidden(无滚动条/无滚轮/无轨道空间); 撤 edgeFade 两端渐隐提示与其重校验 effect、撤 .bg-icon-strip 隐藏轨道方案(取代 12-20 上午的隐藏轨道做法) — 小欧-2026-12-20
 // 编辑历史: 2026-12-20 小欧 - 三堂会审复核整改: 余量 chip 补 role=note 与 title(aria-label 挂 generic span 部分读屏不播报), 文案去「较旧」(退场窗口内计数含淡出项, 不断言新旧) — 小欧-2026-12-20
+// 编辑历史: 2026-12-21 小欧 - 三级弹窗接线(北京老陈定案点击开右侧500宽弹窗): 有tertiary.ref的delegate图标click开BgDelegateDrawer并先关浮层, 选中态以ref快照存(任务离窗仍可拉存量) — 小欧-2026-12-21
 /**
  * ChatToolbar 组件 - 会话工具栏（topbar slot）
  *
@@ -30,6 +31,7 @@ import { Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 
 import { BgTaskIcon } from './layout/BgTaskIcon';
+import { BgDelegateDrawer } from './layout/BgDelegateDrawer';
 import {
   BgTaskKindIcon,
   BG_TASK_BADGE_BOX,
@@ -118,6 +120,14 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
   );
 
   const [openKey, setOpenKey] = useState<string | null>(null);
+  // 三级弹窗选中态(ref快照存id, 任务离保留窗后仍可按id拉存量steps) — 小欧-2026-12-21
+  const [tertiarySel, setTertiarySel] = useState<{
+    key: string;
+    refId: string;
+  } | null>(null);
+  const tertiaryTask = tertiarySel
+    ? (tasks.find((t) => t.taskKey === tertiarySel.key) ?? null)
+    : null;
   // 同 kind 总数与逐条序号一趟遍历产出(原每图标 slice+filter 为 O(n²)) — 小欧 2026-12-12
   const { kindCount, serialByKey } = React.useMemo(() => {
     const kindCount = new Map<string, number>();
@@ -298,6 +308,19 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                           ? ownerTitleById.get(it.task.ownerTaskId)
                           : undefined
                       }
+                      onActivate={
+                        it.task.tertiaryRef
+                          ? (k) => {
+                              setOpenKey(null);
+                              const t = tasks.find((x) => x.taskKey === k);
+                              if (t?.tertiaryRef)
+                                setTertiarySel({
+                                  key: k,
+                                  refId: t.tertiaryRef.id,
+                                });
+                            }
+                          : undefined
+                      }
                     />
                     {(kindCount.get(it.task.kind) ?? 0) > 1 && (
                       <span
@@ -360,6 +383,12 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
       >
         新建会话
       </Button>
+      <BgDelegateDrawer
+        task={tertiaryTask}
+        refId={tertiarySel?.refId ?? null}
+        open={tertiarySel != null}
+        onClose={() => setTertiarySel(null)}
+      />
     </div>
   );
 };

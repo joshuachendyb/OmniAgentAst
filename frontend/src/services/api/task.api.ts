@@ -35,6 +35,8 @@
 // 编辑历史: 2026-12-16 小欧 - 终步摘要状态空值由 null 收口为空串(与后端默认 '' 单源, 禁 backward): SessionTaskItem/TaskDetail/adaptTaskDetail 三处同改, 徽标 prop 同步收 '' — 小欧-2026-12-16
 // 编辑历史: 2026-12-16 小欧 - 后台任务契约改条目表(BgTaskField/BgTaskEntries)与两槽 payload(runtime/result); 会话任务集合键 items/count; 新增 cancelBgTask
 // 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): BgTaskRuntimePayloadDelegate增llm_call_count, BgTaskSecondaryRuntimeDelegate删该字段(二级runtime收敛三键) — 小欧-2026-12-20
+// 编辑历史: 2026-12-21 小欧 - 三级落地: 新增BgTaskTertiaryPayload/Ref/Runtime类型与三槽挂载, 新增getExecutionSteps全量步读取口(右侧500宽弹窗数据源) — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - 三堂会审整改P1: 删上行重复封装(端点直返非信封, 与既有executionApi.getTaskSteps同口重复且形状误判), 弹窗改复用既有读取口 — 小欧-2026-12-21
 import api, { dedupeGet, sharedGet } from './client';
 import type { ApiRequestConfig } from './client';
 
@@ -375,6 +377,8 @@ export interface BgTaskItem {
   result?: BgTaskEntries;
   /** 2026-12-20 小欧 - 二级主槽快照投影: 只含 result(artifacts), 断线重建时产出物的兜底真源; 无二级能力为 null */
   secondary?: BgTaskSecondaryPayload | null;
+  /** 2026-12-21 小欧 - 三级主槽快照投影: 只含 ref 定位符, 断线重建时弹窗入口兜底; 无三级能力为 null */
+  tertiary?: BgTaskTertiaryPayload | null;
 }
 
 export interface BgTasksResponse extends BgTaskApiEnvelope<{
@@ -413,6 +417,25 @@ export interface BgTaskSecondaryPayload {
   result?: BgTaskEntries | null;
 }
 
+/** 三级定位符(机读身份非遥测条目): provider 映射读取口, id 为子任务落库键 — 小欧-2026-12-21 */
+export interface BgTaskTertiaryRef {
+  provider: string;
+  id: string;
+}
+
+/** delegate 三级 runtime 条目表(与后端 TERTIARY_SCHEMA 对齐): 步数进度 + 最新步(值内嵌{step,type,tool,summary}) */
+export interface BgTaskTertiaryRuntimeDelegate {
+  step_count: BgTaskField;
+  latest_step: BgTaskField;
+}
+
+/** 三级主槽: runtime(每拍轻量增量) + result(终态定稿) + ref(定位符); 无三级能力的 kind 无此槽 — 小欧-2026-12-21 */
+export interface BgTaskTertiaryPayload {
+  runtime?: BgTaskTertiaryRuntimeDelegate | null;
+  result?: BgTaskEntries | null;
+  ref?: BgTaskTertiaryRef | null;
+}
+
 /** 统一运行态外壳: 恒定字段 + 单一 payload(判别键=kind); 采不到时 payload=null */
 export interface BgTaskRuntimeState {
   task_id: string;
@@ -429,8 +452,15 @@ export interface BgTaskRuntimeState {
     result?: BgTaskEntries | null;
     /** 二级主槽: 心跳/current 只带 runtime, 终态帧另带 result; 无二级能力为 null */
     secondary?: BgTaskSecondaryPayload | null;
+    /** 三级主槽: 心跳/current 只带 runtime, 终态帧另带 result, started/快照带 ref; 无三级能力为 null — 小欧-2026-12-21 */
+    tertiary?: BgTaskTertiaryPayload | null;
   } | null;
 }
+
+/** 三级步骤条目(落库 step_json 原样对象 + 读取口附 step_index, 字段按 step.type 判别) — 小欧-2026-12-21 */
+export type ExecutionStep = Record<string, unknown> & { step_index?: number };
+
+/* 三级全量步走既有 executionApi.getTaskSteps(端点直返{task_id,steps,count}, 非统一信封), 本文件不再另造封装 — 小欧-2026-12-21 */
 
 /** current/result 共用外壳: data=运行态对象, 无台账为 null; 禁再回旧平摊字段 — 小欧 2026-12-13 */
 export type BgTaskRuntimeResponse =
@@ -492,10 +522,23 @@ export const executionApi = {
     );
     return adaptTaskDetail(data);
   },
+  /** sinceIndex 缺省=全量; 给出时增量返回 step_index 之后的行(每步附 step_index), total 为库内总数 — 小欧-2026-12-21 */
   getTaskSteps: (
-    taskId: string
-  ): Promise<{ task_id: string; steps: unknown[]; count: number }> =>
-    api.get(`/chat/execution/task/${taskId}/steps`).then((r) => r.data),
+    taskId: string,
+    sinceIndex?: number
+  ): Promise<{
+    task_id: string;
+    steps: unknown[];
+    count: number;
+    total?: number;
+  }> =>
+    api
+      .get(
+        `/chat/execution/task/${taskId}/steps${
+          typeof sinceIndex === 'number' ? `?since_index=${sinceIndex}` : ''
+        }`
+      )
+      .then((r) => r.data),
   // 2026-10-11 小欧 北京老陈令「final 的时候回填事件列表」: 回填事件列表快照。
   //   数据源是 useTaskInfo 产出的 processEvents(浮层显示的那份), 排除 heartbeat 已在调用方 filter 完成,
   //   本方法**不做条数限制**(后端仅留 10000 兜底防灌爆)。失败只 reject 不抛给调用方业务链路。

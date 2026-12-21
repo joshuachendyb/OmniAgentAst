@@ -83,6 +83,7 @@
 #   变量命名三审归一(北京老陈令): 压缩前源量改 _before_compress_tokens(原名含compressed与压缩后量混淆)、
 #   压缩后量别名 _after_tokens 与 _before_tokens 配对、情况句字符串改 _situation_text、注入量统一全称 _injected_count/_injected_tokens, 名实对齐。
 # 2026-12-20 - 小欧 - 新增 FINAL_STATS_REQUIRED_KEYS/build_final_stats_fallback: final_stats 7 键门禁集与兜底帧结构单源(自 agent_runner._publish_final_stats 迁入), 接线方不再复制 schema; 同轮 import 排序修正(artifacts 多行/局部 import 顺序), 逻辑零变化
+# 2026-12-21 - 小欧 - 新增 is_persisted_step_type 落库谓词单源(主Persister/子sink共用, rejected仅子链例外), 两链过滤逻辑收敛防漂移 — 小欧-2026-12-21
 """任务级遥测采集（独立模块，收敛全部监控状态/计算/产出）—— 小欧 2026-08-20
 
 设计定位（北京老陈 2026-08-20 指示：监控代码独立放 app/monitoring/）：
@@ -129,6 +130,13 @@ PERSISTED_NON_BIZ_TYPES = frozenset({ # 维度2: 落库(需回放)但不计业�
 M_SKIP = SSE_ONLY_TYPES | PERSISTED_NON_BIZ_TYPES
 assert not (SSE_ONLY_TYPES & PERSISTED_NON_BIZ_TYPES), "两维度互斥, 同一类型不可同时归属"
 _M_SKIP = M_SKIP  # 本模块内原名保持, 零改动既有引用
+
+
+def is_persisted_step_type(event_type: str, *, allow_rejected: bool = False) -> bool:
+    """落库步类型谓词单源(主/子两链共用): SSE-only类不落库, rejected仅子链以 allow_rejected=True 落库(尝试集统计需要); 预览帧由调用方先行剔除 — 小欧-2026-12-21。"""
+    if allow_rejected and event_type == "rejected":
+        return True
+    return event_type not in SSE_ONLY_TYPES
 
 # final_stats 帧 7 统计键(与 FinalStatsStep 构造门禁同集) — 发布侧门禁单源
 FINAL_STATS_REQUIRED_KEYS = ("duration", "artifacts", "final_status", "tool_stats",

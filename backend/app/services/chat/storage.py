@@ -1532,14 +1532,25 @@ def get_task_tool_stats(conn: Connection, task_id: str) -> list:
     return [dict(r) for r in rows]
 
 
+def load_step_rows(conn: Connection, task_id: str, since_index: int = -1) -> list:
+    """按 task_id 增量读步骤行(step_index 升序, 严格大于 since_index): 返回[(step_index, step_dict)] — 小欧-2026-12-21。
+
+    供三级弹窗增量拉取(缺省 -1=全量含首行, 运行期按已加载最大 step_index 续拉尾部);
+    thought 收口与 load_steps_by_task 同源(解 E11)。
+    """
+    rows = conn.execute(
+        "SELECT step_index, step_json FROM chat_task_steps "
+        "WHERE task_id=? AND step_index>? ORDER BY step_index ASC",
+        (task_id, int(since_index)),
+    ).fetchall()
+    stripped = _strip_thought_content(
+        [parse_json(r["step_json"], label="step_json") for r in rows])
+    return [(int(r["step_index"]), d) for r, d in zip(rows, stripped)]
+
+
 def load_steps_by_task(conn: Connection, task_id: str) -> list:
     """C2: 按 task_id 读全部步骤（升序）"""
-    rows = conn.execute(
-        "SELECT step_json FROM chat_task_steps WHERE task_id=? ORDER BY step_index ASC",
-        (task_id,),
-    ).fetchall()
-    # thought 收口复用公用函数, 与 load_execution_steps 同源(解 E11)
-    return _strip_thought_content([parse_json(r["step_json"], label="step_json") for r in rows])
+    return [d for _idx, d in load_step_rows(conn, task_id)]
 
 
 def save_process_events(conn: Connection, task_id: str, events: list) -> None:

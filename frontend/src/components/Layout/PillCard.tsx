@@ -13,6 +13,7 @@
 // 编辑历史: 2026-12-20 小欧 - UI 整改: sections 分区行渲染补 foldable 分支(与主 rows 区同机制, 修二级区长值折叠声明失效); PillCardSection 新增 badges 计数徽章组(纯计数并排浅底 chip, 与键值行拉开信息密度层级) — 小欧-2026-12-20
 // 编辑历史: 2026-12-21 小欧 - 高级UI综合整改: 删badges契约(单徽章孤儿, 计数回归普通行); FoldableValue增collapsedValue尾窗(长链默认显尾)+展开钮aria-expanded与命中区; 行增liveDot鲜活点/dim弱化色; foldable行不再挂原生title防悬停干扰 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 正名更名(北京老陈定案): PillTip→PillCard(兼Tooltip与Popover双模卡片, Tip名窄于实), 类型与常量子同步更名, 行为零变化 — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - FoldableValue导出(供三级弹窗步骤长文本复用同一折叠口径) — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽(北京老陈问询): 新增PILL_CARD_DELEGATE_MAX_W内容宽与根宽派生(长文本工具链放宽一档), PillCardProps增maxContentW可选覆盖(缺省原320) — 小欧-2026-12-21
 import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
@@ -133,10 +134,10 @@ const LABEL_STYLE: CSSProperties = {
 const FOLD_LINES = 3;
 
 /** 可折叠长文本: 默认 -webkit-line-clamp 折三行, 展开看全文; collapsedText尾窗时折叠态只显尾窗(如工具链最新项在尾部, 从头折叠会遮住最新项); 不改变数据, 只改视觉高度 — 小欧-2026-12-21 */
-const FoldableValue: React.FC<{ text: string; collapsedText?: string }> = ({
-  text,
-  collapsedText,
-}) => {
+export const FoldableValue: React.FC<{
+  text: string;
+  collapsedText?: string;
+}> = ({ text, collapsedText }) => {
   const [open, setOpen] = useState(false);
   const [overflows, setOverflows] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);

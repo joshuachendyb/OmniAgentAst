@@ -94,6 +94,8 @@
 
   2026-12-20 小欧 - _delegate_label 类型条目值中文化(BUILTIN_AGENT_NAMES 单源, 未知类型回落 agent_id 原样): 消浮层标题/类型行英文 slug 双显
   2026-12-20 小欧 - 三堂会审整改: 执行体finally不再清holder桥(桥生命周期改由Hub在finish/_converge断sample时收口; 先清使取消收敛读不到agent致终态artifacts恒空), 桥注释同步 — 小欧-2026-12-20
+  2026-12-21 小欧 - 三级ref出生即定: 后台入口预生成sub_task_id传入执行体(登记started.payload.tertiary.ref与快照投影同源), 前台内部生成不变 — 小欧-2026-12-21
+  2026-12-21 小欧 - 落库审查整改: 子步session_id贯通(后台/前台降级两路均传入)使保留清理可按会话回收; sink改以共用谓词过滤+atxn重试3次+失败上抛缓冲层(不再吞没其重试与降级标记); sub_task_id熵6位→12位hex(两生成点同式)防碰撞串扰 — 小欧-2026-12-21
 
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
@@ -169,17 +171,17 @@ async def _persist_sub_step_sink(task_id: str, session_id: str, seq: int,
                                  event_type: str, payload_dict: Dict[str, Any]) -> None:
     """子任务步骤落库桥: 经缓冲区的落库扩展位接入, 步骤按子任务ID写持久化存储。
 
-    落库失败只记日志不抛: 持久化是二级的底座, 不阻断子任务执行。
+    落库失败上抛缓冲层: 本函数记一次日志后重新抛出, 由缓冲层统一重试与降级标记(不阻断子任务执行); 此前在此吞没使缓冲层重试/降级永不触发, 已改正 — 小欧-2026-12-21。
     只落「业务步」与 rejected: 与主链同口径丢弃 SSE-only(chunk/usage/notice 等)与预览 action,
     避免逐 token 落库拖垮吞吐; 但 rejected(被拦截/拒绝/超时)必须落库——终态 build_tool_chain
     读库拼"尝试集"时靠它补齐被拦截项, 否则全拦截轮漏计、部分拦截丢项, 与运行期采样不同口径。
     — 小欧 2026-12-08
     """
-    from app.monitoring.agent_telemetry import SSE_ONLY_TYPES
+    from app.monitoring.agent_telemetry import is_persisted_step_type
 
     if payload_dict.get("_live_only"):
         return
-    if event_type in SSE_ONLY_TYPES and event_type != "rejected":
+    if not is_persisted_step_type(event_type, allow_rejected=True):
         return
     try:
         from app.db import db
@@ -189,19 +191,20 @@ async def _persist_sub_step_sink(task_id: str, session_id: str, seq: int,
             append_execution_step(conn, 0, session_id or "", int(seq),
                                   dict(payload_dict or {}), task_id=task_id)
 
-        await db.atxn("chat", _write)
+        await db.atxn("chat", _write, retry_locked=3)
     except Exception as exc:
         logger.warning(f"[subagent_runner] 子任务步骤落库失败 {task_id} seq={seq}: {exc!r}")
+        raise
 
 
 @asynccontextmanager
-async def _delegate_scope(sub_task_id: str):
+async def _delegate_scope(sub_task_id: str, session_id: str = ""):
     """私有事件总线 + 克隆上下文：子智能体的框架准入与全局状态隔离收口于此
 
     约束：返回的 ctx 只能交给一个 asyncio.create_task 使用 —— 同一个 Context 不能被两个
     任务同时进入（否则 RuntimeError: cannot enter context）。
     """
-    create_task_stream_buffer(sub_task_id, "", journal_sink=_persist_sub_step_sink)
+    create_task_stream_buffer(sub_task_id, session_id, journal_sink=_persist_sub_step_sink)
     ctx = contextvars.copy_context()
     try:
         yield ctx
@@ -523,6 +526,8 @@ async def _execute_background_delegate(
     命名: 与前台 _execute_delegate 对称, 后台入口名 _execute_background_delegate; 后台协程在 _background_task — 小欧 2026-12-06
     """
     delegate_id = "d-" + uuid.uuid4().hex[:12]
+    # 三级定位符出生即定: 后台入口预生成 sub_task_id 供 started.ref 与快照投影(格式与执行体内生成同式) — 小欧-2026-12-21
+    sub_task_id = f"sub-{root_task_id}-{config.agent_id}-{uuid.uuid4().hex[:12]}"
     parent_task_id = root_task_id
     # session_id 由 run_delegate 分流前查得并传入(C: 无会话归属已降级前台), 此处不再重复查 — 小欧 2026-12-06
     if not hub.acquire_slot(KIND_DELEGATE):
@@ -545,7 +550,9 @@ async def _execute_background_delegate(
             result = await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
                                              description=description, model=model,
                                              root_task_id=parent_task_id,
-                                             holder=_agent_holder)
+                                             holder=_agent_holder,
+                                             preset_sub_task_id=sub_task_id,
+                                             preset_session_id=session_id)
             # 按 runner 实际状态区分「完成/失败」，此前 failed 也报「完成」误导 LLM — 小欧 2026-11-29
             _state = "完成" if result.get("status") == "success" else "失败"
             if result.get("status") == "success":
@@ -616,9 +623,12 @@ async def _execute_background_delegate(
         deadline=time.monotonic() + _effective_timeout(config),
         handle=None)
     _rec.cancel = lambda: _task_box[0].cancel() if _task_box else None   # 看护回调: task 建好后可用
+    # 三级定位符登记时即落台账: started 帧与快照 items[].tertiary.ref 同源下发(机读身份非遥测条目) — 小欧-2026-12-21
+    _rec.tertiary_ref = {"provider": "execution_steps", "id": sub_task_id}
     _rec.event_fields = {
-        # 开始事件内容只放 label 条目表进 payload; 状态事件无内容=null; 终态字段一律进 result 条目
-        EVENT_TASK_STARTED: {"label": _label},
+        # 开始事件内容放 label 条目表与 tertiary.ref 进 payload; 状态事件无内容=null; 终态字段一律进 result 条目
+        EVENT_TASK_STARTED: {"label": _label,
+                             "tertiary": {"ref": {"provider": "execution_steps", "id": sub_task_id}}},
     }
     from app.services.task.subagent_step_reader import artifacts_paths, sample_delegate_runtime
     _sample_cursor: Dict[str, Any] = {}
@@ -728,7 +738,8 @@ async def run_delegate(
                                                           model, AgentStatus, root_task_id, _session_id)
             logger.warning(f"[subagent_runner] 任务 {root_task_id} 无会话归属, 后台降级前台执行以保证结果可达")
         return await _execute_delegate(parent_agent, config, prompt, context, AgentStatus,
-                                       description=description, model=model, root_task_id=root_task_id)
+                                       description=description, model=model, root_task_id=root_task_id,
+                                       preset_session_id=_session_id if background else None)
     finally:
         if _root_token is not None:
             reset_delegate_root_task(_root_token)
@@ -738,7 +749,9 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
                             context: Optional[Dict[str, Any]], AgentStatus,
                             *, description: str = "", model: Optional[Dict[str, Any]] = None,
                             root_task_id: str,
-                            holder: Optional[list] = None) -> Dict[str, Any]:
+                            holder: Optional[list] = None,
+                            preset_sub_task_id: Optional[str] = None,
+                            preset_session_id: Optional[str] = None) -> Dict[str, Any]:
     """同步执行体（原 run_delegate 主体），同步/异步两条入口共用，零逻辑分叉"""
     agent_id = config.agent_id       # 日志与 sub_task_id 的单一取名源，与注册表键同源
     # 二级聚合函数提前导入: 失败/超时返回体也要带 artifacts(执行体仍在), 无需延后 — 小欧 2026-12-07
@@ -781,7 +794,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
         _excluded = _excluded - {"subagent"}
 
     # 创建子智能体（独立 task_id；默认继承父 llm_client，零新建池）
-    sub_task_id = f"sub-{agent.task_id}-{agent_id}-{uuid.uuid4().hex[:6]}"
+    sub_task_id = preset_sub_task_id or f"sub-{agent.task_id}-{agent_id}-{uuid.uuid4().hex[:12]}"   # 后台预生成供started.ref出生即定; 前台内部生成不变 — 小欧-2026-12-21
     _sub_client = None
     # 模型决议单一函数：优先级 工具 model > config.model > 父模型；ModelRef 是唯一载体（provider+model，端点按 provider 查或回退父端点）— 小欧 2026-11-28
     _model_ref = _resolve_subagent_model(model, config.model, agent.llm_client.llm_model, agent_id)
@@ -849,7 +862,7 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     # 私有事件总线 + 克隆上下文：子智能体的终态清理（clear_temp_auth 等）与工具回调
     # set/reset 全落在副本，父作用域零污染。
     try:
-        async with _delegate_scope(sub_task_id) as scope_ctx:
+        async with _delegate_scope(sub_task_id, preset_session_id or "") as scope_ctx:
             await _run_child_guarded(
                 sub_agent, sub_task, scope_ctx,
                 parent_task_id=root_task_id, timeout_s=_effective_timeout(config),

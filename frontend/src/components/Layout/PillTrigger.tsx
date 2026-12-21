@@ -19,6 +19,7 @@
 // 编辑历史: 2026-12-21 小欧 - 高级UI整改: 交互式浮层触发器补显式键盘焦点环(focus显式描边/blur清除, 不依赖全局默认样式) — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽: popover分支增rootMaxW可选覆盖(缺省PILL_CARD_ROOT_MAX_W), delegate宽浮层根宽放宽 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 正名更名(北京老陈定案): PillShell→PillTrigger(Shell与shell任务撞名混淆, 正名为触发器职责), 行为零变化 — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - popover增triggerClick开关(缺省开): 关时点击归调用方开三级弹窗, 悬停开合不变 — 小欧-2026-12-21
 import React, {
   useEffect,
   useRef,
@@ -101,6 +102,8 @@ interface PillTriggerProps {
     placement?: 'bottomLeft' | 'bottomRight';
     /** 浮层根宽上限覆盖(缺省PILL_CARD_ROOT_MAX_W): 长文本浮层(delegate)放宽一档 — 小欧-2026-12-21 */
     rootMaxW?: number;
+    /** antd click触发开关(缺省true): 传false时点击归调用方(如三级弹窗), 悬停开合不受影响 — 小欧-2026-12-21 */
+    triggerClick?: boolean;
   };
   children: ReactNode;
 }
@@ -202,7 +205,7 @@ export const PillTrigger: React.FC<PillTriggerProps> = ({
             {popover.content}
           </div>
         }
-        trigger={['click']}
+        trigger={popover.triggerClick === false ? [] : ['click']}
         placement={popover.placement ?? 'bottomLeft'}
         color={Colors.BG.PRIMARY}
         styles={{

@@ -17,6 +17,7 @@
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1/P3/P4: 删本地 FreshTier 类型改引 BgFreshTier 单源; 秒拍机制改订阅 bgTaskState.subscribeFreshTick 共享单源(与工具栏序号角标同拍同相); aria 摘要 80 字改引 ARIA_SUMMARY_MAX 单源 — 小欧-2026-12-17
 // 编辑历史: 2026-12-18 小欧 - 浮层组件改名引用同步 BgHoverPopover → BgBasePopover(按级命名与二级/三级对应) — 小欧-2026-12-18
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽: delegate浮层根宽放宽一档(PILL_CARD_DELEGATE_ROOT_MAX_W), 方位余量阈值与popover根宽同步按kind取 — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - 三级弹窗分流(北京老陈定案点击开右侧500宽弹窗): 鼠标click归onActivate开弹窗(关antd浮层click触发), 键盘Enter/Space恒切浮层(详细信息经浮层底栏按钮), onOpenTertiary透传浮层 — 小欧-2026-12-21
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -277,6 +278,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         onOpenChange,
         placement, // 按图标到视口左缘余量动态选向(默认右锚向左展开), 见上方 useState/useLayoutEffect — 小强-2026-12-17
         rootMaxW, // 按kind分宽根宽(delegate放宽一档), 与方位阈值同源 — 小欧-2026-12-21
+        triggerClick: !onActivate, // 有三级弹窗入口时click归弹窗(开详细过程), 悬停浮层不受影响 — 小欧-2026-12-21
         content: (
           <BgBasePopover
             task={task}
@@ -289,6 +291,9 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
                 : undefined
             }
             onClose={handleCloseAndRefocus}
+            onOpenTertiary={
+              onActivate ? () => onActivate(task.taskKey) : undefined
+            }
             open={open}
             ownerTitle={ownerTitle}
           />
@@ -302,11 +307,8 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
           e.currentTarget.focus();
           return;
         }
-        if (onActivate && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault();
-          onActivate(task.taskKey);
-        } else if (!onActivate && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault(); // 无激活回调时 Enter/Space 切换浮层 — 小欧 2026-12-12
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault(); // 键盘恒切浮层(鼠标click开三级弹窗分工, 详见下方onClick) — 小欧 2026-12-12
           onOpenChange(!open);
         }
       }}

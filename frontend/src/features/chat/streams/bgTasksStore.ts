@@ -43,6 +43,7 @@
  * 编辑历史: 2026-12-20 小欧 - 三堂会审整改: delegateCurrent的null清空分支删除(current缺键/值null均保留旧值, 与GET子模型补缺省null条目同口径; 采样器last游标只增不重置的合法null仅首步前旧值本空) — 小欧-2026-12-20
  * 编辑历史: 2026-12-20 小欧 - 北京老陈裁定选A: current条目value为null恢复整项置null(合原定口径, 上行删除作废); 缺键仍保留旧值 — 小欧-2026-12-20
  * 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): llm_call_count改由一级runtime承接供base行, 二级runtime解包收敛三键 — 小欧-2026-12-20
+ * 编辑历史: 2026-12-21 小欧 - 三级承接落地: 解包口增tertiary.runtime进度/最新步与result终态小结, started帧与快照对账承接tertiary.ref(快照只带ref, 其余旧值留存) — 小欧-2026-12-21
  */
 
 import { useSyncExternalStore } from 'react';
@@ -57,6 +58,8 @@ import {
   checkSecondaryResult,
   checkSecondaryRuntime,
   checkTaskItem,
+  checkTertiaryResult,
+  checkTertiaryRuntime,
 } from '@/services/api/bgTaskContract';
 import {
   entriesEqual,
@@ -94,6 +97,16 @@ export interface BgTaskView {
   delegateStatus?: string;
   /** 二级条目整表另存(条目 name 供行名优先取用): runtime 每拍合并、result 终态并入; 非承接字段判定源 */
   secondaryPayload?: BgTaskEntries;
+  /** 三级承接(仅delegate): ref定位符(started/快照) + 步数进度/最新步(心跳/current每拍) + 终态小结(终态帧) — 小欧-2026-12-21 */
+  tertiaryRef?: { provider: string; id: string };
+  tertiaryStepCount?: number;
+  tertiaryLatestStep?: {
+    step: number;
+    type: string;
+    tool: string;
+    summary: string;
+  } | null;
+  tertiaryFinalSummary?: string;
   /** 运行期遥测（心跳增量；快照不带，重连对账重建后清标） */
   hbSeq?: number;
   /** shell 退出码(运行期恒 null, 终态为真值; 仅 shell) — 小欧-2026-12-13 */
@@ -188,6 +201,7 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
     runtime?: unknown;
     result?: unknown;
     secondary?: { runtime?: unknown; result?: unknown } | null;
+    tertiary?: { runtime?: unknown; result?: unknown } | null;
   };
   if (wrapper.result != null && typeof wrapper.result === 'object')
     next.result = wrapper.result as BgTaskEntries;
@@ -245,6 +259,49 @@ function applyRuntimePayload(next: BgTaskView, payload: unknown): void {
       }
     }
   }
+  // 三级主槽: runtime每拍进度/最新步、result终态小结定稿; ref只随started/快照(见applyEvent/reconcile) — 小欧-2026-12-21
+  const ter = wrapper.tertiary;
+  if (ter != null && typeof ter === 'object') {
+    const terRuntime =
+      ter.runtime != null && typeof ter.runtime === 'object'
+        ? (ter.runtime as BgTaskEntries)
+        : null;
+    const terResult =
+      ter.result != null && typeof ter.result === 'object'
+        ? (ter.result as BgTaskEntries)
+        : null;
+    if (terRuntime) checkTertiaryRuntime(next.kind, terRuntime);
+    if (terResult) checkTertiaryResult(next.kind, terResult);
+    if (next.kind === 'delegate') {
+      if (terRuntime) {
+        const sc = entryValue(terRuntime, 'step_count');
+        if (typeof sc === 'number') next.tertiaryStepCount = sc;
+        const latest = terRuntime.latest_step?.value;
+        if (latest != null && typeof latest === 'object') {
+          const l = latest as {
+            step?: unknown;
+            type?: unknown;
+            tool?: unknown;
+            summary?: unknown;
+          };
+          next.tertiaryLatestStep = {
+            step: typeof l.step === 'number' ? l.step : 0,
+            type: typeof l.type === 'string' ? l.type : '',
+            tool: typeof l.tool === 'string' ? l.tool : '',
+            summary: typeof l.summary === 'string' ? l.summary : '',
+          };
+        } else if (latest === null) {
+          next.tertiaryLatestStep = null;
+        }
+      }
+      if (terResult) {
+        const sc = entryValue(terResult, 'step_count');
+        if (typeof sc === 'number') next.tertiaryStepCount = sc;
+        const fs = entryValue(terResult, 'final_summary');
+        if (typeof fs === 'string' && fs) next.tertiaryFinalSummary = fs;
+      }
+    }
+  }
   const rt = wrapper.runtime;
   if (rt == null || typeof rt !== 'object') return;
   const entries = rt as BgTaskEntries;
@@ -285,6 +342,14 @@ const sameViews = (a: BgTaskView[], b: BgTaskView[]): boolean =>
       v.toolCalls === b[i].toolCalls &&
       v.delegateStatus === b[i].delegateStatus &&
       entriesEqual(v.secondaryPayload, b[i].secondaryPayload) &&
+      v.tertiaryRef?.provider === b[i].tertiaryRef?.provider &&
+      v.tertiaryRef?.id === b[i].tertiaryRef?.id &&
+      v.tertiaryStepCount === b[i].tertiaryStepCount &&
+      v.tertiaryLatestStep?.step === b[i].tertiaryLatestStep?.step &&
+      v.tertiaryLatestStep?.type === b[i].tertiaryLatestStep?.type &&
+      v.tertiaryLatestStep?.tool === b[i].tertiaryLatestStep?.tool &&
+      v.tertiaryLatestStep?.summary === b[i].tertiaryLatestStep?.summary &&
+      v.tertiaryFinalSummary === b[i].tertiaryFinalSummary &&
       v.delegateCurrent?.type === b[i].delegateCurrent?.type &&
       v.delegateCurrent?.tool === b[i].delegateCurrent?.tool &&
       v.delegateCurrent?.summary === b[i].delegateCurrent?.summary &&
@@ -370,8 +435,21 @@ export function applyEvent(ev: LifecycleEvent): void {
     if (incomingState === null) return;
     // 重复 started(重放/重注册)绝不冲掉已有视图遥测: 已有台账直接忽略本帧 — 小欧-2026-12-13
     if (existing) return;
-    const payload = (d.payload ?? {}) as { label?: unknown };
+    const payload = (d.payload ?? {}) as {
+      label?: unknown;
+      tertiary?: { ref?: { provider?: unknown; id?: unknown } } | null;
+    };
     const label = labelEntries(payload.label);
+    // 三级定位符只随started出生下发: 双非空str才承接(机读身份, 缺失不臆造) — 小欧-2026-12-21
+    const terRefRaw = payload.tertiary?.ref;
+    const tertiaryRef =
+      terRefRaw != null &&
+      typeof terRefRaw.provider === 'string' &&
+      terRefRaw.provider &&
+      typeof terRefRaw.id === 'string' &&
+      terRefRaw.id
+        ? { provider: terRefRaw.provider, id: terRefRaw.id }
+        : undefined;
     byKey.set(taskKey, {
       taskKey,
       kind,
@@ -384,6 +462,7 @@ export function applyEvent(ev: LifecycleEvent): void {
       result: {},
       finishedAt: null,
       heartbeatIntervalS: parseIntervalS(d.heartbeat_interval_s),
+      tertiaryRef,
     });
   } else if (existing) {
     const next: BgTaskView = {
@@ -621,6 +700,10 @@ export function reconcile(sessionId?: string): Promise<void> {
           | 'delegateCurrent'
           | 'delegateStatus'
           | 'secondaryPayload'
+          | 'tertiaryRef'
+          | 'tertiaryStepCount'
+          | 'tertiaryLatestStep'
+          | 'tertiaryFinalSummary'
         >
       >();
       for (const [k, v] of byKey) {
@@ -633,6 +716,10 @@ export function reconcile(sessionId?: string): Promise<void> {
             delegateCurrent: v.delegateCurrent,
             delegateStatus: v.delegateStatus,
             secondaryPayload: v.secondaryPayload,
+            tertiaryRef: v.tertiaryRef,
+            tertiaryStepCount: v.tertiaryStepCount,
+            tertiaryLatestStep: v.tertiaryLatestStep,
+            tertiaryFinalSummary: v.tertiaryFinalSummary,
           });
         }
       }
@@ -656,6 +743,16 @@ export function reconcile(sessionId?: string): Promise<void> {
         const snapArtifacts = Array.isArray(snapArtifactsRaw)
           ? snapArtifactsRaw.filter((t): t is string => typeof t === 'string')
           : undefined;
+        // 快照只投影三级 ref: 旧视图无 ref 时由快照补齐(弹窗入口兜底), 双非空str才认 — 小欧-2026-12-21
+        const snapRefRaw = it.tertiary?.ref;
+        const snapRef =
+          snapRefRaw != null &&
+          typeof snapRefRaw.provider === 'string' &&
+          snapRefRaw.provider &&
+          typeof snapRefRaw.id === 'string' &&
+          snapRefRaw.id
+            ? { provider: snapRefRaw.provider, id: snapRefRaw.id }
+            : undefined;
         byKey.set(key, {
           taskKey: key,
           kind: it.kind,
@@ -679,6 +776,10 @@ export function reconcile(sessionId?: string): Promise<void> {
           delegateStatus: old?.delegateStatus,
           secondaryPayload:
             old?.secondaryPayload ?? it.secondary?.result ?? undefined,
+          tertiaryRef: old?.tertiaryRef ?? snapRef,
+          tertiaryStepCount: old?.tertiaryStepCount,
+          tertiaryLatestStep: old?.tertiaryLatestStep,
+          tertiaryFinalSummary: old?.tertiaryFinalSummary,
           hbSeq: oldView?.hbSeq,
           exitCode: oldView?.exitCode,
           elapsedS: oldView?.elapsedS,

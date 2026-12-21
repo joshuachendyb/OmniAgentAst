@@ -48,6 +48,20 @@ export const SECONDARY_RESULT_KEYS = {
   ]
 } as const;
 
+export const TERTIARY_RUNTIME_KEYS = {
+  "delegate": [
+    "latest_step",
+    "step_count"
+  ]
+} as const;
+
+export const TERTIARY_RESULT_KEYS = {
+  "delegate": [
+    "final_summary",
+    "step_count"
+  ]
+} as const;
+
 export const RESULT_PAYLOAD_KEYS = {
   "chat": [
     "ref",
@@ -98,5 +112,6 @@ export const PUBLIC_TASK_ITEM_KEYS = [
   "started_at_iso",
   "finished_at_iso",
   "result",
-  "secondary"
+  "secondary",
+  "tertiary"
 ] as const;

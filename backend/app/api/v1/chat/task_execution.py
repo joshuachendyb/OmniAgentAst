@@ -8,6 +8,7 @@
 #   空数组不再覆盖已有快照 — 小欧-2026-11-18
 # 2026-11-18 opencode - RefLedgerEntry 补 kind(引用种类随快照落库): 前端冷启动按 url 开外链;
 #   可选字段, 存量快照无值时按文件处理 — opencode-2026-11-18
+# 2026-12-21 小欧 - steps读口增 since_index 增量游标与 total: 三级弹窗运行期按已加载最大step_index续拉尾部(全量重拉O(n²)整改); 旧调用不传参行为不变, 每步附step_index供合并去重 — 小欧-2026-12-21
 """
 task_execution — C1 任务详情统计 + C2 按 task_id 步骤回放
 落在 chat 域（与 execution_stream C3 同域）
@@ -22,7 +23,7 @@ from app.logger import logger
 from app.services.chat.storage import (
     get_task_detail,
     get_task_tool_stats,
-    load_steps_by_task,
+    load_step_rows,
     load_user_message_by_task,
     save_process_events,
     update_task,
@@ -85,11 +86,16 @@ async def get_task_detail_endpoint(task_id: str):
 
 
 @router.get("/chat/execution/task/{task_id}/steps")
-async def get_task_steps_endpoint(task_id: str):
-    """C2: 按 task_id 步骤回放"""
+async def get_task_steps_endpoint(task_id: str, since_index: int = -1):
+    """C2: 按 task_id 步骤回放; since_index(缺省-1=全量含首行, 兼容旧调用)之后增量返回,
+    每步附 step_index, total 为库内该任务总步数(增量时判断是否还有更多) — 小欧-2026-12-21"""
     def _read(conn):
-        steps = load_steps_by_task(conn, task_id)
-        return {"task_id": task_id, "steps": steps, "count": len(steps)}
+        steps = [{**d, "step_index": idx}
+                 for idx, d in load_step_rows(conn, task_id, since_index)]
+        total = int(conn.execute(
+            "SELECT COUNT(*) FROM chat_task_steps WHERE task_id=?", (task_id,)
+        ).fetchone()[0])
+        return {"task_id": task_id, "steps": steps, "count": len(steps), "total": total}
     return await db.atxn("chat", _read)
 
 

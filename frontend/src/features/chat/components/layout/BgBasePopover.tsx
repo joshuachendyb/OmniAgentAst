@@ -25,6 +25,7 @@
 // 编辑历史: 2026-12-20 小欧 - delegate UI 综合整改: 子任务状态独立行插状态后(带语义色, 删行尾拼接); delegate label 行 foldable(描述/说明长文折三行); delegate 输出区整体移除(summary 由 base 行「输出结果」单显, 消同屏双显), 输出区收敛为 shell 专用 — 小欧-2026-12-20
 // 编辑历史: 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): delegateLlmRow插子任务行之后成base行(二级区徽章删除) — 小欧-2026-12-20
 // 编辑历史: 2026-12-21 小欧 - 高级UI综合整改: base行压缩重排(状态簇前置+耗时上移+起止时间合并+delegate label合一行折叠, 代理明细拉回首屏); 停止钮移底栏双确认(删标题行红钮与subtitle占行); 根宽单源PILL_CARD_ROOT_MAX_W; 可滚时底部渐隐提示 — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - 三级入口: 底栏增「详细过程」按钮(onOpenTertiary有ref才显, 开右侧500宽弹窗; 键盘进浮层点此达三级) — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽(北京老陈问询): delegate浮层内容放宽一档(maxContentW与根内宽同步按kind取, shell保持320) — 小欧-2026-12-21
 /**
  * BgBasePopover - 单条后台任务浮层(不是同类清单; base 一级信息主渲染 + 二级/三级分区组装; 原名 BgHoverPopover)
@@ -126,6 +127,8 @@ interface BgBasePopoverProps {
   onLocate?: (taskKey: string) => void;
   /** 浮层内 Esc 关闭(焦点回触发图标由消费方处理) — 小欧 2026-12-12 */
   onClose?: () => void;
+  /** 三级详细过程入口(有tertiary.ref才传): 点击开右侧500宽弹窗 — 小欧-2026-12-21 */
+  onOpenTertiary?: () => void;
   /** 发起任务名(由页面任务列表解析, 缺省只显 ID) */
   ownerTitle?: string;
 }
@@ -135,6 +138,7 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
   open,
   onLocate,
   onClose,
+  onOpenTertiary,
   ownerTitle,
 }) => {
   const isTerminal = BG_TERMINAL.has(task.state);
@@ -355,7 +359,7 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
           rows={baseRows}
           sections={sections}
         />
-        {(onLocate || !isTerminal) && (
+        {(onLocate || onOpenTertiary || !isTerminal) && (
           <div
             style={{
               display: 'flex',
@@ -388,6 +392,28 @@ export const BgBasePopover: React.FC<BgBasePopoverProps> = ({
             ) : (
               <span />
             )}
+            {onOpenTertiary ? (
+              <button
+                type="button"
+                aria-label="查看详细过程"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTertiary();
+                }}
+                style={{
+                  padding: `${Spacing.XS}px ${Spacing.SM}px`,
+                  background: 'none',
+                  border: 'none',
+                  fontFamily: 'inherit',
+                  fontSize: FontSize.SECONDARY,
+                  fontWeight: FontWeight.MEDIUM,
+                  color: Colors.INFO,
+                  cursor: 'pointer',
+                }}
+              >
+                详细过程<span aria-hidden>→</span>
+              </button>
+            ) : null}
             {!isTerminal && (
               <button
                 type="button"

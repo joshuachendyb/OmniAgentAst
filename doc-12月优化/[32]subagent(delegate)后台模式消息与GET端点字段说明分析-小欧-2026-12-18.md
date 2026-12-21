@@ -2,6 +2,7 @@
 
 > 编写人：小欧　2026-12-18
 
+> 修订：v15　2026-12-21　小欧　三级信息落地同步：`tertiary`三子槽已落地（started/快照`ref`、心跳`runtime`轻量步数+最新步、终态`result`定稿），点击图标开右侧500宽弹窗看逐轮step（text+toolcall+执行content简化渲染），键盘经浮层底栏「详细过程」到达；全文目标态表述与附录勾选同步订正；
 > 修订：v14　2026-12-21　小欧　全文一级/二级与代码对账整改：§1–§6现行态同步（信封payload集/心跳下限回落/label中文名/缺省摘要恒带名/快照投影/工具停止无source参/浮层读口与通道矩阵/output区收敛shell专用）；§7计数徽章改普通行回写；附录迁移清单按落地状态订正勾选；`error_type`前端读口补接输出结果行附显（代码同步）；
 > 修订：v13　2026-12-20　小欧　二级槽落地对齐与 LLM 归一级：`secondary` 槽已落地（第 7 章现行化，订正现行态/行号/常量名/终态链数据源表述，`current` 为 null 整项置空口径保留）；`llm_call_count` 移回一级 `runtime` 成 base 行（§2.7.2/§7.1），二级 `runtime` 收敛三键；§7.3 计数徽章与子任务独立行形态回写；
 > 修订：v12　2026-12-20　小欧　摘要示例与说明去残留：全文口径统一到 §1.5 全景、§3.1 示例、§3.2 对照表、§5 承接表、§6 输出区、§8.2.4 三级小结；
@@ -63,7 +64,7 @@
 
 需要先声明两个口径：
 
-- **一切以代码为准（双态口径）**：凡本文与 [21] 的示例不一致处，以最新本地代码为准。本文 v4 起按「{runtime, result} 对称模子 + schema 注册」新契约书写；其中 `secondary` 槽已于 2026-12-20 落地（见第 7 章），`tertiary` 仍为目标态未落地。**现行态（代码已落地）**载体为：`payload` 三槽 `runtime`/`result`/`secondary`；delegate 一级 `runtime` 为 `{status, llm_call_count}` 两键（LLM轮数归 base，见 §2.7.2），`secondary.runtime` 为 `{current, tool_calls, tool_chain}` 三键、`secondary.result` 为 `{artifacts}`；`tertiary` 未下发（`bgDelegateTertiary` 恒空）。目标态见各章标注，落地进度见附录迁移清单勾选位。
+- **一切以代码为准（双态口径）**：凡本文与 [21] 的示例不一致处，以最新本地代码为准。本文 v4 起按「{runtime, result} 对称模子 + schema 注册」新契约书写；其中 `secondary` 槽已于 2026-12-20 落地（见第 7 章），`tertiary` 仍为目标态未落地。**现行态（代码已落地）**载体为：`payload` 三槽 `runtime`/`result`/`secondary`；delegate 一级 `runtime` 为 `{status, llm_call_count}` 两键（LLM轮数归 base，见 §2.7.2），`secondary.runtime` 为 `{current, tool_calls, tool_chain}` 三键、`secondary.result` 为 `{artifacts}`；`tertiary` 已落地三子槽分载体下发（started/快照 `ref`、心跳 `runtime`、终态 `result`，见第 8 章；`bgDelegateTertiary` 分区仍恒空，三级只经右侧弹窗呈现、不进浮层分区）。目标态见各章标注，落地进度见附录迁移清单勾选位。
 - **只写 delegate 后台模式**：前台同步 delegate（`background=false` 或混合并行强制前台）是普通工具调用结果，不经本消息面，不在本文范围。sessions 三 GET 是前台 chat 台账读口，与 delegate 无关，仅在 §4.5 明确排除。
 
 ### 1.2 名词与键空间
@@ -153,7 +154,7 @@ delegate 后台模式的消息面与 shell 同构，只有两条通道加三个�
         }
       },
 
-      // ── 三级 tertiary（目标态示意，现行未落地、无此槽）：{runtime, result} 同模子 + ref 定位符 ──
+      // ── 三级 tertiary（{runtime, result} 同模子 + ref 定位符；各载体只带其一子槽，终态帧只带 result）──
       "tertiary": {
         "runtime": {                          // 轻量增量：心跳每拍（终态帧无此子槽，注释示意）
           "step_count":  { "value": 14 },      // 累计步数（图标角标/追加判定）
@@ -183,12 +184,12 @@ delegate 后台模式的消息面与 shell 同构，只有两条通道加三个�
 | 一级 | `result` | 终态帧、终态 `/result`、快照 | 一次性写入 |
 | 二级 | `secondary.runtime` | 心跳、`/current`、`/result`、终态帧 | 每拍覆盖 |
 | 二级 | `secondary.result` | 终态帧、终态 `/result`、快照 | 一次性写入 |
-| 三级 | `tertiary.runtime` | 心跳、`/current`（目标态） | 每拍覆盖（轻量） |
-| 三级 | `tertiary.result` | 终态帧（目标态） | 一次性写入 |
-| 三级 | `tertiary.ref` | `task_started`、快照（目标态） | 出生即定 |
+| 三级 | `tertiary.runtime` | 心跳、`/current` | 每拍覆盖（轻量） |
+| 三级 | `tertiary.result` | 终态帧 | 一次性写入 |
+| 三级 | `tertiary.ref` | `task_started`、快照 | 出生即定 |
 | 三级全量 | steps 明细 | 仅 GET 按需拉取 | 落库历史序列 |
 
-现行 `task_ended` 槽集以 §7.2.3 为唯一定义（`secondary.runtime` 终值 + `secondary.result` 已落地，`tertiary.result` 仍目标态）；现行态见 §1.1 对照块。各槽的判定依据、执法机制与演进规则概要见 §1.6。
+现行 `task_ended` 槽集以 §7.2.3 为唯一定义（`secondary.runtime` 终值 + `secondary.result` 已落地，`tertiary.result` 同帧定稿）；现行态见 §1.1 对照块。各槽的判定依据、执法机制与演进规则概要见 §1.6。
 
 
 ### 1.6 分级模型概要说明（对 §1.5 全景各部分的展开）
@@ -218,7 +219,7 @@ delegate 后台模式的消息面与 shell 同构，只有两条通道加三个�
 | `runtime` | 一级 | 心跳、`/current`、`/result`、`task_ended` | `status`（机读，无 name）+ `llm_call_count`（带名，base行） |
 | `result` | 一级 | `task_ended`、`/result`、快照 `items[]` | `summary`（带名）+ `error_type`（仅失败） |
 | `secondary` | 二级 | 心跳、`/current`、`/result`、`task_ended`（`result` 子槽仅终态载体） | `{runtime: 三键快照, result: artifacts}` |
-| `tertiary` | 三级 | 心跳（`runtime` 轻量）、`task_started` 与快照（`ref`）、`task_ended`（`result`）（均目标态，现行未下发） | `{runtime: {step_count, latest_step}, result: {step_count, final_summary}, ref{provider, id}}` |
+| `tertiary` | 三级 | 心跳（`runtime` 轻量）、`task_started` 与快照（`ref`）、`task_ended`（`result`）（三子槽分载体出现） | `{runtime: {step_count, latest_step}, result: {step_count, final_summary}, ref{provider, id}}` |
 
 槽的缺席语义统一：某 tool 无该级能力 → 槽整个不出现（shell 无 `secondary`/`tertiary`），前端按「有则叠加显示」处理，不画空分区、不造假。
 
@@ -283,16 +284,16 @@ TERTIARY_SCHEMA["delegate"] = {
 
 ### 2.1 信封与事实键白名单
 
-每帧是 SSE `data:` 行的外层信封 `{event_id, type, session_id, data}`（全景见 §1.5）。`data` 内事实键须与 `EVENT_FACT_KEYS[type]` **精确相等**（`task_constant.py` 单源，多一键少一键拒发且不分配 `event_id`），心跳另允许控制面键 `heartbeat_interval_s`/`hb_seq`（`EVENT_CONTROL_KEYS`）。变化信息只进 `data.payload` 一个槽；各帧 `payload` 的 base 主槽集按 §1.6 模型执法：`task_started` 恰含 `{label}`、`task_status_changed` 恒为 `null`、`task_heartbeat` base 恰含 `{runtime}`（delegate 另并列 `secondary`）、`task_ended` base 恰含 `{result, runtime}`（delegate 另并列 `secondary` 双子槽）；shell 无 `secondary`，与 delegate 的差异见各章注记。delegate 的 `payload` 现行并列携带二级槽 `secondary`（心跳/拉取仅 `runtime` 子槽、终态帧与终态 `/result` 另带 `result` 子槽，见 §7.2.3），`tertiary` 仍为目标态未下发；第 2–6 章只讲 base 槽，二/三级口径集中见第 7、8 章。
+每帧是 SSE `data:` 行的外层信封 `{event_id, type, session_id, data}`（全景见 §1.5）。`data` 内事实键须与 `EVENT_FACT_KEYS[type]` **精确相等**（`task_constant.py` 单源，多一键少一键拒发且不分配 `event_id`），心跳另允许控制面键 `heartbeat_interval_s`/`hb_seq`（`EVENT_CONTROL_KEYS`）。变化信息只进 `data.payload` 一个槽；各帧 `payload` 的 base 主槽集按 §1.6 模型执法：`task_started` 恰含 `{label}`、`task_status_changed` 恒为 `null`、`task_heartbeat` base 恰含 `{runtime}`（delegate 另并列 `secondary`）、`task_ended` base 恰含 `{result, runtime}`（delegate 另并列 `secondary` 双子槽）；shell 无 `secondary`，与 delegate 的差异见各章注记。delegate 的 `payload` 现行并列携带二级槽 `secondary`（心跳/拉取仅 `runtime` 子槽、终态帧与终态 `/result` 另带 `result` 子槽，见 §7.2.3）与三级槽 `tertiary`（started/快照带 `ref`、心跳/拉取带 `runtime`、终态带 `result`，见第 8 章）；第 2–6 章只讲 base 槽，二/三级口径集中见第 7、8 章。
 
 delegate 涉及的四类业务帧事实键：
 
 | 帧 `type` | `data` 事实键（精确集） | `payload` | `event_id` |
 |---|---|---|---|
-| `task_started` | `kind, task_id, owner_task_id, state, started_at_iso, heartbeat_interval_s, payload` | `{label}`（delegate 目标态另附 `tertiary.ref`，见第 8 章） | >0，落库回放 |
+| `task_started` | `kind, task_id, owner_task_id, state, started_at_iso, heartbeat_interval_s, payload` | `{label}`（delegate 现行另附 `tertiary.ref`，见第 8 章） | >0，落库回放 |
 | `task_status_changed` | `kind, task_id, owner_task_id, state, payload` | 恒 `null` | >0，落库回放 |
-| `task_heartbeat` | `task_id, kind, owner_task_id, session_id, state, elapsed_s, payload`（+控制面 `heartbeat_interval_s`、`hb_seq`） | `{runtime}`（delegate 现行另并列 `secondary.runtime`，`tertiary.runtime` 目标态见第 7/8 章） | 0，不落库不回放 |
-| `task_ended` | `kind, task_id, owner_task_id, state, reason, finished_at_iso, payload` | `{result, runtime}`（delegate 现行另带 `secondary` 双子槽终值，`tertiary.result` 目标态见 §7.2.3） | >0，落库回放 |
+| `task_heartbeat` | `task_id, kind, owner_task_id, session_id, state, elapsed_s, payload`（+控制面 `heartbeat_interval_s`、`hb_seq`） | `{runtime}`（delegate 现行另并列 `secondary.runtime` 与 `tertiary.runtime`，见第 7/8 章） | 0，不落库不回放 |
+| `task_ended` | `kind, task_id, owner_task_id, state, reason, finished_at_iso, payload` | `{result, runtime}`（delegate 现行另带 `secondary` 双子槽与 `tertiary.result` 终值，槽集见 §7.2.3） | >0，落库回放 |
 
 同一条 `/chat/events` 连接上还有两帧**传输层帧**（与 shell 完全共用、与 kind 无关、不携带任何任务字段），先单独讲清：它们回答「这条连接还活着吗、游标到哪了」，不回答「哪个任务怎么样了」。
 
@@ -360,9 +361,9 @@ delegate 涉及的四类业务帧事实键：
 | `payload.label.agent` | 条目 | 恒有 | `name=类型`，`value` = `BUILTIN_AGENT_NAMES[config.agent_id]` 中文显示名（未知类型回落 `agent_id` 原样） |
 | `payload.label.description` | 条目 | 恒有 | `name=描述`，`value` = 委托描述全文（后端不截断，前端折叠可展开） |
 | `payload.label.prompt` | 条目 | 恒有 | `name=说明`，`value` = 执行规范全文（后端不截断；一级基础行，见 §1.6 第 2 项；与父任务 delegate tool_call 参数同源，前端折叠可展开） |
-| `payload.tertiary.ref` | 条目 | 目标态恒有 | 三级定位槽（`{provider, id}` 机读定位符，无 name），字段口径与消费见第 8 章（§8.2.2/§8.2.3）；本帧 `tertiary` 仅含 `ref` 一键（子 agent 尚未产步）；现行未下发（见 §1.1） |
+| `payload.tertiary.ref` | 对象 | 恒有（delegate） | 三级定位槽（`{provider, id}` 机读定位符，无 name），字段口径与消费见第 8 章（§8.2.2/§8.2.3）；本帧 `tertiary` 仅含 `ref` 一键（子 agent 尚未产步） |
 
-生产点：`_delegate_label`（`app/services/agent/subagent_runner.py`）组装 label 三条目（目标态：`tertiary.ref` 由登记处注入，为迁移项，见第 8 章与附录迁移清单；现行未下发），经台账 `event_fields[EVENT_TASK_STARTED]` 注入，`register` 成功后播报；同一份条目表落 `TaskRecord.label` 与公开投影，供快照复用（与本帧同源同形）。不下发 `context`（只宜进键名列表）、`background`（后台模式恒 true，无信息量）、独立 `delegate_id` 双写键（定位已在外壳 `task_id`）。
+生产点：`_delegate_label`（`app/services/agent/subagent_runner.py`）组装 label 三条目；`tertiary.ref` 由后台入口预生成 `sub_task_id` 后在登记处注入（与快照投影同源，见第 8 章），经台账 `event_fields[EVENT_TASK_STARTED]` 一并注入，`register` 成功后播报；同一份条目表落 `TaskRecord.label` 与公开投影，供快照复用（与本帧同源同形）。不下发 `context`（只宜进键名列表）、`background`（后台模式恒 true，无信息量）、独立 `delegate_id` 双写键（定位已在外壳 `task_id`）。
 
 started 结构的显示与体积口径：`label` 三条目后端均不截断（`description`/`prompt` 全文），前端折叠短显、可展开全文（不截断原则见 §7.3）；代价是 started 帧与 `/bg-tasks` 快照每项都携带 `prompt` 全文，按完整性优先接受；若日后需压缩，应新增引用型字段而不是回退截断。
 
@@ -391,6 +392,12 @@ started 结构的显示与体积口径：`label` 三条目后端均不截断（`
         "tool_calls": { "name": "工具调用", "value": 2 },
         "tool_chain": { "name": "工具链", "value": ["searchweb", "read"] }
       }
+    },
+    "tertiary": {
+      "runtime": {
+        "step_count": { "value": 5 },
+        "latest_step": { "value": { "step": 2, "type": "action", "tool": "read", "summary": "…" } }
+      }
     }
   }
 }
@@ -405,7 +412,7 @@ started 结构的显示与体积口径：`label` 三条目后端均不截断（`
 | `elapsed_s` | number | 恒有 | 任务自身耗时（登记到采样时刻），一位小数；终态以 `finished_at` 截止冻结 |
 | `heartbeat_interval_s` | number | 控制面键 | 同 started；配置热更后随下一拍即时生效 |
 | `hb_seq` | int | 仅 SSE | 已发射拍数，由发射层在采样后递增附加，失败拍也推进（防去重误判停滞）；不进任何 HTTP 响应 |
-| `payload` | object | 恒有 | delegate 恒为 `{runtime, secondary.runtime}`（键恒在）；从未成功采样时为 `null`，采样失败保留上一份成功快照（§2.7.3）。`tertiary` 仍为目标态未下发，见第 7/8 章 |
+| `payload` | object | 恒有 | delegate 恒为 `{runtime, secondary.runtime, tertiary.runtime}`（键恒在）；从未成功采样时为 `null`，采样失败保留上一份成功快照（§2.7.3）。三级轻量增量（步数+最新步）同帧并列，见第 7/8 章 |
 
 节拍与消费：登记时首拍相位设为 `now + random.uniform(0, 间隔)` 抖开同批任务；之后默认每 20s 一拍（`event_id=0` 可再生，不落库、不占游标、不回放，丢一拍下拍自愈）。前端按 `(taskKey, hb_seq)` 去重并守单调，更新 `hbSeq/elapsedS/payload/heartbeatIntervalS/lastBeatAt` 并清 `stale`；**不新建视图**；终态视图不再消费心跳，迟到旧拍按序号直接丢弃。
 
@@ -462,7 +469,7 @@ started 结构的显示与体积口径：`label` 三条目后端均不截断（`
 | `finished_at_iso` | str | 恒有 | 终态时刻 ISO 串 |
 | `payload.result` | 条目表 | 恒有 | delegate 只两键：`summary` 恒有、`error_type` 仅失败（第 3 章） |
 | `payload.runtime` | 条目表或 null | 键恒在 | 现行 `status`+`llm_call_count` 两项（终态收尾回填子 agent 最终相位与轮数终值，见 §2.7.3），采不到保留最近快照，从未成功采样才为 `null` |
-| `payload.secondary` / `payload.tertiary` | 条目表或 null | delegate恒在 | `task_ended` 另带 `secondary.runtime` 终值与 `secondary.result`，与一级收尾快照并存（`tertiary` 未落地），槽集以 §7.2.3 为唯一定义 |
+| `payload.secondary` / `payload.tertiary` | 条目表或 null | delegate恒在 | `task_ended` 另带 `secondary.runtime` 终值与 `secondary.result` 及 `tertiary.result` 定稿，与一级收尾快照并存，槽集以 §7.2.3 为唯一定义 |
 
 生产路径三条、形状一份：正常完成/失败由后台协程 `finally` 中 `hub.finish` 落定（取消路径跳过 finish）；取消由看护 `_converge` 收敛；对账孤儿（执行体已退出未回报）由周期对账 `_converge` 收敛，差别只在 `reason`。前端收到后一次解包 base 槽写终态与结果（二/三级终态子槽见第 7/8 章），并立即触发一次全量快照对账。
 
@@ -680,7 +687,7 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 | `session_id` | str 或 null | 归属会话；传 `session_id` 过滤时为空项按 owner 归属兜底纳入 |
 | `label` | 条目表 | 与 started 帧 `payload.label` 同源同形三键（`agent`/`description`/`prompt`，各带 name） |
 | `secondary` | 条目表或 null | 二级槽（现行已落地）：仅终态投影 `result` 子槽（`artifacts`），无产出/运行期为 `null`，字段口径见第 7 章 |
-| `tertiary` | —（无此键） | 三级槽目标态投影 `ref` 定位符（第 8 章）；现行公开投影白名单无此键、未下发（见 §1.1） |
+| `tertiary` | 条目表或 null | 三级槽（现行已落地）：快照仅投影 `ref` 定位符（无 ref 为 `null`），字段口径见第 8 章 |
 | `state` | str | `running` / `paused` / `completed` / `failed` / `cancelled` |
 | `reason` | str | 运行中 `""`，终态见 §3.3 词表 |
 | `started_at_iso` | str | 非空 ISO 串 |
@@ -789,7 +796,7 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
                                ▼
 ┌─ ② 运行期（子 agent 在后台协程内自跑，不逐条推前端）──────────────┐
 │ task_heartbeat 每拍：runtime(status+llm) 增量采样（§2.3、§2.7）；│
-│   delegate 现行另携 secondary.runtime 三键（第 7 章），三级未下发，│
+│   delegate 现行另携 secondary.runtime 三键与 tertiary.runtime 增量，│
 │   各 result 子槽运行期不出现                                       │
 │ ping 每 20s：只保活连接（§2.1.2，与心跳互不相干）                  │
 │ 前端按需拉取（不改变后台运行）：                                   │
@@ -805,7 +812,7 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 ┌─ ③ 取消两帧 ──────────────────┐  ┌─ ④ 终态 ──────────────────────┐
 │ 受理帧 task_status_changed    │  │ task_ended 落库（completed/  │
 │   (state=cancelled，先行预告)  │  │   failed，result 真值写入；    │
-│ → 看护等执行体退出（默认 8s） │  │   二级 result 子槽同拍，    │
+│ → 看护等执行体退出（默认 8s） │  │   二/三级 result 子槽同拍，  │
 │ → 终局帧 task_ended           │  │   见第 7/8 章）                │
 │   (state=cancelled，唯一权威) │  └──────────────┬────────────────┘
 │ 父被级联取消时子协程收        │                 │
@@ -863,7 +870,7 @@ delegate 项 `items[]` 键（公开投影白名单，无 `payload`）：
 | 定位 id | `task_id=bgsh_*`，另有输出文件 `ref` | `task_id=delegate_id`（三级定位符见第 8 章） |
 | `runtime` 键 | 五项：`output_bytes/sampled_lines/tail/truncated/exit_code` | 两项：`status`（机读，无 name）+ `llm_call_count`（带名） |
 | `secondary` 槽 | 无（shell 无独立二级） | 有（`{runtime, result}` 双子槽，见第 7 章） |
-| `tertiary` 槽 | 无（shell 无三级） | 目标态有（`{runtime, result}` + `ref` 定位符，见第 8 章；现行未下发） |
+| `tertiary` 槽 | 无（shell 无三级） | 有（`{runtime, result}` + `ref` 定位符，见第 8 章） |
 | `result` 键 | `ref/summary/status` 恒有，`detail/exit_meaning/duration/output` 条件 | `summary` 恒有，`error_type` 仅失败 |
 | 摘要形态 | 固定结论词表（数值另有条目） | 结论原文全文 |
 | 状态三态 | `result.status`（success/warning/error） | 无此键；成败看外壳 `state`，细分看 `error_type` |
@@ -995,7 +1002,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 ## 第 8 章　三级信息（delegate 详细 step 过程）
 
-本章只讲**三级信息**：delegate 的详细 step 过程（完整 loop step）。三级按 [11] 层级边界只有这一样、没有其他——原始全过程、体量大，不进浮层、不全量进任何帧的 `payload` 内容槽；shell 无三级。v4 起目标态三级槽为「{runtime, result} 同模子 + ref」三部分（§1.6 第 5 项）：`tertiary.runtime` 轻量增量随心跳每拍下发（`step_count` + `latest_step`，只投影最近一步、绝不携带全量 steps），供弹窗实时追加；`tertiary.result` 终态一次性写入；`ref` 定位符出生即定、只随 started/快照下发；**全量明细仍只经一个 GET 按需拉取**。目标态读取链：后端数据已落库、读取口现成；轻量增量与定位符的下发为目标态（未落地，`tertiary` 现行未下发，见 §1.1），剩余含前端弹窗 UI（§8.3）。
+本章只讲**三级信息**：delegate 的详细 step 过程（完整 loop step）。三级按 [11] 层级边界只有这一样、没有其他——原始全过程、体量大，不进浮层、不全量进任何帧的 `payload` 内容槽；shell 无三级。v4 起目标态三级槽为「{runtime, result} 同模子 + ref」三部分（§1.6 第 5 项）：`tertiary.runtime` 轻量增量随心跳每拍下发（`step_count` + `latest_step`，只投影最近一步、绝不携带全量 steps），供弹窗实时追加；`tertiary.result` 终态一次性写入；`ref` 定位符出生即定、只随 started/快照下发；**全量明细仍只经一个 GET 按需拉取**。目标态读取链：后端数据已落库、读取口现成；轻量增量与定位符的下发已落地（2026-12-21，见 §1.1），前端弹窗 UI 见 §8.3。
 
 ### 8.1 定义与边界（按 [11] 层级边界表）
 
@@ -1029,16 +1036,16 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 2. **过滤**：子作用域（`_delegate_scope`，`subagent_runner.py`）以 `journal_sink=_persist_sub_step_sink` 领 buffer，每步先过 sink——丢 `_live_only` 预览帧，丢仅 SSE 类（`SSE_ONLY_TYPES` 共十一类、除 `rejected` 外的十类），**唯独 `rejected` 例外保留落库**（否则尝试集统计会漏被拒工具，§7.2.5 第 1 项）；
 3. **落库**：过滤后 `append_execution_step(task_id=sub_task_id)` 写进 `chat_task_steps`，按**子任务 id** 分键存放；终态时内存 buffer 被回收，此后只能按 id 查库回放。
 
-两个 id 的分工（目标态经 `tertiary.ref` 下发，现行未下发；落库与读取口已现成）：
+两个 id 的分工（经 `tertiary.ref` 下发，现行已落地；落库与读取口现成）：
 
 | id | 格式 | 是什么 | 前端可见性 |
 |---|---|---|---|
 | `delegate_id` | `d-` + 12 位十六进制 | Hub 台账键（`delegate:{delegate_id}`）、一切帧/快照的 `task_id` | ✅ 已下发（§2.2 外壳 + §2.6 启动指针） |
-| `sub_task_id` | `sub-{父task_id}-{agent_id}-{6 位十六进制}` | 子 agent 执行身份、steps 落库与查询键 | 目标态经 `tertiary.ref{provider="execution_steps", id}` 下发（started 帧 + 快照，见 §8.2.3；承接为 `BgTaskView.tertiaryRef`，§8.5）；现行未下发 |
+| `sub_task_id` | `sub-{父task_id}-{agent_id}-{12 位十六进制}` | 子 agent 执行身份、steps 落库与查询键 | 现行经 `tertiary.ref{provider="execution_steps", id}` 下发（started 帧 + 快照，见 §8.2.3；承接为 `BgTaskView.tertiaryRef`，§8.5） |
 
 #### 8.2.3 装载到哪里（轻量走帧、定位走帧与快照、全量只经一个 GET）
 
-下表为目标态装载口径（`tertiary` 未落地、现行未下发，见 §1.1）；三级的「轻量」「定位」与「全量内容」分走三条路，互不混装：
+下表为现行装载口径（`tertiary` 已落地，见 §1.1）；三级的「轻量」「定位」与「全量内容」分走三条路，互不混装：
 
 | 载体 | 装载什么 | 说明 |
 |---|---|---|
@@ -1060,8 +1067,8 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 | 键 | 取数来源 |
 |---|---|
-| `step_count` | 采样游标已处理步数 `i`（增量扫步的游标位置，§7.2.1） |
-| `latest_step` | 游标 `last`（最近一个非 chunk 步骤的投影），在二级 `current` 的 `{type, tool, summary}` 上补 `step` 步号即成四键小对象 |
+| `step_count` | 落库口径去重计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）且 `(步号, 类型)` 去重（预览与 canonical 同键只计一次），与 §8.4 GET 条数同口径；弹窗无「加载前一个数、加载后变小」跳变 |
+| `latest_step` | 游标 `last`（最近一个**落库**步骤的投影，SSE-only 步不刷新），在二级 `current` 的 `{type, tool, summary}` 上补 `step` 步号即成四键小对象 |
 | `result.step_count` / `result.final_summary` | `finish` 定稿：步数取游标终值，小结取收口步 `final` 的结论全文（与 `result.summary` 同源） |
 
 净化与 schema 执法同二级：`TERTIARY_SCHEMA[delegate]` 单源派生白名单（§1.6 第 4 项），`latest_step` 按 `nested` 声明递归净化，采样失败保留最近快照、从未成功为 `null`（§7.2.2 同口径）。
@@ -1070,11 +1077,11 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 #### 8.3.1 形态与数据流
 
-- **形态**：点击图标 → 右侧向左弹出弹窗（Drawer），与 hover 浮层（一、二级）手势分离；弹窗内实时显示 subagent 的 step 过程。
+- **形态**：点击图标 → 右侧向左弹出 500px 窄 Drawer（北京老陈定案：必然500宽、无遮罩可边看边操作聊天区，盖过浮层），与 hover 浮层（一、二级）手势分离；键盘 Enter 仍开浮层，详细过程经浮层底栏「详细过程」按钮到达；弹窗内实时显示 subagent 的 step 过程。
 - **打开**：按 `tertiaryRef.provider` 分派读取口（`execution_steps` → §8.4），以 `tertiaryRef.id` 为入参拉一次存量 steps 渲染。
 - **实时**：之后随心跳 `tertiary.runtime.latest_step` 逐拍追加（按 `step` 步号去重守序；发现步号缺口时重拉一次存量补齐，不逐拍轮询）。
 - **终态**：`tertiary.result` 到达后钉顶显示累计步数与终态小结，停止追加。
-- **角标**：图标上以 `tertiaryStepCount` 作步数角标，未打开弹窗也能感知进度。
+- **角标**：未落地（二期）——步数进度现行只在弹窗头显示，图标步数角标待后续。
 
 #### 8.3.2 渲染简化规则（每步一行，对照主 agent 渲染做减法）
 
@@ -1091,29 +1098,29 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 ### 8.4 读取口（现成，通用非专用）
 
-三级内容走既有步骤回放口，不新增端点：`GET /chat/execution/task/{task_id}/steps`（`task_execution.py`），入参 `task_id` 须传 `sub_task_id`，出参为裸 dict `{task_id, steps, count}`（不挂响应模型、不设条数上限），`steps` 即 §8.2.1 的落库步数组。这个口是 chat 主任务也在用的通用回放口，不是 bg delegate 专属端点；同族的 `GET /chat/execution/task/{task_id}`（详情+工具统计+用户消息，不存在返回 404）属任务详情面，三级弹窗不需要它。
+三级内容走既有步骤回放口，不新增端点：`GET /chat/execution/task/{task_id}/steps`（`task_execution.py`），入参 `task_id` 须传 `sub_task_id`，可选 `since_index`（缺省 -1=全量含首行，兼容旧调用；给出时只返回严格大于它的 `step_index`，防运行期全量重拉 O(n²)），出参为裸 dict `{task_id, steps, count, total}`（不挂响应模型、不设条数上限；每步附 `step_index` 供增量合并与断号检测，`total` 为库内该任务总步数），`steps` 即 §8.2.1 的落库步数组。这个口是 chat 主任务也在用的通用回放口，不是 bg delegate 专属端点；同族的 `GET /chat/execution/task/{task_id}`（详情+工具统计+用户消息，不存在返回 404）属任务详情面，三级弹窗不需要它。
 
-### 8.5 前端现状与接入清单
+### 8.5 前端现状与接入清单（已落地）
 
-v4 起本节口径为目标态（`tertiary.ref` + `tertiary.runtime` 下发，`BgTaskView.tertiaryRef/tertiaryStepCount/tertiaryLatestStep` 承接；现行 `bgDelegateTertiary` 恒空、`tertiary` 未下发，见 §1.1），剩余均为前端 UI 工作量：
+本节已落地（2026-12-21）：`tertiary.ref` + `tertiary.runtime` + `tertiary.result` 已下发并由 `BgTaskView.tertiaryRef/tertiaryStepCount/tertiaryLatestStep/tertiaryFinalSummary` 承接；`bgDelegateTertiary` 浮层分区仍恒空（弹窗不进浮层分区，见 §8.3.1），弹窗组件为新文件 `BgDelegateDrawer`：
 
-1. **点击分流**：hover 浮层（一、二级）保持不动，click 开右侧弹窗新组件，与浮层手势分离（`bgDelegateTertiary.ts` 现为空壳预留，弹窗组件在其上扩展）；
-2. **弹窗拉取与渲染**：打开时按 `tertiaryRef.provider` 分派读取口（`execution_steps` → §8.4）、以 `tertiaryRef.id` 为入参拉一次存量，按 §8.3.2 简化规则渲染；随后消费 `tertiaryLatestStep` 实时追加（步号去重、缺口重拉），终态 `tertiaryResult` 钉顶；
-3. **空态与降级**：`tertiaryRef` 缺失（旧任务或快照未含）时弹窗入口置灰不渲染，不臆造定位符。
+1. **点击分流**（已落地）：hover 浮层（一、二级）保持不动，click 开右侧 500 宽弹窗（`BgTaskIcon.onActivate` 由工具栏按 `tertiaryRef` 有无接线，键盘 Enter 仍开浮层、详细过程经浮层底栏按钮到达）；
+2. **弹窗拉取与渲染**（已落地）：打开时按 `tertiaryRef.provider` 分派读取口（`execution_steps` → §8.4）、以 `tertiaryRef.id` 为入参拉一次存量，按 §8.3.2 简化规则渲染（每轮 text 正文+toolcall+执行 content）；随后消费 `tertiaryLatestStep` 步号增长时以 `since_index` 增量续拉合并（按 `step_index` 去重守序，不逐拍重拉全量），头显已加载/总数、两者不符提示「部分步骤未能加载」，终态 `tertiaryFinalSummary` 钉顶；
+3. **空态与降级**（已落地）：`tertiaryRef` 缺失（旧任务或快照未含）时弹窗入口不渲染，不臆造定位符；任务离保留窗后凭打开瞬间快照的 ref 仍可拉存量。
 
-在弹窗接入前，任何界面都不得把二/三级混画、也不得臆造三级字段。
+任何界面都不得把二/三级混画、也不得臆造三级字段。
 
 ---
 
 ## 附　迁移清单（落地同步变更点，v4）
 
-按 [31] 规范 5.2.5「先定义真源常量，再接执法者，最后写生产代码」，本次整改的同步变更点一次列全。勾选状态与代码对账日期 2026-12-21（`secondary` 已落地，`tertiary` 未落地）：
+按 [31] 规范 5.2.5「先定义真源常量，再接执法者，最后写生产代码」，本次整改的同步变更点一次列全。勾选状态与代码对账日期 2026-12-21（`secondary` 与 `tertiary` 均已落地）：
 
-1. [x] **真源常量**的 secondary 部分（`task_constant.py`）：`RUNTIME_PAYLOAD_KEYS[delegate]` 收敛为 `{status, llm_call_count}`（LLM轮数归一级）；`SECONDARY_SCHEMA[delegate]` 四键（`slot: runtime|result`/`name`/`type`/`nested` 声明，§1.6 第 4 项）已注册，键集、类型表、带名白名单、嵌套白名单全部由 schema 派生并导入期断言守恒，不再另立平行常量；`TERTIARY_SCHEMA[delegate]`（`step_count`/`latest_step`/`final_summary` 三键）未建 [ ]；`RESULT_PAYLOAD_KEYS[delegate]` 不变；`EVENT_FACT_KEYS` 事实键不变（`secondary`/`tertiary` 在 payload 内，不动事实键白名单）。
-2. [x] **信封校验门**的 secondary 部分：`task_started.payload` = `{label}`；`task_heartbeat.payload` 允许 `{runtime, secondary}`（delegate；`secondary` 仅 `runtime` 子槽）；`task_ended.payload` 允许 `{result, runtime, secondary}`（delegate；`secondary` 双子槽），子槽键集精确校验；`tertiary` 部分（`started{label, tertiary}`、heartbeat `tertiary` 子槽、ended `tertiary.result`）未落地 [ ]。
-3. [x] **采样器**的 secondary 部分（`subagent_step_reader.py`）：`sample_delegate_runtime` 产出五键经 Hub 分区——`status`/`llm_call_count` 归一级 `runtime`、三键（`current`/`tool_calls`/`tool_chain`）归 `secondary.runtime`（同一游标，§8.2.4）；`artifacts` 已自采样链移除，改由 `finish`（取消经 `terminal_result`）组装写入 `secondary.result`；`{step_count, latest_step}` 归 `tertiary.runtime` 与 `tertiary.result`（步数定稿+终态小结）未落地 [ ]。
-4. [x] **登记与投影**的 secondary 部分：`TaskRecord` 增 `secondary_runtime`/`secondary_result` 双快照，公开投影 `to_public_dict()` 终态投影 `secondary={result:{artifacts}}`（无产出为 `null`）；`subagent_runner` 登记处注入 `payload.tertiary.ref{provider,id}`（`sub_task_id` 在子作用域建立时已确定）与投影增 `tertiary.ref`（delegate 项）未落地 [ ]。
-5. [x] **Pydantic 子模型**的 secondary 部分：`BgTaskDelegatePayload`（`{status, llm_call_count}`）、`BgTaskDelegateSecondaryRuntime`（三键）、`BgTaskSecondary`（`{runtime, result}` 双子槽，由 schema 派生键集）、`BgTaskDelegateCurrent` 均 `extra="forbid"` 并与常数导入期断言守恒，快照项模型含 `secondary` 键；`BgTaskDelegateTertiary`（`{runtime, result}` + `ref`）与快照项 `tertiary` 键未落地 [ ]。
-6. [x] **前端**的 secondary 部分：`bgTasksStore` 解包口按 §7.2.4 分槽承接（`secondary.runtime.*`/`secondary.result.*` + `secondaryPayload` 整表，`llm_call_count` 改由一级 `runtime` 承接成 base 行）；`bgDelegateSecondary.ts` 行源改读 `secondaryPayload`；浮层状态行改读 `runtime.status`；tertiary 承接字段（`tertiaryStepCount`/`tertiaryLatestStep`/`tertiaryResult`/`tertiaryRef`）与弹窗组件（§8.3，`bgDelegateTertiary.ts` 扩展）未落地 [ ]；`FUNCTIONS_FRONT.md` 已同步登记。
-7. [~] **新增 tool 接入范式**（开闭原则验证口）：`SECONDARY_SCHEMA[kind]` + 采样器范式已由 delegate 验证落地（shell 无二级即缺席语义）；`TERTIARY_SCHEMA[kind]` 与三级 provider/读取口未验证 [ ]；槽位、帧类型、通道、信封结构、前端框架均未被占用性改动。
+1. [x] **真源常量**的 secondary 部分（`task_constant.py`）：`RUNTIME_PAYLOAD_KEYS[delegate]` 收敛为 `{status, llm_call_count}`（LLM轮数归一级）；`SECONDARY_SCHEMA[delegate]` 四键（`slot: runtime|result`/`name`/`type`/`nested` 声明，§1.6 第 4 项）已注册，键集、类型表、带名白名单、嵌套白名单全部由 schema 派生并导入期断言守恒，不再另立平行常量；`TERTIARY_SCHEMA[delegate]`（`step_count` 双槽同名/`latest_step`/`final_summary` 三键）已注册 [x]；`RESULT_PAYLOAD_KEYS[delegate]` 不变；`EVENT_FACT_KEYS` 事实键不变（`secondary`/`tertiary` 在 payload 内，不动事实键白名单）。
+2. [x] **信封校验门**的 secondary 部分：`task_started.payload` = `{label}`；`task_heartbeat.payload` 允许 `{runtime, secondary}`（delegate；`secondary` 仅 `runtime` 子槽）；`task_ended.payload` 允许 `{result, runtime, secondary}`（delegate；`secondary` 双子槽），子槽键集精确校验；`tertiary` 部分（`started{label, tertiary{ref}}`、heartbeat `tertiary{runtime}`、ended `tertiary{result}`，精确子槽校验）已落地 [x]。
+3. [x] **采样器**的 secondary 部分（`subagent_step_reader.py`）：`sample_delegate_runtime` 产出五键经 Hub 分区——`status`/`llm_call_count` 归一级 `runtime`、三键（`current`/`tool_calls`/`tool_chain`）归 `secondary.runtime`（同一游标，§8.2.4）；`artifacts` 已自采样链移除，改由 `finish`（取消经 `terminal_result`）组装写入 `secondary.result`；`{step_count, latest_step}` 归 `tertiary.runtime` 与 `tertiary.result`（步数定稿取游标已处理数、小结与一级 `summary` 同源）已落地 [x]。
+4. [x] **登记与投影**的 secondary 部分：`TaskRecord` 增 `secondary_runtime`/`secondary_result` 双快照，公开投影 `to_public_dict()` 终态投影 `secondary={result:{artifacts}}`（无产出为 `null`）；登记处注入 `payload.tertiary.ref{provider,id}`（后台入口预生成 `sub_task_id`，与登记同源）与投影 `tertiary={ref}`（delegate 项）已落地 [x]。
+5. [x] **Pydantic 子模型**的 secondary 部分：`BgTaskDelegatePayload`（`{status, llm_call_count}`）、`BgTaskDelegateSecondaryRuntime`（三键）、`BgTaskSecondary`（`{runtime, result}` 双子槽，由 schema 派生键集）、`BgTaskDelegateCurrent` 均 `extra="forbid"` 并与常数导入期断言守恒，快照项模型含 `secondary` 键；`BgTaskTertiary`（`{runtime, result, ref}`）与快照项 `tertiary` 键已落地 [x]。
+6. [x] **前端**的 secondary 部分：`bgTasksStore` 解包口按 §7.2.4 分槽承接（`secondary.runtime.*`/`secondary.result.*` + `secondaryPayload` 整表，`llm_call_count` 改由一级 `runtime` 承接成 base 行）；`bgDelegateSecondary.ts` 行源改读 `secondaryPayload`；浮层状态行改读 `runtime.status`；tertiary 承接字段（`tertiaryStepCount`/`tertiaryLatestStep`/`tertiaryFinalSummary`/`tertiaryRef`）与弹窗组件（§8.3，新文件 `BgDelegateDrawer`）已落地 [x]；`FUNCTIONS_FRONT.md` 已同步登记。
+7. [~] **新增 tool 接入范式**（开闭原则验证口）：`SECONDARY_SCHEMA[kind]` + 采样器范式已由 delegate 验证落地（shell 无二级即缺席语义）；`TERTIARY_SCHEMA[kind]` 与三级 provider（仅 `execution_steps` 一例已验证，扩展注册未验证）[~]；槽位、帧类型、通道、信封结构、前端框架均未被占用性改动。
 8. [x] **不改的部分**（已遵守）：四类业务帧类型与 `event_id` 语义、心跳节拍与失联判定、三 GET 路径与外壳、`tool-cancel` 回执、可靠性六层防线——本次整改只动 payload 内部分槽与承接映射，通道层零变更（次轮 UI 整改仅动浮层版式与字段归行，不动线缆契约）。

@@ -4,6 +4,7 @@
 //   本文件不再手写键表, 只留运行期对账逻辑与采样器行为备注 — 小欧-2026-12-19
 // 编辑历史: 2026-12-20 小欧 - delegate 一级 runtime 收敛为 status: artifacts 移出可选键, 新增二级 runtime/result 对账
 // 编辑历史: 2026-12-20 小欧 - 三堂会审整改: checkSecondary改按kind查生成表(删delegate硬编码早退), 二级result可选键改显式表(artifacts无产出省略的采样器行为单点声明) — 小欧-2026-12-20
+// 编辑历史: 2026-12-21 小欧 - 三级对账: checkSecondary抽通用checkSlotEntries供二/三级runtime/result四口共用, 新增checkTertiaryRuntime/Result(三级result可选键final_summary单点声明) — 小欧-2026-12-21
 
 /**
  * 后台任务契约对账(bgTaskContract) — 小欧 2026-12-19
@@ -23,6 +24,8 @@ import {
   RUNTIME_KEYS,
   SECONDARY_RESULT_KEYS,
   SECONDARY_RUNTIME_KEYS,
+  TERTIARY_RESULT_KEYS,
+  TERTIARY_RUNTIME_KEYS,
 } from './bgTaskContract.generated';
 
 const reported = new Set<string>();
@@ -62,43 +65,84 @@ const SECONDARY_RESULT_OPTIONAL_KEYS: Record<string, readonly string[]> = {
   delegate: ['artifacts'],
 };
 
-/** 二级主槽对账(runtime/result 同口径): 未知键=后端新增未同步; 缺必键=后端删除或采样缺项; 只告警不抛错 */
-function checkSecondary(
+/** 条目槽对账通用口(二/三级 runtime/result 同口径): 未知键=后端新增未同步; 缺必键(可缺省键除外)=后端已删或采样缺项; 只告警不抛错 — 小欧-2026-12-21 */
+function checkSlotEntries(
   kind: 'shell' | 'delegate',
   entries: BgTaskEntries,
-  slot: 'runtime' | 'result'
+  table: Record<string, readonly string[] | undefined>,
+  optionalKeys: readonly string[],
+  scope: string
 ): void {
-  const table: Record<string, readonly string[] | undefined> =
-    slot === 'runtime' ? SECONDARY_RUNTIME_KEYS : SECONDARY_RESULT_KEYS;
   const expected = table[kind];
-  if (!expected) return; // 该kind无二级schema(生成表无此kind), 无可对账键集
+  if (!expected) return; // 该kind无该级schema(生成表无此kind), 无可对账键集
   const allowed = new Set<string>(expected);
-  const optional = new Set<string>(
-    slot === 'result' ? (SECONDARY_RESULT_OPTIONAL_KEYS[kind] ?? []) : []
-  );
+  const optional = new Set<string>(optionalKeys);
   const missing = expected.filter((k) => !(k in entries) && !optional.has(k));
   const unknown = Object.keys(entries).filter((k) => !allowed.has(k));
   if (unknown.length)
     warnOnce(
-      `secondary.${slot}:${kind}:unknown:${unknown.join(',')}`,
-      `secondary.${slot} 未知键(后端已加而前端未同步?): kind=${kind} unknown=${unknown.join(',')}`
+      `${scope}:${kind}:unknown:${unknown.join(',')}`,
+      `${scope} 未知键(后端已加而前端未同步?): kind=${kind} unknown=${unknown.join(',')}`
     );
   if (missing.length)
     warnOnce(
-      `secondary.${slot}:${kind}:missing:${missing.join(',')}`,
-      `secondary.${slot} 缺必键(后端已删或采样缺项?): kind=${kind} missing=${missing.join(',')}`
+      `${scope}:${kind}:missing:${missing.join(',')}`,
+      `${scope} 缺必键(后端已删或采样缺项?): kind=${kind} missing=${missing.join(',')}`
     );
 }
 
 export const checkSecondaryRuntime = (
   kind: 'shell' | 'delegate',
   entries: BgTaskEntries
-): void => checkSecondary(kind, entries, 'runtime');
+): void =>
+  checkSlotEntries(
+    kind,
+    entries,
+    SECONDARY_RUNTIME_KEYS,
+    [],
+    'secondary.runtime'
+  );
 
 export const checkSecondaryResult = (
   kind: 'shell' | 'delegate',
   entries: BgTaskEntries
-): void => checkSecondary(kind, entries, 'result');
+): void =>
+  checkSlotEntries(
+    kind,
+    entries,
+    SECONDARY_RESULT_KEYS,
+    SECONDARY_RESULT_OPTIONAL_KEYS[kind] ?? [],
+    'secondary.result'
+  );
+
+/** 三级result槽可缺省键(单点声明): final_summary取消终局可缺(无终态小结), step_count运行/终态恒有 — 小欧-2026-12-21 */
+const TERTIARY_RESULT_OPTIONAL_KEYS: Record<string, readonly string[]> = {
+  delegate: ['final_summary'],
+};
+
+export const checkTertiaryRuntime = (
+  kind: 'shell' | 'delegate',
+  entries: BgTaskEntries
+): void =>
+  checkSlotEntries(
+    kind,
+    entries,
+    TERTIARY_RUNTIME_KEYS,
+    [],
+    'tertiary.runtime'
+  );
+
+export const checkTertiaryResult = (
+  kind: 'shell' | 'delegate',
+  entries: BgTaskEntries
+): void =>
+  checkSlotEntries(
+    kind,
+    entries,
+    TERTIARY_RESULT_KEYS,
+    TERTIARY_RESULT_OPTIONAL_KEYS[kind] ?? [],
+    'tertiary.result'
+  );
 
 /** 快照项公开投影对账: 字段集应与后端 to_public_dict 白名单逐字一致 */
 export function checkTaskItem(item: BgTaskItem): void {

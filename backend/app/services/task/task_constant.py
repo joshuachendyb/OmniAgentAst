@@ -28,6 +28,7 @@
 # 2026-12-20 小欧 - LLM轮数归一级(北京老陈定案): llm_call_count自SECONDARY_SCHEMA迁回一级runtime(与status并列, base行显示),
 #   二级runtime收敛三键(current/tool_calls/tool_chain), schema注册四键; 采样器产出不变, 仅Hub分区归属调整 — 小欧-2026-12-20
 # 2026-12-20 小欧 - 三堂会审整改: 二级派生自洽导入期断言(slot只许runtime/result, 双槽互斥且并集恰为schema全键; slot写错导入期失败而非运行期静默丢失) — 小欧-2026-12-20
+# 2026-12-21 小欧 - 三级信息落地(北京老陈定案右侧500宽弹窗看step): 新增TERTIARY_SCHEMA[delegate]三键(step_count双槽同名终值/最新步/终态小结)与派生键集类型嵌套带名表, PUBLIC投影增tertiary(ref定位符) — 小欧-2026-12-21
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -157,7 +158,7 @@ RESULT_DEFAULT_NAMES: Dict[str, str] = {
 #: 内部/治理字段(started_at/finished_at/deadline/cancel/handle 等)永不入内。 — 小欧-2026-12-19
 PUBLIC_TASK_ITEM_KEYS: Tuple[str, ...] = (
     "task_id", "kind", "owner_task_id", "session_id", "label", "state",
-    "reason", "started_at_iso", "finished_at_iso", "result", "secondary",
+    "reason", "started_at_iso", "finished_at_iso", "result", "secondary", "tertiary",
 )
 
 #: 子集守恒: 缺省键须在 result 白名单内、展示键须在 runtime 白名单内, 漂移在导入期大声失败 — 小欧-2026-12-16
@@ -218,6 +219,46 @@ assert all(spec["slot"] in ("runtime", "result")
 assert all(not (SECONDARY_RUNTIME_KEYS[k] & SECONDARY_RESULT_KEYS[k])
            and (SECONDARY_RUNTIME_KEYS[k] | SECONDARY_RESULT_KEYS[k]) == set(SECONDARY_SCHEMA[k])
            for k in SECONDARY_SCHEMA)
+
+# ── 三级主槽 schema(单源派生, 与二级同纪律; step_count 双槽同名取终值) ──────
+#: 三级内容注册表: {step_count(运行时游标已处理步数, 终态同名定稿), latest_step(最近步投影), final_summary(终态小结)}。
+#: slot=both 的键同名进两槽(运行期进度与终态定稿是同一事实的两个时刻, 不另立新名); ref 定位符不在 schema 内(出生即定的机读身份, 非遥测条目)。 — 小欧-2026-12-21
+TERTIARY_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
+    KIND_DELEGATE: {
+        "step_count": {"slot": "both", "type": "int"},
+        "latest_step": {"slot": "runtime", "type": "dict?",
+                        "nested": frozenset({"step", "type", "tool", "summary"})},
+        "final_summary": {"slot": "result", "name": "终态小结", "type": "str"},
+    },
+}
+#: 三级双子槽键集(派生): runtime=每拍轻量增量, result=终态一次性定稿。
+TERTIARY_RUNTIME_KEYS: Dict[str, FrozenSet[str]] = {
+    kind: frozenset(k for k, spec in schema.items() if spec["slot"] in ("runtime", "both"))
+    for kind, schema in TERTIARY_SCHEMA.items()}
+TERTIARY_RESULT_KEYS: Dict[str, FrozenSet[str]] = {
+    kind: frozenset(k for k, spec in schema.items() if spec["slot"] in ("result", "both"))
+    for kind, schema in TERTIARY_SCHEMA.items()}
+#: 三级字段类型表/嵌套子形状/带名白名单(派生, 与 models 子模型断言守恒)。step_count/latest_step 无 name(机读), final_summary 带名可显。
+TERTIARY_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
+    kind: {k: spec["type"] for k, spec in schema.items()}
+    for kind, schema in TERTIARY_SCHEMA.items()}
+TERTIARY_NESTED_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {
+    kind: {k: spec["nested"] for k, spec in schema.items() if "nested" in spec}
+    for kind, schema in TERTIARY_SCHEMA.items()}
+TERTIARY_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
+    kind: frozenset(k for k, spec in schema.items() if spec.get("name"))
+    for kind, schema in TERTIARY_SCHEMA.items()}
+#: 三级派生自洽: slot只许runtime/result/both, 双槽交集恰为both键、并集恰为schema全键(导入期大声失败)。
+assert all(spec["slot"] in ("runtime", "result", "both")
+           for _schema in TERTIARY_SCHEMA.values() for spec in _schema.values())
+assert all((TERTIARY_RUNTIME_KEYS[k] & TERTIARY_RESULT_KEYS[k])
+           == {kk for kk, sp in TERTIARY_SCHEMA[k].items() if sp["slot"] == "both"}
+           and (TERTIARY_RUNTIME_KEYS[k] | TERTIARY_RESULT_KEYS[k]) == set(TERTIARY_SCHEMA[k])
+           for k in TERTIARY_SCHEMA)
+#: 一个值只归一层: 三级runtime键不得与一级/二级runtime键重叠(导入期大声失败)。
+assert all(not (TERTIARY_RUNTIME_KEYS[k] & RUNTIME_PAYLOAD_KEYS[k])
+           and not (TERTIARY_RUNTIME_KEYS[k] & SECONDARY_RUNTIME_KEYS.get(k, frozenset()))
+           for k in TERTIARY_SCHEMA)
 
 #: task_ended.result.summary 的结论段词表单一来源(摘要与通知首行结论段共用) — 小欧-2026-12-14
 SUMMARY_TEXT = {
@@ -285,6 +326,8 @@ __all__ = [
     "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",
     "SECONDARY_SCHEMA", "SECONDARY_RUNTIME_KEYS", "SECONDARY_RESULT_KEYS",
     "SECONDARY_PAYLOAD_TYPES", "SECONDARY_NESTED_KEYS", "SECONDARY_DISPLAY_KEYS",
+    "TERTIARY_SCHEMA", "TERTIARY_RUNTIME_KEYS", "TERTIARY_RESULT_KEYS",
+    "TERTIARY_PAYLOAD_TYPES", "TERTIARY_NESTED_KEYS", "TERTIARY_DISPLAY_KEYS",
     "RUNTIME_DISPLAY_KEYS", "RESULT_PAYLOAD_KEYS", "RESULT_DEFAULT_KEYS",
     "RESULT_DEFAULT_NAMES", "PUBLIC_TASK_ITEM_KEYS",
     "EVENT_STREAM_HEARTBEAT_S", "TASK_HEARTBEAT_INTERVAL_SEC", "TASK_HEARTBEAT_STALE_SEC", "JOURNAL_PAGE_SIZE",
