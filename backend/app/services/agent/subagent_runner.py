@@ -96,6 +96,7 @@
   2026-12-20 小欧 - 三堂会审整改: 执行体finally不再清holder桥(桥生命周期改由Hub在finish/_converge断sample时收口; 先清使取消收敛读不到agent致终态artifacts恒空), 桥注释同步 — 小欧-2026-12-20
   2026-12-21 小欧 - 三级ref出生即定: 后台入口预生成sub_task_id传入执行体(登记started.payload.tertiary.ref与快照投影同源), 前台内部生成不变 — 小欧-2026-12-21
   2026-12-21 小欧 - 落库审查整改: 子步session_id贯通(后台/前台降级两路均传入)使保留清理可按会话回收; sink改以共用谓词过滤+atxn重试3次+失败上抛缓冲层(不再吞没其重试与降级标记); sub_task_id熵6位→12位hex(两生成点同式)防碰撞串扰 — 小欧-2026-12-21
+  2026-12-21 小欧 - 后台委托客户端生命周期修复(实测 delegate 因父任务收尾关池而 "client has been closed" 失败): 新增 _needs_own_llm_client 所有权判定单源, 后台消费者恒独占自有LLMClient与连接池(不与父跨生命周期借池), 由自身finally关闭; 未来后台模式同法复用 _child_llm_client(share_parent_pool=False) — 小欧-2026-12-21
 
 """
 # TODO(对齐 opencode 2.2.5, 2026-12-02 小欧, 暂不实施):
@@ -450,15 +451,29 @@ def _resolve_child_env(config: SubagentConfig, model_ref: Any, provider_differs:
     }, None
 
 
-def _child_llm_client(parent_llm, model_ref: Any, env: dict, shared_client: Any):
+def _needs_own_llm_client(*, background: bool, cross_endpoint: bool,
+                          model_differs: bool) -> bool:
+    """客户端所有权判定单一真源: 生命周期可长于父的后台消费者恒独占, 前台跨端点/换模型亦独占, 否则共享父客户端。
+
+    background(后台桥在)= 执行体可能在父任务收尾后才继续跑, 复用父 LLMClient 会被父的无条件 close 关死
+    (实测 2026-12-21 delegate 因 "client has been closed" 失败); 未来任何后台模式(定时委托/后台工作流)
+    同法传 background=True 即获得独立生命周期, 不重复踩坑。前台子任务在父回合内运行, 共享父客户端是安全的。
+    """
+    return background or cross_endpoint or model_differs
+
+
+def _child_llm_client(parent_llm, model_ref: Any, env: dict, *, share_parent_pool: bool):
     """子智能体的 llm_client 构造：优先父 BaseAIService.snapshot()。
 
     子智能体的 llm_call 按 StreamChunk 消费（llm_call.py 直读 chunk.stream_error），裸 LLMClient
     产原始 SSE 字符串，驱动 Agent 必崩（'str' object has no attribute 'stream_error'）——实测
     同 provider 换 model 即失败。snapshot 保 StreamChunk 语义、参数继承与 close 三分支（共享池
     close 为 no-op），与会话模型覆盖(resolver.resolve_session_client)同一路径。
+    share_parent_pool: True 复用父连接池(生命周期同父); False 独占新池(生命周期自持, 由调用方
+    finally close 归还) —— 判据见 _needs_own_llm_client, 后台消费者必须 False。
     父为裸 LLMClient（探针场景）时才退回 create_llm_client — 小欧 2026-11-28
     """
+    shared_client = _parent_http_client(parent_llm) if share_parent_pool else None
     snapshot = getattr(parent_llm, "snapshot", None)
     if callable(snapshot):
         return snapshot(model_ref, shared_client=shared_client, inherit_missing=False, **env)
@@ -805,14 +820,21 @@ async def _execute_delegate(agent, config: SubagentConfig, task: str,
     _endpoint_differs = bool(_model_ref.api_base and _model_ref.api_base != _parent_model.api_base)
     # 跨 provider / 跨端点：httpx 池与 base_url、凭据绑定，复用父池会错配到父端点 — 小欧 2026-11-29 删自带凭据判据
     _cross_endpoint = bool(_provider_differs or _endpoint_differs)
-    # 只有"同 provider + 同端点 + 未自带凭据、仅换 model"这一种情形复用父池
-    if _cross_endpoint or _model_ref.model != _parent_model.model:
+    # 后台桥在 = 生命周期可长于父(判定单源见 _needs_own_llm_client); 仅"同回合内 + 同 provider + 同端点 + 同模型"可共享父客户端
+    _background_owned = holder is not None
+    _own_client = _needs_own_llm_client(
+        background=_background_owned, cross_endpoint=_cross_endpoint,
+        model_differs=_model_ref.model != _parent_model.model)
+    if _own_client:
         # OCP 扩展位：新建 client（端点、凭据、模型参数都按目标 provider+model 解析）
         # _resolve_child_env 永远返回 (env, None): 配置解析失败已改为按空配置告警继续, 无错误路径 — 小欧 2026-12-06
         _env, _ = _resolve_child_env(config, _model_ref, _provider_differs, agent, agent_id)
-        _shared = None if _cross_endpoint else _parent_http_client(agent.llm_client)
-        _sub_client = _child_llm_client(agent.llm_client, _model_ref, _env, _shared)
+        _sub_client = _child_llm_client(
+            agent.llm_client, _model_ref, _env,
+            share_parent_pool=not _background_owned and not _cross_endpoint)
         _llm_client = _sub_client
+        if _background_owned:
+            logger.info(f"[subagent_runner] 后台子智能体{agent_id}独占LLM客户端(生命周期与父解耦)")
     else:
         _llm_client = agent.llm_client
 
