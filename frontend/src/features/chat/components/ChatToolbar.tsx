@@ -384,6 +384,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
         新建会话
       </Button>
       <BgDelegateDrawer
+        key={tertiarySel?.refId ?? 'none'}
         task={tertiaryTask}
         refId={tertiarySel?.refId ?? null}
         open={tertiarySel != null}

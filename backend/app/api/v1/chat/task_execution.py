@@ -88,7 +88,8 @@ async def get_task_detail_endpoint(task_id: str):
 @router.get("/chat/execution/task/{task_id}/steps")
 async def get_task_steps_endpoint(task_id: str, since_index: int = -1):
     """C2: 按 task_id 步骤回放; since_index(缺省-1=全量含首行, 兼容旧调用)之后增量返回,
-    每步附 step_index, total 为库内该任务总步数(增量时判断是否还有更多) — 小欧-2026-12-21"""
+    每步附 step_index, total 为库内该任务总步数(增量时判断是否还有更多) — 小欧-2026-12-21
+    存在性语义: task_id 不存在与存在但无步同形(200 空列表), 调用方不得据此判任务存在性 — 小欧-2026-12-21"""
     def _read(conn):
         steps = [{**d, "step_index": idx}
                  for idx, d in load_step_rows(conn, task_id, since_index)]

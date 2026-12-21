@@ -3,6 +3,7 @@
 // 2026-12-21 小欧 - 三堂会审整改: P1改复用既有executionApi.getTaskSteps(端点直返形状, 删自造信封封装); P2实时触发改游标步数增长(含轮内新步); P3拉取序号守卫防并发回滚 — 小欧-2026-12-21
 // 2026-12-21 小欧 - 第8章差异整改: 终态结论去重(钉顶小结在场时列内final卡不重复, 错误类型并入钉顶块) — 小欧-2026-12-21
 // 2026-12-21 小欧 - 全链三堂会审整改: 首拉在飞不消费水位(loadedTick完成后重算)、切任务清头部总数, 消漏步窗口与旧值闪现 — 小欧-2026-12-21
+// 2026-12-21 小欧 - KISS全局整改: 父级key按refId重挂载灭切任务整类问题(删重置清表)、总数改state、水位成功后提交(失败不消费)、删loadedRefIdRef/loadedTick影子状态 — 小欧-2026-12-21
 /**
  * BgDelegateDrawer - delegate 三级信息弹窗(右侧500宽): 点击图标(有ref时)或浮层「详细过程」按钮打开。
  *
@@ -221,32 +222,28 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   const [steps, setSteps] = useState<ExecutionStep[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const loadedRefIdRef = useRef<string | null>(null);
+  const [total, setTotal] = useState(0);
   const loadedMaxIndexRef = useRef(-1);
   const fetchSeqRef = useRef(0);
   const liveSeenCountRef = useRef(0);
-
-  const totalRef = useRef(0);
-  // 首拉完成计数: 首拉在飞时到达的心跳不消费水位(否则新步要等下一次计数变化), 完成后据此重算一次 — 小欧-2026-12-21
-  const [loadedTick, setLoadedTick] = useState(0);
-  /** 增量拉取: since 之后的行追加合并(按 step_index 去重守序), 断号与 total 不符时提示部分步骤未保存 — 小欧-2026-12-21 */
-  const fetchSteps = useCallback(async (id: string): Promise<void> => {
+  // 首拉成功标记: 首拉在飞时到达的心跳不消费水位, 完成后据此重算一次(切任务由父级key重挂载清零) — 小欧-2026-12-21
+  const [firstLoaded, setFirstLoaded] = useState(false);
+  /** 增量拉取: since 之后的行追加合并(按 step_index 去重守序), 断号与 total 不符时提示部分步骤未保存; 成功返回 true 供水位提交 — 小欧-2026-12-21 */
+  const fetchSteps = useCallback(async (id: string): Promise<boolean> => {
     const seq = ++fetchSeqRef.current;
     setLoading(true);
     setLoadError('');
     try {
       // 复用既有 executionApi.getTaskSteps(端点直返{task_id,steps,count,total}, 非统一信封);
       // since_index 增量游标防止运行期全量重拉(O(n²)) — 小欧-2026-12-21
-      const since =
-        loadedRefIdRef.current === id ? loadedMaxIndexRef.current : -1;
+      const since = loadedMaxIndexRef.current;
       const res = await executionApi.getTaskSteps(
         id,
         since >= 0 ? since : undefined
       );
-      if (seq !== fetchSeqRef.current) return;
+      if (seq !== fetchSeqRef.current) return false;
       const incoming = (res.steps ?? []) as ExecutionStep[];
-      totalRef.current =
-        typeof res.total === 'number' ? res.total : incoming.length;
+      setTotal(typeof res.total === 'number' ? res.total : incoming.length);
       setSteps((prev) => {
         const base = since >= 0 ? prev : [];
         const merged = [...base];
@@ -268,36 +265,36 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         );
         return merged;
       });
-      loadedRefIdRef.current = id;
-      setLoadedTick((t) => t + 1);
+      setFirstLoaded(true);
+      return true;
     } catch (e) {
-      if (seq !== fetchSeqRef.current) return;
+      if (seq !== fetchSeqRef.current) return false;
       setLoadError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, []);
 
+  // 打开即首拉(切任务由父级 key 重挂载保证全新实例, 无需重置清表逻辑) — 小欧-2026-12-21
   useEffect(() => {
     if (!open || !refId) return;
-    if (loadedRefIdRef.current !== refId) {
-      liveSeenCountRef.current = 0;
-      loadedMaxIndexRef.current = -1;
-      totalRef.current = 0; // 切任务先清总数, 防头部短暂显示上一任务的值
-      void fetchSteps(refId);
-    }
+    void fetchSteps(refId);
   }, [open, refId, fetchSteps]);
 
-  // 实时补齐触发改游标步数增长(逐step递增, 轮内新步也可见): 首拉未完成不消费水位(loadedTick 完成后再比对),
-  //   拉取中再增长由下个心跳再触发 — 小欧-2026-12-21
+  // 实时补齐触发改游标步数增长(逐step递增, 轮内新步也可见): 首拉未完成不消费水位,
+  //   水位只在拉取成功后提交(失败不消费, 下一拍重试) — 小欧-2026-12-21
   const liveStepCount = task?.tertiaryStepCount;
   useEffect(() => {
     if (!open || !refId || liveStepCount == null) return;
-    if (loadedRefIdRef.current !== refId) return;
+    if (!firstLoaded) return;
     if (liveStepCount <= liveSeenCountRef.current) return;
-    liveSeenCountRef.current = liveStepCount;
-    void fetchSteps(refId);
-  }, [open, refId, liveStepCount, loadedTick, fetchSteps]);
+    const target = liveStepCount;
+    void fetchSteps(refId).then((ok) => {
+      if (ok)
+        liveSeenCountRef.current = Math.max(liveSeenCountRef.current, target);
+    });
+  }, [open, refId, liveStepCount, firstLoaded, fetchSteps]);
 
   const descRaw = task ? entryValue(task.label, 'description') : undefined;
   const titleText =
@@ -352,9 +349,9 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         <span>
           步数{' '}
           {steps.length > 0 ? steps.length : (task?.tertiaryStepCount ?? 0)}
-          {totalRef.current > steps.length ? ` / ${totalRef.current}` : ''}
+          {total > steps.length ? ` / ${total}` : ''}
         </span>
-        {totalRef.current > steps.length ? (
+        {total > steps.length ? (
           <span style={{ color: Colors.WARNING }}>· 部分步骤未能加载</span>
         ) : null}
         {task ? <span>· {task.state}</span> : null}

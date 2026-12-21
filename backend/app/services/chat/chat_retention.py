@@ -30,10 +30,10 @@ async def retention_cleanup_chat(retention_days: int) -> int:
             "DELETE FROM chat_task_steps WHERE session_id IN "
             "(SELECT id FROM chat_sessions WHERE COALESCE(updated_at, created_at) < ?)",
             (cutoff,))
-        # 子步存量兜底(session_id='' 历史行按创建时间过期删, 防永不回收孤儿) — 小欧-2026-12-21
+        # 子步存量兜底(session_id='' 历史行按创建时间过期删, 防永不回收孤儿; created_at 为 NULL 的存量行一并回收) — 小欧-2026-12-21
         conn.execute(
             "DELETE FROM chat_task_steps WHERE session_id = '' "
-            "AND julianday(created_at) < julianday(?)",
+            "AND (created_at IS NULL OR julianday(created_at) < julianday(?))",
             (cutoff_t,))
         conn.execute(
             "DELETE FROM chat_tasks WHERE session_id IN "

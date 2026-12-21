@@ -393,7 +393,7 @@ def get_bg_task_result(task_key: str):
     payload["result"] = result
     if "secondary" in payload:
         sec = dict(payload["secondary"] or {})
-        sec["result"] = dict((rec.get("secondary") or {}).get("result") or {})
+        sec["result"] = hub.secondary_result_of(task_key)
         payload["secondary"] = sec
     if "tertiary" in payload:
         ter = dict(payload["tertiary"] or {})

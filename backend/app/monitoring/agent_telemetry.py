@@ -136,7 +136,7 @@ def is_persisted_step_type(event_type: str, *, allow_rejected: bool = False) -> 
     """落库步类型谓词单源(主/子两链共用): SSE-only类不落库, rejected仅子链以 allow_rejected=True 落库(尝试集统计需要); 预览帧由调用方先行剔除 — 小欧-2026-12-21。"""
     if allow_rejected and event_type == "rejected":
         return True
-    return event_type not in SSE_ONLY_TYPES
+    return bool(event_type) and event_type not in SSE_ONLY_TYPES  # 空类型步恒非落库步(守卫收口谓词内, 全链受益) — 小欧-2026-12-21
 
 # final_stats 帧 7 统计键(与 FinalStatsStep 构造门禁同集) — 发布侧门禁单源
 FINAL_STATS_REQUIRED_KEYS = ("duration", "artifacts", "final_status", "tool_stats",

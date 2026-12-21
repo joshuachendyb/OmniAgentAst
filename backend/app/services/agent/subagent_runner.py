@@ -113,6 +113,7 @@ from app.services.agent.universal_agent import UniversalAgent
 from app.services.task.task_constant import (  # 2026-12-13 小欧 - 收口至 task_constant 单源
     EVENT_TASK_STARTED,
     KIND_DELEGATE,
+    TERTIARY_REF_PROVIDERS,
 )
 from app.services.task.task_hub import (  # 2026-12-05 小欧: 后台任务治理
     TaskRecord,
@@ -624,11 +625,11 @@ async def _execute_background_delegate(
         handle=None)
     _rec.cancel = lambda: _task_box[0].cancel() if _task_box else None   # 看护回调: task 建好后可用
     # 三级定位符登记时即落台账: started 帧与快照 items[].tertiary.ref 同源下发(机读身份非遥测条目) — 小欧-2026-12-21
-    _rec.tertiary_ref = {"provider": "execution_steps", "id": sub_task_id}
+    _rec.tertiary_ref = {"provider": TERTIARY_REF_PROVIDERS.get(KIND_DELEGATE, "execution_steps"), "id": sub_task_id}
     _rec.event_fields = {
         # 开始事件内容放 label 条目表与 tertiary.ref 进 payload; 状态事件无内容=null; 终态字段一律进 result 条目
         EVENT_TASK_STARTED: {"label": _label,
-                             "tertiary": {"ref": {"provider": "execution_steps", "id": sub_task_id}}},
+                             "tertiary": {"ref": dict(_rec.tertiary_ref)}},
     }
     from app.services.task.subagent_step_reader import artifacts_paths, sample_delegate_runtime
     _sample_cursor: Dict[str, Any] = {}

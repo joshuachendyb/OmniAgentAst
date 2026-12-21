@@ -52,9 +52,7 @@ from app.services.task.task_constant import (
     RESULT_DEFAULT_KEYS,
     RUNTIME_PAYLOAD_KEYS,
     RUNTIME_PAYLOAD_TYPES,
-    SECONDARY_NESTED_KEYS,
     SECONDARY_RUNTIME_KEYS,
-    TERTIARY_NESTED_KEYS,
     TERTIARY_RUNTIME_KEYS,
 )
 
@@ -125,15 +123,6 @@ class BgTaskShellPayload(BaseModel):
     exit_code: BgTaskField = Field(default_factory=BgTaskField, description="退出码, 运行中为 null")
 
 
-class BgTaskDelegateCurrent(BaseModel):
-    """delegate 当前步子形状(与采样器 current 当前步对齐)。"""
-    model_config = ConfigDict(extra="forbid")
-
-    type: str = Field(default="", description="步骤类型")
-    tool: str = Field(default="", description="当前工具名")
-    summary: str = Field(default="", description="当前步摘要")
-
-
 class BgTaskDelegatePayload(BaseModel):
     """delegate 一级运行遥测(主 runtime 槽): status 相位 + llm_call_count 轮数(base行用), 二级明细在 secondary.runtime — 小欧-2026-12-20。"""
     model_config = ConfigDict(extra="forbid")
@@ -159,16 +148,6 @@ class BgTaskSecondary(BaseModel):
         default=None, description="二级运行采样条目表; 采不到为 null")
     result: Optional[Dict[str, BgTaskField]] = Field(
         default=None, description="二级终态结果条目表(artifacts); 非终态载体无此键")
-
-
-class BgTaskDelegateLatestStep(BaseModel):
-    """delegate 三级最新步投影(与 TERTIARY_NESTED_KEYS 及前端承接对齐): 步号+类型+工具+摘要 — 小欧-2026-12-21。"""
-    model_config = ConfigDict(extra="forbid")
-
-    step: int = Field(default=0, description="步号")
-    type: str = Field(default="", description="步骤类型")
-    tool: str = Field(default="", description="该步首个工具名")
-    summary: str = Field(default="", description="该步摘要全文")
 
 
 class BgTaskTertiaryRef(BaseModel):
@@ -209,11 +188,8 @@ assert set(BgTaskDelegateSecondaryRuntime.model_fields) == SECONDARY_RUNTIME_KEY
 assert set(BgTaskSecondary.model_fields) == {"runtime", "result"}
 # 2026-12-21 小欧 - 三级子模型与 TERTIARY_SCHEMA 同样导入期守恒(runtime键集/最新步嵌套/三级槽字段集), 漂移在导入期失败
 assert set(BgTaskTertiaryRuntime.model_fields) == TERTIARY_RUNTIME_KEYS[KIND_DELEGATE]
-assert set(BgTaskDelegateLatestStep.model_fields) == TERTIARY_NESTED_KEYS[KIND_DELEGATE]["latest_step"]
 assert set(BgTaskTertiary.model_fields) == {"runtime", "result", "ref"}
-# 2026-12-13 小欧 - 嵌套子形状同样导入期守恒: 顶层有断言而嵌套没有时, Hub 白名单与 GET 子模型漂移只能靠运行期 500 发现 — 小欧-2026-12-13
-assert (set(BgTaskDelegateCurrent.model_fields)
-        == SECONDARY_NESTED_KEYS[KIND_DELEGATE]["current"])
+# 2026-12-21 小欧 - KISS整改: 删无消费嵌套子模型 BgTaskDelegateCurrent/BgTaskDelegateLatestStep 与其守恒断言(嵌套键集由schema派生表唯一真源, 子模型从未被字段引用)
 
 
 class BgTaskPayload(BaseModel):

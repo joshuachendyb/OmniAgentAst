@@ -29,6 +29,7 @@
 #   二级runtime收敛三键(current/tool_calls/tool_chain), schema注册四键; 采样器产出不变, 仅Hub分区归属调整 — 小欧-2026-12-20
 # 2026-12-20 小欧 - 三堂会审整改: 二级派生自洽导入期断言(slot只许runtime/result, 双槽互斥且并集恰为schema全键; slot写错导入期失败而非运行期静默丢失) — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级信息落地(北京老陈定案右侧500宽弹窗看step): 新增TERTIARY_SCHEMA[delegate]三键(step_count双槽同名终值/最新步/终态小结)与派生键集类型嵌套带名表, PUBLIC投影增tertiary(ref定位符) — 小欧-2026-12-21
+# 2026-12-21 小欧 - KISS全局整改: 删空表NESTED_RUNTIME_KEYS(净化器直查每kind嵌套派生表)、嵌套子字段类型入schema(nested_types派生)、三级provider字面量单源TERTIARY_REF_PROVIDERS — 小欧-2026-12-21
 """
 services.task.task_constant — 任务域事件与形状常量单一真源 — 小欧 2026-12-13
 
@@ -165,9 +166,8 @@ PUBLIC_TASK_ITEM_KEYS: Tuple[str, ...] = (
 assert all(set(keys) <= RESULT_PAYLOAD_KEYS[kind] for kind, keys in RESULT_DEFAULT_KEYS.items())
 assert all(keys <= RUNTIME_PAYLOAD_KEYS[kind] for kind, keys in RUNTIME_DISPLAY_KEYS.items())
 
-#: 采样子形状的嵌套字段白名单(顶层键→子形状允许键集); Hub 递归净化与 models 子模型双保险 — 小欧-2026-12-13
-NESTED_RUNTIME_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {}
-#: 一级 runtime 无嵌套子形状(current 已迁入二级 schema), 保留空表供净化统一查询
+#: 采样子形状的嵌套字段白名单由各 kind 的 schema 派生表给出(二级 SECONDARY_NESTED_KEYS/三级 TERTIARY_NESTED_KEYS);
+#: 一级 runtime 无嵌套子形状, 空表已删, 净化器直查派生表不再经空表转发 — 小欧-2026-12-21
 
 #: 采样子形状字段类型表单一真源(类别串: int/str/bool/int?/str?/list[str]/list[str]?/dict?;
 #: ? 表示可为 None, 与 models.py 子模型 Optional 口径逐字段一致, 由 models 导入期断言键集守恒) — 小欧-2026-12-13
@@ -186,7 +186,8 @@ RUNTIME_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
 SECONDARY_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
     KIND_DELEGATE: {
         "current": {"slot": "runtime", "name": "当前动作", "type": "dict?",
-                    "nested": frozenset({"type", "tool", "summary"})},
+                    "nested": frozenset({"type", "tool", "summary"}),
+                    "nested_types": {"type": "str", "tool": "str?", "summary": "str?"}},
         "tool_calls": {"slot": "runtime", "name": "工具调用", "type": "int"},
         "tool_chain": {"slot": "runtime", "name": "工具链", "type": "list[str]"},
         "artifacts": {"slot": "result", "name": "产出物", "type": "list[str]?"},
@@ -206,6 +207,10 @@ SECONDARY_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
 #: 二级嵌套子形状(派生, 仅声明 nested 的键)。
 SECONDARY_NESTED_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {
     kind: {k: spec["nested"] for k, spec in schema.items() if "nested" in spec}
+    for kind, schema in SECONDARY_SCHEMA.items()}
+#: 二级嵌套子字段类型表(派生, 键→类别串 int/str/str?, 与净化器子字段执法同源) — 小欧-2026-12-21
+SECONDARY_NESTED_TYPES: Dict[str, Dict[str, Dict[str, str]]] = {
+    kind: {k: spec["nested_types"] for k, spec in schema.items() if "nested_types" in spec}
     for kind, schema in SECONDARY_SCHEMA.items()}
 #: 二级允许携带显示名的键(派生: schema 声明了 name 的键; 其余 name 一律剔除)。
 SECONDARY_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
@@ -227,7 +232,8 @@ TERTIARY_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
     KIND_DELEGATE: {
         "step_count": {"slot": "both", "type": "int"},
         "latest_step": {"slot": "runtime", "type": "dict?",
-                        "nested": frozenset({"step", "type", "tool", "summary"})},
+                        "nested": frozenset({"step", "type", "tool", "summary"}),
+                        "nested_types": {"step": "int", "type": "str", "tool": "str?", "summary": "str?"}},
         "final_summary": {"slot": "result", "name": "终态小结", "type": "str"},
     },
 }
@@ -245,6 +251,12 @@ TERTIARY_PAYLOAD_TYPES: Dict[str, Dict[str, str]] = {
 TERTIARY_NESTED_KEYS: Dict[str, Dict[str, FrozenSet[str]]] = {
     kind: {k: spec["nested"] for k, spec in schema.items() if "nested" in spec}
     for kind, schema in TERTIARY_SCHEMA.items()}
+#: 三级嵌套子字段类型表(派生; latest_step.step 为唯一 int 子字段) — 小欧-2026-12-21
+TERTIARY_NESTED_TYPES: Dict[str, Dict[str, Dict[str, str]]] = {
+    kind: {k: spec["nested_types"] for k, spec in schema.items() if "nested_types" in spec}
+    for kind, schema in TERTIARY_SCHEMA.items()}
+#: 三级定位符 provider 单源(出生即定的机读身份): 登记方与前端跳转共用同一字面量 — 小欧-2026-12-21
+TERTIARY_REF_PROVIDERS: Dict[str, str] = {KIND_DELEGATE: "execution_steps"}
 TERTIARY_DISPLAY_KEYS: Dict[str, FrozenSet[str]] = {
     kind: frozenset(k for k, spec in schema.items() if spec.get("name"))
     for kind, schema in TERTIARY_SCHEMA.items()}
@@ -323,11 +335,11 @@ __all__ = [
     "FINAL_SUMMARY_STATUSES",
     "EVENT_FACT_KEYS", "EVENT_CONTROL_KEYS", "PERSISTED_EVENT_TYPES",
     "TERMINAL", "REASONS", "RUNTIME_PAYLOAD_KEYS",
-    "REPLAY_FIELD_RENAMES", "NESTED_RUNTIME_KEYS", "RUNTIME_PAYLOAD_TYPES",
+    "REPLAY_FIELD_RENAMES", "RUNTIME_PAYLOAD_TYPES",
     "SECONDARY_SCHEMA", "SECONDARY_RUNTIME_KEYS", "SECONDARY_RESULT_KEYS",
-    "SECONDARY_PAYLOAD_TYPES", "SECONDARY_NESTED_KEYS", "SECONDARY_DISPLAY_KEYS",
+    "SECONDARY_PAYLOAD_TYPES", "SECONDARY_NESTED_KEYS", "SECONDARY_NESTED_TYPES", "SECONDARY_DISPLAY_KEYS",
     "TERTIARY_SCHEMA", "TERTIARY_RUNTIME_KEYS", "TERTIARY_RESULT_KEYS",
-    "TERTIARY_PAYLOAD_TYPES", "TERTIARY_NESTED_KEYS", "TERTIARY_DISPLAY_KEYS",
+    "TERTIARY_PAYLOAD_TYPES", "TERTIARY_NESTED_KEYS", "TERTIARY_NESTED_TYPES", "TERTIARY_REF_PROVIDERS", "TERTIARY_DISPLAY_KEYS",
     "RUNTIME_DISPLAY_KEYS", "RESULT_PAYLOAD_KEYS", "RESULT_DEFAULT_KEYS",
     "RESULT_DEFAULT_NAMES", "PUBLIC_TASK_ITEM_KEYS",
     "EVENT_STREAM_HEARTBEAT_S", "TASK_HEARTBEAT_INTERVAL_SEC", "TASK_HEARTBEAT_STALE_SEC", "JOURNAL_PAGE_SIZE",

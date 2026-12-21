@@ -64,6 +64,8 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名�
     EVENT_TASK_STATUS_CHANGED,
     FINAL_SUMMARY_STATUSES,
     PERSISTED_EVENT_TYPES,
+    SECONDARY_SCHEMA,
+    TERTIARY_SCHEMA,
 )
 from app.services.task.task_payload import validate_entries
 
@@ -86,6 +88,13 @@ def assert_single_worker() -> None:
             )
 
 #: 必落库集合 PERSISTED_EVENT_TYPES 与事实键白名单 EVENT_FACT_KEYS 已收口至 task_constant(2026-12-13), 本模块导入复用
+
+
+#: 校验子槽键集由 schema 派生(槽名取 schema slot 声明并集): 心跳只带 runtime 槽、终态二级带 schema 全槽、三级终态带 result 槽 — 小欧-2026-12-21
+_HB_SLOT_KEYS = frozenset({"runtime"}) if (SECONDARY_SCHEMA or TERTIARY_SCHEMA) else frozenset()
+_ENDED_SECONDARY_KEYS = frozenset({spec["slot"] for _s in SECONDARY_SCHEMA.values() for spec in _s.values()})
+_ENDED_TERTIARY_KEYS = frozenset({"result"}) if any(spec["slot"] in ("result", "both")
+                                    for _s in TERTIARY_SCHEMA.values() for spec in _s.values()) else frozenset()
 
 
 def _validate_secondary_slot(sec: Any, expected: frozenset[str]) -> bool:
@@ -146,10 +155,10 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
             if payload.get("runtime") is not None and not validate_entries(payload["runtime"]):
                 return False
             if payload.get("secondary") is not None and not _validate_secondary_slot(
-                    payload["secondary"], frozenset({"runtime"})):
+                    payload["secondary"], _HB_SLOT_KEYS):
                 return False
             if payload.get("tertiary") is not None and not _validate_secondary_slot(
-                    payload["tertiary"], frozenset({"runtime"})):
+                    payload["tertiary"], _HB_SLOT_KEYS):
                 return False
     if event_type == EVENT_TASK_ENDED:
         if (not isinstance(payload, dict)
@@ -161,10 +170,10 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
         if payload["runtime"] is not None and not validate_entries(payload["runtime"]):
             return False
         if payload.get("secondary") is not None and not _validate_secondary_slot(
-                payload["secondary"], frozenset({"runtime", "result"})):
+                payload["secondary"], _ENDED_SECONDARY_KEYS):
             return False
         if payload.get("tertiary") is not None and not _validate_secondary_slot(
-                payload["tertiary"], frozenset({"result"})):
+                payload["tertiary"], _ENDED_TERTIARY_KEYS):
             return False
     return True
 

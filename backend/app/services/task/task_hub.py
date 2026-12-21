@@ -62,6 +62,7 @@
 #   _runtime_state docstring补二级快照口径; 新增函数docstring补署名日期 — 小欧-2026-12-20
 # 2026-12-20 小欧 - LLM轮数归一级后二级runtime收敛三键(分区与导入期断言自动跟进, 逻辑不变); _sanitize_runtime_payload docstring同步 — 小欧-2026-12-20
 # 2026-12-21 小欧 - 三级落地: TaskRecord增tertiary_runtime/result/ref三字段(快照只投影ref), 采样三分区(新增tertiary.runtime), finish/_converge按运行时快照步数+一级summary同源组装tertiary.result定稿, 终态帧并列tertiary{result}; 嵌套净化放行latest_step.step(int) — 小欧-2026-12-21
+# 2026-12-21 小欧 - KISS全局整改: 嵌套类型声明进schema派生(_sanitize_entries按声明执法, 删NESTED_RUNTIME_KEYS); _payload_slots加terminal参数与_ended_payload双构造合一; 新增secondary_result_of与tertiary_result_of对称窄口 — 小欧-2026-12-21
 """后台任务治理 Hub: 唯一台账 + 控制口 + 快照口。并发与播报的线程约束见本文件各公开方法说明。
 
 职责边界:
@@ -98,7 +99,6 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     KIND_DELEGATE,
     KIND_SHELL,
     KINDS,
-    NESTED_RUNTIME_KEYS,
     PUBLIC_TASK_ITEM_KEYS,
     REASONS,
     RESULT_DEFAULT_KEYS,
@@ -109,6 +109,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     RUNTIME_PAYLOAD_TYPES,
     SECONDARY_DISPLAY_KEYS,
     SECONDARY_NESTED_KEYS,
+    SECONDARY_NESTED_TYPES,
     SECONDARY_PAYLOAD_TYPES,
     SECONDARY_RESULT_KEYS,
     SECONDARY_RUNTIME_KEYS,
@@ -116,6 +117,7 @@ from app.services.task.task_constant import (  # 2026-12-13 小欧 - 事件名/K
     TERMINAL,
     TERTIARY_DISPLAY_KEYS,
     TERTIARY_NESTED_KEYS,
+    TERTIARY_NESTED_TYPES,
     TERTIARY_PAYLOAD_TYPES,
     TERTIARY_RESULT_KEYS,
     TERTIARY_RUNTIME_KEYS,
@@ -504,10 +506,10 @@ class TaskHub:
                         "state": state,
                         "reason": reason,
                         "finished_at_iso": datetime.now().isoformat(),
-                        "payload": self._ended_payload(
+                        "payload": self._payload_slots(
                             _kind,
                             result=self._sanitize_result_payload(_kind, dict(_primary_result)),
-                            runtime=None, secondary_runtime=None,
+                            runtime=None, secondary_runtime=None, terminal=True,
                             secondary_result=self._sanitize_secondary_result(
                                 _kind, _secondary_result),
                             tertiary_result=self._sanitize_tertiary_result(
@@ -772,52 +774,37 @@ class TaskHub:
                        secondary_runtime: Optional[Dict[str, Any]] = None,
                        secondary_result: Optional[Dict[str, Any]] = None,
                        tertiary_runtime: Optional[Dict[str, Any]] = None,
-                       tertiary_result: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+                       tertiary_result: Optional[Dict[str, Any]] = None,
+                       terminal: bool = False) -> Optional[Dict[str, Any]]:
         """payload 槽集单一构造口: 一级 {result?, runtime?}, 有二级 schema 并列 secondary, 有三级 schema 并列 tertiary — 小欧-2026-12-20。
 
         result=None 表示该载体不带一级 result(心跳//current); secondary_result/tertiary_result=None 表示不带
         二级/三级 result(仅终态载体带)。无任何槽返回 None, 不造假空槽。
+        terminal=True(task_ended 信封): result/runtime 两键恒在, 二级双子槽与三级 result 子槽恒在
+        (缺省补空表), 不走"无槽返回 None"; 与心跳载体共用本口, 终态双构造已合并 — 小欧-2026-12-21。
         """
         payload: Dict[str, Any] = {}
-        if result is not None:
-            payload["result"] = result
-        if kind in RUNTIME_PAYLOAD_KEYS:
+        if result is not None or terminal:
+            payload["result"] = result if result is not None else {}
+        if kind in RUNTIME_PAYLOAD_KEYS or terminal:
             payload["runtime"] = runtime
         if kind in SECONDARY_SCHEMA:
             sec: Dict[str, Any] = {"runtime": secondary_runtime}
-            if secondary_result is not None:
-                sec["result"] = secondary_result
+            if secondary_result is not None or terminal:
+                sec["result"] = secondary_result if secondary_result is not None else {}
             payload["secondary"] = sec
         if kind in TERTIARY_SCHEMA:
-            ter: Dict[str, Any] = {"runtime": tertiary_runtime}
-            if tertiary_result is not None:
-                ter["result"] = tertiary_result
+            ter: Dict[str, Any] = {"runtime": tertiary_runtime} if not terminal else {}
+            if tertiary_result is not None or terminal:
+                ter["result"] = tertiary_result if tertiary_result is not None else {}
             payload["tertiary"] = ter
         return payload or None
-
-    @staticmethod
-    def _ended_payload(kind: str, result: Dict[str, Any], runtime: Optional[Dict[str, Any]],
-                       secondary_runtime: Optional[Dict[str, Any]],
-                       secondary_result: Dict[str, Any],
-                       tertiary_result: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """task_ended 的 payload: 信封要求 result/runtime 两键恒在(可为空表/null), 二级槽有 schema 才并列双子槽, 三级槽有 schema 并列 result 子槽 — 小欧-2026-12-20。
-
-        与心跳//current 不同, 终态帧不允许缺 runtime 键(信封执法按两槽精确校验), 故不复用 _payload_slots。
-        """
-        payload: Dict[str, Any] = {"result": result, "runtime": runtime}
-        if kind in SECONDARY_SCHEMA:
-            payload["secondary"] = {
-                "runtime": secondary_runtime,
-                "result": secondary_result,
-            }
-        if kind in TERTIARY_SCHEMA:
-            payload["tertiary"] = {"result": tertiary_result or {}}
-        return payload
 
     @classmethod
     def _sanitize_entries(cls, kind: str, payload: Any, allowed: Optional[FrozenSet[str]],
                           types: Dict[str, str], nested: Dict[str, FrozenSet[str]],
-                          display: FrozenSet[str], scope: str) -> Optional[Dict[str, Any]]:
+                          display: FrozenSet[str], scope: str,
+                          nested_types: Optional[Dict[str, Dict[str, str]]] = None) -> Optional[Dict[str, Any]]:
         """条目表通用执法(一级/二级共用一个实现, DRY): 非 dict/空表/未知 kind 返回 None — 小欧-2026-12-20;
         白名单外键、非条目、坏 name、值类型不符逐项剔除并记 error(不静默), 合法条目保留;
         嵌套子形状对条目 value 递归同执法; 恒建新 dict(列表浅拷)不改调用方入参。
@@ -870,12 +857,14 @@ class TaskHub:
                 continue
             sub_clean: Dict[str, Any] = {}
             bad = []
+            sub_types = (nested_types or {}).get(field_key, {})
             for sub_key, sub_value in sub.items():
-                # latest_step.step 是步号int(三级嵌套唯一非str子字段, 放行int剔bool); 其余子字段恒str — 小欧-2026-12-21
-                if sub_key in sub_allowed and (
-                        isinstance(sub_value, str)
-                        or (sub_key == "step" and isinstance(sub_value, int)
-                            and not isinstance(sub_value, bool))):
+                # 嵌套子字段类型由 schema nested_types 派生(int 剔 bool/str/str? 可空); 未声明子字段按白名单外剔除 — 小欧-2026-12-21
+                _spec = sub_types.get(sub_key)
+                _ok = (_spec == "int" and isinstance(sub_value, int) and not isinstance(sub_value, bool)) or \
+                    (_spec == "str" and isinstance(sub_value, str)) or \
+                    (_spec == "str?" and (sub_value is None or isinstance(sub_value, str)))
+                if sub_key in sub_allowed and _ok:
                     sub_clean[sub_key] = sub_value
                 else:
                     bad.append(sub_key)
@@ -891,7 +880,7 @@ class TaskHub:
         """一级运行遥测执法(delegate 现行 status+llm_call_count) — 小欧-2026-12-20。"""
         return cls._sanitize_entries(
             kind, payload, RUNTIME_PAYLOAD_KEYS.get(kind), RUNTIME_PAYLOAD_TYPES.get(kind, {}),
-            NESTED_RUNTIME_KEYS.get(kind, {}), RUNTIME_DISPLAY_KEYS.get(kind, frozenset()), "runtime")
+            {}, RUNTIME_DISPLAY_KEYS.get(kind, frozenset()), "runtime")
 
     @classmethod
     def _sanitize_secondary_runtime(cls, kind: str, payload: Any) -> Optional[Dict[str, Any]]:
@@ -899,7 +888,8 @@ class TaskHub:
         return cls._sanitize_entries(
             kind, payload, SECONDARY_RUNTIME_KEYS.get(kind),
             SECONDARY_PAYLOAD_TYPES.get(kind, {}), SECONDARY_NESTED_KEYS.get(kind, {}),
-            SECONDARY_DISPLAY_KEYS.get(kind, frozenset()), "secondary.runtime")
+            SECONDARY_DISPLAY_KEYS.get(kind, frozenset()), "secondary.runtime",
+            SECONDARY_NESTED_TYPES.get(kind, {}))
 
     @classmethod
     def _sanitize_secondary_result(cls, kind: str, payload: Any) -> Dict[str, Any]:
@@ -918,7 +908,8 @@ class TaskHub:
         return cls._sanitize_entries(
             kind, payload, TERTIARY_RUNTIME_KEYS.get(kind),
             TERTIARY_PAYLOAD_TYPES.get(kind, {}), TERTIARY_NESTED_KEYS.get(kind, {}),
-            TERTIARY_DISPLAY_KEYS.get(kind, frozenset()), "tertiary.runtime")
+            TERTIARY_DISPLAY_KEYS.get(kind, frozenset()), "tertiary.runtime",
+            TERTIARY_NESTED_TYPES.get(kind, {}))
 
     @classmethod
     def _sanitize_tertiary_result(cls, kind: str, payload: Any) -> Dict[str, Any]:
@@ -943,7 +934,8 @@ class TaskHub:
                 and not isinstance(step_entry.get("value"), bool):
             out["step_count"] = {"value": step_entry["value"]}
         if isinstance(summary_value, str) and summary_value:
-            out["final_summary"] = payload_field("终态小结", summary_value)
+            _nm = (TERTIARY_SCHEMA.get(kind, {}).get("final_summary") or {}).get("name") or "终态小结"
+            out["final_summary"] = payload_field(_nm, summary_value)
         return out
 
     def _runtime_state(self, rec: TaskRecord) -> Dict[str, Any]:
@@ -1048,6 +1040,12 @@ class TaskHub:
             logger.warning(f"[TaskHub] describe 治理故障: {task_key} {exc!r}")
             return None
 
+    def secondary_result_of(self, task_key: str) -> Dict[str, Any]:
+        """单条二级终态结果条目表副本(供 /result 并入 payload.secondary.result; 与 tertiary_result_of 对称窄口) — 小欧-2026-12-21。"""
+        with self._lock:
+            rec = self._records.get(task_key)
+            return {k: dict(v) for k, v in rec.secondary_result.items()} if rec is not None else {}
+
     def tertiary_result_of(self, task_key: str) -> Dict[str, Any]:
         """单条三级终态结果条目表副本(供 /result 并入 payload.tertiary.result; 无台账/无三级为空表) — 小欧-2026-12-21。"""
         with self._lock:
@@ -1151,8 +1149,8 @@ class TaskHub:
         return {
             "kind": rec.kind, "task_id": rec.local_id, "owner_task_id": rec.owner_task_id,
             "state": state, "reason": reason, "finished_at_iso": rec.finished_at_iso or "",
-            "payload": self._ended_payload(
-                rec.kind, result=dict(rec.result), runtime=rec.runtime_payload,
+            "payload": self._payload_slots(
+                rec.kind, result=dict(rec.result), runtime=rec.runtime_payload, terminal=True,
                 secondary_runtime=rec.secondary_runtime,
                 secondary_result=dict(rec.secondary_result),
                 tertiary_result=dict(rec.tertiary_result)),

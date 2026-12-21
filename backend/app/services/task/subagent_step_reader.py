@@ -123,7 +123,7 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
     链=尝试集: action(预览或 canonical)与 rejected(拦截/拒绝/超时)同纳入, 按
     (步号, 工具名) 有序去重——同一步预览先到、canonical 后到为执行子集、rejected
     补被拦截项, 去重后单计且顺序为尝试顺序; 与终态 build_tool_chain 同口径。
-    step_count 按落库谓词且(步号,类型)去重(与 GET 落库条数同口径), latest_step 只认落库步。
+    step_count 按落库谓词计数已处理落库步(与 GET 条数同口径, 每落库行计一次), latest_step 只认落库步 — 小欧-2026-12-21 修订。
     """
     try:
         if sub_agent is None:
@@ -134,13 +134,12 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
         cur.setdefault("chain", [])
         cur.setdefault("last", None)
         cur.setdefault("latest", None)
-        # persisted_seen: 落库口径去重集(步号,类型) — 与 GET 落库条数同口径(预览/canonical 同键只计一次) — 小欧-2026-12-21
-        cur.setdefault("persisted_seen", set())
+        # persisted_count: 落库口径计数(已处理落库步数, 与 GET 条数同口径; 同(步号,类型)多行各计一次) — 小欧-2026-12-21
+        cur.setdefault("persisted_count", 0)
         steps = getattr(sub_agent, "steps", None) or []
         i = int(cur.get("i", 0))
         seen = cur["seen"]
         chain = cur["chain"]
-        persisted_seen = cur["persisted_seen"]
         while i < len(steps):
             step_dict = _as_step_dict(steps[i])
             i += 1
@@ -155,9 +154,7 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
             # 落库谓词单源(子链口径): 预览帧与 SSE-only 步不入计数/不入最新步, rejected 例外保留
             if (not step_dict.get("_live_only")
                     and is_persisted_step_type(stype, allow_rejected=True)):
-                pkey = (step_no, stype)
-                if pkey not in persisted_seen:
-                    persisted_seen.add(pkey)
+                cur["persisted_count"] = int(cur.get("persisted_count", 0)) + 1
                 tool = ""
                 tools = step_dict.get("tools")
                 if isinstance(tools, list) and tools and isinstance(tools[0], dict):
@@ -181,8 +178,8 @@ def sample_delegate_runtime(sub_agent, cursor: Optional[Dict[str, Any]] = None) 
             "tool_chain": field("工具链", chain),
             "current": field("当前动作", cur.get("last")),
             "status": plain(str(status)),
-            # 三级轻量增量同链产出(Hub三分区归tertiary.runtime): 步数=落库口径去重计数, 最新步与current同源 — 小欧-2026-12-21
-            "step_count": plain(len(persisted_seen)),
+            # 三级轻量增量同链产出(Hub三分区归tertiary.runtime): 步数=落库口径计数, 最新步与current同源 — 小欧-2026-12-21
+            "step_count": plain(int(cur.get("persisted_count", 0))),
             "latest_step": plain(cur.get("latest")),
         }
         return payload
