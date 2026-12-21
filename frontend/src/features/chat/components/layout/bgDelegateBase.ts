@@ -12,7 +12,10 @@
  * @author 小欧
  * @date 2026-12-20
  */
-import type { PillTipRow, PillTipSection } from '@/components/Layout/PillTip';
+import type {
+  PillCardRow,
+  PillCardSection,
+} from '@/components/Layout/PillCard';
 import { delegateSecondarySection } from './bgDelegateSecondary';
 import { delegateTertiarySection } from './bgDelegateTertiary';
 import type { BgTaskView } from '@/features/chat/streams/bgTasksStore';
@@ -32,7 +35,7 @@ const DELEGATE_STATUS_LABEL: Record<string, string> = {
 
 /** delegate 子任务状态独立行: 状态行只显外层状态, 子任务状态单独成行带语义色;
  *  与外层 state 一致时不显(避免重复)。旧"只附状态行尾"口径(2026-12-13)经北京老陈裁定全量整改推翻 — 小欧-2026-12-20 */
-export function delegateStatusRow(task: BgTaskView): PillTipRow | null {
+export function delegateStatusRow(task: BgTaskView): PillCardRow | null {
   const raw =
     task.kind === 'delegate' &&
     typeof task.delegateStatus === 'string' &&
@@ -42,7 +45,7 @@ export function delegateStatusRow(task: BgTaskView): PillTipRow | null {
       : '';
   if (!raw) return null;
   // 语义色与状态点同语言: 失败红/完成绿/进行类蓝, 中性态(空闲/暂停/取消)不上色
-  const tone: PillTipRow['tone'] =
+  const tone: PillCardRow['tone'] =
     raw === 'failed'
       ? 'error'
       : raw === 'completed'
@@ -54,7 +57,7 @@ export function delegateStatusRow(task: BgTaskView): PillTipRow | null {
 }
 
 /** delegate LLM轮数行(base 一级): 行名优先一级 runtime 条目的 name, 无轮数不显 — 小欧-2026-12-20 */
-export function delegateLlmRow(task: BgTaskView): PillTipRow | null {
+export function delegateLlmRow(task: BgTaskView): PillCardRow | null {
   if (task.kind !== 'delegate' || typeof task.llmCallCount !== 'number')
     return null;
   return {
@@ -64,14 +67,14 @@ export function delegateLlmRow(task: BgTaskView): PillTipRow | null {
 }
 
 /** delegate 二级/三级分区组装: 空分区不渲染 */
-export function delegateBaseSections(task: BgTaskView): PillTipSection[] {
+export function delegateBaseSections(task: BgTaskView): PillCardSection[] {
   return [delegateSecondarySection(task), delegateTertiarySection(task)].filter(
-    (s): s is PillTipSection => s != null
+    (s): s is PillCardSection => s != null
   );
 }
 
-/** delegate 终态输出结果行: 一句话结论全文(不截断, 由 PillTip foldable 折叠可展开) */
-export function delegateOutputRow(task: BgTaskView): PillTipRow {
+/** delegate 终态输出结果行: 一句话结论全文(不截断, 由 PillCard foldable 折叠可展开) */
+export function delegateOutputRow(task: BgTaskView): PillCardRow {
   const summary = entryValue(task.result, 'summary');
   const full =
     typeof summary === 'string' && summary ? summary : '（无结果摘要）';

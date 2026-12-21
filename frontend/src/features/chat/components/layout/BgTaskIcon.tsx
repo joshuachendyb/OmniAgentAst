@@ -6,7 +6,7 @@
 // 编辑历史: 2026-12-12 小欧 - 终态判定改用 bgTasksStore 单源 BG_TERMINAL(删本地副本); 图标组件依赖改本目录相对路径(组件已归位 layout) — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 状态色改用 streams/bgTaskState 单源(与浮层/工具行同口径); 新增 paused 分支: 中性灰静态、不脉冲、aria 报已暂停, 不再按运行中 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改: 触屏 pointerup 切换浮层/定位先关浮层/终态 aria 报成败与任务名/取消减号角标区别于 paused/色块走 PILL 深档与 ACCENT_ORANGE 达对比/脉冲 scale1.6/终态退订秒拍 — 小欧-2026-12-12
-// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 失联口径收口 isEffectiveStale(暂停/终态不算失联); 阶段着色抽 resolvePhaseColor 纯函数; 终态文案改引 BG_STATE_LABEL 单源(与浮层/工具行一致, 删本地副本); 删 void tick 哑表达式与 tooltip 哑值; 删 pointerup 切换(交互归 PillShell 统一模型) — 小欧-2026-12-12
+// 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 失联口径收口 isEffectiveStale(暂停/终态不算失联); 阶段着色抽 resolvePhaseColor 纯函数; 终态文案改引 BG_STATE_LABEL 单源(与浮层/工具行一致, 删本地副本); 删 void tick 哑表达式与 tooltip 哑值; 删 pointerup 切换(交互归 PillTrigger 统一模型) — 小欧-2026-12-12
 // 编辑历史: 2026-12-16 小欧 - 无障碍文案的 label 经 entriesText 拼接
 // 编辑历史: 2026-12-17 小欧 - 秒拍改档位驱动(useFreshnessTier): 档变才 setState, N 图标不再每秒全量重渲, 暂停/失联/终态直接退订; 失联计时锚点回落 startedAt(与 sweepStale 同口径, 无首拍心跳不再恒显最新鲜); critical 预警改 WARNING 蓝紫、stale 经 tone 单源 ORANGE_RED(与浮层 alert 同色), 两档不再撞色; ICON_CSS 增 bg-icon-exit 淡出动画类(供工具栏终态移除退场) — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 会审整改L4: 新鲜度档位收敛为两档(删 aging 档)——原三档中 aging(0.5~0.85)与 fresh 同色 INFO 视觉无差异属设计冗余, 删档后三级视觉序列不变: 蓝(健康)→蓝紫 WARNING(迟滞预警)→橘红(stale 失联确诊) — 小欧-2026-12-17
@@ -16,6 +16,7 @@
 // 编辑历史: 2026-12-17 小欧 - 修正档位重算调用名 tierOf→freshTierOf(单源函数名), 恢复类型检查 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 三堂会审整改 P1/P3/P4: 删本地 FreshTier 类型改引 BgFreshTier 单源; 秒拍机制改订阅 bgTaskState.subscribeFreshTick 共享单源(与工具栏序号角标同拍同相); aria 摘要 80 字改引 ARIA_SUMMARY_MAX 单源 — 小欧-2026-12-17
 // 编辑历史: 2026-12-18 小欧 - 浮层组件改名引用同步 BgHoverPopover → BgBasePopover(按级命名与二级/三级对应) — 小欧-2026-12-18
+// 编辑历史: 2026-12-21 小欧 - 按kind分宽: delegate浮层根宽放宽一档(PILL_CARD_DELEGATE_ROOT_MAX_W), 方位余量阈值与popover根宽同步按kind取 — 小欧-2026-12-21
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -35,8 +36,11 @@ import {
   MinusCircleFilled,
 } from '@ant-design/icons';
 
-import { PillShell } from '@/components/Layout/PillShell';
-import { PILL_TIP_ROOT_MAX_W } from '@/components/Layout/PillTip'; // 2026-12-17 小强 - 浮层最大宽单源, 方位按实际余量选
+import { PillTrigger } from '@/components/Layout/PillTrigger';
+import {
+  PILL_CARD_DELEGATE_ROOT_MAX_W,
+  PILL_CARD_ROOT_MAX_W,
+} from '@/components/Layout/PillCard'; // 浮层根宽单源(按kind分宽), 方位按实际余量选 — 小欧-2026-12-21
 import {
   BgTaskKindIcon,
   BG_TASK_BADGE_BOX,
@@ -147,7 +151,11 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   // 疑似失联: 通道健康下心跳缺失 K 拍(store 判定); 停脉冲, 橘红告警。口径唯一 isEffectiveStale(暂停/终态不算) — 小欧 2026-12-12
   const stale = isEffectiveStale(task.state, task.stale);
 
-  // 浮层方位: 向左展开需图标右缘到视口左缘容得下浮层上限宽; 不足则向右展开, 极窄屏由 antd autoAdjust 兜底 — 小强-2026-12-17
+  // 浮层方位: 向左展开需图标右缘到视口左缘容得下浮层上限宽(按kind分宽取根宽); 不足则向右展开, 极窄屏由 antd autoAdjust 兜底 — 小强-2026-12-17
+  const rootMaxW =
+    task.kind === 'delegate'
+      ? PILL_CARD_DELEGATE_ROOT_MAX_W
+      : PILL_CARD_ROOT_MAX_W;
   const [placement, setPlacement] = useState<'bottomLeft' | 'bottomRight'>(
     'bottomRight'
   );
@@ -157,9 +165,9 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       `[data-testid="bg-task-icon"][data-task-key="${CSS.escape(task.taskKey)}"]`
     );
     if (!icon) return;
-    const fitsLeft = icon.getBoundingClientRect().right >= PILL_TIP_ROOT_MAX_W;
+    const fitsLeft = icon.getBoundingClientRect().right >= rootMaxW;
     setPlacement(fitsLeft ? 'bottomRight' : 'bottomLeft');
-  }, [open, task.taskKey]);
+  }, [open, task.taskKey, rootMaxW]);
 
   useEffect(() => {
     injectIconStyle();
@@ -251,7 +259,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
   };
 
   return (
-    <PillShell
+    <PillTrigger
       role="button"
       ariaLabel={
         isTerminal
@@ -268,6 +276,7 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         open,
         onOpenChange,
         placement, // 按图标到视口左缘余量动态选向(默认右锚向左展开), 见上方 useState/useLayoutEffect — 小强-2026-12-17
+        rootMaxW, // 按kind分宽根宽(delegate放宽一档), 与方位阈值同源 — 小欧-2026-12-21
         content: (
           <BgBasePopover
             task={task}
@@ -328,6 +337,6 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
         )}
         {terminalBadge}
       </span>
-    </PillShell>
+    </PillTrigger>
   );
 };

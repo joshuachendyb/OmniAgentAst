@@ -10,7 +10,10 @@
  * @author 小欧
  * @date 2026-12-20
  */
-import type { PillTipRow, PillTipSection } from '@/components/Layout/PillTip';
+import type {
+  PillCardRow,
+  PillCardSection,
+} from '@/components/Layout/PillCard';
 import {
   BG_TERMINAL,
   type BgTaskView,
@@ -19,10 +22,12 @@ import { entryName, entryValue } from '@/features/chat/streams/bgTaskState'; // 
 import { formatBytes } from '@/utils/format'; // 输出字节复用公用函数(裸数→人类可读)
 
 /** shell 命令明细分区: 心跳/拉取/终态采样三路 payload 同口径读 runtimePayload 条目表(判别键 tail) */
-export function shellBaseSection(task: BgTaskView): PillTipSection | undefined {
+export function shellBaseSection(
+  task: BgTaskView
+): PillCardSection | undefined {
   const rp = task.runtimePayload;
   const st = rp && 'tail' in rp ? rp : null;
-  const rows: PillTipRow[] = [];
+  const rows: PillCardRow[] = [];
   if (st) {
     // 行标签读后端条目 name 单源(前端零硬编码)
     const bytes = entryValue(st, 'output_bytes');
@@ -52,7 +57,7 @@ export function shellBaseSection(task: BgTaskView): PillTipSection | undefined {
 }
 
 /** shell 终态输出结果行: 取 outfile 所在目录 */
-export function shellOutputRow(task: BgTaskView): PillTipRow {
+export function shellOutputRow(task: BgTaskView): PillCardRow {
   const ref = entryValue(task.result, 'ref');
   const dir = typeof ref === 'string' ? ref.replace(/[\\/][^\\/]*$/, '') : '';
   return { label: '输出结果', value: dir || '—', mono: !!dir };

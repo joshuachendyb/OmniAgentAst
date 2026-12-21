@@ -16,8 +16,8 @@ import { Badge } from 'antd';
 
 import { useHitlPending } from '../../features/chat/streams/hitlPendingStore';
 import type { HitlPendingItem } from '../../features/chat/streams/hitlPendingStore';
-import { PillTip, type PillTipRow } from './PillTip';
-import { PillShell } from './PillShell';
+import { PillCard, type PillCardRow } from './PillCard';
+import { PillTrigger } from './PillTrigger';
 
 interface HitlPendingPillProps {
   /** 点击某一项：跳转到该会话（由壳层提供导航，组件本身不碰 Router） */
@@ -51,7 +51,7 @@ const HitlPendingPill: React.FC<HitlPendingPillProps> = ({
 
   if (items.length === 0) return null; // 无待处理项不占位（与 HeaderWaitClock 同思路）
 
-  const rows: PillTipRow[] = items.map((i, idx) => {
+  const rows: PillCardRow[] = items.map((i, idx) => {
     const confirmPath = i.path ? pathShort(i.path) : '';
     const pathCount = i.paths?.length ?? 0; // 2026-12-13 小欧 - 去非空断言, 长度只取一次 (仓内禁 !) — 小欧-2026-12-13
     const pathNote = confirmPath && pathCount > 1 ? ` 等 ${pathCount} 处` : '';
@@ -68,7 +68,7 @@ const HitlPendingPill: React.FC<HitlPendingPillProps> = ({
   });
 
   return (
-    <PillShell
+    <PillTrigger
       role="button"
       ariaLabel={`有 ${items.length} 项待处理，点击前往`}
       onClick={() => {
@@ -76,7 +76,7 @@ const HitlPendingPill: React.FC<HitlPendingPillProps> = ({
         if (first) onOpen(first);
       }}
       tooltip={
-        <PillTip
+        <PillCard
           tone="warn"
           title={`${items.length} 项待处理`}
           subtitle="点击前往对应会话处理"
@@ -89,7 +89,7 @@ const HitlPendingPill: React.FC<HitlPendingPillProps> = ({
       }
     >
       <Badge status="warning" text={`待处理 ${items.length}`} />
-    </PillShell>
+    </PillTrigger>
   );
 };
 

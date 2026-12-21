@@ -1,6 +1,6 @@
 // 2026-11-02 小欧 - 流状态浮层数据行唯一实现: 顶栏流状态灯与服务胶囊共用, 免两处各写一套口径 — 小欧-2026-11-02
 import type { StreamPulseView } from '../../features/chat/hooks/useStreamPulse';
-import type { PillTipRow } from './PillTip';
+import type { PillCardRow } from './PillCard';
 
 export const ageText = (sec: number | null): string =>
   sec === null ? '未收到' : `${sec} 秒前`;
@@ -9,7 +9,7 @@ export const ageText = (sec: number | null): string =>
 export const streamDataRows = (
   view: StreamPulseView,
   group?: string
-): PillTipRow[] => [
+): PillCardRow[] => [
   {
     label: '业务帧',
     value: ageText(view.bizAgeSec),

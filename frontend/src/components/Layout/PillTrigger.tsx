@@ -1,5 +1,5 @@
 /**
- * PillShell - 顶栏胶囊外壳: Tooltip 白卡片 + 悬停底色 + 容器 span(role/aria-label/光标)。
+ * PillTrigger - 顶栏胶囊触发器: 悬停底色 + 容器 span(role/aria-label/光标) + Tooltip/Popover 挂载与开合时机。
  * 三胶囊(配置/服务/流状态)只传内容与外层语义, 浮层版式与悬停交互在此一处定义。
  *
  * @author 小欧
@@ -16,6 +16,9 @@
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二(交互模型统一): 悬停仅对鼠标指针生效(触屏不再被 hover 模拟与 focus 双重开合); 点击切换与点外关闭交 antd click trigger; 悬停延迟/移出延迟自管并可在进入浮层时取消; 删无调用方的 placement 与 onPointerUp(props YAGNI); tooltip 改可选(删哑值) — 小欧-2026-12-12
 // 编辑历史: 2026-12-17 小强 - 浮层弹出方向随锚点方位(可选 placement, 缺省 bottomLeft); dense 命中盒补 XS 内边距(32px) — 小强-2026-12-17
 // 编辑历史: 2026-12-17 小强 - 会审整改L3: dense 内边距抽 PILL_DENSE_PADDING 常量(工具栏据此单源派生图标条预留高度), 修正 dense 注释(非"去内边距") — 小强-2026-12-17
+// 编辑历史: 2026-12-21 小欧 - 高级UI整改: 交互式浮层触发器补显式键盘焦点环(focus显式描边/blur清除, 不依赖全局默认样式) — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - 按kind分宽: popover分支增rootMaxW可选覆盖(缺省PILL_CARD_ROOT_MAX_W), delegate宽浮层根宽放宽 — 小欧-2026-12-21
+// 编辑历史: 2026-12-21 小欧 - 正名更名(北京老陈定案): PillShell→PillTrigger(Shell与shell任务撞名混淆, 正名为触发器职责), 行为零变化 — 小欧-2026-12-21
 import React, {
   useEffect,
   useRef,
@@ -31,7 +34,7 @@ import {
   BorderWidth,
   FontSize,
 } from '../../utils/stepStyles';
-import { PILL_TIP_ROOT_MAX_W } from './PillTip';
+import { PILL_CARD_ROOT_MAX_W } from './PillCard';
 
 /** 紧凑胶囊内边距: 图标 24 + 2×XS = 32px 命中盒(图标本体不缩) — 小强-2026-12-17 */
 export const PILL_DENSE_PADDING = Spacing.XS;
@@ -40,7 +43,7 @@ export const PILL_DENSE_PADDING = Spacing.XS;
 const TOOLTIP_PROPS: Pick<TooltipProps, 'color' | 'styles'> = {
   color: Colors.BG.PRIMARY,
   styles: {
-    root: { maxWidth: PILL_TIP_ROOT_MAX_W },
+    root: { maxWidth: PILL_CARD_ROOT_MAX_W },
     body: {
       padding: `${Spacing.MD}px ${Spacing.LG}px`,
       border: `${BorderWidth.THIN}px solid ${Colors.BORDER.VERTICAL}`,
@@ -70,10 +73,10 @@ const SHELL_STYLE: CSSProperties = {
   transition: 'background 0.2s',
 };
 
-interface PillShellProps {
+interface PillTriggerProps {
   role: 'button' | 'img';
   ariaLabel: string;
-  /** 浮层内容(PillTip); 交互式浮层分支可省 */
+  /** 浮层内容(PillCard); 交互式浮层分支可省 */
   tooltip?: ReactNode;
   /** 点击行为; 缺省=纯展示胶囊, 光标 help */
   onClick?: () => void;
@@ -96,11 +99,13 @@ interface PillShellProps {
     onOpenChange?: (open: boolean) => void;
     /** 弹出方位: 缺省 bottomLeft; 右侧锚定的图标群传 bottomRight 防出界 — 小强-2026-12-17 */
     placement?: 'bottomLeft' | 'bottomRight';
+    /** 浮层根宽上限覆盖(缺省PILL_CARD_ROOT_MAX_W): 长文本浮层(delegate)放宽一档 — 小欧-2026-12-21 */
+    rootMaxW?: number;
   };
   children: ReactNode;
 }
 
-export const PillShell: React.FC<PillShellProps> = ({
+export const PillTrigger: React.FC<PillTriggerProps> = ({
   role,
   ariaLabel,
   tooltip,
@@ -162,6 +167,14 @@ export const PillShell: React.FC<PillShellProps> = ({
         padding: dense ? `${PILL_DENSE_PADDING}px` : SHELL_STYLE.padding, // dense: XS 内边距扩命中盒至 32px(图标本体仍 24px) — 小强-2026-12-17
         cursor: busy ? 'default' : onClick || popover ? 'pointer' : 'help',
       }}
+      onFocus={(e) => {
+        if (!popover) return;
+        e.currentTarget.style.outline = `2px solid ${Colors.INFO}`;
+        e.currentTarget.style.outlineOffset = '1px';
+      }}
+      onBlur={(e) => {
+        e.currentTarget.style.outline = 'none';
+      }}
       onPointerEnter={(e) => {
         if (!busy) e.currentTarget.style.background = HOVER_BG;
         if (popover && e.pointerType === 'mouse') scheduleHoverOpen();
@@ -193,7 +206,7 @@ export const PillShell: React.FC<PillShellProps> = ({
         placement={popover.placement ?? 'bottomLeft'}
         color={Colors.BG.PRIMARY}
         styles={{
-          root: { maxWidth: PILL_TIP_ROOT_MAX_W },
+          root: { maxWidth: popover.rootMaxW ?? PILL_CARD_ROOT_MAX_W },
           body: {
             padding: `${Spacing.MD}px ${Spacing.LG}px`,
             border: `${BorderWidth.THIN}px solid ${Colors.BORDER.VERTICAL}`,

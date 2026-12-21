@@ -7,17 +7,17 @@
  */
 // 编辑历史: 2026-11-02 小欧 - 三级可用性重设计(北京老陈令): 绿/黄/红分级承接后端status字段实装,
 //   挂载自动检测+Tooltip明细+去设置出路, 语义=可发消息而非文件校验通过 - 小欧-2026-11-02
-// 编辑历史: 2026-11-02 小欧 - Tip 视觉重做: 改共用 PillTip 骨架(状态点/标题/分隔线/对齐键值/明细/动作), 删内联堆叠 — 小欧-2026-11-02
+// 编辑历史: 2026-11-02 小欧 - Tip 视觉重做: 改共用 PillCard 骨架(状态点/标题/分隔线/对齐键值/明细/动作), 删内联堆叠 — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 浮层改白卡片(color+styles.body)并删指向不存在id的aria-describedby死属性 — 小欧-2026-11-02
-// 编辑历史: 2026-11-03 小欧 - 收口: 浮层卡片/容器栅格/hover 交 PillShell, 删本文件 HOVER_BG 与根宽重算 — 小欧-2026-11-03
-// 编辑历史: 2026-11-03 小欧 - 字号归 PillShell 统一定(12), 本文件文字只留语义色 — 小欧-2026-11-03
+// 编辑历史: 2026-11-03 小欧 - 收口: 浮层卡片/容器栅格/hover 交 PillTrigger, 删本文件 HOVER_BG 与根宽重算 — 小欧-2026-11-03
+// 编辑历史: 2026-11-03 小欧 - 字号归 PillTrigger 统一定(12), 本文件文字只留语义色 — 小欧-2026-11-03
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from 'antd';
 import type { BadgeProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../contexts/AppContext';
-import { PillTip } from './PillTip';
-import { PillShell } from './PillShell';
+import { PillCard } from './PillCard';
+import { PillTrigger } from './PillTrigger';
 import { Colors } from '../../utils/stepStyles';
 import type { ValidateResponse } from '../../services/api/chat.api';
 
@@ -138,13 +138,13 @@ const ConfigStatusPill: React.FC = () => {
           : [];
 
   return (
-    <PillShell
+    <PillTrigger
       role="button"
       ariaLabel="模型配置状态"
       onClick={handleCheck}
       busy={checking}
       tooltip={
-        <PillTip
+        <PillCard
           tone={TONE_OF[state.kind]}
           title={state.text}
           subtitle={state.main}
@@ -168,7 +168,7 @@ const ConfigStatusPill: React.FC = () => {
         status={state.badge}
         text={<span style={{ color: state.color }}>{state.text}</span>}
       />
-    </PillShell>
+    </PillTrigger>
   );
 };
 

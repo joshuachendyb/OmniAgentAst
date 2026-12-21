@@ -8,7 +8,7 @@
 // 编辑历史: 2026-12-12 小欧 - 图标区改为向左填满: 工具栏占满可用宽, 图标自左向右排满再横向滚动, 新建会话按钮固定不缩 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - 方向纠正(北京老陈令): 图标锚定新建会话按钮左侧向左填充(首图标 marginLeft:auto 贴靠按钮, 超宽左滚), 非从左边起排 — 小欧-2026-12-12
 // 编辑历史: 2026-12-12 小欧 - UI 审查整改取二: 同 kind 序号改一趟遍历预计算(原逐图标 slice+filter 为 O(n²)) — 小欧-2026-12-12
-// 编辑历史: 2026-12-13 小欧 - 图标上下不居中根治(北京老陈令): 包图标 span 加 display:flex+alignItems:center, 让 PillShell 脱离行盒基线排布(inline-flex 按基线坐进父行盒, svg descent 使图标偏上)改走 flex 居中; 历次改内层 svg 不治本 — 小欧-2026-12-13
+// 编辑历史: 2026-12-13 小欧 - 图标上下不居中根治(北京老陈令): 包图标 span 加 display:flex+alignItems:center, 让 PillTrigger 脱离行盒基线排布(inline-flex 按基线坐进父行盒, svg descent 使图标偏上)改走 flex 居中; 历次改内层 svg 不治本 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 新建会话按钮钉死最右(北京老陈令: 图标只准在按钮左侧向左生长, 按钮必须最右侧纹丝不动): 按钮加 marginLeft:auto 自身靠右, 不再借图标区 flex:1 顶着(无任务时图标区不渲染按钮即漂左) — 小欧-2026-12-13
 // 编辑历史: 2026-12-17 小欧 - 图标序列统一 startedAt 降序(终态瞬间不换位/序号不跳号); 终态移除 350ms 原位淡出退场(bg-icon-exit); 图标区可滚动时两端渐隐提示; 序号角标色改单源 bgTaskBadgeColor 随状态分档 — 小欧-2026-12-17
 // 编辑历史: 2026-12-17 小欧 - 会审整改M1/M2/L1/L2: 退场清理定时器独立依赖[exiting](原挂[tasks]被并发变化取消致 exiting 项 DOM 永久残留); 序号角标失联口径收口 isEffectiveStale(终态+stale 残留不再误显失联橘红, 与图标本体同色); 退场项改纯视觉快照(aria-hidden 灰化块, 键盘/读屏不可达); edgeFade 随 renderItems 增减重校验 — 小欧-2026-12-17
@@ -35,7 +35,7 @@ import {
   BG_TASK_BADGE_BOX,
   BG_TASK_ICON_BOX,
 } from './layout/BgTaskKindIcon';
-import { PILL_DENSE_PADDING } from '@/components/Layout/PillShell'; // 2026-12-17 小强 - dense 命中盒内边距单源
+import { PILL_DENSE_PADDING } from '@/components/Layout/PillTrigger'; // 2026-12-17 小强 - dense 命中盒内边距单源
 import {
   BG_TERMINAL,
   DEFAULT_HEARTBEAT_INTERVAL_S,
@@ -261,7 +261,7 @@ const ChatToolbar: React.FC<ChatToolbarProps> = ({
                 style={{
                   position: 'relative',
                   flexShrink: 0,
-                  // 2026-12-13 小欧 - display:flex 让 PillShell 脱离行盒基线排布改走 alignItems:center 居中 (根因: PillShell inline-flex 按基线进父行盒, svg descent 使图标视觉偏上; 历次改内层无效 — 北京老陈令) — 小欧-2026-12-13
+                  // 2026-12-13 小欧 - display:flex 让 PillTrigger 脱离行盒基线排布改走 alignItems:center 居中 (根因: PillTrigger inline-flex 按基线进父行盒, svg descent 使图标视觉偏上; 历次改内层无效 — 北京老陈令) — 小欧-2026-12-13
                   display: 'flex',
                   alignItems: 'center',
                   // 首图标自动左距: 图标群贴靠右侧新建会话按钮向左填充 — 小欧 2026-12-12

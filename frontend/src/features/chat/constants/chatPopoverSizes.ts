@@ -4,6 +4,7 @@
 // 编辑历史: 2026-12-19 小欧 - 新增 FILE_DRAWER_NAV_W(120): 附件抽屉左栏宽由 176 收窄(标签实际需 ~96px) — 小欧-2026-12-19
 // 编辑历史: 2026-12-19 小欧 - 档位收口: 删 T600(五档在用)、QUESTION_CARD_W 直写 520 与 HITL 同宽脱档、删 PARAMS_PANEL_MIN_W/MAX_W 两字段(参数浮层宽改直读 CHAT_TIER.T400/T700) — 小欧-2026-12-19
 // 编辑历史: 2026-12-19 小欧 - FILE_DRAWER_NAV_W 回退 189→120(维持上午收窄口径): 截断问题不靠加宽, 合集名/收藏行保留 title 全文兜底; 行结构改造(计数/下拉悬停显形)待定后再动 — 小欧-2026-12-19
+// 编辑历史: 2026-12-21 小欧 - 高级UI整改: 删BG_TASK_MAX_W(浮层根宽改单源PILL_CARD_ROOT_MAX_W, 消360/346/320三源不一致) — 小欧-2026-12-21
 /**
  * 会话页浮层/面板尺寸常量 —— 本页所有 popover/drawer/面板的宽高集中于此, 禁止各组件再写裸数字或局部常量。
  * 宽度按 CHAT_TIER 五档归拢(见下), 高度字段保持收集前原值; 最小宽下限(260)为例外不进档。
@@ -30,8 +31,6 @@ export const CHAT_POPOVER = {
   CONTEXT_CARD_W: CHAT_TIER.T500,
   /** 问询面板宽 520 直写(与 HITLModalShell.MODAL_WIDTH 同宽定案, 脱档例外, 改宽须双改) */
   QUESTION_CARD_W: 520,
-  /** 后台任务详情浮层最大宽(300档; 原 320) */
-  BG_TASK_MAX_W: CHAT_TIER.T300,
   /** 后台任务详情浮层最大高(原 BgBasePopover min(70vh,520px)) */
   BG_TASK_MAX_H_VH: 70,
   BG_TASK_MAX_H_PX: 520,

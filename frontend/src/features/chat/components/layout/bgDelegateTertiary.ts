@@ -10,12 +10,12 @@
  * @author 小欧
  * @date 2026-12-16
  */
-import type { PillTipSection } from '@/components/Layout/PillTip';
+import type { PillCardSection } from '@/components/Layout/PillCard';
 import type { BgTaskView } from '@/features/chat/streams/bgTasksStore';
 
 /** delegate 三级分区: 当前无三级数据, 后续在此按 task 组装 — 小欧-2026-12-16 */
 export function delegateTertiarySection(
   _task: BgTaskView
-): PillTipSection | undefined {
+): PillCardSection | undefined {
   return undefined;
 }

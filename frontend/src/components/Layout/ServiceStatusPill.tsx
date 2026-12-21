@@ -1,7 +1,7 @@
 /** ServiceStatusPill - 顶栏后端存活胶囊: /health 三级(绿正常/黄缓慢/红离线), 挂载自检+点击重检。 @author 小欧 @date 2026-11-02 */
 // 编辑历史: 2026-11-02 小欧 - 新建: 服务状态与配置状态分立(北京老陈令); 黄态=响应缓慢(端口在监听但服务僵死的早期体征), 不查DB — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - Tooltip 全量常显(北京老陈定案): 耗时/本机地址/访问地址/请求前缀/连接方式/PID 逐行 — 小欧-2026-11-02
-// 编辑历史: 2026-11-02 小欧 - Tip 视觉重做: 改共用 PillTip 骨架(状态点/标题/分隔线/对齐键值/明细), 地址走等宽可选中 — 小欧-2026-11-02
+// 编辑历史: 2026-11-02 小欧 - Tip 视觉重做: 改共用 PillCard 骨架(状态点/标题/分隔线/对齐键值/明细), 地址走等宽可选中 — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 浮层改白卡片(color+styles.body), 键值行序=本机/访问/前缀/连接/耗时/进程 — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 打开Tip即静默重检: 挂载快照会被后端重启/字段变更拖旧(空值误判), 静默重检不翻检测中态免闪烁 — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 耗时改 时:分:秒.毫秒 渲染(31ms→00:00:00.031), Tip 耗时行与缓慢态结论同格式 — 小欧-2026-11-02
@@ -9,15 +9,15 @@
 // 编辑历史: 2026-11-02 小欧 - 存活时长并入进程行改人话(7分34秒)+三组分口径, 消除"耗时/运行时长"像重复指标 — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 探活耗时与事件循环并成一行"响应": 常态只给正常, 异常才给 往返·循环 数字(兼定位卡在链路还是循环) — 小欧-2026-11-02
 // 编辑历史: 2026-11-02 小欧 - 响应行单位定案毫秒(1820 ms): 时钟格式易被误读成"服务器运作时长"; 离线文案改吃 PROBE_TIMEOUT_MS 免字面量漂移 — 小欧-2026-11-02
-// 编辑历史: 2026-11-03 小欧 - 收口: 浮层卡片/容器栅格/hover 交 PillShell, 删本文件 HOVER_BG 与根宽别名 — 小欧-2026-11-03
+// 编辑历史: 2026-11-03 小欧 - 收口: 浮层卡片/容器栅格/hover 交 PillTrigger, 删本文件 HOVER_BG 与根宽别名 — 小欧-2026-11-03
 // 编辑历史: 2026-11-03 小欧 - 删浮层「SSE 流」组: 与流状态胶囊浮层同源同数据(重复), 服务浮层只答进程/链路 — 小欧-2026-11-03
-// 编辑历史: 2026-11-03 小欧 - 字号归 PillShell 统一定(12), 本文件文字只留语义色 — 小欧-2026-11-03
+// 编辑历史: 2026-11-03 小欧 - 字号归 PillTrigger 统一定(12), 本文件文字只留语义色 — 小欧-2026-11-03
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from 'antd';
 import type { BadgeProps } from 'antd';
 import { useApp } from '../../contexts/AppContext';
-import { PillTip, type PillTipRow } from './PillTip';
-import { PillShell } from './PillShell';
+import { PillCard, type PillCardRow } from './PillCard';
+import { PillTrigger } from './PillTrigger';
 import { Colors } from '../../utils/stepStyles';
 import { API_BASE_URL } from '../../services/api/client';
 import {
@@ -210,7 +210,7 @@ const ServiceStatusPill: React.FC = () => {
   //   响应行常态只给"正常", 数字只在异常时出现, 免假精确也免与存活时长混淆 — 小欧-2026-11-02
   //   2026-11-03 小欧 - 流状态组已删(与流状态胶囊浮层重复), 本浮层只答进程与链路 — 小欧-2026-11-03
   const responseView = deriveResponse(latencyMs, loopLagMs);
-  const rows: PillTipRow[] = [
+  const rows: PillCardRow[] = [
     { label: '本机', value: lanAddr || '未上报', mono: true, group: '地址' },
     { label: '访问', value: host || '未上报', mono: true },
     { label: '前缀', value: API_BASE_URL, mono: true },
@@ -236,7 +236,7 @@ const ServiceStatusPill: React.FC = () => {
   ];
 
   return (
-    <PillShell
+    <PillTrigger
       role="button"
       ariaLabel="后端服务状态"
       onClick={() => void runCheck(true)}
@@ -246,7 +246,7 @@ const ServiceStatusPill: React.FC = () => {
         if (open) void runCheck(false);
       }}
       tooltip={
-        <PillTip
+        <PillCard
           tone={TONE_OF[state.kind]}
           title={state.text}
           subtitle={state.main}
@@ -263,7 +263,7 @@ const ServiceStatusPill: React.FC = () => {
         status={state.badge}
         text={<span style={{ color: state.color }}>{state.text}</span>}
       />
-    </PillShell>
+    </PillTrigger>
   );
 };
 
