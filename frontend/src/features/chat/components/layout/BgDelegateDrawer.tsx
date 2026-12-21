@@ -7,6 +7,7 @@
 // 2026-12-21 小欧 - 打开期间自刷新节拍 DRAWER_REFRESH_MS=3s(独立于20s心跳, 增量索引查询, 在飞跳过, 终态停表) — 小欧-2026-12-21
 // 2026-12-21 小欧 - KISS全局整改: 父级key按refId重挂载灭切任务整类问题(删重置清表)、总数改state、水位成功后提交(失败不消费)、删loadedRefIdRef/loadedTick影子状态 — 小欧-2026-12-21
 // 2026-12-21 小欧 - 水位达标消费: step_count为采样已处理口径(落库在飞时高于库内), 拉取后total未达target不消费水位待下拍重试, 终态到强制对账拉取一次; 增量失败只显横幅不整表错误屏 — 小欧-2026-12-21
+// 2026-12-21 小欧 - 滚动容器自持: Drawer body 改 overflow hidden + flex 列, 滚动收敛到自包容器(ref 直取 + onScroll 直绑), 删全局 querySelector 找 .ant-drawer-body 与手工监听/清理, 多实例互不串扰; 重试按钮补 loading 反馈 — 小欧-2026-12-21
 /**
  * BgDelegateDrawer - delegate 三级信息弹窗(右侧500宽): 点击图标(有ref时)或浮层「详细过程」按钮打开。
  *
@@ -400,7 +401,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   const retryButton = refId ? (
     <button
       type="button"
-      onClick={() => void fetchSteps(refId)}
+      onClick={() => void fetchSteps(refId, undefined, true)} // 重试给 loading 反馈(整表错误屏下无内容可看, 需显进行中) — 小欧-2026-12-21
       style={{
         marginTop: Spacing.SM,
         padding: `${Spacing.XS}px ${Spacing.SM}px`,
@@ -463,7 +464,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
         </button>
       }
     >
-      {/* 自包滚动容器: ref 直取, onScroll 原生冒泡无需手工监听/清理; 多实例各自独立 — 小欧-2026-12-21 */}
+      {/* 自包滚动容器: ref 直取, onScroll 由 React 直绑本元素(非冒泡, 故不可依赖父级委托); 多实例各自独立 — 小欧-2026-12-21 */}
       <div
         ref={bodyRef}
         onScroll={onBodyScroll}
