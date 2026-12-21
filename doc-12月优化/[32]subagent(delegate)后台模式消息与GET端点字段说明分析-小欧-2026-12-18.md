@@ -1054,7 +1054,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 | `task_heartbeat` 帧 `payload.tertiary.runtime` | `{step_count, latest_step}` | **轻量增量**：弹窗实时追加的数据源；只是最近一步的投影，绝不携带全量 steps（体量大，会污染心跳通道） |
 | `task_ended` 帧 `payload.tertiary.result` | `{step_count, final_summary}` | 终态定稿，一次性写入；`task_ended` 的 `secondary` 槽集见 §7.2.3 唯一定义 |
 | `task_status_changed` 帧 | 不装 | `payload` 恒 `null`（§2.4） |
-| `GET /current`、`GET /result` | `tertiary.runtime`（终态记录另附 `result`） | 弹窗打开边沿的补帧，与心跳同一采样链（§4.3） |
+| `GET /current`、`GET /result` | `tertiary.runtime`；仅 `/result` 另附终态 `tertiary.result`（`/current` 两态都不带 result） | 弹窗打开边沿的补帧，与心跳同一采样链（§4.3） |
 | `GET /chat/execution/task/{task_id}/steps` | ✅ 全量明细唯一装载口 | 入参传 `sub_task_id`（即 `ref.id`），响应的 `steps` 数组即 §8.2.1 的落库步（§8.4），前端打开弹窗时拉一次存量、不订阅、不轮询 |
 
 
@@ -1069,7 +1069,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 |---|---|
 | `step_count` | 落库口径去重计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）且 `(步号, 类型)` 去重（预览与 canonical 同键只计一次），与 §8.4 GET 条数同口径；弹窗无「加载前一个数、加载后变小」跳变 |
 | `latest_step` | 游标 `last`（最近一个**落库**步骤的投影，SSE-only 步不刷新），在二级 `current` 的 `{type, tool, summary}` 上补 `step` 步号即成四键小对象 |
-| `result.step_count` / `result.final_summary` | `finish` 定稿：步数取游标终值，小结取收口步 `final` 的结论全文（与 `result.summary` 同源） |
+| `result.step_count` / `result.final_summary` | `finish`/取消收敛定稿：步数取最近成功采样快照的 `step_count` 条目值（落库口径计数；终采失败保留上次快照时可能落后一拍），小结取一级 `result.summary` 条目值（同源） |
 
 净化与 schema 执法同二级：`TERTIARY_SCHEMA[delegate]` 单源派生白名单（§1.6 第 4 项），`latest_step` 按 `nested` 声明递归净化，采样失败保留最近快照、从未成功为 `null`（§7.2.2 同口径）。
 
@@ -1078,21 +1078,23 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 #### 8.3.1 形态与数据流
 
 - **形态**：点击图标 → 右侧向左弹出 500px 窄 Drawer（北京老陈定案：必然500宽、无遮罩可边看边操作聊天区，盖过浮层），与 hover 浮层（一、二级）手势分离；键盘 Enter 仍开浮层，详细过程经浮层底栏「详细过程」按钮到达；弹窗内实时显示 subagent 的 step 过程。
-- **打开**：按 `tertiaryRef.provider` 分派读取口（`execution_steps` → §8.4），以 `tertiaryRef.id` 为入参拉一次存量 steps 渲染。
-- **实时**：之后随心跳 `tertiary.runtime.latest_step` 逐拍追加（按 `step` 步号去重守序；发现步号缺口时重拉一次存量补齐，不逐拍轮询）。
-- **终态**：`tertiary.result` 到达后钉顶显示累计步数与终态小结，停止追加。
+- **打开**：以 `tertiaryRef.id` 为入参拉一次全量存量 steps 渲染。现只有一个读取口 `execution_steps`（§8.4），前端暂未建 provider 分派表——新增 provider 时才加单条分派，不提前抽象。
+- **实时**：之后随心跳 `tertiary.runtime` 的步数（`step_count`）增长，按已加载最大 `step_index` 以 `since_index` **增量续拉**并合并（按 `step_index` 去重守序；不逐拍重拉全量、不逐拍轮询）。头上显示「已加载/总数」，两者不符时提示「部分步骤未能加载」。
+- **终态**：`tertiary.result` 到达后钉顶显示累计步数与终态小结（含错误类型），列内 `final` 卡不再重复；此后无心跳，自然停止续拉。
 - **角标**：未落地（二期）——步数进度现行只在弹窗头显示，图标步数角标待后续。
 
 #### 8.3.2 渲染简化规则（每步一行，对照主 agent 渲染做减法）
 
 | step 类型 | 弹窗渲染 | 剥离不渲染 |
 |---|---|---|
-| `action` | ● 工具名 + 单行摘要（默认折叠、可展开，`title` 悬停全量；不截断数据） | `params` 大对象、`execution_result`/`data-result` 回显全量 |
-| `rejected` | ⚠ 工具名 + 拦截原因一行 | 完整错误堆栈 |
-| `thought` | 灰色斜体一行摘要，默认折叠 | `content` 全文、`reasoning` 长链 |
-| `observation` | 并入对应 action 行尾徽标（成败点），不单独成行 | `tool_result[]`/`content_items` 全量 |
-| `final` | 高亮结论行（钉顶） | 原始 payload、`accumulated_usage` 明细（归 §8.2.1 全量数据） |
+| `action` | 工具名（粗体）+ `target` 一行（等宽目标，多工具逐行） | `params` 大对象、`execution_result`/`data-result` 回显全量 |
+| `rejected` | 工具名 + 拦截原因一行（警示色） | 完整错误堆栈 |
+| `thought` | 灰色摘要，默认折三行可展开（连续空行归一对齐主链落库口径） | `reasoning` 长链 |
+| `observation` | 独立卡片显示执行 content（一工具一句人话；缺时回落 `tool_result[]` 各项的 content/result 文本），不渲染 `tool_result[]`/`content_items` 原对象 | 原对象全量 |
+| `final` | 结论卡；终态已钉顶小结时列内不再重复，错误类型并入钉顶块 | 原始 payload、`accumulated_usage` 明细（归 §8.2.1 全量数据） |
+| `final_stats` | 尾行统计（耗时/LLM轮数/重试/步数） | `tool_stats` 明细 |
 | `chunk`/`thought-start`/`usage` 等 | **不显示** | 全部（本就不落库，§8.2.1） |
+| `start`/`startinfo`/`stats`/`history_context`/`authorization_required`/`truncated` | **不显示**（非业务过程步） | 全部 |
 
 **简化铁律**：弹窗里**永远不渲染 `data-result`/工具回显大对象**——想看完整数据，行尾「查看详情」跳主对话区对应任务（或展开单步二次面板读 §8.4 全量）。三级弹窗的定位是**过程概览**，不是数据浏览器。
 
@@ -1105,7 +1107,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 本节已落地（2026-12-21）：`tertiary.ref` + `tertiary.runtime` + `tertiary.result` 已下发并由 `BgTaskView.tertiaryRef/tertiaryStepCount/tertiaryLatestStep/tertiaryFinalSummary` 承接；`bgDelegateTertiary` 浮层分区仍恒空（弹窗不进浮层分区，见 §8.3.1），弹窗组件为新文件 `BgDelegateDrawer`：
 
 1. **点击分流**（已落地）：hover 浮层（一、二级）保持不动，click 开右侧 500 宽弹窗（`BgTaskIcon.onActivate` 由工具栏按 `tertiaryRef` 有无接线，键盘 Enter 仍开浮层、详细过程经浮层底栏按钮到达）；
-2. **弹窗拉取与渲染**（已落地）：打开时按 `tertiaryRef.provider` 分派读取口（`execution_steps` → §8.4）、以 `tertiaryRef.id` 为入参拉一次存量，按 §8.3.2 简化规则渲染（每轮 text 正文+toolcall+执行 content）；随后消费 `tertiaryLatestStep` 步号增长时以 `since_index` 增量续拉合并（按 `step_index` 去重守序，不逐拍重拉全量），头显已加载/总数、两者不符提示「部分步骤未能加载」，终态 `tertiaryFinalSummary` 钉顶；
+2. **弹窗拉取与渲染**（已落地）：以 `tertiaryRef.id` 为入参经读取口（`execution_steps` → §8.4）拉一次存量（单 provider 暂不分派），按 §8.3.2 简化规则渲染（每轮 text 正文+toolcall+执行 content）；随后消费 `tertiaryLatestStep` 步号增长时以 `since_index` 增量续拉合并（按 `step_index` 去重守序，不逐拍重拉全量），头显已加载/总数、两者不符提示「部分步骤未能加载」，终态 `tertiaryFinalSummary` 钉顶；
 3. **空态与降级**（已落地）：`tertiaryRef` 缺失（旧任务或快照未含）时弹窗入口不渲染，不臆造定位符；任务离保留窗后凭打开瞬间快照的 ref 仍可拉存量。
 
 任何界面都不得把二/三级混画、也不得臆造三级字段。

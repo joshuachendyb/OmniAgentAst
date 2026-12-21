@@ -1,6 +1,7 @@
 // 编辑历史:
 // 2026-12-21 小欧 - 新建: delegate 三级详细过程右侧弹窗(500宽, 北京老陈定案): 打开拉全量落库steps存量渲染(每轮text正文+toolcall+执行content简化渲染), 心跳latest_step步号增长时重拉补齐(缺口同覆盖), 终态小结钉顶; 不渲染params大对象/回显全量/data-result(简化铁律) — 小欧-2026-12-21
 // 2026-12-21 小欧 - 三堂会审整改: P1改复用既有executionApi.getTaskSteps(端点直返形状, 删自造信封封装); P2实时触发改游标步数增长(含轮内新步); P3拉取序号守卫防并发回滚 — 小欧-2026-12-21
+// 2026-12-21 小欧 - 第8章差异整改: 终态结论去重(钉顶小结在场时列内final卡不重复, 错误类型并入钉顶块) — 小欧-2026-12-21
 /**
  * BgDelegateDrawer - delegate 三级信息弹窗(右侧500宽): 点击图标(有ref时)或浮层「详细过程」按钮打开。
  *
@@ -295,7 +296,18 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
   const titleText =
     typeof descRaw === 'string' && descRaw ? descRaw : '详细过程';
   const isTerminal = task ? BG_TERMINAL.has(task.state) : false;
-  const visibleSteps = steps.filter((s) => !SKIP_TYPES.has(strOf(s, 'type')));
+  // 终态结论只显一处: 已钉顶小结时, 列内 final 卡不再重复(错误类型并入钉顶块) — 小欧-2026-12-21
+  const pinnedSummary = task?.tertiaryFinalSummary;
+  const finalErrorType = (() => {
+    const f = steps.find((s) => strOf(s, 'type') === 'final');
+    const e = f?.error_type;
+    return typeof e === 'string' ? e : '';
+  })();
+  const visibleSteps = steps.filter(
+    (s) =>
+      !SKIP_TYPES.has(strOf(s, 'type')) &&
+      !(pinnedSummary && strOf(s, 'type') === 'final')
+  );
   const statsStep = steps.find((s) => strOf(s, 'type') === 'final_stats');
   const statsParts: string[] = [];
   if (statsStep) {
@@ -343,7 +355,7 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
           <span style={{ color: Colors.WARNING }}>· 疑似失联</span>
         ) : null}
       </div>
-      {task?.tertiaryFinalSummary ? (
+      {pinnedSummary ? (
         <div
           style={{
             background: Colors.BG.SECONDARY,
@@ -361,7 +373,12 @@ export const BgDelegateDrawer: React.FC<BgDelegateDrawerProps> = ({
           >
             终态小结
           </div>
-          {task.tertiaryFinalSummary}
+          {pinnedSummary}
+          {finalErrorType ? (
+            <div style={{ marginTop: Spacing.XS, color: Colors.ERROR_TEXT }}>
+              错误类型：{finalErrorType}
+            </div>
+          ) : null}
         </div>
       ) : null}
       {loading && steps.length === 0 ? (
