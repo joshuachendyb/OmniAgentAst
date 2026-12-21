@@ -1067,7 +1067,7 @@ sample_delegate_runtime（一级 status/llm_call_count + 二级 runtime 三键�
 
 | 键 | 取数来源 |
 |---|---|
-| `step_count` | 落库口径去重计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）且 `(步号, 类型)` 去重（预览与 canonical 同键只计一次），与 §8.4 GET 条数**近似**同口径（采样按步去重、落库按事件序号，同一步同类型发两次事件时可能相差一行）；弹窗无「加载前一个数、加载后变小」的常态跳变 |
+| `step_count` | 落库口径逐行计数：按落库谓词（预览帧与 SSE-only 剔除、`rejected` 例外）每落库事件计一次，与 §8.4 GET 条数**精确**同口径（同一步同类型发两次事件也各计一行，与库内行数一致）；弹窗无「加载前一个数、加载后变小」的跳变 |
 | `latest_step` | 游标 `last`（最近一个**落库**步骤的投影，SSE-only 步不刷新），在二级 `current` 的 `{type, tool, summary}` 上补 `step` 步号即成四键小对象 |
 | `result.step_count` / `result.final_summary` | `finish`/取消收敛定稿：步数取最近成功采样快照的 `step_count` 条目值（落库口径计数；终采失败保留上次快照时可能落后一拍），小结取一级 `result.summary` 条目值（同源） |
 

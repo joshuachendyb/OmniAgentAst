@@ -90,15 +90,29 @@ def assert_single_worker() -> None:
 #: 必落库集合 PERSISTED_EVENT_TYPES 与事实键白名单 EVENT_FACT_KEYS 已收口至 task_constant(2026-12-13), 本模块导入复用
 
 
-#: 校验子槽键集由 schema 派生(槽名取 schema slot 声明并集): 心跳只带 runtime 槽、终态二级带 schema 全槽、三级终态带 result 槽 — 小欧-2026-12-21
-_HB_SLOT_KEYS = frozenset({"runtime"}) if (SECONDARY_SCHEMA or TERTIARY_SCHEMA) else frozenset()
-_ENDED_SECONDARY_KEYS = frozenset({spec["slot"] for _s in SECONDARY_SCHEMA.values() for spec in _s.values()})
-_ENDED_TERTIARY_KEYS = frozenset({"result"}) if any(spec["slot"] in ("result", "both")
-                                    for _s in TERTIARY_SCHEMA.values() for spec in _s.values()) else frozenset()
+#: 校验子槽键集按 kind 由其 schema 派生(不在场返回 None=该 kind 无此级, 出现即违约):
+#: 心跳只带 runtime 槽; 终态二级带 schema 槽声明并集、三级带 result 槽。全局并集会错误放行无 schema 的 kind(如 shell)。 — 小欧-2026-12-21
+def _heartbeat_slot_keys(kind: Any, schema: Dict[str, Dict[str, Dict[str, Any]]]) -> Optional[frozenset[str]]:
+    return frozenset({"runtime"}) if kind in schema else None
 
 
-def _validate_secondary_slot(sec: Any, expected: frozenset[str]) -> bool:
-    """二级/三级主槽形状执法(共用): dict, 键集与 expected 逐字一致(在场即恒形子槽, 空表与缺子槽拒发), 各子槽为条目表或 None(空表合法) — 小欧-2026-12-20。"""
+def _ended_secondary_keys(kind: Any) -> Optional[frozenset[str]]:
+    schema = SECONDARY_SCHEMA.get(kind)
+    return frozenset({spec["slot"] for spec in schema.values()}) if schema else None
+
+
+def _ended_tertiary_keys(kind: Any) -> Optional[frozenset[str]]:
+    schema = TERTIARY_SCHEMA.get(kind)
+    if schema is None:
+        return None
+    return frozenset({"result"}) if any(
+        spec["slot"] in ("result", "both") for spec in schema.values()) else frozenset()
+
+
+def _validate_secondary_slot(sec: Any, expected: Optional[frozenset[str]]) -> bool:
+    """二级/三级主槽形状执法(共用): dict, 键集与 expected 逐字一致(在场即恒形子槽, 空表与缺子槽拒发), 各子槽为条目表或 None(空表合法); expected=None(kind 无此级 schema)一律拒发 — 小欧-2026-12-20。"""
+    if expected is None:
+        return False
     if not isinstance(sec, dict) or set(sec.keys()) != expected:
         return False
     return all(v is None or validate_entries(v) for v in sec.values())
@@ -155,10 +169,10 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
             if payload.get("runtime") is not None and not validate_entries(payload["runtime"]):
                 return False
             if payload.get("secondary") is not None and not _validate_secondary_slot(
-                    payload["secondary"], _HB_SLOT_KEYS):
+                    payload["secondary"], _heartbeat_slot_keys(data.get("kind"), SECONDARY_SCHEMA)):
                 return False
             if payload.get("tertiary") is not None and not _validate_secondary_slot(
-                    payload["tertiary"], _HB_SLOT_KEYS):
+                    payload["tertiary"], _heartbeat_slot_keys(data.get("kind"), TERTIARY_SCHEMA)):
                 return False
     if event_type == EVENT_TASK_ENDED:
         if (not isinstance(payload, dict)
@@ -170,10 +184,10 @@ def validate_event_envelope(event_type: str, data: Any) -> bool:
         if payload["runtime"] is not None and not validate_entries(payload["runtime"]):
             return False
         if payload.get("secondary") is not None and not _validate_secondary_slot(
-                payload["secondary"], _ENDED_SECONDARY_KEYS):
+                payload["secondary"], _ended_secondary_keys(data.get("kind"))):
             return False
         if payload.get("tertiary") is not None and not _validate_secondary_slot(
-                payload["tertiary"], _ENDED_TERTIARY_KEYS):
+                payload["tertiary"], _ended_tertiary_keys(data.get("kind"))):
             return False
     return True
 
