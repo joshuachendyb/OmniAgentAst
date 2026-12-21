@@ -23,6 +23,7 @@
 // 编辑历史: 2026-11-13 小欧 - 复核: Tooltip 色值归令牌(裸 '#ffffff'/'#595959' →
 //   Colors.BG.PRIMARY/Colors.TEXT.PRIMARY, 同像素零视觉差)。 — 小欧-2026-11-13
 // 编辑历史: 2026-12-19 小欧 - toast 令牌注入扩展为全部 --toast-* 变量(值取 stepStyles 现成令牌与 Size 三项), 并入根元素存在性守卫内与 createRoot 同守卫(时序仍先于 render); AntdApp 增 message maxCount=3 全局同屏数(top 不走配置仍走 CSS 变量, 避免双头) — 小欧-2026-12-19
+// 编辑历史: 2026-12-21 小欧 - 推送订阅轮换回传同步 initPushSubscriptionSync() 随 SW 注册一并启动(SW pushsubscriptionchange 后由页面落库) — 小欧-2026-12-21
 import React, { useMemo } from 'react';
 import ReactDOM from 'react-dom/client';
 import { App as AntdApp, ConfigProvider } from 'antd';
@@ -35,7 +36,10 @@ import './index.css';
 //   口令不传——传输层 authHeaders() 每次请求现取 getAccessToken()，登录/改口令后即时生效
 //   （原 useSSE config.token 全仓 0 处赋值 → Authorization 从不附带，2026-09-26 缺陷不复现）。
 import { setTransportConfig } from './features/chat/streams/chatStreamTransport';
-import { registerSW } from './features/chat/services/pushSubscribe';
+import {
+  initPushSubscriptionSync,
+  registerSW,
+} from './features/chat/services/pushSubscribe';
 import { API_BASE_URL } from './services/api/client';
 import {
   BorderWidth,
@@ -54,6 +58,8 @@ setTransportConfig({ baseURL: API_BASE_URL });
 
 // 2026-11-29 小欧 - 注册 Service Worker(PWA/WebPush 前提; 失败静默, 不影响主应用) — 小欧-2026-11-29
 void registerSW();
+// 2026-12-21 小欧 - 订阅轮换回传同步: 页面开着时 SW 换新端点即刻落库
+initPushSubscriptionSync();
 
 /**
  * 根主题壳 —— 密度在此统一下发(控件高三档 + 圆角三档)。

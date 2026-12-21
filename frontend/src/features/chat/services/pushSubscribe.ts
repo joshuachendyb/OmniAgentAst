@@ -1,6 +1,10 @@
 // 2026-11-29 小欧 - WebPush 订阅封装: SW 注册 + 订阅/退订 + 三级开关设置 + 状态查询
 //   2026-11-29 小欧 - 审计修复(B1): 订阅落库回传用户已存的三级设置(先读后写),
 //   不再用 DEFAULT_PUSH_TYPES 覆盖——否则重开总开关即丢失用户分类偏好。
+//   2026-12-21 小欧 - 审计整改: 关闭通知以本地退订成败为准(服务端删行失败不再谎报已关);
+//   开启时校验 applicationServerKey, VAPID 轮换后退订旧端点并重订; 三级开关落本地缓存兜底,
+//   后端无行/读取失败不再用默认全开覆盖; SW ready 加超时; 新增订阅轮换回传同步与启动对账。
+//   — 小欧-2026-12-21
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
 
@@ -16,6 +20,59 @@ export const DEFAULT_PUSH_TYPES: PushType[] = [
   'hitl_confirm',
   'hitl_question',
 ];
+
+// 三级开关本地缓存: 后端订阅行被删/读取失败时的兜底, 与 device_id 同属本浏览器
+const TYPES_CACHE_KEY = 'omniagent_push_types';
+// SW ready 永不 reject: 注册失败时必须自超时, 否则开关永久转圈
+const SW_READY_TIMEOUT_MS = 8000;
+
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`${label}超时(${ms}ms)`)),
+      ms
+    );
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
+
+function readTypesCache(): PushType[] | null {
+  try {
+    const raw = localStorage.getItem(TYPES_CACHE_KEY);
+    if (!raw) return null;
+    const arr: unknown = JSON.parse(raw);
+    return Array.isArray(arr)
+      ? arr.filter(
+          (t): t is PushType => typeof t === 'string' && t in PUSH_TYPES
+        )
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeTypesCache(types: PushType[]): void {
+  try {
+    localStorage.setItem(TYPES_CACHE_KEY, JSON.stringify(types));
+  } catch {
+    // 隐私模式/配额满: 缓存失败不影响主流程
+  }
+}
+
+function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+  if (!a) return false;
+  const x = new Uint8Array(a);
+  return x.length === b.length && x.every((v, i) => v === b[i]);
+}
 
 function authHeaders(): Record<string, string> {
   const token = getAccessToken();
@@ -67,25 +124,51 @@ export async function enablePush(): Promise<boolean> {
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') return false;
 
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await withTimeout(
+    navigator.serviceWorker.ready,
+    SW_READY_TIMEOUT_MS,
+    'Service Worker 未就绪'
+  );
+  const appKey = await fetchAppServerKey();
+  if (!appKey) throw new Error('取 VAPID 公钥失败');
   let sub = await reg.pushManager.getSubscription();
+  // VAPID 轮换后旧订阅永久 403: 密钥不符则重订; 旧端点行等新订阅落库后再删(保住三级设置)
+  const currentKey = sub?.options?.applicationServerKey;
+  let staleEndpoint: string | null = null;
+  if (sub && currentKey && !sameKey(currentKey, appKey)) {
+    staleEndpoint = sub.endpoint;
+    await sub.unsubscribe();
+    sub = null;
+  }
   if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: appKey,
+    });
+  }
+  await saveSubscription(sub);
+  if (staleEndpoint) await dropEndpoint(staleEndpoint);
+  return true;
+}
+
+async function fetchAppServerKey(): Promise<Uint8Array<ArrayBuffer> | null> {
+  try {
     const res = await fetch(`${API_BASE_URL}/push/vapid-public-key`, {
       headers: authHeaders(),
     });
-    if (!res.ok) throw new Error(`取 VAPID 公钥失败: ${res.status}`);
-    const { public_key } = (await res.json()) as { public_key: string };
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(public_key),
-    });
+    if (!res.ok) return null;
+    const { public_key } = (await res.json()) as { public_key?: string };
+    return public_key ? urlBase64ToUint8Array(public_key) : null;
+  } catch {
+    return null;
   }
+}
 
+async function saveSubscription(sub: PushSubscription): Promise<void> {
   const json = sub.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
     throw new Error('订阅信息不完整');
   }
-  // B1 修复: 先读后写——未订阅时后端返回默认全开, 已订阅时保留用户三级设置
   const saved = await getPushSettings();
   const res = await fetch(`${API_BASE_URL}/push/subscribe`, {
     method: 'POST',
@@ -97,6 +180,45 @@ export async function enablePush(): Promise<boolean> {
     }),
   });
   if (!res.ok) throw new Error(`保存订阅失败: ${res.status}`);
+}
+
+/** 订阅是否仍在后端; null = 无法确认(网络失败), 调用方不得据此重写 */
+async function isEndpointRegistered(endpoint: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/push/settings?endpoint=${encodeURIComponent(endpoint)}`,
+      { headers: authHeaders() }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { subscribed?: boolean };
+    return data.subscribed === true;
+  } catch {
+    return null;
+  }
+}
+
+/** 启动/回前台对账: 校正 VAPID 轮换并确保后端有此 endpoint。返回是否处于已订阅态。 */
+export async function reconcilePush(): Promise<boolean> {
+  if (!isPushSupported() || Notification.permission !== 'granted') return false;
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return false;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) return false;
+  const appKey = await fetchAppServerKey();
+  const currentKey = sub.options?.applicationServerKey;
+  let staleEndpoint: string | null = null;
+  if (appKey && currentKey && !sameKey(currentKey, appKey)) {
+    staleEndpoint = sub.endpoint;
+    await sub.unsubscribe();
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: appKey,
+    });
+  }
+  if ((await isEndpointRegistered(sub.endpoint)) === false) {
+    await saveSubscription(sub);
+  }
+  if (staleEndpoint) await dropEndpoint(staleEndpoint);
   return true;
 }
 
@@ -104,28 +226,49 @@ export async function disablePush(): Promise<void> {
   const reg = await navigator.serviceWorker.getRegistration();
   const sub = await reg?.pushManager.getSubscription();
   if (!sub) return;
-  await fetch(`${API_BASE_URL}/push/subscribe`, {
-    method: 'DELETE',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endpoint: sub.endpoint }),
-  });
+  // 本地退订才是"还会不会收到推送"的真实开关: 失败必须上抛, 让 UI 保持开启态
   await sub.unsubscribe();
+  await dropEndpoint(sub.endpoint);
 }
 
-/** 读三级开关: 后端订阅表为权威; 网络失败退回默认全开 */
+/** 服务端删订阅行(尽力): 失败不阻断, 旧端点后续会回 410 由 sink 清理。 */
+async function dropEndpoint(endpoint: string): Promise<void> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/push/subscribe`, {
+      method: 'DELETE',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint }),
+    });
+    if (!res.ok) console.warn('[push] 服务端删除订阅失败', res.status);
+  } catch (e) {
+    console.warn('[push] 服务端删除订阅失败(旧端点将由 410 清理)', e);
+  }
+}
+
+/** 读三级开关: 后端订阅行为权威; 无订阅行或网络失败时用本地缓存, 不用默认值覆盖偏好 */
 export async function getPushSettings(): Promise<PushType[]> {
   try {
     const res = await fetch(`${API_BASE_URL}/push/settings`, {
       headers: authHeaders(),
     });
-    if (!res.ok) return DEFAULT_PUSH_TYPES;
-    const data = (await res.json()) as { enabled_types?: string[] };
-    return (data.enabled_types ?? []).filter(
-      (t): t is PushType => t in PUSH_TYPES
-    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        enabled_types?: string[];
+        subscribed?: boolean;
+      };
+      // subscribed=false: 后端无订阅行(已关闭/被清理), 返回值只是默认全开, 不可当用户偏好
+      if (data.subscribed !== false) {
+        const types = (data.enabled_types ?? []).filter(
+          (t): t is PushType => typeof t === 'string' && t in PUSH_TYPES
+        );
+        writeTypesCache(types);
+        return types;
+      }
+    }
   } catch {
-    return DEFAULT_PUSH_TYPES;
+    // 网络失败: 落到缓存
   }
+  return readTypesCache() ?? DEFAULT_PUSH_TYPES;
 }
 
 /** 写三级开关: 空数组=全关; 返回后端确认后的值 */
@@ -137,5 +280,38 @@ export async function setPushSettings(types: PushType[]): Promise<PushType[]> {
   });
   if (!res.ok) throw new Error(`保存通知设置失败: ${res.status}`);
   const data = (await res.json()) as { enabled_types?: string[] };
-  return (data.enabled_types ?? types) as PushType[];
+  const saved = (data.enabled_types ?? types) as PushType[];
+  writeTypesCache(saved);
+  return saved;
+}
+
+/** 订阅轮换回传同步: SW pushsubscriptionchange 后把新订阅落库; 由 main.tsx 启动时挂一次。 */
+export function initPushSubscriptionSync(): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator))
+    return;
+  navigator.serviceWorker.addEventListener('message', (event: MessageEvent) => {
+    const data = event.data as {
+      type?: string;
+      subscription?: {
+        endpoint?: string;
+        keys?: { p256dh?: string; auth?: string };
+      };
+    };
+    if (data?.type !== 'push-subscription-changed') return;
+    const endpoint = data.subscription?.endpoint;
+    const keys = data.subscription?.keys;
+    if (!endpoint || !keys?.p256dh || !keys.auth) return;
+    void getPushSettings()
+      .then((saved) =>
+        fetch(`${API_BASE_URL}/push/subscribe`, {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint, keys, enabled_types: saved }),
+        })
+      )
+      .then((res) => {
+        if (!res.ok) console.warn('[push] 同步轮换订阅失败', res.status);
+      })
+      .catch((e) => console.warn('[push] 同步轮换订阅失败', e));
+  });
 }

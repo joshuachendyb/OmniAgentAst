@@ -14,6 +14,9 @@
 # 2026-12-12 小欧 - 可靠性收口: 读订阅瞬时故障上抛不伪装空订阅; 水位改处理成功后推进(全部带号事件推进), 失败保留下一帧重试一次; 补放屏障两次未完成保留水位; 逐订阅并发推送; "永生"表述限定为单条失败不退出循环 — 小欧-2026-12-12
 # 2026-12-13 小欧 - HITL 推送改读统一信封 payload(hitl_id/hitl_kind/count), 原平铺 kind 读口删除(与外壳 kind 同名冲突) — 小欧-2026-12-13
 # 2026-12-13 小欧 - 事件名常量收口至 task_constant 单源, 本模块改导入复用(推送过滤逻辑不变)
+# 2026-12-21 小欧 - 审计整改: 401/403(鉴权失败)保留订阅并记显式错误(服务端分不清 VAPID 轮换与时钟/配置),
+#   由前端对账发现密钥不符后退订旧端点并重订; 推送补 TTL(pywebpush 默认 0 会让浏览器离线时的通知直接丢弃);
+#   HITL 无会话定位时正文不再出现 "会话 —"。 — 小欧-2026-12-21
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -32,6 +35,8 @@ _TERMINAL_TITLE = {
     "failed": "任务失败",
     "cancelled": "任务已取消",
 }
+# 浏览器离线时推送服务可保留的时长: pywebpush 默认 ttl=0 会直接丢弃离线通知 — 小欧-2026-12-21
+_PUSH_TTL_S = 24 * 60 * 60
 
 
 def _short(sid: Optional[str]) -> str:
@@ -113,12 +118,13 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
         payload = data.get("payload") or {}
         hitl_id = payload.get("hitl_id") or ""
         kind = _normalize_kind(payload.get("hitl_kind"))
+        where = f"会话 {_short(sid)} " if sid else ""
         if kind == "question":
             title = "待回答"
-            body = f"会话 {_short(sid)} 有 {payload.get('count', 0)} 道题等你回答"
+            body = f"{where}有 {payload.get('count', 0)} 道题等你回答"
         else:
             title = "待确认"
-            body = f"会话 {_short(sid)} 有工具操作待确认"
+            body = f"{where}有工具操作待确认"
         return {
             "type": t,
             "tag": f"hitl_{hitl_id}",
@@ -182,10 +188,18 @@ async def _push_one(
                 vapid_private_key=signer,
                 vapid_claims={"sub": sub_claim},
                 timeout=10,
+                ttl=_PUSH_TTL_S,
             )
             return None
         except WebPushException as e:
             code = getattr(e.response, "status_code", None)
+            if code in (401, 403):
+                # 可能是 VAPID 轮换(旧订阅永久无效)也可能是时钟/配置错误: 服务端分不清, 不删行。
+                # 前端对账确认密钥不符时会主动删旧 endpoint 并重订, 时钟偏移修复后推送自动恢复。
+                logger.error(
+                    f"[WebPush] 推送鉴权失败({code}), 保留订阅待前端对账 endpoint={sub['endpoint'][:48]}…"
+                )
+                return None
             return code if code in (404, 410) else None
 
     try:

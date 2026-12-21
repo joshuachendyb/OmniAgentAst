@@ -4,7 +4,9 @@
 //   2026-11-29 商量 - 铃铛颜色语义化: 开启=蓝实心(Colors.PRIMARY, 活跃醒目),
 //     关闭=灰空心(Colors.TEXT.TERTIARY, 静默低调); 补原生 title 悬停提示当前状态。
 //   2026-11-29 商量 - 三堂会审修正: 挂载拉取补失败兜底(防 unhandled rejection); 清理注释中的问题序号。
-import React, { useEffect, useState } from 'react';
+//   2026-12-21 小欧 - 审计整改: 失败不再只落 console, 用全局 message 给用户可见反馈;
+//     关闭失败保持开启态(不谎报已关); 挂载与回前台时对账订阅(VAPID 轮换/后端丢行自愈)。 — 小欧-2026-12-21
+import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Checkbox, Popover, Switch, Typography } from 'antd';
 import { BellFilled, BellOutlined } from '@ant-design/icons';
 import { COMMON_POPOVER } from '@/components/constants/commonPopoverSizes';
@@ -18,10 +20,13 @@ import {
   enablePush,
   getPushSettings,
   isPushEnabled,
+  isPushSupported,
   PUSH_TYPES,
+  reconcilePush,
   setPushSettings,
   type PushType,
 } from '@/features/chat/services/pushSubscribe';
+import { getMessage } from '@/lib/antd/bridge';
 
 const { Text } = Typography;
 const TYPE_KEYS = Object.keys(PUSH_TYPES) as PushType[];
@@ -31,34 +36,56 @@ const PushToggleButton: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [types, setTypes] = useState<PushType[]>(DEFAULT_PUSH_TYPES);
 
-  // 挂载时以后端为准回填: 三级开关的权威在订阅表。
-  //   拉取失败时安静回落到默认(关闭态 + 全量分类), 不让异常逃逸成 unhandled rejection。
-  useEffect(() => {
-    void Promise.all([isPushEnabled(), getPushSettings()]).then(
-      ([enabled, saved]) => {
-        setOn(enabled);
-        setTypes(saved);
-      },
-      (e) => console.warn('[push] 读取通知设置失败', e)
-    );
+  // 挂载与回前台时对账: 订阅态以浏览器为准, 后端丢行/VAPID 轮换在此自愈。
+  const refresh = useCallback(async () => {
+    try {
+      const enabled = await isPushEnabled();
+      if (enabled) {
+        await reconcilePush().catch((e) =>
+          console.warn('[push] 订阅对账失败', e)
+        );
+      }
+      setOn(enabled);
+      setTypes(await getPushSettings());
+    } catch (e) {
+      console.warn('[push] 读取通知设置失败', e);
+    }
   }, []);
+
+  useEffect(() => {
+    void refresh();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refresh]);
 
   const toggleMain = async (checked: boolean) => {
     setBusy(true);
     try {
       if (checked) {
+        if (!isPushSupported()) {
+          getMessage().warning('当前浏览器不支持桌面通知');
+          setOn(false);
+          return;
+        }
         const ok = await enablePush();
         setOn(ok);
         if (ok) setTypes(await getPushSettings());
+        else if (Notification.permission === 'denied') {
+          getMessage().warning('通知权限已被浏览器拒绝, 请在站点设置中允许');
+        } else {
+          getMessage().warning('未授予通知权限, 桌面通知保持关闭');
+        }
       } else {
         await disablePush();
         setOn(false);
       }
     } catch (e) {
-      // enablePush 失败(取公钥/订阅/落库)不逃逸成 unhandled rejection;
-      //   安静降级(与 SW 注册同哲学), 开关保持关闭, 用户可重试。
-      console.warn('[push] 切换桌面通知失败', e);
-      setOn(false);
+      // 关闭失败时本地订阅仍在(仍会收到推送), 必须保持开启态, 不能谎报已关。
+      getMessage().error(e instanceof Error ? e.message : '切换桌面通知失败');
+      setOn(await isPushEnabled().catch(() => false));
     } finally {
       setBusy(false);
     }
@@ -69,8 +96,9 @@ const PushToggleButton: React.FC = () => {
     setTypes(next);
     try {
       setTypes(await setPushSettings(next));
-    } catch {
+    } catch (e) {
       setTypes(prev);
+      getMessage().error(e instanceof Error ? e.message : '保存通知设置失败');
     }
   };
 

@@ -4,6 +4,8 @@
 #   POST   /push/subscribe         新增/覆盖订阅(endpoint 主键幂等)
 #   DELETE /push/subscribe         退订(按 endpoint + device_id 精确删除)
 #   全部经 main._mount() 挂载自动获得 Bearer 鉴权; device_id 从 X-Device-Id 头读取。
+#   2026-12-21 小欧 - 审计整改: 设置读取支持 endpoint 精确回报 subscribed, 无 endpoint 时按
+#     updated_at 取最新一行; 订阅入口对 enabled_types 白名单过滤(与设置入口同源)。 — 小欧-2026-12-21
 """push — WebPush 订阅端点 — 小欧 2026-11-29"""
 import json
 from datetime import datetime
@@ -45,7 +47,8 @@ async def subscribe(
     x_device_id: str = Header(..., alias="X-Device-Id"),
 ):
     now = datetime.now().isoformat(timespec="seconds")
-    types = json.dumps(req.enabled_types or DEFAULT_TYPES)
+    raw_types = req.enabled_types if req.enabled_types is not None else DEFAULT_TYPES
+    types = json.dumps([t for t in raw_types if t in DEFAULT_TYPES])
 
     def _upsert(conn):
         conn.execute(
@@ -87,21 +90,34 @@ class SettingsRequest(BaseModel):
 
 
 @router.get("/settings")
-async def get_settings(x_device_id: str = Header(..., alias="X-Device-Id")):
-    """读三级开关: 按 device_id 取一条订阅的 enabled_types; 未订阅返回默认全开。"""
-    def _q(conn):
-        row = conn.execute(
-            "SELECT enabled_types FROM webpush_subscriptions WHERE device_id=? LIMIT 1",
-            (x_device_id,),
-        ).fetchone()
-        return row[0] if row else None
+async def get_settings(
+    endpoint: Optional[str] = None,
+    x_device_id: str = Header(..., alias="X-Device-Id"),
+):
+    """读三级开关: 指定 endpoint 时精确判定该订阅是否仍在后端; 否则取该设备最近更新的一条。
 
-    raw = await db.atxn("chat", _q)
+    无订阅行时 subscribed=false 并返回默认全开: 前端据此改用本地缓存, 不用默认值覆盖用户偏好。
+    """
+    def _q(conn):
+        if endpoint:
+            row = conn.execute(
+                "SELECT enabled_types FROM webpush_subscriptions WHERE device_id=? AND endpoint=?",
+                (x_device_id, endpoint),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT enabled_types FROM webpush_subscriptions WHERE device_id=? "
+                "ORDER BY updated_at DESC LIMIT 1",
+                (x_device_id,),
+            ).fetchone()
+        return (row[0] if row else None), row is not None
+
+    raw, subscribed = await db.atxn("chat", _q)
     try:
         types = json.loads(raw) if raw else DEFAULT_TYPES
     except Exception:
         types = DEFAULT_TYPES
-    return {"success": True, "enabled_types": types}
+    return {"success": True, "enabled_types": types, "subscribed": subscribed}
 
 
 @router.put("/settings")
