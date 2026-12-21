@@ -87,6 +87,8 @@
 # 2026-12-21 16:16:03 小欧 - 北京老陈令: 「对话上下文」标题右侧两行文案合并为一行, 时间留前端渲染,
 #   时间后文案全由后端组装——身份句(简化「第N轮对话」)+ 上下文条数 + 估算token + 占窗率(后端取
 #   MAX_CONTEXT_TOKENS, 与 usage 帧 context_window 同源), 前端零拼接; 历史上下文段不动
+# 2026-12-21 19:51:02 小欧 - 三堂会审修复: 占窗率取整改 int(x+0.5) 对齐前端 Math.round(half up),
+#   原 Python round 为 half to even(22.5→22, 前端 23), 消除 x.5 边界差 1 个百分点
 """任务级遥测采集（独立模块，收敛全部监控状态/计算/产出）—— 小欧 2026-08-20
 
 设计定位（北京老陈 2026-08-20 指示：监控代码独立放 app/monitoring/）：
@@ -442,7 +444,8 @@ class TaskTelemetry:
                 _conv_segments.append(f"估算约{fmt_tok(_conv_tokens).removesuffix('tok')}")
             _window = int(getattr(_mb, "MAX_CONTEXT_TOKENS", 0) or 0)
             if _window > 0 and _conv_tokens:
-                _conv_segments.append(f"占窗率 {round((_conv_tokens / _window) * 100)}%")
+                # 2026-12-21 19:51:02 小欧 - 对齐前端 Math.round(half up): Python round 是 half to even(22.5→22 vs JS 23)
+                _conv_segments.append(f"占窗率 {int((_conv_tokens / _window) * 100 + 0.5)}%")
             if _conv_segments:
                 _conv_content += " · " + " · ".join(_conv_segments)
         # conv 实填当且仅当非"首帧link任务"(§3.1.1.1 总原则: 两组互斥)
