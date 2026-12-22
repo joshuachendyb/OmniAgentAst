@@ -7,7 +7,7 @@
  *   ③ **写配置的用例（fre2e_08/09/10/11/12）—— 必须隔离**，本模块即为此而建。
  *
  * 机制（与 backend/tests/conftest.py 的 isolated_config_dir 同思路，复用唯一覆盖入口）：
- *   真 config.yaml 只读拷一份到临时目录 → 隔离后端经 OMNIAGENT_CONFIG_PATH 改道到副本。
+ *   真 config.yaml 只读拷一份到临时目录 → 隔离后端经 OMNI_CONFIG_PATH 改道到副本。
  *   副本里 provider / api_key / models 全是真值，所以隔离不影响「用真实模型」这件事，
  *   隔离的只是**写**的落点。真配置自始至终不可写。
  *
@@ -102,10 +102,10 @@ export async function startIsolatedEnv(frontendDir: string): Promise<void> {
   cfgDir = cfg.slice(0, cfg.lastIndexOf('\\') || cfg.lastIndexOf('/'));
   mkdirSync(join(frontendDir, 'e2e_case', 'output'), { recursive: true });
 
-  // ① 隔离后端：唯一改道入口 OMNIAGENT_CONFIG_PATH（app/config.py get_config_path 认它）
+  // ① 隔离后端：唯一改道入口 OMNI_CONFIG_PATH（app/config.py get_config_path 认它）
   spawnHidden(
     backendDir,
-    `set OMNIAGENT_CONFIG_PATH=${cfg}&& python -m uvicorn app.main:app --host 127.0.0.1 --port ${ISO_BACKEND_PORT}`
+    `set OMNI_CONFIG_PATH=${cfg}&& python -m uvicorn app.main:app --host 127.0.0.1 --port ${ISO_BACKEND_PORT}`
   );
 
   // ② 独立代理 → 隔离后端（api-proxy.ts 认 PROXY_TARGET/PROXY_PORT；两者都必须设，

@@ -27,7 +27,7 @@ export default defineConfig({
     testTimeout: 15000,
     setupFiles: ['./src/tests/setup.ts'],
     // 2026-09-28 小欧 - 挂 live 隔离后端 harness：live-* 用例原直连开发后端 :8000，
-    //   可写闭环类直接写真配置（已污染 4 次）。harness 拉专用后端（OMNIAGENT_CONFIG_PATH
+    //   可写闭环类直接写真配置（已污染 4 次）。harness 拉专用后端（OMNI_CONFIG_PATH
     //   指临时副本）让真配置够不到；无 live 过滤的纯单测跑不拉起，不额外依赖 Python/端口。
     globalSetup: ['./src/tests/support/liveBackend.ts'],
     include: ['src/tests/**/*.{test,spec}.{ts,tsx}'], // 只运行我们自己的测试

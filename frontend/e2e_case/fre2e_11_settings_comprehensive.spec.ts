@@ -26,7 +26,7 @@ import * as fs from 'fs';
 // 2026-09-28 小欧 - 配置隔离铁律落地（本用例 34/36 曾把当前 provider 的 label/api_base 改成
 //   测试值再「改回」，中途被杀就把 https://api.e2e-test.example.com/v1 永久留在真配置，
 //   2026-09-28 09:19 实测发生）。改法：整个用例跑在隔离栈上——
-//     BASE/API/request → 隔离后端 :8898（OMNIAGENT_CONFIG_PATH 指 config 临时副本）
+//     BASE/API/request → 隔离后端 :8898（OMNI_CONFIG_PATH 指 config 临时副本）
 //     页面 goto      → 独立 vite :5174 → 独立代理 :9001 → 隔离后端 :8898
 //   CONFIG_YAML 由硬编码真路径改为 startIsolatedEnv 后取副本路径（落盘断言语义不变）。
 //   副本内 provider/api_key/models 与真配置一致，故本用例仍用真实模型，隔离的只是写的落点。

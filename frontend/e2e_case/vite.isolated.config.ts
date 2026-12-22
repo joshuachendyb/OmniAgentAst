@@ -13,7 +13,7 @@
  * 本配置让写配置用例拥有一条独立链路，物理上够不到真配置：
  *   浏览器 → vite :5174（本文件，hmr:false 免 full-reload 销毁页面上下文）
  *          → 代理 :9001（api-proxy.ts，PROXY_TARGET 指向隔离后端）
- *          → 隔离后端 :8898（OMNIAGENT_CONFIG_PATH 指向 config 临时副本）
+ *          → 隔离后端 :8898（OMNI_CONFIG_PATH 指向 config 临时副本）
  *
  * 与 vite.e2e.config.ts（断流重连 case 用，:5173→:9000→:8000）刻意并存、互不干扰。
  * 编辑历史: 2026-09-28 小欧 - 初创（配置类 E2E 配置隔离，配套 e2e_front_lib/isolated-env.ts）
