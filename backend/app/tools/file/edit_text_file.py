@@ -60,6 +60,9 @@
 #   指定编码无效的原"回退"分支随读取单次解码删除(不再按多编码试探)。
 # 2026-12-07 小欧 - fail-closed 给出口: 显式指定 encoding 时允许有损读取继续编辑并告警; 提示按是否已指定编码派生;
 #   合规整改: import 排序 I001 清零。
+# 2026-12-22 小欧 - before/after 回退无条件空行分隔: 删 blank_line_sep, 改为仅规范行终止符(中间位置缺换行才补), 空行由 new_string 显式自带, 与主流精确替换语义对齐
+# 2026-12-22 小欧 - 三堂会审收口: 修锚点自带首尾换行落点错位(after尾换行/before首换行), 新增 insert_line_before 对称; 单 edit 参数 LF 归一与 multi_edit 同口径; apply 层空插入守卫; check_anchor_overlap 扩多行锚点整块比较
+# 2026-12-22 17:42 小欧 - 整改: insert_line_after/insert_line_before 补空 new_string 原样返回守卫; insert_line_before 在 EOF 原样追加不补尾换行, 与 after 的 EOF 语义及 schema 文件末尾除外口径对齐
 """
 F4: edit — 编辑文本文件
 
@@ -129,27 +132,52 @@ def count_skip_matches(content: str, old_string: str, mode: str) -> int:
     return content.count(old_string) if mode == "all" else (1 if old_string in content else 0)
 
 
+def _ensure_trailing_newline(text: str) -> str:
+    """中间位置插入语义: 确保 text 以换行结尾, 已有则原样保留; 空串原样(由 apply 层守卫拒绝) — 小欧 2026-12-22"""
+    return text if not text or text.endswith('\n') else text + '\n'
+
+
 def insert_line_after(content: str, match_end: int, new_string: str) -> str:
-    """在 match_end 所在行的行尾之后插入 new_string 作为独立新行, 与锚点/后续均隔空行 - 小欧 2026-07-12 / 2026-07-17 空行分隔
+    """在 match_end 所在行的行尾之后插入 new_string 作为独立新行 - 小欧 2026-07-12独立行 / 2026-12-22删空行分隔仅规范终止符 / 2026-12-22会审修锚点自带尾换行错位
 
     定位包含 match_end 的行的终止换行符:其后所有后续内容下移至新行之后,
-    保证 new_string 独占一行,且与锚点行、后续内容各有空行分隔(PEP8)。
+    保证 new_string 独占一行不与相邻行拼接; 不补空行,需要空行时由 new_string 自带。
+    中间位置仅规范行终止符; EOF 处原样追加,不补尾终止符; 空 new_string 原样返回。
+    锚点自带尾换行时 match_end 已在下一行行首,插入点即 match_end,不跳到再下一行。
     """
-    nl = content.find('\n', match_end)
-    if nl == -1:
-        # 匹配行是末行且无换行:末尾补空行后追加
-        return content + '\n\n' + new_string
-    ins_pos = nl + 1
+    if not new_string:  # 空插入无意义, 原样返回 — 小欧 2026-12-22 整改
+        return content
+    if match_end > 0 and content[match_end - 1] == '\n':
+        ins_pos = match_end
+    else:
+        nl = content.find('\n', match_end)
+        if nl == -1:
+            # 匹配行是末行且无换行:补终止换行后追加
+            return content + '\n' + new_string
+        ins_pos = nl + 1
     if ins_pos < len(content):
-        # 其后续内容:new_string 前后均补空行, 与锚点/后续内容分隔 — 小欧 2026-07-17 空行分隔
-        return content[:ins_pos] + '\n' + new_string + blank_line_sep(new_string) + content[ins_pos:]
-    # 换行符即文件末尾:补空行后追加
-    return content[:ins_pos] + '\n' + new_string
+        # 其后还有内容:仅规范行终止符,不补空行 — 小欧 2026-12-22
+        return content[:ins_pos] + _ensure_trailing_newline(new_string) + content[ins_pos:]
+    # 换行符即文件末尾:原样追加,不补空行与尾换行
+    return content[:ins_pos] + new_string
 
 
-def blank_line_sep(text: str) -> str:
-    """返回 text 与后文之间的空行分隔符,确保恰好一个空行 — 小欧 2026-07-17"""
-    return '\n' if text.endswith('\n') else '\n\n'
+def insert_line_before(content: str, match_start: int, new_string: str) -> str:
+    """在 match_start 所在行的行首之前插入 new_string 作为独立新行 - 小欧 2026-12-22会审(与 insert_line_after 对称)
+
+    锚点自带首换行时 match_start 停在前导换行上,插入点为其后行首,不回溯到上一行。
+    EOF 处原样追加,不补尾终止符; 空 new_string 原样返回。
+    """
+    if not new_string:  # 空插入无意义, 原样返回 — 小欧 2026-12-22 整改
+        return content
+    if match_start < len(content) and content[match_start] == '\n':
+        line_start = match_start + 1
+    else:
+        line_start = content.rfind('\n', 0, match_start) + 1
+    if line_start >= len(content):
+        # 插入点即文件末尾:原样追加不补尾换行, 与 insert_line_after 的 EOF 语义对称 — 小欧 2026-12-22 整改
+        return content + new_string
+    return content[:line_start] + _ensure_trailing_newline(new_string) + content[line_start:]
 
 
 def apply_replacement(
@@ -158,6 +186,14 @@ def apply_replacement(
 ) -> Tuple[str, int, int]:
     """执行替换/插入操作,返回(new_content, count, total_matches) — 小欧 2026-06-22 — 小健 2026-06-24 修复硬编码flags=2 — 小欧 2026-07-05 增加total_matches — 小欧 2026-07-11 replace_all→mode,增加before/after
     before/after 语义:在包含 old_string 的那一行之前/之后插入一条独立新行(非子串内联拼接) — 小欧 2026-07-12 修复行拼接缺陷"""
+
+    # LF 归一(与解码层及 multi_edit 同口径): 内容已归一 LF, old/new 须同步归一防 CRLF 字面失配/双写 \r — 小欧 2026-12-22会审
+    old_string = old_string.replace("\r\n", "\n").replace("\r", "\n")
+    new_string = new_string.replace("\r\n", "\n").replace("\r", "\n")
+    if mode in ("before", "after") and new_string == "":
+        # 纯函数层守卫: 空插入不产空行、不误报计数(工具入口另有文案守卫) — 小欧 2026-12-22会审
+        total_matches = len(re_mod.findall(re_mod.escape(old_string), content, re_mod.IGNORECASE)) if ignore_case else content.count(old_string)
+        return content, 0, total_matches
 
     count = 0
     total_matches = 0
@@ -168,19 +204,15 @@ def apply_replacement(
             total_matches = len(re_mod.findall(pattern, content, re_mod.IGNORECASE))
             if total_matches == 1:
                 match = re_mod.search(pattern, content, re_mod.IGNORECASE)
-                # 行边界感知:在匹配行行首之前插入独立新行,前后均补空行 - 小欧 2026-07-12 - 2026-07-17 空行分隔
-                line_start = content.rfind('\n', 0, match.start()) + 1
-                _lead = '\n' if line_start > 0 else ''
-                content = content[:line_start] + _lead + new_string + blank_line_sep(new_string) + content[line_start:]
+                # 行边界感知:在匹配行行首之前插入独立新行,仅规范终止符不补空行 - 小欧 2026-07-12独立行 / 2026-12-22删空行
+                content = insert_line_before(content, match.start(), new_string)
                 count = 1
         else:
             total_matches = content.count(old_string)
             if total_matches == 1:
                 idx = content.find(old_string)
-                # 行边界感知:在匹配行行首之前插入独立新行,前后均补空行 - 小欧 2026-07-12 - 2026-07-17 空行分隔
-                line_start = content.rfind('\n', 0, idx) + 1
-                _lead = '\n' if line_start > 0 else ''
-                content = content[:line_start] + _lead + new_string + blank_line_sep(new_string) + content[line_start:]
+                # 行边界感知:在匹配行行首之前插入独立新行,仅规范终止符不补空行 - 小欧 2026-07-12独立行 / 2026-12-22删空行
+                content = insert_line_before(content, idx, new_string)
                 count = 1
         return content, count, total_matches
 
@@ -233,27 +265,24 @@ def apply_replacement(
 
 
 def check_anchor_overlap(mode: str, old_string: str, new_string: str) -> str:
-    """检测 before/after 下 new_string 首/尾行是否与锚点old_string整行相同
-    before: new_string 尾行 == old_string → 锚点行将被重复保留
-    after:  new_string 首行 == old_string → 锚点行将被重复保留
-    返回错误描述(拒绝)或空字符串(通过) — 小欧 2026-07-17"""
+    """检测 before/after 下 new_string 首/尾整块是否与锚点old_string相同(逐行去空白比较, 单行与多行锚点同口径)
+    before: new_string 尾块 == old_string → 锚点将被重复保留
+    after:  new_string 首块 == old_string → 锚点将被重复保留
+    返回错误描述(拒绝)或空字符串(通过) — 小欧 2026-07-17 / 2026-12-22会审扩多行锚点整块比较"""
     if not old_string or not new_string:
         return ""
-    _os = old_string.strip()
-    if not _os:
+    _block = [ln.strip() for ln in old_string.strip('\n').split('\n')]
+    if not any(_block):
         return ""
-    if mode == "before":
-        _last_line = new_string.rstrip('\n').rsplit('\n')[-1].strip() if '\n' in new_string else new_string.strip()
-        if _last_line and _last_line == _os:
-            return ("new_string尾行与锚点old_string相同,"
-                    "插入后锚点行重复。"
-                    "new_string只包含新内容即可,不要包含old_string整行")
-    elif mode == "after":
-        _first_line = new_string.strip('\n').split('\n')[0].strip() if '\n' in new_string else new_string.strip()
-        if _first_line and _first_line == _os:
-            return ("new_string首行与锚点old_string相同,"
-                    "插入后锚点行重复。"
-                    "new_string只包含新内容即可,不要包含old_string整行")
+    _new_lines = [ln.strip() for ln in new_string.strip('\n').split('\n')]
+    if mode == "before" and len(_new_lines) >= len(_block) and _new_lines[-len(_block):] == _block:
+        return ("new_string尾部与锚点old_string相同,"
+                "插入后锚点重复。"
+                "new_string只包含新内容即可,不要包含old_string")
+    if mode == "after" and len(_new_lines) >= len(_block) and _new_lines[:len(_block)] == _block:
+        return ("new_string首部与锚点old_string相同,"
+                "插入后锚点重复。"
+                "new_string只包含新内容即可,不要包含old_string")
     return ""
 
 
@@ -399,6 +428,10 @@ async def _precise_replace_in_file(
     #   分支永远不可达, 属 YAGNI 死代码, 参数与分支一并移除 — 小欧-2026-10-20
     if not old_string:
         return {"error_detail": "old_string不能为空"}
+
+    # LF 归一(与 multi_edit 同口径): 入口计数/守卫/模糊匹配与 apply 同用归一文本, 防 CRLF 字面失配 — 小欧 2026-12-22会审
+    old_string = old_string.replace("\r\n", "\n").replace("\r", "\n")
+    new_string = (new_string or "").replace("\r\n", "\n").replace("\r", "\n")
 
     task_id = _current_task_id.get(None)
     if not task_id:

@@ -2,7 +2,7 @@
 
 **创建时间**: 2026-05-29 07:50:00
 **维护人**: 小沈
-**最后更新时间**: 2026-12-12
+**最后更新时间**: 2026-12-22 17:42:38（小欧）
 **严禁^^ 写又臭又长的更新说明
 ---
 
@@ -948,7 +948,7 @@ edit 与 MultiEdit(工具注册名; 实现函数 multi_edit)共用同一份纯�
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
 | `apply_replacement` | edit_text_file.py 公开化的 4 种 mode 替换核心（公用） | content, old_string, new_string, ignore_case, mode | Tuple[str,int,int] |
-| `insert_line_after` / `blank_line_sep` | before/after 独立行插入 + 空行分隔 | content, match_end, new_string / text | str |
+| `insert_line_after` / `insert_line_before` | before/after 独立行插入(仅规范行终止符,不补空行;空行由 new_string 自带;空串原样返回;EOF 原样追加不补尾换行;锚点自带首尾换行不跳行) | content, match_end/match_start, new_string | str |
 | `check_anchor_overlap` | before/after 锚点重复拒绝 | mode, old_string, new_string | str |
 | `anchor_signature_hint` | def/class 签名行锚点提示 | old_string | str |
 | `safety_structure_loss` | 函数/类定义丢失告警 | original, new_content | str |

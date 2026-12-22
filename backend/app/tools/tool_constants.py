@@ -34,6 +34,9 @@
 # 2026-12-09 小欧 - multi_edit 闸门复核: 删 MULTI_EDIT_INPUT_MAX_FILES/EDITS_PER_FILE/TOTAL_BYTES 三道入参硬闸(入参已被 LLM 输出长度天然封顶, 裁剪/拒执行白费一次调用, 超限不拒只执行); 失败表两常量改名 MULTI_EDIT_OUTLIMIT_FAILURES_MAX/REASON_MAX_CHARS 归输出截断类(与 GREP_OUTLIMIT 同族, 非入参闸门); EDIT_INPUT_MAX_BYTES 语义改超限警告照常执行(单 edit/multi_edit 同步, 不再拒绝)。
 # 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名): 超时表/保险丝/FILE_OPERATION_TOOLS/WRITE_PATH_TOOLS 键同步改; 旧名经 TOOL_NAME_ALIASES 归一, 常量前缀 MULTI_EDIT_* 不动(内部命名)
 # 2026-12-09 23:42 小欧 - SKIP_DIRS 补缓存目录(.ruff_cache/.pytest_cache/.mypy_cache), 新增 SKIP_DIR_PREFIXES=(.venv-,) 与 is_skip_dir() 单源助手: 全仓 grep 曾被改名 venv 三万七千文件与 ruff 缓存淹没致超时漏报; grep/listdir/find 遍历剪枝统一走 is_skip_dir — 小欧-2026-12-09
+# 2026-12-22 小欧 - MultiEdit 参数文案补插入契约: before/after 只填纯新内容, 中间位置行终止符工具补齐, 空行须文本内自带(与单 edit schema 同口径)
+# 2026-12-22 小欧 - schema 描述精简: 插入契约归位 new_string 子句(两处描述同句), mode 子句删重复契约, 重叠警告改首尾方位口径; EDIT_MODES 注释订正(与 EditInput Literal 四字面逐字一致, 非变量引用)
+# 2026-12-22 17:42 小欧 - 整改: EditInput.mode 已改 Literal[*EDIT_MODES] 引用本常量, EDIT_MODES 成为真单源(上方注释同步订正)
 
 # 编辑历史:
 # 2026-10-21 - 小欧 - 新增两个读入内存闸门常量：READ_INPUT_MAX_BYTES(5MiB, read 工具读前截断)、
@@ -1025,7 +1028,7 @@ MAX_PARALLEL_SUB_AGENTS: int = 6
 # 入参不再设文件数/编辑数/总量硬闸: 入参已被 LLM 输出长度天然封顶, 超限裁剪或拒执行只会白费一次调用 — 小欧 2026-12-09
 MULTI_EDIT_OUTLIMIT_FAILURES_MAX: int = 50            # failures 表输出截断条数(超出追加省略项, 哨兵计入上限内)
 MULTI_EDIT_OUTLIMIT_REASON_MAX_CHARS: int = 500       # 单条 failure 原因输出截断上限
-EDIT_MODES = ("once", "all", "before", "after")       # 与 EditInput.mode 逐字一致; edit 与 multi_edit 共用单一真源(单 edit 经 Literal 引用, 见 file_schema)
+EDIT_MODES = ("once", "all", "before", "after")       # mode 枚举单一真源: EditInput.mode 以 Literal[*EDIT_MODES] 引用, multi_edit 运行时校验引用本常量
 MULTI_EDIT_FILES_PARAM_DESC: str = (
     "文件数组(非空), 顶层唯一参数 files。每项为一个对象, 含三个字段: "
     "path(目标文件绝对路径, 必填, 仅文本文件)、"
@@ -1033,18 +1036,18 @@ MULTI_EDIT_FILES_PARAM_DESC: str = (
     "edits(编辑数组, 必填, 非空)。"
     "每条编辑为一个对象, 含四个字段: "
     "old_string(待替换/定位的旧文本, 必填且非空, 精确匹配含缩进和空格)、"
-    "new_string(替换/插入的新文本, 可选默认空串; 空串表示删除匹配内容)、"
+    "new_string(替换/插入的新文本, 可选默认空串; 空串表示删除匹配内容, before/after 时不可空; 只填纯新内容, 需要空行请在文本内自带, 行末换行由工具补齐(文件末尾除外))、"
     "mode(操作模式, 可选默认 once: once=只替换第一处匹配(多处时提示剩余未替换) / all=替换全部匹配 / "
-    "before=在唯一锚点行前插入 / after=在唯一锚点行后插入; before/after 时 new_string 不要包含 old_string 整行, 否则插入后锚点行重复)、"
+    "before=在唯一锚点行前插入 / after=在唯一锚点行后插入; before/after 时 new_string 开头(after)/结尾(before)不要重复锚点整块)、"
     "ignore_case(是否忽略大小写, 可选默认 false)。"
 )
 MULTI_EDIT_EDIT_ITEM_SCHEMA: dict = {
     "type": "object",
     "properties": {
         "old_string": {"type": "string", "minLength": 1, "description": "待替换/定位的旧文本, 精确匹配含缩进和空格"},
-        "new_string": {"type": "string", "description": "替换/插入的新文本; 空串表示删除匹配内容"},
+        "new_string": {"type": "string", "description": "替换/插入的新文本; 空串表示删除匹配内容(before/after不可空); 只填纯新内容, 需要空行请在文本内自带, 行末换行由工具补齐(文件末尾除外)"},
         "mode": {"type": "string", "enum": list(EDIT_MODES), "default": "once",
-                 "description": "once=只替换第一处匹配(多处时提示剩余未替换) / all=替换全部匹配 / before=在唯一锚点行前插入 / after=在唯一锚点行后插入; before/after 时 new_string 不要包含 old_string 整行"},
+                 "description": "once=只替换第一处匹配(多处时提示剩余未替换) / all=替换全部匹配 / before=在唯一锚点行前插入 / after=在唯一锚点行后插入; before/after 时 new_string 开头(after)/结尾(before)不要重复锚点整块"},
         "ignore_case": {"type": "boolean", "default": False, "description": "是否忽略大小写"},
     },
     "required": ["old_string"],

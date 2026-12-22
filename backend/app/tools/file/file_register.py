@@ -9,6 +9,9 @@
 # 2026-12-03 17:12:50 小欧 - readmedia 描述改"直接传本地路径 + 已注入附件无需再读", 去掉空泛的"适用场景"句 — 小欧-2026-12-03
 # 2026-12-09 小欧 - multi_edit 描述改一句话路由(能力详情归 schema docstring), 示例补 before 插入例与单 edit 四例对齐
 # 2026-12-09 小欧 - 注册名 multi_edit→MultiEdit(Claude Code 原名, 模型先验最强): 字典键/依赖表/注册名同步改, 旧名经 TOOL_NAME_ALIASES 归一; 函数名 multi_edit 不动
+# 2026-12-22 小欧 - edit/MultiEdit 示例对齐删自动空行后语义: before/after 示例去尾随空行与前导换行, 只填纯新内容
+# 2026-12-22 小欧 - 会审收口: edit/MultiEdit 路由句删 mode 释义与适用场景复述, 能力详情归 schema 单一真源
+# 2026-12-22 17:42 小欧 - 订正: edit/MultiEdit 工具说明保持原样(不可修改), 未删 mode 释义与适用场景复述; 能力详情仍以 schema 为单一真源
 """
 File Register - 文件工具注册点 v3.0
 
@@ -156,8 +159,8 @@ FILE_TOOL_EXAMPLES = {
     "edit": [
         {"path": "D:/main.py", "old_string": "def old():", "new_string": "def new():"},
         {"path": "D:/main.py", "old_string": "import os", "new_string": "import sys\nimport json", "mode": "all"},
-        {"path": "D:/main.py", "mode": "before", "old_string": "def main():", "new_string": "# new function above main\ndef helper():\n    pass\n\n"},
-        {"path": "D:/main.py", "mode": "after", "old_string": "def main():", "new_string": "\n    # added after main start\n    pass"},
+        {"path": "D:/main.py", "mode": "before", "old_string": "def main():", "new_string": "# new function above main\ndef helper():\n    pass"},
+        {"path": "D:/main.py", "mode": "after", "old_string": "def main():", "new_string": "    # added after main start\n    pass"},
     ],
     "listdir": [
         {"path": "D:/project"},
@@ -212,7 +215,7 @@ FILE_TOOL_EXAMPLES = {
         ]},
         {"files": [
             {"path": "D:/p/a.py", "edits": [
-                {"old_string": "def main():", "new_string": "# new function above main\ndef helper():\n    pass\n\n", "mode": "before"},
+                {"old_string": "def main():", "new_string": "# new function above main\ndef helper():\n    pass", "mode": "before"},
             ]},
         ]},
     ],

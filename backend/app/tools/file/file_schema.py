@@ -24,6 +24,10 @@
 # 2026-12-03 17:12:50 小欧 - ReadmediaInput docstring 去重(删与 register 重复的 Base64 句), 保留格式清单与 URL/PDF→fetchpage 边界 — 小欧-2026-12-03
 # 2026-12-09 小欧 - MultiEditInput docstring 改 schedule/question 分工: 能力详情(适用/逐项隔离/字段清单)归 docstring, 参数细节归字段 description; register 描述改一句话路由不再拼接整段参数描述
 # 2026-12-09 小欧 - 整改: EditInput.mode 改 Literal[EDIT_MODES] 真单源(原裸 str 与常量漂移静默); MultiEditInput.files 补 minItems=1 与文案 1~N 一致; docstring 删字段清单句(与 description 双写去重)。
+# 2026-12-22 小欧 - EditInput.new_string description 补插入契约: before/after 只填纯新内容, 工具仅补行终止符, 空行须显式自带(删自动空行后与实现对齐)
+# 2026-12-22 小欧 - 会审收口: description 限定行终止符补齐为中间位置语义(EOF 原样追加), 与实现一致
+# 2026-12-22 小欧 - schema 描述精简: EditInput docstring 删 mode 双写, old/new 描述去重复警告, 空串限定 before/after 不可空, 重叠警告改首尾方位口径
+# 2026-12-22 17:43 小欧 - 整改: EditInput.mode 改 Literal[*EDIT_MODES] 真正引用常量单源(消除硬编码四字面); 上方"docstring 删 mode 双写"未执行, docstring 按约束保持原样
 """
 File Schema - 文件工具参数模型
 
@@ -47,6 +51,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from app.tools.tool_constants import (
+    EDIT_MODES,
     MULTI_EDIT_FILE_ITEM_SCHEMA,
     MULTI_EDIT_FILES_PARAM_DESC,
     OBS_READ_MAX_ROWS,
@@ -169,13 +174,13 @@ class EditInput(BaseModel):
         description="目标文件的绝对路径(仅支持文本文件)"
     )
     old_string: str = Field(
-        description="待替换/定位的旧文本,必填且必须精确匹配(含缩进和空格)。before/after模式下old_string是锚点定位行,new_string不要包含此行"
+        description="待替换/定位的旧文本,必填且精确匹配(含缩进和空格); before/after时为锚点(定位行或多行块)"
     )
     new_string: str = Field(
         default="",
-        description="替换/插入的新文本。传空串''表示删除匹配的old_string。before/after模式下new_string不能包含与old_string相同的整行(否则插入后锚点行会重复),只填新内容即可"
+        description="替换/插入的新文本; 空串删除匹配(before/after不可空); before/after只填新内容,开头(after)/结尾(before)不要重复锚点; 需要空行在文本内自带, 行末换行工具自动补齐(文件末尾除外)"
     )
-    mode: Literal["once", "all", "before", "after"] = Field(
+    mode: Literal[*EDIT_MODES] = Field(
         default="once",
         description="操作模式: once(只替换第一个), all(替换全部), before(在锚点前插入), after(在锚点后插入)"
     )
@@ -382,7 +387,7 @@ class RenameInput(BaseModel):
 # ============================================================
 
 class MultiEditInput(BaseModel):
-    """批量编辑工具的能力详情主体 
+    """批量编辑工具的能力详情主体
 
     适用: 一次调用需修改多个文件、或同一文件多处内容时; 仅一处修改请用 edit。
     逐项校验、逐文件写盘: 单项失败或被安全检查剔除只跳过该项并记入失败表, 其余文件/编辑照常执行; 全部失败才整批报错。
