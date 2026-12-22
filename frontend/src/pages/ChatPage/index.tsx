@@ -75,6 +75,7 @@
 // 编辑历史: 2026-12-16 小欧 - task_final_summary 失败提示判定内联本分支(isCurrentSession 已单次计算且订阅以非空 sessionId 为前提), 删除单函数透传文件 finalSummaryNotify(KISS/YAGNI) — 小欧-2026-12-16
 // 编辑历史: 2026-12-22 小欧 - 通知抑制改按会话判定: 会话切换/卸载时向 SW 登记前台会话, 卸载清理统一回 cleanup
 //   避免挂载期 clear 抵消 publish 造成顶栏主语丢失 — 小欧-2026-12-22
+// 编辑历史: 2026-12-22 小欧 - 提醒分层定案: SW 不再消费前台会话登记, 删 postForegroundSession 调用, 卸载效果恢复单一交还职责 — 小欧-2026-12-22
 
 import React, {
   useState,
@@ -110,7 +111,6 @@ import {
   publishForegroundSession,
   clearForegroundSession,
 } from '../../features/chat/services/foregroundSessionStore';
-import { postForegroundSession } from '../../features/chat/services/pushSubscribe';
 import type { SendOpts } from '../../types/chat'; // 2026-10-07 小欧 - 对象参数
 import { SessionLayout } from '../../features/chat/components/layout/SessionLayout';
 import { BgFloatProvider } from '../../features/chat/components/layout/BgFloatContext';
@@ -209,20 +209,12 @@ const ChatPage: React.FC = () => {
   );
   // 2026-11-03 小欧 - 顶栏主语发布(会话页口径): URL 不是权威(`/` 无 session_id 时顶栏报"无任务"), 本页显示哪个就报哪个。
   //   用 useLayoutEffect 而非 useEffect: 后者绘制后跑, 首帧会闪一次"别的会话/后台任务"的状态。
-  // 2026-12-22 小欧 - 同步登记到 SW: 仅当可见窗口正显示通知所属会话时才抑制桌面通知,
-  //   并行会话在跑而用户停在别的会话仍能收到完成/HITL 通知。
   useLayoutEffect(() => {
     publishForegroundSession(sessionId || null);
-    postForegroundSession(sessionId || null);
   }, [sessionId]);
-  // 卸载即交还「开跑最晚且仍在跑」口径(非会话页), 并通知 SW 回退按窗口 URL 判定;
-  //   清理统一放 cleanup: 挂载时不执行 clear, 避免抵消上面的 publish 造成顶栏主语丢失。
-  useLayoutEffect(() => {
-    return () => {
-      clearForegroundSession();
-      postForegroundSession(null, false);
-    };
-  }, []);
+  // 卸载即交还「开跑最晚且仍在跑」口径(非会话页): 清理统一放 cleanup,
+  //   挂载时不执行 clear 以免抵消上面的 publish 造成顶栏主语丢失。
+  useLayoutEffect(() => clearForegroundSession, []);
   const {
     tasks,
     total,

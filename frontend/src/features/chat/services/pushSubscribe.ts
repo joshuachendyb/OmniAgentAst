@@ -8,7 +8,8 @@
 // 2026-12-21 22:05:02 小欧 - 三堂会审修复: reconcilePush 轮换/重订失败也清旧端点(finally)防后端留脏行;
 //   抽 postSubscribe 收口 POST /push/subscribe 的 body 两处重复构造 — 小欧-2026-12-21
 // 2026-12-22 小欧 - 设置模型统一为 { types, sound }: 提示音开关与三级开关同源读写; 本地缓存同步兼容。
-// 2026-12-22 小欧 - 前台会话同步: 新增 postForegroundSession 向 SW 登记可见会话, 通知抑制改按会话判定(并行会话不漏通知)。
+// 2026-12-22 小欧 - 前台会话同步曾新增 postForegroundSession; 同日提醒分层定案后 SW 改按"有无可见窗口"判定,
+//   该函数失去消费方故删除(避免死代码), 顶栏角标承担应用内提醒 — 小欧-2026-12-22
 import { API_BASE_URL, getAccessToken } from '@/services/api/client';
 import { getDeviceId } from '@/services/deviceId';
 
@@ -345,22 +346,6 @@ export async function setPushSettings(
   writeTypesCache(saved.types);
   writeSoundCache(saved.sound);
   return saved;
-}
-
-/** 前台会话同步: 让 SW 只在可见窗口正显示通知所属会话时抑制弹窗。
- *  无 SW 控制器时静默(SW 侧回退解析窗口 URL) - 小欧-2026-12-22 */
-export function postForegroundSession(
-  sessionId: string | null,
-  mounted = true
-): void {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
-    return;
-  }
-  navigator.serviceWorker.controller?.postMessage({
-    type: 'foreground-session',
-    mounted,
-    sessionId,
-  });
 }
 
 /** 订阅轮换回传同步: SW pushsubscriptionchange 后把新订阅落库; 由 main.tsx 启动时挂一次。 */

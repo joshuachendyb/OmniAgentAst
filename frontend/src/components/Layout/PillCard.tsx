@@ -15,6 +15,7 @@
 // 编辑历史: 2026-12-21 小欧 - 正名更名(北京老陈定案): PillTip→PillCard(兼Tooltip与Popover双模卡片, Tip名窄于实), 类型与常量子同步更名, 行为零变化 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - FoldableValue导出(供三级弹窗步骤长文本复用同一折叠口径) — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽(北京老陈问询): 新增PILL_CARD_DELEGATE_MAX_W内容宽与根宽派生(长文本工具链放宽一档), PillCardProps增maxContentW可选覆盖(缺省原320) — 小欧-2026-12-21
+// 编辑历史: 2026-12-22 小欧 - PillCardRow 增可选 onClick: 提供时键值行以原生 button 包裹(Enter/Space 与焦点环原生可达), 不传零行为变化; 供多项角标逐项直达 — 小欧-2026-12-22
 import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   Spacing,
@@ -62,6 +63,8 @@ export interface PillCardRow {
   liveDot?: string;
   /** 弱化色(占位/辅助值): 值色降为MUTED(仍达AA), 与正常值拉开层级 — 小欧-2026-12-21 */
   dim?: boolean;
+  /** 行级点击: 提供时整行用原生 button 包裹(Enter/Space 与焦点环原生可达), 供多项角标逐项直达; 不传零行为变化 — 小欧-2026-12-22 */
+  onClick?: () => void;
 }
 
 export interface PillCardItem {
@@ -122,6 +125,20 @@ const RULE_STYLE: CSSProperties = {
   height: BorderWidth.THIN,
   background: Colors.BORDER.LIGHT,
   margin: `${Spacing.SM}px 0`,
+};
+
+/** 可点击键值行: 原生 button 抹平浏览器默认外观, 保留焦点环; 仅 PillCardRow.onClick 存在时使用 — 小欧-2026-12-22 */
+const CLICKABLE_ROW_STYLE: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  padding: 0,
+  margin: 0,
+  border: 'none',
+  background: 'none',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
 };
 
 // 2026-11-02 小欧 - 白底浮层小字对比度: 标签用 MUTED(#666, 5.7:1)、副说明用 PRIMARY(#595959, 7:1), 均达 AA — 小欧-2026-11-02
@@ -256,6 +273,59 @@ export const PillCard: React.FC<PillCardProps> = ({
           {rows.map((row, idx) => {
             // 2026-11-02 小欧 - 分组条: 只在组名变化时出现, 首组不加上边距(分隔线已隔开)
             const showGroup = !!row.group && row.group !== rows[idx - 1]?.group;
+            // 2026-12-22 小欧 - 行级点击: 提键值行本体, 有 onClick 时以原生 button 包裹(键盘可达), 无则原样直出(零行为变化)
+            const rowBody = (
+              <span
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `${labelWidth}px 1fr`,
+                  columnGap: Spacing.SM,
+                  alignItems: 'baseline',
+                  lineHeight: LINE_HEIGHT,
+                  marginTop: idx === 0 ? 0 : Spacing.XS, // 行距呼吸: 多行信息不成面墙 — 小强-2026-12-17
+                }}
+              >
+                <span style={LABEL_STYLE}>{row.label}</span>
+                <span
+                  title={row.foldable ? undefined : row.title}
+                  style={{
+                    fontSize: row.mono ? FontSize.CODE : FontSize.SECONDARY,
+                    fontFamily: row.mono ? FontFamily.MONO : undefined,
+                    color: row.tone
+                      ? TONE_COLOR[row.tone]
+                      : row.dim
+                        ? Colors.TEXT.MUTED
+                        : Colors.TEXT.STRONG,
+                    fontVariantNumeric: 'tabular-nums',
+                    overflowWrap: 'anywhere',
+                    userSelect: 'text',
+                  }}
+                >
+                  {row.liveDot ? (
+                    <span
+                      aria-hidden
+                      style={{
+                        display: 'inline-block',
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: row.liveDot,
+                        marginRight: Spacing.XS,
+                        verticalAlign: '1px',
+                      }}
+                    />
+                  ) : null}
+                  {row.foldable ? (
+                    <FoldableValue
+                      text={row.value}
+                      collapsedText={row.collapsedValue}
+                    />
+                  ) : (
+                    row.value
+                  )}
+                </span>
+              </span>
+            );
             return (
               <React.Fragment key={`${row.label}-${idx}`}>
                 {showGroup && (
@@ -271,56 +341,17 @@ export const PillCard: React.FC<PillCardProps> = ({
                     {row.group}
                   </div>
                 )}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: `${labelWidth}px 1fr`,
-                    columnGap: Spacing.SM,
-                    alignItems: 'baseline',
-                    lineHeight: LINE_HEIGHT,
-                    marginTop: idx === 0 ? 0 : Spacing.XS, // 行距呼吸: 多行信息不成面墙 — 小强-2026-12-17
-                  }}
-                >
-                  <span style={LABEL_STYLE}>{row.label}</span>
-                  <span
-                    title={row.foldable ? undefined : row.title}
-                    style={{
-                      fontSize: row.mono ? FontSize.CODE : FontSize.SECONDARY,
-                      fontFamily: row.mono ? FontFamily.MONO : undefined,
-                      color: row.tone
-                        ? TONE_COLOR[row.tone]
-                        : row.dim
-                          ? Colors.TEXT.MUTED
-                          : Colors.TEXT.STRONG,
-                      fontVariantNumeric: 'tabular-nums',
-                      overflowWrap: 'anywhere',
-                      userSelect: 'text',
-                    }}
+                {row.onClick ? (
+                  <button
+                    type="button"
+                    onClick={row.onClick}
+                    style={CLICKABLE_ROW_STYLE}
                   >
-                    {row.liveDot ? (
-                      <span
-                        aria-hidden
-                        style={{
-                          display: 'inline-block',
-                          width: 6,
-                          height: 6,
-                          borderRadius: '50%',
-                          background: row.liveDot,
-                          marginRight: Spacing.XS,
-                          verticalAlign: '1px',
-                        }}
-                      />
-                    ) : null}
-                    {row.foldable ? (
-                      <FoldableValue
-                        text={row.value}
-                        collapsedText={row.collapsedValue}
-                      />
-                    ) : (
-                      row.value
-                    )}
-                  </span>
-                </div>
+                    {rowBody}
+                  </button>
+                ) : (
+                  rowBody
+                )}
               </React.Fragment>
             );
           })}
