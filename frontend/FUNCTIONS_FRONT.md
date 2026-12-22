@@ -3,8 +3,8 @@
 **创建时间**: 2026-09-23 14:19:12
 **编写人**: 小欧
 **维护人**: 小欧
-**最后更新时间**: 2026-12-19 16:37:50
-**最近更新**: 2026-12-19 16:37:50 小欧 补登 toast 令牌组与页面浮层尺寸常量族（Size.TOAST_*、CHAT_TIER/CHAT_POPOVER、各页 *PopoverSizes、HITL_TOKENS），settingsModalWidth 改四档；订正 FontSize/FontFamily 陈旧登记
+**最后更新时间**: 2026-12-22 08:44:28
+**最近更新**: 2026-12-22 08:44:28 小欧 新增 §1.16 通用格式化（shortId 自 HitlPendingPill/StreamStatusPill 两处私有实现提取）；登记 §三 SessionCompletionPill 与 §4.1 跨会话完成角标 store
 
 ---
 
@@ -217,6 +217,13 @@
 | `features/files/constants/filesPopoverSizes.ts` | `FILES_POPOVER` | 文件页说明卡最大宽 560 |
 | `components/constants/commonPopoverSizes.ts` | `COMMON_POPOVER` | 全局组件浮层（快捷指令弹窗 600/通知面板 240） |
 
+### 1.16 通用格式化（utils/format.ts）
+
+| 导出名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `formatBytes` | 字节数转人类可读（B/KB/MB/GB） | bytes: number | string |
+| `shortId` | 会话/任务短标识（前 8 位），null/空串回退 `—`；顶栏浮层等短标识处唯一口径，HITL 待处理/任务状态/会话完成三个角标共用 — 小欧 2026-12-22 | id: string \| null | string |
+
 ---
 
 ## 二、服务层（src/services/）
@@ -300,6 +307,7 @@
 | `ErrorBoundary` | 错误边界 | ErrorBoundary/ |
 | `ShortcutPanel` | 快捷指令面板 | ShortcutPanel/ |
 | `Layout` | 布局壳 | Layout/ |
+| `SessionCompletionPill` | 顶栏「别的会话已结束」角标：点开即 ack 清除，与 HITL 角标分立（看过即读 vs 需处理）；徽标色按最严重状态（失败红/取消黄/完成绿） — 小欧 2026-12-22 | Layout/ |
 | `HealthCheck` | 健康检查 | HealthCheck/ |
 | `AuthorizationModal` | 授权弹窗（宽度 520 由 `HITL_TOKENS.MODAL_WIDTH` 单源，与问询浮层 `CHAT_POPOVER.QUESTION_CARD_W` 同宽定案） | AuthorizationModal/ |
 | `CountdownRing` | 倒计时环（自绘 SVG：`<circle>` + strokeDasharray 算弧长，中心数字+「秒」绝对定位压在环心）。直径/环宽/字色/字重全取本项目令牌，不用 UI 库的 `size/strokeWidth/format` 派生；环色三档 主色→将到点橙→临近红（≤3s 数字同步脉冲）；盒子尺寸即直径，行内不需贴边补偿。HITL 授权弹窗（44）与 question 问询浮层（40）共用，只按直径分叉 — 商量 2026-11-18 | CountdownRing/ |
@@ -336,6 +344,7 @@
 | `ScheduleItem` / `scheduleList` | `streams/chatStreamTypes.ts` + `streams/chatStreamStore.ts` | 执行计划清单走 **notice 独立通道**（三态均发）：后端成功/可容忍发 `notice(kind=schedule, phase=done, items=[{content,status}])`，完全错误发 `notice(phase=failed, only_event=true)`；`sseParser` 按 `kind+phase+only_event` 分派，done 投 `onScheduleUpdate` → `chatStreamStore.setScheduleList` 写会话快照（刷新恢复），failed 只进事件列表、卡片保持上一份。清单类型 `ScheduleItem[] \| null` 从 `chatStreamTypes.ts`（backupTypes.ts 改名）单一真源导出，入 `SessionSnapshot`/`SNAPSHOT_KEYS`/`toBackupOf`/`restore`。后端仅 SSE 转发副本摘除 schedule 工具行（`sse_formatter`，判据 `tool_registry.visible_in_steps`），落库/喂 LLM/历史 conv 的 observation 原样保留（工具属性 `hide_from_steps` 声明）。完整设计见 [47] 文档 — 商量 2026-11-19 | — | `ScheduleItem[] \| null` |
 | `ScheduleCard` | `components/taskinfo/ScheduleCard.tsx` | taskinfo 左组「执行计划」入口（紧跟状态徽标）+ 浮层卡片（`计划 N/M`，窄档只显示 `N/M`，无清单不渲染）：条目按 `completed/in_progress/pending/cancelled` 三档着色，脚注点出「进行中：xxx」；与问询面板的分工是**主动查 vs 阻塞弹出**。清单读 `store.scheduleList`（notice 唯一来源），经 `useChatStreamSession(sessionId)` 订阅；**入口只属于当前任务** —— 信息条转入历史详情（`detail` 非空，指标来自 DB）时不渲染，避免「A 任务的计划配 B 任务的耗时/步数」 — 商量 2026-11-19 | `{list: ScheduleItem[] \| null, compact?: boolean}` | JSX |
 | interact 信封（`type=interact`） | `services/sseParser.ts` + `streams/chatStreamTransport.ts` | 通用双向交互事件统一解析与分派：`interaction_id` + `kind` + `event`(ask/answered/cancelled/expired) + `content` + 可选 `payload`。sseParser 只解析框架通用字段、push executionSteps 并投 `onInteract`（不认识 kind 语义）；transport 的 `interactHandlers` 按 kind 分派，`kind=question` 读写 `pendingQuestion`/`hitlWaitingKeys`（ask 开窗、answered/cancelled/expired 清窗，清窗只认后端收口帧）。载荷类型 `InteractPayload` 单一真源在 `chatStreamTypes.ts`。question 为首个使用者，新增交互 tool 只加一个 kind 分支，框架层零改 — 商量 2026-11-19 | — | `ExecutionStep{interaction_id,interact_kind,interact_event,content,interact_payload?}` |
+| `noteChatTaskEnded` / `ackSession` / `useSessionCompletions` | `streams/sessionCompletionStore.ts` | 跨会话完成角标索引：task_ended(kind=chat) 入索引（前台正在看的会话跳过，本页已有完成提示），同会话只留最新一条；打开会话即 ack 清除（看过即已读，与 HITL 需处理才消失不同）；快照引用稳定供 useSyncExternalStore；纯内存态（刷新丢失可接受，未读历史仍在会话页）— 小欧 2026-12-22 | ev / sessionId | void / `SessionCompletionItem[]` |
 
 ### 4.2 SSE 事件使用规范：notice 与 interact
 

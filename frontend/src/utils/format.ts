@@ -29,3 +29,12 @@ export const formatBytes = (bytes: unknown): string => {
   }
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 };
+
+/**
+ * 会话/任务短 id(前 8 位): 顶栏浮层等只能放下短标识处使用; null/空串统一回退 '—'。
+ *
+ * 2026-12-22 小欧 - 自 HitlPendingPill/StreamStatusPill 两处私有实现提为公用函数, 新增
+ *   完成角标复用同一口径(三处同截断长度)。
+ */
+export const shortId = (id: string | null): string =>
+  id ? id.slice(0, 8) : '—';

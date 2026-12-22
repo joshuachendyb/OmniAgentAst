@@ -1,4 +1,5 @@
 // 编辑历史: 2026-12-13 小欧 - SRP拆分新建: 顶栏 Header 整段 JSX 自 AppLayout 原样迁入(结构/样式/注释零改动, 仅导航回调改 props 注入: onOpenDrawer/onOpenHitlSession), HEADER_GAP/HEADER_SHADOW/HEADER_Z_INDEX/MENU_BUTTON_FONT_SIZE 常量随迁 — 小欧-2026-12-13
+// 编辑历史: 2026-12-22 小欧 - 新增会话完成角标 SessionCompletionPill; 角标口径统一: hitlCurrentSessionId→currentSessionId、onOpenHitlSession→onOpenSession(HITL 与完成共用前台会话与跳转) — 小欧-2026-12-22
 import React from 'react';
 import { Layout, Avatar, Button } from 'antd';
 import { DesktopOutlined, MenuOutlined } from '@ant-design/icons';
@@ -10,6 +11,7 @@ import { TitleStreamIcon } from './TitleStreamIcon';
 import { HeaderWaitClock } from './HeaderWaitClock';
 import type { PulseSubject } from '@/features/chat/streams/chatStreamStore';
 import { HitlPendingPill } from './HitlPendingPill';
+import { SessionCompletionPill } from './SessionCompletionPill';
 import { PushToggleButton } from './PushToggleButton';
 import { SidebarModeSwitcher } from './SidebarModeSwitcher';
 import { Colors, FontSize, Spacing, Size } from '../../utils/stepStyles';
@@ -25,10 +27,11 @@ const MENU_BUTTON_FONT_SIZE = 20; // 移动端菜单按钮图标字号
 interface LayoutHeaderProps {
   isMobile: boolean;
   pulseSubject: PulseSubject;
-  /** HITL 角标当前会话口径(会话页在眼前才传其 id, 否则 null) — 由壳层解析后注入 */
-  hitlCurrentSessionId: string | null;
+  /** 顶栏角标当前会话口径(会话页在眼前才传其 id, 否则 null) — 由壳层解析后注入, HITL/完成角标共用 */
+  currentSessionId: string | null;
   onOpenDrawer: () => void;
-  onOpenHitlSession: (sessionId: string) => void;
+  /** 角标点击跳转: 打开对应会话(HITL/完成角标共用) */
+  onOpenSession: (sessionId: string) => void;
 }
 
 /**
@@ -41,9 +44,9 @@ interface LayoutHeaderProps {
 export const LayoutHeader: React.FC<LayoutHeaderProps> = ({
   isMobile,
   pulseSubject,
-  hitlCurrentSessionId,
+  currentSessionId,
   onOpenDrawer,
-  onOpenHitlSession,
+  onOpenSession,
 }) => {
   return (
     <Header
@@ -111,10 +114,15 @@ export const LayoutHeader: React.FC<LayoutHeaderProps> = ({
         {/* 2026-11-24 商量 - HITL 待处理项角标: 用户不在发起确认的那个会话时也能知道"有活要干",
             点击直达该会话; 无待处理项时不渲染(不占位)。弹窗详情仍由会话页内容流提供。 */}
         <HitlPendingPill
-          currentSessionId={hitlCurrentSessionId}
+          currentSessionId={currentSessionId}
           onOpen={(item) => {
-            if (item.session_id) onOpenHitlSession(item.session_id);
+            if (item.session_id) onOpenSession(item.session_id);
           }}
+        />
+        {/* 2026-12-22 小欧 - 别的会话已结束角标: 打开会话即清除; 与 HITL 分立(看过即读 vs 需处理) */}
+        <SessionCompletionPill
+          currentSessionId={currentSessionId}
+          onOpen={onOpenSession}
         />
         {/* 2026-11-29 小欧 - 桌面通知开关(离开页面也能收到终态/待处理) — 小欧-2026-11-29 */}
         <PushToggleButton />

@@ -1,6 +1,7 @@
 // 编辑历史: 2026-12-13 小欧 - SRP拆分新建: 壳层生命周期订阅两段effect自AppLayout原样迁入(逻辑零改动, 仅改导入路径); AppLayout改调用本hook — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - 删 chat 心跳显式丢弃分支: 后端 _heartbeat_once 已跳过 chat(无采样不发帧), 心跳直调 store(无视图自然落空) — 小欧-2026-12-13
 // 编辑历史: 2026-12-15 小欧 - 全局订阅对 task_final_summary 仅放行不弹: 失败提示移 ChatPage 本会话分支按会话+可见判定(全局弹会跨会话/后台标签误弹), 本层只保证不落入 HITL 分支 — 小欧-2026-12-15
+// 编辑历史: 2026-12-22 小欧 - chat 任务终态入完成角标索引(noteChatTaskEnded): 别的会话结束也提示, 前台会话由 store 跳过 — 小欧-2026-12-22
 import { useEffect } from 'react';
 import { refreshRunningTasks } from '@/features/chat/streams/runningTasksStore';
 import { bgTasksStore } from '@/features/chat/streams/bgTasksStore';
@@ -14,6 +15,7 @@ import {
   refreshHitlPending,
   removePending,
 } from '@/features/chat/streams/hitlPendingStore';
+import { noteChatTaskEnded } from '@/features/chat/streams/sessionCompletionStore';
 
 /**
  * 壳层生命周期订阅 — 小欧-2026-12-13
@@ -70,6 +72,7 @@ export function useLayoutLifecycle(): void {
           if (ev.type === 'task_ended') void bgTasksStore.reconcile();
           return;
         }
+        if (ev.type === 'task_ended') noteChatTaskEnded(ev); // 记入顶栏完成角标(前台会话 store 自跳过) — 小欧-2026-12-22
         void refreshRunningTasks(); // 单飞去重, 多事件叠加也只会发一次请求
         return;
       }

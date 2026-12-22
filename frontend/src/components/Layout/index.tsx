@@ -61,6 +61,7 @@
 // 编辑历史: 2026-12-13 小欧 - HITL 事件改读统一信封 payload(hitl_id/hitl_kind/tool_name/count), 外壳仅留 task_id 定位 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - SRP拆分: 生命周期订阅两段effect迁 useLayoutLifecycle(逻辑原样); AppLayout/ShortcutPanel 改具名导出; 删注释死导入与显示快捷指令空分支(/clear /help 无执行实现, 面板条目同步删除) — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - SRP拆分二轮: 侧栏模式迁 useSidebarMode/初始化骨架门迁 useLayoutInit/顶栏迁 LayoutHeader/侧栏双形态迁 LayoutSidebar(均逻辑与JSX原样, 仅改导入与props注入), 本文件收口为纯组合层 — 小欧-2026-12-13
+// 编辑历史: 2026-12-22 小欧 - 顶栏角标统一口径: hitlCurrentSessionId→currentSessionId、onOpenHitlSession→onOpenSession, HITL 与新增的会话完成角标共用同一前台会话与跳转回调 — 小欧-2026-12-22
 /**
  * Layout组件 - 应用主布局（响应式版）
  *
@@ -203,13 +204,9 @@ export const AppLayout: React.FC<LayoutProps> = ({
         <LayoutHeader
           isMobile={isMobile}
           pulseSubject={pulseSubject}
-          hitlCurrentSessionId={
-            foreground.mounted ? foreground.sessionId : null
-          }
+          currentSessionId={foreground.mounted ? foreground.sessionId : null}
           onOpenDrawer={() => setDrawerVisible(true)}
-          onOpenHitlSession={(sessionId) =>
-            navigate(`/?session_id=${sessionId}`)
-          }
+          onOpenSession={(sessionId) => navigate(`/?session_id=${sessionId}`)}
         />
 
         {/* 主内容区 - 只有这层有留白 - 前端小新代修改: 留白优化, 背景色优化 */}

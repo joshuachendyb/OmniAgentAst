@@ -10,12 +10,14 @@
  * 编辑历史: 2026-11-24 商量 - 新建: 顶栏 HITL 待处理项角标组件, 展示计数并点击跳转对应会话
  * 编辑历史: 2026-12-13 小欧 - confirm 行改显路径定位(paths 首项末段, 多路径加「等 N 处」, 全文走 title): 后端 path 已由 paths 单源派生不再恒空
  * 编辑历史: 2026-12-13 小欧 - 路径数量去非空断言(i.paths!.length → pathCount 局部变量, 仓内禁 !) — 小欧-2026-12-13
+ * 编辑历史: 2026-12-22 小欧 - shortId 提为公用函数(utils/format), 删本地副本, 行为零变化 — 小欧-2026-12-22
  */
 import React from 'react';
 import { Badge } from 'antd';
 
 import { useHitlPending } from '../../features/chat/streams/hitlPendingStore';
 import type { HitlPendingItem } from '../../features/chat/streams/hitlPendingStore';
+import { shortId } from '../../utils/format';
 import { PillCard, type PillCardRow } from './PillCard';
 import { PillTrigger } from './PillTrigger';
 
@@ -30,8 +32,6 @@ const KIND_TEXT: Record<string, string> = {
   confirm: '待确认',
   question: '待回答',
 };
-
-const shortId = (id: string | null): string => (id ? id.slice(0, 8) : '—');
 
 /** 路径定位短显: 只取末段(文件名/末级目录), 全路径由行 title 兜; 无路径回退会话短 id */
 const pathShort = (path: string | undefined): string => {

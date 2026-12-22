@@ -10,6 +10,7 @@
 //   删 STATUS_TEXT.executing(DB 词表已由 toStreamStatus 归一到 active), 本轮流那条按主语过滤 — 小欧-2026-11-03
 // 2026-12-11 小许 - Tone 新增 info 档后补齐 BADGE_OF 映射(info→processing 蓝), 修类型不穷尽 - 小许-2026-12-11
 // 2026-12-13 小欧 - 「其他在跑」行改目标对象预览(user_input_preview)为主标识, 短ID退副信息; 预览为空(内存新任务)回退短ID — 小欧-2026-12-13
+// 2026-12-22 小欧 - shortId 提为公用函数(utils/format), 删本地副本, 行为零变化 — 小欧-2026-12-22
 import React from 'react';
 import { Badge } from 'antd';
 
@@ -19,6 +20,7 @@ import { IDLE_TIMEOUT } from '../../features/chat/streams/chatStreamTransport';
 import type { PulseSubject } from '../../features/chat/streams/chatStreamStore';
 import type { StreamStatus } from '../../features/chat/streams/chatStreamTypes';
 import { useMergedRunningTasks } from '../../features/chat/streams/runningTasksStore';
+import { shortId } from '../../utils/format';
 import { Colors } from '../../utils/stepStyles';
 import { TONE_COLOR } from '../../utils/tone';
 import { PillCard, type PillCardRow } from './PillCard';
@@ -49,8 +51,6 @@ const STATUS_TEXT: Record<StreamStatus, string> = {
   failed: '失败',
   cancelled: '已取消',
 };
-
-const shortId = (id: string | null): string => (id ? id.slice(0, 8) : '—');
 
 /** 2026-11-03 小欧 - 任务号去 `task-` 前缀再截 8 位: 带前缀时 8 位只剩 3 位十六进制。
  *  2026-12-13 小欧 - 现仅作副信息/预览为空时的回退: 主标识改目标对象预览, 否则并发任务区分不出来。 */
