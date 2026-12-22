@@ -18,6 +18,7 @@
 // 编辑历史: 2026-12-18 小欧 - 浮层组件改名引用同步 BgHoverPopover → BgBasePopover(按级命名与二级/三级对应) — 小欧-2026-12-18
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽: delegate浮层根宽放宽一档(PILL_CARD_DELEGATE_ROOT_MAX_W), 方位余量阈值与popover根宽同步按kind取 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 三级弹窗分流(北京老陈定案点击开右侧500宽弹窗): 鼠标click归onActivate开弹窗(关antd浮层click触发), 键盘Enter/Space恒切浮层(详细信息经浮层底栏按钮), onOpenTertiary透传浮层 — 小欧-2026-12-21
+// 编辑历史: 2026-12-22 小欧 - Enter/Space 开合已下沉 PillTrigger 统一兑现(公共交互模型), 删本组件重复分支仅留 Escape 自有键, 行为零变化 — 小欧-2026-12-22
 /**
  * BgTaskIcon - 会话顶部单条后台任务图标胶囊
  *
@@ -301,15 +302,12 @@ export const BgTaskIcon: React.FC<BgTaskIconProps> = ({
       }}
       tabIndex={0}
       onKeyDown={(e) => {
+        // Enter/Space 开合由 PillTrigger 统一处理, 本组件仅管 Escape 自有键 — 小欧-2026-12-22
         if (e.key === 'Escape' && open) {
           e.preventDefault();
           onOpenChange(false);
           e.currentTarget.focus();
           return;
-        }
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault(); // 键盘恒切浮层(鼠标click开三级弹窗分工, 详见下方onClick) — 小欧 2026-12-12
-          onOpenChange(!open);
         }
       }}
       onClick={onActivate ? () => onActivate(task.taskKey) : undefined}

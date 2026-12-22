@@ -13,6 +13,7 @@
  *   断线期间丢的信封不补(连接 ready 清历史丢弃界, 与 HITL 的权威对账不同)。
  * 编辑历史: 2026-12-22 小欧 - 入口自卫(非 task_ended/非 chat 直返, kind 缺省按 chat 与壳层同口径); state 不猜缺省(缺失原样空串, 显示层中性灰)
  * 编辑历史: 2026-12-22 小欧 - sessionStorage 持久化(刷新不丢) + 50 条容量上限 + ackAllSessions 全部已读口, 未读提示不再随刷新消失
+ * 编辑历史: 2026-12-22 小欧 - 会审整改: 快照初值由持久化项排序派生(刷新后角标即恢复); 恢复裁剪至容量上限且时间戳须有限
  */
 import { useSyncExternalStore } from 'react';
 
@@ -49,8 +50,10 @@ function loadPersisted(): Map<string, SessionCompletionItem> {
       if (
         it &&
         typeof it.session_id === 'string' &&
+        it.session_id !== '' &&
         typeof it.state === 'string' &&
-        typeof it.finished_at === 'number'
+        typeof it.finished_at === 'number' &&
+        Number.isFinite(it.finished_at)
       ) {
         restored.set(it.session_id, {
           session_id: it.session_id,
@@ -60,6 +63,13 @@ function loadPersisted(): Map<string, SessionCompletionItem> {
           finished_at: it.finished_at,
         });
       }
+    }
+    // 恢复即裁剪至容量上限(留最新), 防手工/旧版脏存储把角标撑爆 — 小欧-2026-12-22
+    if (restored.size > MAX_ITEMS) {
+      const newest = [...restored.values()]
+        .sort((a, b) => b.finished_at - a.finished_at)
+        .slice(0, MAX_ITEMS);
+      return new Map(newest.map((x) => [x.session_id, x]));
     }
     return restored;
   } catch {
@@ -80,7 +90,9 @@ function persist(): void {
 const items = new Map<string, SessionCompletionItem>(loadPersisted());
 const listeners = new Set<() => void>();
 /** 快照引用缓存: 内容不变必须返回同一引用, 否则 useSyncExternalStore 每次重渲 */
-let snapshot: SessionCompletionItem[] = [];
+let snapshot: SessionCompletionItem[] = [...items.values()].sort(
+  (a, b) => b.finished_at - a.finished_at
+); // 初值即恢复项排序结果: 模块初始化不经 rebuild, 否则刷新后快照恒空直至下一终态
 
 /** 显示相关字段的稳定键(引用比较替代): 任一项变化都必须触发订阅者重渲 */
 function displayKey(x: SessionCompletionItem): string {

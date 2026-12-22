@@ -20,6 +20,7 @@
 // 编辑历史: 2026-12-21 小欧 - 按kind分宽: popover分支增rootMaxW可选覆盖(缺省PILL_CARD_ROOT_MAX_W), delegate宽浮层根宽放宽 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - 正名更名(北京老陈定案): PillShell→PillTrigger(Shell与shell任务撞名混淆, 正名为触发器职责), 行为零变化 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - popover增triggerClick开关(缺省开): 关时点击归调用方开三级弹窗, 悬停开合不变 — 小欧-2026-12-21
+// 编辑历史: 2026-12-22 小欧 - 会审整改: Enter/Space 开合下沉到本触发器统一兑现(原注释称由调用方处理但无调用方实现), 调用方 keydown 仍后行(Escape 等)
 import React, {
   useEffect,
   useRef,
@@ -124,7 +125,7 @@ export const PillTrigger: React.FC<PillTriggerProps> = ({
   children,
 }) => {
   // 交互模型(全设备统一): 鼠标悬停延迟开/移出延迟关(进浮层可取消); 点击切换与点外关闭交 antd click trigger;
-  // 键盘 Enter/Space 由调用方 keydown 切换。触屏不再受 hover 模拟与 focus 双重开合影响 — 小欧 2026-12-12
+  // 键盘 Enter/Space 由本触发器统一切换(调用方 keydown 后行只管 Escape 等自有键)。触屏不再受 hover 模拟与 focus 双重开合影响 — 小欧 2026-12-12
   const hoverOpenTimer = useRef<number | null>(null);
   const hoverCloseTimer = useRef<number | null>(null);
   const clearHoverTimer = (t: React.MutableRefObject<number | null>): void => {
@@ -162,7 +163,13 @@ export const PillTrigger: React.FC<PillTriggerProps> = ({
       className={className}
       onClick={onClick}
       tabIndex={tabIndex}
-      onKeyDown={onKeyDown}
+      onKeyDown={(e) => {
+        if (popover && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          popover.onOpenChange?.(!popover.open);
+        }
+        onKeyDown?.(e);
+      }}
       aria-haspopup={ariaHaspopup ? 'dialog' : undefined}
       aria-expanded={popover ? popover.open : undefined}
       style={{

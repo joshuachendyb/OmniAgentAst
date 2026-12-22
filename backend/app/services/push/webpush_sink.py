@@ -20,6 +20,7 @@
 # 2026-12-22 小欧 - 可观测性: 补推送成功与"无目标订阅"日志; 原仅在失败时记录, 无法判断是否推送过。
 # 2026-12-22 小欧 - 通知信息丰富化: 按类型给图标(HITL 另加常驻+操作按钮), 提示音开关随订阅下发 silent; 仅带定位不带正文的隐私性质不变。
 # 2026-12-22 小欧 - 载荷构造提为模块级函数(silent 逐订阅注入可独立验证), HITL 图标改字典回退防未知 kind 抛错; import 多行归一。
+# 2026-12-22 小欧 - 会审整改: state 缺失/非字符串不再默认 completed(防误报完成绿), 落 unknown 走通用标题与图标
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
 import json
@@ -164,7 +165,8 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
             "actions": [{"action": "open", "title": "打开会话" if sid else "打开"}],
         }
     if t == EVENT_TASK_ENDED:
-        state = data.get("state") or "completed"
+        _raw_state = data.get("state")
+        state = _raw_state if isinstance(_raw_state, str) and _raw_state else "unknown"
         if not sid:
             # 无会话定位 = 台账缺失的兜底播报(或已删会话), 没有可跳转的会话页, 不推 — 小欧-2026-12-05
             return None
@@ -172,7 +174,7 @@ def _translate(ev: Dict[str, Any], session_id: Optional[str]) -> Optional[Dict[s
             "type": t,
             "tag": f"task_{data.get('owner_task_id')}",
             "title": _TERMINAL_TITLE.get(state, "任务结束"),
-            "body": f"会话 {_short(sid)} 的任务已结束（{state}）",
+            "body": f"会话 {_short(sid)} 的任务已结束（{state if state in _TERMINAL_TITLE else '状态未知'}）",
             "url": f"/?session_id={sid}" if sid else "/",
             "session_id": sid,
             "task_id": data.get("owner_task_id"),

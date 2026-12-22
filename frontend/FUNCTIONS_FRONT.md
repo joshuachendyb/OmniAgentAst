@@ -4,7 +4,7 @@
 **编写人**: 小欧
 **维护人**: 小欧
 **最后更新时间**: 2026-12-22 08:44:28
-**最近更新**: 2026-12-22 09:40:00 小欧 完成角标统一策略整改：提醒分层按事件类型（HITL 紧迫优先始终弹、完成仅离开应用时弹）、Popover 逐项直达、徽标文案按最严重态、sessionStorage 持久化与 50 条上限、全部已读口；PillCard 增行级 onClick 通用能力
+**最近更新**: 2026-12-22 09:40:00 小欧 完成角标统一策略整改：提醒分层按事件类型（HITL 紧迫优先始终弹、完成仅离开应用时弹）、Popover 逐项直达、徽标文案按最严重态、sessionStorage 持久化与 50 条上限、全部已读口；PillCard 增行级 onClick 通用能力；会审整改：持久化初次恢复、点击行与展开钮二选一、分区行点击同口径、Enter/Space 触发器统一、超 5 条展开全部、严重度单源
 
 ---
 
@@ -307,7 +307,7 @@
 | `ErrorBoundary` | 错误边界 | ErrorBoundary/ |
 | `ShortcutPanel` | 快捷指令面板 | ShortcutPanel/ |
 | `Layout` | 布局壳 | Layout/ |
-| `SessionCompletionPill` | 顶栏「别的会话已结束」角标：与 HITL 角标分立（看过即读 vs 需处理）；Popover 浮层逐项点击直达并 ack，上限 5 条 + 其余汇总，配「全部标为已读」；徽标色按最严重态、文案突出失败/取消数 — 小欧 2026-12-22 | Layout/ |
+| `SessionCompletionPill` | 顶栏「别的会话已结束」角标：与 HITL 角标分立（看过即读 vs 需处理）；Popover 浮层逐项点击直达并 ack，默认 5 条 + 其余行点击展开全部，配「全部标为已读」；徽标色与文案由同一次严重度判定生成（失败/取消同显）；Enter/Space 由 PillTrigger 统一开合 — 小欧 2026-12-22 | Layout/ |
 | `HealthCheck` | 健康检查 | HealthCheck/ |
 | `AuthorizationModal` | 授权弹窗（宽度 520 由 `HITL_TOKENS.MODAL_WIDTH` 单源，与问询浮层 `CHAT_POPOVER.QUESTION_CARD_W` 同宽定案） | AuthorizationModal/ |
 | `CountdownRing` | 倒计时环（自绘 SVG：`<circle>` + strokeDasharray 算弧长，中心数字+「秒」绝对定位压在环心）。直径/环宽/字色/字重全取本项目令牌，不用 UI 库的 `size/strokeWidth/format` 派生；环色三档 主色→将到点橙→临近红（≤3s 数字同步脉冲）；盒子尺寸即直径，行内不需贴边补偿。HITL 授权弹窗（44）与 question 问询浮层（40）共用，只按直径分叉 — 商量 2026-11-18 | CountdownRing/ |
