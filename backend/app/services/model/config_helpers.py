@@ -48,6 +48,7 @@ F10合并: 小欧 - 2026-06-08
 #   （yaml `myprov:` 空值）时下方 `'api_base' not in provider_config` 抛 TypeError。本函数被
 #   _merge_region_core 每次写调用 → 改任何设置全 500。
 # 2026-10-18 小欧 - 注释精简冗余标注(mask_secret_value 契约说明处, 三键改两键的取值依据原样保留)。
+# 2026-12-22 小欧 - 配置写盘成功后推进单调 mtime 版本号，消除同 tick 连续写 mtime 不变导致的缓存/前端漏刷新；get_config_snapshot 复用 _config_mtime。
 
 import os
 import shutil
@@ -58,7 +59,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import yaml
 from fastapi import HTTPException
 
-from app.config import _make_safe_loader
+from app.config import Config, _make_safe_loader
 from app.config import get_config as get_config_instance
 from app.config import get_config_path as _get_config_path
 from app.logger import logger
@@ -137,6 +138,7 @@ def write_yaml_config(config_path: str, data: dict) -> None:
     ordered = _order_for_dump(data)
     from app.utils.file_utils import atomic_write
     atomic_write(config_path, yaml.dump(ordered, allow_unicode=True, default_flow_style=False, indent=2))
+    Config.bump_mtime()
 
 def reload_ai_config() -> None:
     """重新加载 AI 配置并重置缓存"""
@@ -537,6 +539,7 @@ def _merge_region_core(ops: List[Tuple[Tuple[str, ...], Any]], scope: str) -> st
             for parts, value in ops:
                 if _get_path(verify, parts) != value:
                     raise RuntimeError(f"写入验证失败: {'.'.join(parts)}")
+            Config.bump_mtime()
             reload_ai_config()
             logger.info(f"[{scope}] region 合并写入成功: {sorted('.'.join(p) for p, _ in ops)}")
             return str(backup_path)
@@ -550,9 +553,9 @@ def _merge_region_core(ops: List[Tuple[Tuple[str, ...], Any]], scope: str) -> st
 
 
 def _config_mtime() -> float:
-    """config.yaml mtime（公共函数，settings_service/model_service 共用，DRY 修正）。"""
+    """config.yaml mtime（公共函数，settings_service/model_service 共用，DRY 修正）；取磁盘值与单调版本号较大者"""
     try:
-        return os.path.getmtime(get_config_path())
+        return max(os.path.getmtime(get_config_path()), Config._mtime_floor)
     except OSError:
         return 0.0
 
@@ -566,10 +569,7 @@ def get_config_snapshot() -> Dict[str, Any]:
     lock_path = Path(str(get_config_path()) + ".lock")
     with filelock.SoftFileLock(str(lock_path), timeout=10):
         data = read_yaml_config(Path(get_config_path()))
-        try:
-            mtime = os.path.getmtime(get_config_path())
-        except OSError:
-            mtime = 0.0
+        mtime = _config_mtime()
     return {"data": data, "mtime": mtime}
 
 

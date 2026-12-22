@@ -28,6 +28,7 @@
 # 2026-11-29 小欧 - 清理死常量: 删除零引用的 DEFAULT_CONFIG_FILENAME / DEFAULT_TOOLS_CONFIG_FILENAME(tools.yaml 随 tool_config.py 移除后已无任何消费方) — 小欧-2026-11-29
 # 2026-12-11 小欧 - 新增 get_promptassets_dir/resolve_prompt_asset: prompt 资产固定目录解析点, 文件名只取 basename 并限定目录内 — 小欧-2026-12-11
 # 2026-12-11 小欧 - 删除 get_max_concurrent_tasks 与 agent.max_concurrent_tasks 旧键读取, 并发配额唯一真源 tuning.concurrency.task_hub_kind_max.chat(禁 backward) — 小欧-2026-12-11
+# 2026-12-22 小欧 - 配置 mtime 单调版本号: bump_mtime 由写盘成功后推进, 缓存判定与快照统一取 max(磁盘mtime, 版本号), 消除同 tick 连续写漏刷新
 
 import functools
 import os
@@ -74,6 +75,20 @@ class Config:
 
     _config_data: Optional[Dict[str, Any]] = None
     _config_mtime: Optional[float] = None  # 配置文件修改时间,用于缓存检测
+    _mtime_floor: float = 0.0  # 单调版本号下限，防同 tick 连续写 mtime 不变导致缓存/前端漏刷新
+
+    @classmethod
+    def bump_mtime(cls) -> float:
+        """配置写盘成功后推进单调版本号，返回新的有效 mtime"""
+        try:
+            disk_mtime = Path(get_config_path()).stat().st_mtime
+        except OSError:
+            disk_mtime = 0.0
+        cls._mtime_floor = max(disk_mtime, cls._mtime_floor + 0.001)
+        return cls._mtime_floor
+
+    def _effective_mtime(self, config_path: Path) -> float:
+        return max(config_path.stat().st_mtime, self._mtime_floor)
 
     def _load_config(self):
         """加载配置文件（高层编排，只负责流程控制）
@@ -100,7 +115,7 @@ class Config:
 
     def _is_cache_valid(self, config_path: Path) -> bool:
         """检查缓存是否有效"""
-        new_mtime = config_path.stat().st_mtime
+        new_mtime = self._effective_mtime(config_path)
         return self._config_data is not None and self._config_mtime == new_mtime
 
     def _load_from_file(self, config_path: Path) -> None:
@@ -117,7 +132,7 @@ class Config:
                 "请检查 config/config.yaml 格式是否正确"
             )
 
-        self._config_mtime = config_path.stat().st_mtime
+        self._config_mtime = self._effective_mtime(config_path)
 
     def _get_config_path(self) -> Path:
         """获取配置文件路径 — 2026-09-21 小欧：收敛掉自身 env 分支，统一走顶层 get_config_path(DRY 单源)"""
