@@ -123,6 +123,7 @@ class RecentEndedTaskItem(BaseModel):
     session_id: str = Field(..., description="归属会话 id")
     state: str = Field(..., description="终态词表(completed/failed/cancelled)")
     finished_at: str = Field(..., description="结束时间本地 ISO(COALESCE(end_time, updated_at))")
+    finished_at_ms: Optional[int] = Field(default=None, description="结束时间 epoch ms(数值真源, 解析失败为 null)")
 
 
 class RecentEndedTasksData(BaseModel):
@@ -200,15 +201,15 @@ def list_running_tasks_endpoint():
 
 @router.get("/sessions/tasks/recent-ended", response_model=RecentEndedTasksResponse)
 def list_recent_ended_tasks_endpoint(
-    since: Optional[str] = Query(None, description="只取 finished_at >= 该本地 ISO 时间的终态(兼容)"),
     since_ms: Optional[int] = Query(None, description="只取 finished_at_ms >= 该 epoch ms 的终态(数值真源)"),
     limit: int = Query(50, ge=1, le=200),
 ):
     """跨会话最近终态任务(顶栏完成角标断线/整页关闭对账): 只读一行 SQL, 排除软删会话。 — 小欧-2026-12-22
-    2026-12-22 小欧 - M3可靠性: 增加 since_ms 数值过滤, 与 finished_at_ms 配对避免 ISO 格式/秒截断误判。
+    2026-12-22 小欧 - 三堂会审整改: 单一 since_ms 数值入参(删字符串 since 兼容); 返回按结束时间 ASC 最早 limit 条供前端分批拉尽;
+       响应补 finished_at_ms(原模型漏字段被 Pydantic 丢弃)。
     路由必须定义在 /sessions/tasks/{task_id} 之前, 否则被通配吞掉。"""
     with db.get_conn("chat") as conn:
-        items = list_recent_ended_tasks(conn, since, limit, since_ms)
+        items = list_recent_ended_tasks(conn, limit, since_ms)
     return api_success(data={"count": len(items), "items": items})
 
 

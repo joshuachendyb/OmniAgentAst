@@ -1467,15 +1467,14 @@ def _iso_to_epoch_ms(raw: Any) -> Optional[int]:
 
 def list_recent_ended_tasks(
     conn: Connection,
-    since: Optional[str],
     limit: int,
     since_ms: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """跨会话最近终态任务(顶栏完成角标断线/整页关闭对账真源): 只读、排除软删会话。
 
-    finished_at=COALESCE(end_time, updated_at) 本地 ISO; since/since_ms 非空时取该时刻之后(含边界)。
-    2026-12-22 小欧 - 新增: 供前端差量对账补记离开期间结束的会话。
-    2026-12-22 小欧 - M3可靠性: 增加 finished_at_ms 数值真源与 since_ms 过滤, 避免 ISO 字符串格式/秒截断边界误判。
+    finished_at=COALESCE(end_time, updated_at) 本地 ISO; since_ms 非空时取 finished_at_ms >= since_ms。
+    按结束时间由旧到新返回最早 limit 条(ASC), 前端按批推进水位可拉尽 >limit 的积压终态。
+    缺 task_id 的结构坏行与时间无法归一化的脏行在 SQL 过滤, 不占 limit 名额也不阻碍水位推进。
     """
     terminal = sorted(CHAT_TASK_TERMINAL_STATUSES)
     placeholders = ",".join("?" * len(terminal))
@@ -1485,26 +1484,23 @@ def list_recent_ended_tasks(
         f"{time_expr} AS finished_at "
         "FROM chat_tasks t JOIN chat_sessions s ON s.id = t.session_id "
         f"WHERE s.is_deleted = FALSE AND t.status IN ({placeholders}) "
-        f"AND {time_expr} IS NOT NULL"
+        f"AND {time_expr} IS NOT NULL AND t.task_id IS NOT NULL AND t.task_id != ''"
     )
+    # 归一化为毫秒精度可比较串(兼容无小数秒/空格分隔的旧行); 不用裸字符串比较防 .000 边界误排
+    time_key = f"strftime('%Y-%m-%dT%H:%M:%f', {time_expr})"
     params: List[Any] = list(terminal)
-    since_iso = since
-    if since_ms is not None and not since_iso:
-        # 粗粒度 SQL 预过滤(秒级) + 下方 ms 精过滤, 避免同秒/微秒边界漏判
-        since_iso = datetime.fromtimestamp(since_ms / 1000).isoformat(timespec="seconds")
-    if since_iso:
-        sql += f" AND {time_expr} >= ?"
+    if since_ms is not None:
+        # 毫秒精度过滤(与 finished_at_ms 同粒度): 秒级截断会把边界前旧行塞进 limit 名额
+        since_iso = datetime.fromtimestamp(since_ms / 1000).isoformat(timespec="milliseconds")
+        sql += f" AND {time_key} >= ?"
         params.append(since_iso)
-    sql += f" ORDER BY {time_expr} DESC, t.id DESC LIMIT ?"
+    sql += f" ORDER BY {time_key} ASC, t.id ASC LIMIT ?"
     params.append(limit)
-    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     out: List[Dict[str, Any]] = []
-    for r in rows:
-        ms = _iso_to_epoch_ms(r.get("finished_at"))
-        r["finished_at_ms"] = ms
-        if since_ms is not None and ms is not None and ms < since_ms:
-            continue
-        out.append(r)
+    for r in conn.execute(sql, params).fetchall():
+        d = dict(r)
+        d["finished_at_ms"] = _iso_to_epoch_ms(d.get("finished_at"))
+        out.append(d)
     return out
 
 

@@ -626,7 +626,7 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 
 | 函数名 | 功能 | 参数 | 返回值 |
 |--------|------|------|--------|
-| `list_recent_ended_tasks` | 顶栏完成角标差量对账真源：只读 chat_tasks 终态行（`COALESCE(end_time, updated_at) AS finished_at` 本地 ISO），JOIN 排除软删会话，`since` 非空取 `>=`，按 finished_at DESC 限 `limit`；路由 `GET /sessions/tasks/recent-ended` 定义在 `/sessions/tasks/{task_id}` 之前 — 小欧 2026-12-22 | conn: Connection, since: Optional[str], limit: int | List[Dict[str, Any]] |
+| `list_recent_ended_tasks` | 顶栏完成角标差量对账真源：只读 chat_tasks 终态行（`COALESCE(end_time, updated_at) AS finished_at` 本地 ISO），JOIN 排除软删会话且过滤缺 task_id 行，`since_ms` 非空时毫秒精度取 `>=`，按 finished_at ASC 限 `limit` 最早终态（前端分批拉尽），逐行补 `finished_at_ms`（解析失败为 null）；路由 `GET /sessions/tasks/recent-ended` 定义在 `/sessions/tasks/{task_id}` 之前，仅收 `since_ms` — 小欧 2026-12-22 | conn: Connection, limit: int, since_ms: Optional[int] = None | List[Dict[str, Any]] |
 
 ### 3.13 生成回调与厂商字段落地（`services/agent/media_generate.py` + `utils/vendor_spec.py` + `tools/media/`）(2026-11-21 新增 §, 小欧; 2026-11-27 vendor_spec 迁 utils, 小欧)
 

@@ -42,6 +42,7 @@
 // 编辑历史: 2026-12-13 小欧 - RunningTask 改 extends ChatTaskRowBase(task.api 单源基座): 上一行两处重抄可空时间列作废, 基座四字段全站只定义一次, 本型仅补 session_id/user_input_preview 两投影私有字段 — 小欧-2026-12-13
 // 编辑历史: 2026-12-16 小欧 - 集合键统一 items/count, 单条资源 data 直给对象(删 task 包层)
 // 编辑历史: 2026-12-22 小欧 - 新增 listRecentEndedTasks(离开页面期间结束的会话终态差量读口, 供顶栏完成角标对账) — 小欧-2026-12-22
+// 编辑历史: 2026-12-22 小欧 - 三堂会审整改: listRecentEndedTasks 改单一 since_ms 数值入参(删 since 字符串兼容分支), 对齐后端 ASC 分批对账 — 小欧-2026-12-22
 
 import api, { dedupeGet } from './client';
 import type { ExecutionStep } from '@/types/execution';
@@ -503,17 +504,15 @@ export const sessionApi = {
   },
 
   // 2026-12-22 小欧 - 离开页面期间结束的会话终态(顶栏完成角标断线/整页关闭对账真源): 只读差量查询 — 小欧-2026-12-22
-  // 2026-12-22 小欧 - M3可靠性: since_ms(epoch ms)为数值真源; since 仅兼容保留。 — 小欧-2026-12-22
+  // 2026-12-22 小欧 - 三堂会审整改: 只传 since_ms 数值真源(删 since 字符串兼容分支); 后端按结束时间 ASC 取最早 limit 条供分批拉取 — 小欧-2026-12-22
   listRecentEndedTasks: async (
-    since: string | number,
+    sinceMs: number,
     limit = 50
   ): Promise<RecentEndedTask[]> => {
-    const params: Record<string, string | number> = { limit };
-    if (typeof since === 'number' && Number.isFinite(since)) {
-      params.since_ms = Math.trunc(since);
-    } else if (typeof since === 'string' && since) {
-      params.since = since;
-    }
+    const params: Record<string, string | number> = {
+      limit,
+      since_ms: Math.trunc(sinceMs),
+    };
     const response = await api.get<{
       success: boolean;
       message: string;

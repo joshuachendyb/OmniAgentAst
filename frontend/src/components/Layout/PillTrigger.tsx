@@ -21,6 +21,7 @@
 // 编辑历史: 2026-12-21 小欧 - 正名更名(北京老陈定案): PillShell→PillTrigger(Shell与shell任务撞名混淆, 正名为触发器职责), 行为零变化 — 小欧-2026-12-21
 // 编辑历史: 2026-12-21 小欧 - popover增triggerClick开关(缺省开): 关时点击归调用方开三级弹窗, 悬停开合不变 — 小欧-2026-12-21
 // 编辑历史: 2026-12-22 小欧 - 会审整改: Enter/Space 开合下沉到本触发器统一兑现(原注释称由调用方处理但无调用方实现), 调用方 keydown 仍后行(Escape 等)
+// 编辑历史: 2026-12-22 小欧 - 三堂会审整改: Enter/Space 已兑现后直接返回不再后行调用方 onKeyDown, 契约单一避免新调用方双重触发 — 小欧-2026-12-22
 import React, {
   useEffect,
   useRef,
@@ -167,6 +168,7 @@ export const PillTrigger: React.FC<PillTriggerProps> = ({
         if (popover && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           popover.onOpenChange?.(!popover.open);
+          return;
         }
         onKeyDown?.(e);
       }}
