@@ -96,6 +96,8 @@ export interface RecentEndedTask {
   state: string;
   /** 终态时间: 本地 ISO(COALESCE(end_time, updated_at)) */
   finished_at: string;
+  /** 终态时间 epoch ms(数值真源, 避免 ISO/秒截断误判) */
+  finished_at_ms?: number | null;
 }
 
 export interface RecentEndedTasksResponse {
@@ -501,15 +503,22 @@ export const sessionApi = {
   },
 
   // 2026-12-22 小欧 - 离开页面期间结束的会话终态(顶栏完成角标断线/整页关闭对账真源): 只读差量查询 — 小欧-2026-12-22
+  // 2026-12-22 小欧 - M3可靠性: since_ms(epoch ms)为数值真源; since 仅兼容保留。 — 小欧-2026-12-22
   listRecentEndedTasks: async (
-    since: string,
+    since: string | number,
     limit = 50
   ): Promise<RecentEndedTask[]> => {
+    const params: Record<string, string | number> = { limit };
+    if (typeof since === 'number' && Number.isFinite(since)) {
+      params.since_ms = Math.trunc(since);
+    } else if (typeof since === 'string' && since) {
+      params.since = since;
+    }
     const response = await api.get<{
       success: boolean;
       message: string;
       data: RecentEndedTasksResponse;
-    }>('/sessions/tasks/recent-ended', { params: { since, limit } });
+    }>('/sessions/tasks/recent-ended', { params });
     return response.data.data.items ?? [];
   },
 

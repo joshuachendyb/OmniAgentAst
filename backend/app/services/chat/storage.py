@@ -1449,30 +1449,63 @@ def list_running_tasks(conn: Connection) -> List[Dict[str, Any]]:
     return [_running_task_row(r) for r in rows]
 
 
+def _iso_to_epoch_ms(raw: Any) -> Optional[int]:
+    """本地 ISO(含/不含微秒、含/不含时区) -> epoch ms; 失败返回 None。"""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.astimezone()
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return None
+
+
 def list_recent_ended_tasks(
-    conn: Connection, since: Optional[str], limit: int
+    conn: Connection,
+    since: Optional[str],
+    limit: int,
+    since_ms: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """跨会话最近终态任务(顶栏完成角标断线/整页关闭对账真源): 只读、排除软删会话。
 
-    finished_at=COALESCE(end_time, updated_at) 本地 ISO; since 非空时取 finished_at >= since。
-    2026-12-22 小欧 - 新增: 供前端差量对账补记离开期间结束的会话。 — 小欧-2026-12-22
+    finished_at=COALESCE(end_time, updated_at) 本地 ISO; since/since_ms 非空时取该时刻之后(含边界)。
+    2026-12-22 小欧 - 新增: 供前端差量对账补记离开期间结束的会话。
+    2026-12-22 小欧 - M3可靠性: 增加 finished_at_ms 数值真源与 since_ms 过滤, 避免 ISO 字符串格式/秒截断边界误判。
     """
     terminal = sorted(CHAT_TASK_TERMINAL_STATUSES)
     placeholders = ",".join("?" * len(terminal))
+    time_expr = "COALESCE(t.end_time, t.updated_at)"
     sql = (
         "SELECT t.task_id, t.session_id, t.status AS state, "
-        "COALESCE(t.end_time, t.updated_at) AS finished_at "
+        f"{time_expr} AS finished_at "
         "FROM chat_tasks t JOIN chat_sessions s ON s.id = t.session_id "
         f"WHERE s.is_deleted = FALSE AND t.status IN ({placeholders}) "
-        "AND COALESCE(t.end_time, t.updated_at) IS NOT NULL"
+        f"AND {time_expr} IS NOT NULL"
     )
     params: List[Any] = list(terminal)
-    if since:
-        sql += " AND COALESCE(t.end_time, t.updated_at) >= ?"
-        params.append(since)
-    sql += " ORDER BY finished_at DESC, t.id DESC LIMIT ?"
+    since_iso = since
+    if since_ms is not None and not since_iso:
+        # 粗粒度 SQL 预过滤(秒级) + 下方 ms 精过滤, 避免同秒/微秒边界漏判
+        since_iso = datetime.fromtimestamp(since_ms / 1000).isoformat(timespec="seconds")
+    if since_iso:
+        sql += f" AND {time_expr} >= ?"
+        params.append(since_iso)
+    sql += f" ORDER BY {time_expr} DESC, t.id DESC LIMIT ?"
     params.append(limit)
-    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        ms = _iso_to_epoch_ms(r.get("finished_at"))
+        r["finished_at_ms"] = ms
+        if since_ms is not None and ms is not None and ms < since_ms:
+            continue
+        out.append(r)
+    return out
 
 
 # 2026-11-13 小欧 - 任务产出物清单读口: list_session_task_artifacts 读 chat_tasks.artifacts 真源,

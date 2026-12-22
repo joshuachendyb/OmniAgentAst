@@ -17,6 +17,7 @@
  * 编辑历史: 2026-12-22 小欧 - 会审整改: 快照初值由持久化项排序派生(刷新后角标即恢复); 恢复裁剪至容量上限且时间戳须有限
  * 编辑历史: 2026-12-22 小欧 - 会审整改: 新增 reconcileCompletions 权威差量对账(localStorage 水位线+已读 task_id 持久跳过, 防复活) — 小欧-2026-12-22
  * 编辑历史: 2026-12-22 小欧 - 会审整改: 实时 noteChatTaskEnded 补 acked 检查(与对账同承诺, 已读不被迟到信封复活) — 小欧-2026-12-22
+ * 编辑历史: 2026-12-22 小欧 - M3可靠性: 水位/对账改 epoch ms 数值真源(兼容旧秒/ISO), 修复本地ISO与UTC/秒截断混用导致的漏记误判 — 小欧-2026-12-22
  */
 import { useSyncExternalStore } from 'react';
 
@@ -43,7 +44,7 @@ const WATERMARK_KEY = 'omniagent_session_completions_watermark';
 const ACKED_KEY = 'omniagent_session_completions_acked';
 const MAX_ACKED = 200;
 const RECONCILE_LIMIT = 50;
-const RECONCILE_MAX_AGE_S = 24 * 60 * 60;
+const RECONCILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 let reconcileInflight: Promise<void> | null = null;
 
 /** 刷新不丢: 从 sessionStorage 恢复(同标签刷新保留, 关标签即清); 坏形状一律空, 不让脏数据致角标崩 — 小欧-2026-12-22 */
@@ -65,12 +66,14 @@ function loadPersisted(): Map<string, SessionCompletionItem> {
         typeof it.finished_at === 'number' &&
         Number.isFinite(it.finished_at)
       ) {
+        const finMs = parseTimeMs(it.finished_at);
+        if (finMs == null) continue;
         restored.set(it.session_id, {
           session_id: it.session_id,
           state: it.state,
           task_id: str(it.task_id),
           summary: str(it.summary),
-          finished_at: it.finished_at,
+          finished_at: finMs,
         });
       }
     }
@@ -97,38 +100,55 @@ function persist(): void {
   }
 }
 
-function readWatermark(): number {
+// 2026-12-22 小欧 - M3可靠性: 水位/比较统一 epoch ms 数值真源, 兼容旧秒级/ISO 水位。 — 小欧-2026-12-22
+function parseTimeMs(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw > 0 && raw < 1e12 ? Math.trunc(raw * 1000) : Math.trunc(raw);
+  }
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s) return null;
+  if (/^-?\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    if (!Number.isFinite(n)) return null;
+    return n > 0 && n < 1e12 ? Math.trunc(n * 1000) : Math.trunc(n);
+  }
+  const hasTz = /(?:Z|[+-]\d{2}:\d{2})$/i.test(s);
+  if (hasTz) {
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  // naive 本地 ISO: 禁止走 Date.parse(实现差异可能按 UTC), 统一按本地时区解析
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?$/);
+  if (!m) return null;
+  const milli = m[7] ? Number((m[7] + '000').slice(0, 3)) : 0;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]), milli).getTime();
+}
+
+function nowMs(): number {
+  return Date.now();
+}
+
+function readWatermarkMs(): number {
   try {
     if (typeof localStorage === 'undefined') return 0;
-    const v = Number(localStorage.getItem(WATERMARK_KEY));
-    return Number.isFinite(v) && v > 0 ? v : 0;
+    const ms = parseTimeMs(localStorage.getItem(WATERMARK_KEY));
+    return ms && ms > 0 ? ms : 0;
   } catch {
     return 0;
   }
 }
 
-function writeWatermark(sec: number): void {
+function writeWatermarkMs(ms: number): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(WATERMARK_KEY, String(sec));
+    localStorage.setItem(WATERMARK_KEY, String(Math.trunc(ms)));
   } catch {
     // 存储不可用降级为内存水位线
   }
 }
 
-let watermark = readWatermark();
-
-/** 秒级时间戳转后端同口径本地 ISO(无时区后缀, 与 DB end_time/updated_at 可直接字符串比较) */
-function toLocalIso(sec: number): string {
-  const d = new Date(sec * 1000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-
-function parseLocalIso(raw: string): number {
-  const ms = Date.parse(raw);
-  return Number.isFinite(ms) ? ms / 1000 : NaN;
-}
+let watermarkMs = readWatermarkMs();
 
 const acked = new Set<string>();
 function loadAcked(): void {
@@ -250,7 +270,7 @@ export function noteChatTaskEnded(ev: LifecycleEvent): void {
     state: str(d.state),
     task_id: taskId,
     summary: summaryOf(d.payload),
-    finished_at: Date.now() / 1000,
+    finished_at: nowMs(),
   });
   trimToCapacity();
   rebuild();
@@ -263,33 +283,30 @@ export function noteChatTaskEnded(ev: LifecycleEvent): void {
  */
 export function reconcileCompletions(): Promise<void> {
   if (reconcileInflight) return reconcileInflight;
-  if (watermark <= 0) {
-    watermark = Date.now() / 1000;
-    writeWatermark(watermark);
+  const now = nowMs();
+  if (watermarkMs <= 0) {
+    watermarkMs = now;
+    writeWatermarkMs(watermarkMs);
     return Promise.resolve();
   }
-  const since = toLocalIso(watermark);
   reconcileInflight = (async () => {
     try {
-      const rows = await sessionApi.listRecentEndedTasks(
-        since,
-        RECONCILE_LIMIT
-      );
-      const nowS = Date.now() / 1000;
+      const rows = await sessionApi.listRecentEndedTasks(watermarkMs, RECONCILE_LIMIT);
       const fg = getForegroundSession();
-      let maxFinished = watermark;
+      let maxFinished = watermarkMs;
       let changed = false;
       for (const r of rows) {
-        const fin = parseLocalIso(r.finished_at);
-        if (!Number.isFinite(fin)) continue;
+        const fin = parseTimeMs(r.finished_at_ms ?? r.finished_at);
+        if (fin == null) continue;
         if (fin > maxFinished) maxFinished = fin;
-        if (fin < watermark) continue;
-        if (nowS - fin > RECONCILE_MAX_AGE_S) continue;
+        if (fin < watermarkMs) continue;
+        if (now - fin > RECONCILE_MAX_AGE_MS) continue;
         if (!r.session_id || !r.task_id) continue;
         if (acked.has(r.task_id)) continue;
         if (fg.mounted && fg.sessionId === r.session_id) continue;
         const prev = items.get(r.session_id);
-        if (prev && prev.finished_at >= fin) continue;
+        const prevFin = parseTimeMs(prev?.finished_at);
+        if (prev && prevFin != null && prevFin >= fin) continue;
         items.set(r.session_id, {
           session_id: r.session_id,
           state: str(r.state),
@@ -300,9 +317,9 @@ export function reconcileCompletions(): Promise<void> {
         trimToCapacity();
         changed = true;
       }
-      if (maxFinished > watermark) {
-        watermark = maxFinished;
-        writeWatermark(watermark);
+      if (maxFinished > watermarkMs) {
+        watermarkMs = maxFinished;
+        writeWatermarkMs(watermarkMs);
       }
       if (changed) rebuild();
     } catch (e) {
