@@ -189,6 +189,7 @@ from fastapi import HTTPException
 from app.constants import (  # 2026-11-03 小欧 - 任务状态词表单一真源
     CHAT_TASK_NON_RUNNING_STATUSES,
     CHAT_TASK_STATUSES,
+    CHAT_TASK_TERMINAL_STATUSES,
     ChatTaskStatus,
 )
 from app.db.models.chat_models import (  # 归一: ModelRef=SessionModelOverride 别名 — 小欧 2026-08-22
@@ -1446,6 +1447,32 @@ def list_running_tasks(conn: Connection) -> List[Dict[str, Any]]:
         (*_excluded, cutoff),
     ).fetchall()
     return [_running_task_row(r) for r in rows]
+
+
+def list_recent_ended_tasks(
+    conn: Connection, since: Optional[str], limit: int
+) -> List[Dict[str, Any]]:
+    """跨会话最近终态任务(顶栏完成角标断线/整页关闭对账真源): 只读、排除软删会话。
+
+    finished_at=COALESCE(end_time, updated_at) 本地 ISO; since 非空时取 finished_at >= since。
+    2026-12-22 小欧 - 新增: 供前端差量对账补记离开期间结束的会话。 — 小欧-2026-12-22
+    """
+    terminal = sorted(CHAT_TASK_TERMINAL_STATUSES)
+    placeholders = ",".join("?" * len(terminal))
+    sql = (
+        "SELECT t.task_id, t.session_id, t.status AS state, "
+        "COALESCE(t.end_time, t.updated_at) AS finished_at "
+        "FROM chat_tasks t JOIN chat_sessions s ON s.id = t.session_id "
+        f"WHERE s.is_deleted = FALSE AND t.status IN ({placeholders}) "
+        "AND COALESCE(t.end_time, t.updated_at) IS NOT NULL"
+    )
+    params: List[Any] = list(terminal)
+    if since:
+        sql += " AND COALESCE(t.end_time, t.updated_at) >= ?"
+        params.append(since)
+    sql += " ORDER BY finished_at DESC, t.id DESC LIMIT ?"
+    params.append(limit)
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
 # 2026-11-13 小欧 - 任务产出物清单读口: list_session_task_artifacts 读 chat_tasks.artifacts 真源,

@@ -8,6 +8,7 @@
 #     updated_at 取最新一行; 订阅入口对 enabled_types 白名单过滤(与设置入口同源)。 — 小欧-2026-12-21
 # 2026-12-22 小欧 - 提示音开关 sound_enabled 随订阅/设置读写(缺省 1=响); PUT 未传时保留原值。
 # 2026-12-22 小欧 - 设置读取返回具名结构(去 row 索引暴露上层), 避免 SQL 行结构泄漏到路由层; import 同源合并归一。
+# 2026-12-22 小欧 - 会审整改: 订阅 upsert 省略字段保留旧值(不重置静音/类型); 读写统一类型白名单过滤。 — 小欧-2026-12-22
 """push — WebPush 订阅端点 — 小欧 2026-11-29"""
 import json
 from datetime import datetime
@@ -49,9 +50,12 @@ async def subscribe(
     x_device_id: str = Header(..., alias="X-Device-Id"),
 ):
     now = datetime.now().isoformat(timespec="seconds")
-    raw_types = req.enabled_types if req.enabled_types is not None else DEFAULT_TYPES
-    types = json.dumps([t for t in raw_types if t in DEFAULT_TYPES])
-    sound = 1 if req.sound_enabled is None else int(req.sound_enabled)
+    raw_types = req.enabled_types if req.enabled_types is not None else list(DEFAULT_TYPES)
+    types = json.dumps(_filter_types(raw_types))
+    # 缺省 = 请求未提供: INSERT 用默认值, 冲突更新时保留旧行值 — 小欧-2026-12-22
+    types_update = types if req.enabled_types is not None else None
+    sound_insert = 1 if req.sound_enabled is None else int(req.sound_enabled)
+    sound_update = None if req.sound_enabled is None else sound_insert
 
     def _upsert(conn):
         conn.execute(
@@ -63,11 +67,14 @@ async def subscribe(
                 p256dh=excluded.p256dh,
                 auth=excluded.auth,
                 device_id=excluded.device_id,
-                enabled_types=excluded.enabled_types,
-                sound_enabled=excluded.sound_enabled,
+                enabled_types=COALESCE(?, enabled_types),
+                sound_enabled=COALESCE(?, sound_enabled),
                 updated_at=excluded.updated_at
             """,
-            (req.endpoint, req.keys.p256dh, req.keys.auth, x_device_id, types, sound, now, now),
+            (
+                req.endpoint, req.keys.p256dh, req.keys.auth, x_device_id,
+                types, sound_insert, now, now, types_update, sound_update,
+            ),
         )
 
     await db.atxn("chat", _upsert)
@@ -92,6 +99,11 @@ async def unsubscribe(
 class SettingsRequest(BaseModel):
     enabled_types: List[str]
     sound_enabled: Optional[bool] = None
+
+
+def _filter_types(raw: List[str]) -> List[str]:
+    """开关类型白名单过滤(读写同口): 未知值丢弃, 空列表保留表示全关。"""
+    return [t for t in raw if t in DEFAULT_TYPES]
 
 
 @router.get("/settings")
@@ -121,13 +133,14 @@ async def get_settings(
 
     row = await db.atxn("chat", _q)
     try:
-        types = (
+        raw = (
             json.loads(row["enabled_types"])
             if row and row["enabled_types"]
-            else DEFAULT_TYPES
+            else None
         )
     except Exception:
-        types = DEFAULT_TYPES
+        raw = None
+    types = _filter_types(raw) if isinstance(raw, list) else list(DEFAULT_TYPES)
     return {
         "success": True,
         "enabled_types": types,
@@ -145,7 +158,7 @@ async def put_settings(
 
     sound_enabled 未传时用 COALESCE 保留原值; 返回更新后该设备最新一行的实际值。
     """
-    types = [t for t in req.enabled_types if t in DEFAULT_TYPES]
+    types = _filter_types(req.enabled_types)
     sound = None if req.sound_enabled is None else int(req.sound_enabled)
     now = datetime.now().isoformat(timespec="seconds")
 

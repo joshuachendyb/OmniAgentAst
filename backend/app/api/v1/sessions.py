@@ -62,6 +62,7 @@ from app.services.chat.session_service import (
 from app.services.chat.storage import (
     delete_session_trust,
     get_task_status,
+    list_recent_ended_tasks,
     list_running_tasks,
     list_session_task_artifacts,
     list_session_tasks,
@@ -113,6 +114,27 @@ class SessionTasksResponse(BaseModel):
     success: bool = Field(default=True, description="是否成功")
     message: str = Field(default="ok", description="提示信息")
     data: SessionTasksData = Field(..., description="会话任务数据")
+
+
+class RecentEndedTaskItem(BaseModel):
+    """跨会话最近终态任务一行(完成角标对账用): 身份/归属/终态词/结束时间。"""
+
+    task_id: str = Field(..., description="任务 id")
+    session_id: str = Field(..., description="归属会话 id")
+    state: str = Field(..., description="终态词表(completed/failed/cancelled)")
+    finished_at: str = Field(..., description="结束时间本地 ISO(COALESCE(end_time, updated_at))")
+
+
+class RecentEndedTasksData(BaseModel):
+    count: int = Field(default=0, description="items 条数")
+    items: List[RecentEndedTaskItem] = Field(default_factory=list, description="最近终态任务行")
+
+
+class RecentEndedTasksResponse(BaseModel):
+    success: bool = Field(default=True, description="是否成功")
+    message: str = Field(default="ok", description="提示信息")
+    data: RecentEndedTasksData = Field(default_factory=RecentEndedTasksData, description="最近终态任务数据")
+
 
 router = APIRouter()
 
@@ -174,6 +196,18 @@ def list_running_tasks_endpoint():
     with db.get_conn("chat") as conn:
         tasks = list_running_tasks(conn)
     return api_success(data={"count": len(tasks), "items": tasks})
+
+
+@router.get("/sessions/tasks/recent-ended", response_model=RecentEndedTasksResponse)
+def list_recent_ended_tasks_endpoint(
+    since: Optional[str] = Query(None, description="只取 finished_at >= 该本地 ISO 时间的终态"),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """跨会话最近终态任务(顶栏完成角标断线/整页关闭对账): 只读一行 SQL, 排除软删会话。 — 小欧-2026-12-22
+    路由必须定义在 /sessions/tasks/{task_id} 之前, 否则被通配吞掉。"""
+    with db.get_conn("chat") as conn:
+        items = list_recent_ended_tasks(conn, since, limit)
+    return api_success(data={"count": len(items), "items": items})
 
 
 @router.get("/sessions/tasks/{task_id}", response_model=TaskStatusResponse)

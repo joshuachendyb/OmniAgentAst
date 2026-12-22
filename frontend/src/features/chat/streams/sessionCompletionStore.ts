@@ -9,14 +9,18 @@
  *   - 出: 打开会话即 ack 清除(看过即已读, 与 HITL 需处理才消失不同);
  *   - 前台判定: 完成时正在显示的会话不记(本页已有完成提示, 不重复暗示)。
  *
- * 持久化: sessionStorage 同标签刷新保留(关标签即清), 未读提示不随刷新丢失; 无对账口,
- *   断线期间丢的信封不补(连接 ready 清历史丢弃界, 与 HITL 的权威对账不同)。
+ * 持久化: sessionStorage 同标签刷新保留(关标签即清), 未读提示不随刷新丢失。
+ * 差量对账: reconcileCompletions 以 localStorage 水位线+已读 task_id 集合向后端拉取离开期间终态补记
+ *   (断线丢信封/整页关闭后重开), 首次无水位线只建基线不回填历史, 24h 新鲜度上限。
  * 编辑历史: 2026-12-22 小欧 - 入口自卫(非 task_ended/非 chat 直返, kind 缺省按 chat 与壳层同口径); state 不猜缺省(缺失原样空串, 显示层中性灰)
  * 编辑历史: 2026-12-22 小欧 - sessionStorage 持久化(刷新不丢) + 50 条容量上限 + ackAllSessions 全部已读口, 未读提示不再随刷新消失
  * 编辑历史: 2026-12-22 小欧 - 会审整改: 快照初值由持久化项排序派生(刷新后角标即恢复); 恢复裁剪至容量上限且时间戳须有限
+ * 编辑历史: 2026-12-22 小欧 - 会审整改: 新增 reconcileCompletions 权威差量对账(localStorage 水位线+已读 task_id 持久跳过, 防复活) — 小欧-2026-12-22
+ * 编辑历史: 2026-12-22 小欧 - 会审整改: 实时 noteChatTaskEnded 补 acked 检查(与对账同承诺, 已读不被迟到信封复活) — 小欧-2026-12-22
  */
 import { useSyncExternalStore } from 'react';
 
+import { sessionApi } from '@/services/api/session.api';
 import { getForegroundSession } from '../services/foregroundSessionStore';
 import { entryText } from './bgTaskState';
 import type { LifecycleEvent } from './sessionEventsStore';
@@ -35,6 +39,12 @@ export interface SessionCompletionItem {
 const STORAGE_KEY = 'omniagent_session_completions';
 /** 容量上限: 防长期运行无限增长, 超出丢最旧的(未读历史仍在会话页) — 小欧-2026-12-22 */
 const MAX_ITEMS = 50;
+const WATERMARK_KEY = 'omniagent_session_completions_watermark';
+const ACKED_KEY = 'omniagent_session_completions_acked';
+const MAX_ACKED = 200;
+const RECONCILE_LIMIT = 50;
+const RECONCILE_MAX_AGE_S = 24 * 60 * 60;
+let reconcileInflight: Promise<void> | null = null;
 
 /** 刷新不丢: 从 sessionStorage 恢复(同标签刷新保留, 关标签即清); 坏形状一律空, 不让脏数据致角标崩 — 小欧-2026-12-22 */
 function loadPersisted(): Map<string, SessionCompletionItem> {
@@ -87,6 +97,74 @@ function persist(): void {
   }
 }
 
+function readWatermark(): number {
+  try {
+    if (typeof localStorage === 'undefined') return 0;
+    const v = Number(localStorage.getItem(WATERMARK_KEY));
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeWatermark(sec: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(WATERMARK_KEY, String(sec));
+  } catch {
+    // 存储不可用降级为内存水位线
+  }
+}
+
+let watermark = readWatermark();
+
+/** 秒级时间戳转后端同口径本地 ISO(无时区后缀, 与 DB end_time/updated_at 可直接字符串比较) */
+function toLocalIso(sec: number): string {
+  const d = new Date(sec * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function parseLocalIso(raw: string): number {
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms / 1000 : NaN;
+}
+
+const acked = new Set<string>();
+function loadAcked(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const raw = localStorage.getItem(ACKED_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    for (const x of parsed) {
+      if (typeof x === 'string' && x) acked.add(x);
+    }
+  } catch {
+    // 坏存储按空集合处理
+  }
+}
+loadAcked();
+
+/** 记入已读 task_id(跨标签持久): 对账时跳过已读任务, 防实时记入并已读的会话被差量拉取复活 — 小欧-2026-12-22 */
+function markAcked(taskId: string): void {
+  if (!taskId || acked.has(taskId)) return;
+  acked.add(taskId);
+  if (acked.size > MAX_ACKED) {
+    const keep = [...acked].slice(-MAX_ACKED);
+    acked.clear();
+    keep.forEach((id) => acked.add(id));
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(ACKED_KEY, JSON.stringify([...acked]));
+    }
+  } catch {
+    // 存储不可用降级为内存去重
+  }
+}
+
 const items = new Map<string, SessionCompletionItem>(loadPersisted());
 const listeners = new Set<() => void>();
 /** 快照引用缓存: 内容不变必须返回同一引用, 否则 useSyncExternalStore 每次重渲 */
@@ -128,6 +206,22 @@ function summaryOf(payload: unknown): string {
   return entryText(entry as Parameters<typeof entryText>[0]);
 }
 
+function trimToCapacity(): void {
+  // 容量上限: 超出丢最旧的(finished_at 最小), 防长期运行无限增长 — 小欧-2026-12-22
+  while (items.size > MAX_ITEMS) {
+    let oldestKey: string | null = null;
+    let oldestAt = Infinity;
+    for (const [key, item] of items) {
+      if (item.finished_at < oldestAt) {
+        oldestAt = item.finished_at;
+        oldestKey = key;
+      }
+    }
+    if (!oldestKey) return;
+    items.delete(oldestKey);
+  }
+}
+
 /**
  * 收到 chat 任务终态信封: 非当前显示的会话才记入(前台会话已有本页完成提示)。
  * 同一会话多次结束只留最新一条(覆盖), 角标规模受会话数限制。
@@ -146,38 +240,94 @@ export function noteChatTaskEnded(ev: LifecycleEvent): void {
     payload?: unknown;
   };
   if ((d.kind ?? 'chat') !== 'chat') return;
+  const taskId = str(d.owner_task_id);
+  // 已读不被迟到/重放信封复活: 与 reconcileCompletions 的 acked 跳过同一承诺 — 小欧-2026-12-22
+  if (taskId && acked.has(taskId)) return;
   const fg = getForegroundSession();
   if (fg.mounted && fg.sessionId === sid) return;
   items.set(sid, {
     session_id: sid,
     state: str(d.state),
-    task_id: str(d.owner_task_id),
+    task_id: taskId,
     summary: summaryOf(d.payload),
     finished_at: Date.now() / 1000,
   });
-  // 容量上限: 超出丢最旧的(finished_at 最小), 防长期运行无限增长 — 小欧-2026-12-22
-  if (items.size > MAX_ITEMS) {
-    let oldestKey: string | null = null;
-    let oldestAt = Infinity;
-    for (const [key, item] of items) {
-      if (item.finished_at < oldestAt) {
-        oldestAt = item.finished_at;
-        oldestKey = key;
-      }
-    }
-    if (oldestKey) items.delete(oldestKey);
-  }
+  trimToCapacity();
   rebuild();
+}
+
+/**
+ * 权威差量对账: 补记断线/整页关闭期间错过的会话终态(信封不补, 权威快照才补)。
+ * 水位线在 localStorage(跨标签存活), 只收 >= 水位线且 24h 内的终态;
+ * 已读 task_id 持久跳过防复活; 前台会话跳过; 首次无水位线仅建基线不回填历史。
+ */
+export function reconcileCompletions(): Promise<void> {
+  if (reconcileInflight) return reconcileInflight;
+  if (watermark <= 0) {
+    watermark = Date.now() / 1000;
+    writeWatermark(watermark);
+    return Promise.resolve();
+  }
+  const since = toLocalIso(watermark);
+  reconcileInflight = (async () => {
+    try {
+      const rows = await sessionApi.listRecentEndedTasks(
+        since,
+        RECONCILE_LIMIT
+      );
+      const nowS = Date.now() / 1000;
+      const fg = getForegroundSession();
+      let maxFinished = watermark;
+      let changed = false;
+      for (const r of rows) {
+        const fin = parseLocalIso(r.finished_at);
+        if (!Number.isFinite(fin)) continue;
+        if (fin > maxFinished) maxFinished = fin;
+        if (fin < watermark) continue;
+        if (nowS - fin > RECONCILE_MAX_AGE_S) continue;
+        if (!r.session_id || !r.task_id) continue;
+        if (acked.has(r.task_id)) continue;
+        if (fg.mounted && fg.sessionId === r.session_id) continue;
+        const prev = items.get(r.session_id);
+        if (prev && prev.finished_at >= fin) continue;
+        items.set(r.session_id, {
+          session_id: r.session_id,
+          state: str(r.state),
+          task_id: r.task_id,
+          summary: '',
+          finished_at: fin,
+        });
+        trimToCapacity();
+        changed = true;
+      }
+      if (maxFinished > watermark) {
+        watermark = maxFinished;
+        writeWatermark(watermark);
+      }
+      if (changed) rebuild();
+    } catch (e) {
+      console.warn('[completion] 终态对账失败', e);
+    }
+  })().finally(() => {
+    reconcileInflight = null;
+  });
+  return reconcileInflight;
 }
 
 /** 打开会话即视为已读清除(看过即已读; 与 HITL 需处理才消失不同) */
 export function ackSession(sessionId: string | null | undefined): void {
-  if (sessionId && items.delete(sessionId)) rebuild();
+  if (!sessionId) return;
+  const item = items.get(sessionId);
+  if (!item) return;
+  markAcked(item.task_id);
+  items.delete(sessionId);
+  rebuild();
 }
 
 /** 全部已读: 浮层入口显式清空, 与单项 ack 同一重建路径 — 小欧-2026-12-22 */
 export function ackAllSessions(): void {
   if (items.size === 0) return;
+  for (const it of items.values()) markAcked(it.task_id);
   items.clear();
   rebuild();
 }

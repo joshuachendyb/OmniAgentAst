@@ -41,6 +41,7 @@
 // 编辑历史: 2026-12-13 小欧 - RunningTask created_at/updated_at 改 string|null: 后端 RunningTaskItem 两列可空(库列可空缺失为 null), 前端类型须同口径 — 小欧-2026-12-13
 // 编辑历史: 2026-12-13 小欧 - RunningTask 改 extends ChatTaskRowBase(task.api 单源基座): 上一行两处重抄可空时间列作废, 基座四字段全站只定义一次, 本型仅补 session_id/user_input_preview 两投影私有字段 — 小欧-2026-12-13
 // 编辑历史: 2026-12-16 小欧 - 集合键统一 items/count, 单条资源 data 直给对象(删 task 包层)
+// 编辑历史: 2026-12-22 小欧 - 新增 listRecentEndedTasks(离开页面期间结束的会话终态差量读口, 供顶栏完成角标对账) — 小欧-2026-12-22
 
 import api, { dedupeGet } from './client';
 import type { ExecutionStep } from '@/types/execution';
@@ -86,6 +87,20 @@ export interface RunningTask extends ChatTaskRowBase {
 export interface RunningTasksResponse {
   count: number;
   items: RunningTask[];
+}
+
+/** 2026-12-22 小欧 - 顶栏完成角标差量对账行(后端 chat_tasks 终态权威快照, 排除软删会话) — 小欧-2026-12-22 */
+export interface RecentEndedTask {
+  task_id: string;
+  session_id: string;
+  state: string;
+  /** 终态时间: 本地 ISO(COALESCE(end_time, updated_at)) */
+  finished_at: string;
+}
+
+export interface RecentEndedTasksResponse {
+  count: number;
+  items: RecentEndedTask[];
 }
 
 export interface ApiMessage {
@@ -483,6 +498,19 @@ export const sessionApi = {
       data: RunningTask | null;
     }>(`/sessions/tasks/${encodeURIComponent(taskId)}`);
     return response.data.data;
+  },
+
+  // 2026-12-22 小欧 - 离开页面期间结束的会话终态(顶栏完成角标断线/整页关闭对账真源): 只读差量查询 — 小欧-2026-12-22
+  listRecentEndedTasks: async (
+    since: string,
+    limit = 50
+  ): Promise<RecentEndedTask[]> => {
+    const response = await api.get<{
+      success: boolean;
+      message: string;
+      data: RecentEndedTasksResponse;
+    }>('/sessions/tasks/recent-ended', { params: { since, limit } });
+    return response.data.data.items ?? [];
   },
 
   // 2026-11-13 小欧 - 会话任务产出物清单(「本会话产物」唯一真源): 读 chat_tasks.artifacts,

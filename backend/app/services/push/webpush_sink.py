@@ -21,8 +21,10 @@
 # 2026-12-22 小欧 - 通知信息丰富化: 按类型给图标(HITL 另加常驻+操作按钮), 提示音开关随订阅下发 silent; 仅带定位不带正文的隐私性质不变。
 # 2026-12-22 小欧 - 载荷构造提为模块级函数(silent 逐订阅注入可独立验证), HITL 图标改字典回退防未知 kind 抛错; import 多行归一。
 # 2026-12-22 小欧 - 会审整改: state 缺失/非字符串不再默认 completed(防误报完成绿), 落 unknown 走通用标题与图标
+# 2026-12-22 小欧 - 会审整改: 零订阅显式记日志; 日志中的 endpoint 改哈希短引, 不泄露能力 URL。 — 小欧-2026-12-22
 """webpush_sink — EventBus 的 WebPush 常驻消费者 — 小欧 2026-11-29"""
 import asyncio
+import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
@@ -58,6 +60,11 @@ _HITL_ICON = {
 
 def _short(sid: Optional[str]) -> str:
     return (sid or "")[:8] or "—"
+
+
+def _ep_ref(endpoint: str) -> str:
+    """endpoint 日志短引: 能力 URL 不进日志, 仅留可关联的哈希前缀。"""
+    return hashlib.sha256((endpoint or "").encode("utf-8")).hexdigest()[:12]
 
 
 def _parse_types(raw: Any) -> set:
@@ -197,7 +204,7 @@ async def _delete_sub(endpoint: str) -> None:
 
     try:
         await db.atxn("chat", _d)
-        logger.info(f"[WebPush] 清理失效订阅: {endpoint[:48]}…")
+        logger.info(f"[WebPush] 清理失效订阅 ep={_ep_ref(endpoint)}")
     except Exception as e:
         logger.warning(f"[WebPush] 删除订阅失败: {e!r}")
 
@@ -225,7 +232,7 @@ async def _push_one(
                 timeout=10,
                 ttl=_PUSH_TTL_S,
             )
-            logger.info(f"[WebPush] 推送成功 endpoint={sub['endpoint'][:48]}…")
+            logger.info(f"[WebPush] 推送成功 ep={_ep_ref(sub['endpoint'])}")
             return None
         except WebPushException as e:
             code = getattr(e.response, "status_code", None)
@@ -233,7 +240,7 @@ async def _push_one(
                 # 可能是 VAPID 轮换(旧订阅永久无效)也可能是时钟/配置错误: 服务端分不清, 不删行。
                 # 前端对账确认密钥不符时会主动删旧 endpoint 并重订, 时钟偏移修复后推送自动恢复。
                 logger.error(
-                    f"[WebPush] 推送鉴权失败({code}), 保留订阅待前端对账 endpoint={sub['endpoint'][:48]}…"
+                    f"[WebPush] 推送鉴权失败({code}), 保留订阅待前端对账 ep={_ep_ref(sub['endpoint'])}"
                 )
                 return None
             return code if code in (404, 410) else None
@@ -241,7 +248,7 @@ async def _push_one(
     try:
         return await asyncio.to_thread(_send)
     except Exception as e:
-        logger.warning(f"[WebPush] 推送异常 endpoint={sub['endpoint'][:48]}…: {e!r}")
+        logger.warning(f"[WebPush] 推送异常 ep={_ep_ref(sub['endpoint'])}: {e!r}")
         return None
 
 
@@ -259,6 +266,7 @@ async def _process_event(ev: Dict[str, Any]) -> None:
         return
     subs = await _read_subs()
     if not subs:
+        logger.info(f"[WebPush] 无订阅, 跳过推送 type={ev.get('type')}")
         return
     _, private_pem = load_vapid()
     sub_claim = subject()
@@ -274,7 +282,7 @@ async def _process_event(ev: Dict[str, Any]) -> None:
         return_exceptions=True)
     for sub, res in zip(targets, results):
         if isinstance(res, Exception):
-            logger.warning(f"[WebPush] 推送异常 endpoint={sub['endpoint'][:48]}: {res!r}")
+            logger.warning(f"[WebPush] 推送异常 ep={_ep_ref(sub['endpoint'])}: {res!r}")
         elif res:
             await _delete_sub(sub["endpoint"])
 

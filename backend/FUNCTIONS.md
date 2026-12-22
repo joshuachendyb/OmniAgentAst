@@ -622,6 +622,12 @@ frozen 态摘掉主进程与 conhost 的关联并重定向 stdio 到 boot 日志
 | `_active_session_ids` | 在跑任务所属会话集合：内存 `running_tasks`(running/paused) ∪ `list_running_tasks(conn)`（含重启遗留任务），`None` 剔除。清理时"宁少删不误删"的唯一判据 | conn | set[str] |
 | `cleanup_sessions` | 历史页批量软删：`invalid`=空壳会话（无用户消息且无任务；`is_valid` 只是创建入参+存消息后自愈置真，不作判据，否则会连有消息但标记未翻真的会话一起删）、`older`=updated_at 早于 N 天；命中集先扣活跃会话，执行前二次取活跃集；`preview=True` 只统计且 `session_ids` 返回空（未删的 id 不得给前端清 Store）；`deleted` 按 UPDATE rowcount 累计 | mode: str, days: int, preview: bool | dict |
 
+### 3.12.1 跨会话终态对账读口（`services/chat/storage.py` + `api/v1/sessions.py`）(2026-12-22 新增 §, 小欧)
+
+| 函数名 | 功能 | 参数 | 返回值 |
+|--------|------|------|--------|
+| `list_recent_ended_tasks` | 顶栏完成角标差量对账真源：只读 chat_tasks 终态行（`COALESCE(end_time, updated_at) AS finished_at` 本地 ISO），JOIN 排除软删会话，`since` 非空取 `>=`，按 finished_at DESC 限 `limit`；路由 `GET /sessions/tasks/recent-ended` 定义在 `/sessions/tasks/{task_id}` 之前 — 小欧 2026-12-22 | conn: Connection, since: Optional[str], limit: int | List[Dict[str, Any]] |
+
 ### 3.13 生成回调与厂商字段落地（`services/agent/media_generate.py` + `utils/vendor_spec.py` + `tools/media/`）(2026-11-21 新增 §, 小欧; 2026-11-27 vendor_spec 迁 utils, 小欧)
 
 会话生图/生视频工具取产物的唯一回调口，以及「厂商响应 → 落点」的口径：**规格拼进 summary（一句通顺中文）**、**模型与规格及有价值标量进 metrics**、**other_data 只装厂商返回的 token 用量数字**。成功 summary 不复述产物指针（URL/路径在 data，重复即噪音）；厂商响应的过程量（created/completed_at/progress/status/input_* 原文）不落库，用完即弃。

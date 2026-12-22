@@ -2,6 +2,7 @@
 // 编辑历史: 2026-12-13 小欧 - 删 chat 心跳显式丢弃分支: 后端 _heartbeat_once 已跳过 chat(无采样不发帧), 心跳直调 store(无视图自然落空) — 小欧-2026-12-13
 // 编辑历史: 2026-12-15 小欧 - 全局订阅对 task_final_summary 仅放行不弹: 失败提示移 ChatPage 本会话分支按会话+可见判定(全局弹会跨会话/后台标签误弹), 本层只保证不落入 HITL 分支 — 小欧-2026-12-15
 // 编辑历史: 2026-12-22 小欧 - chat 任务终态入完成角标索引(noteChatTaskEnded): 别的会话结束也提示, 前台会话由 store 跳过 — 小欧-2026-12-22
+// 编辑历史: 2026-12-22 小欧 - 会审整改: 挂载/重连/回可见对账完成角标差量(reconcileCompletions); HITL 通知页面侧回收(hitl_settled 即关, 刷新待办后关陈旧 hitl_* 常驻通知) — 小欧-2026-12-22
 import { useEffect } from 'react';
 import { refreshRunningTasks } from '@/features/chat/streams/runningTasksStore';
 import { bgTasksStore } from '@/features/chat/streams/bgTasksStore';
@@ -12,10 +13,26 @@ import {
 } from '@/features/chat/streams/sessionEventsStore';
 import {
   addPending,
+  getHitlPendingSnapshot,
   refreshHitlPending,
   removePending,
 } from '@/features/chat/streams/hitlPendingStore';
-import { noteChatTaskEnded } from '@/features/chat/streams/sessionCompletionStore';
+import {
+  noteChatTaskEnded,
+  reconcileCompletions,
+} from '@/features/chat/streams/sessionCompletionStore';
+import {
+  closePushNotification,
+  closeStaleHitlNotifications,
+} from '@/features/chat/services/pushNotifications';
+
+/** 待办权威刷新后回收不再待办的 HITL 常驻通知(应用内处理后 toast 不残留) — 小欧-2026-12-22 */
+function syncHitlNotifications(): void {
+  void refreshHitlPending().then(() => {
+    const keep = new Set(getHitlPendingSnapshot().map((x) => x.hitl_id));
+    void closeStaleHitlNotifications(keep);
+  });
+}
 
 /**
  * 壳层生命周期订阅 — 小欧-2026-12-13
@@ -29,11 +46,13 @@ export function useLayoutLifecycle(): void {
   useEffect(() => {
     void refreshRunningTasks();
     // 2026-11-24 商量 - HITL 待处理项同样需要"首次加载"真相源: 信封只管变化, 存量靠这一次查询
-    void refreshHitlPending();
+    syncHitlNotifications();
+    void reconcileCompletions(); // 整页重开/断线期间错过的会话终态补记 — 小欧-2026-12-22
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void refreshRunningTasks();
-        void refreshHitlPending(); // 切回可见即对账: 后台标签页期间可能丢了信封
+        syncHitlNotifications(); // 切回可见即对账: 后台标签页期间可能丢了信封
+        void reconcileCompletions();
         pokeLifecycle(); // 2026-11-24 商量: 后台标签页定时器被节流, 切回即复核事件流连接健康
       }
     };
@@ -107,11 +126,13 @@ export function useLayoutLifecycle(): void {
         );
       } else if (ev.type === 'hitl_settled' && hitlId) {
         removePending(hitlId); // 任一端处理即收敛, 其余端角标同步消失
+        void closePushNotification(`hitl_${hitlId}`); // 应用内已处理, 回收常驻通知 — 小欧-2026-12-22
       }
     });
     // 重连成功后对账: 断线期间丢的信封无法补, 只能靠权威快照重建
     const removeReconcile = addReconcileHandler(() => {
-      void refreshHitlPending();
+      syncHitlNotifications();
+      void reconcileCompletions(); // 断线重连补记离开期间会话终态 — 小欧-2026-12-22
       void bgTasksStore.reconcile(); // 后台任务全量快照(非会话页也能收敛) — 小欧-2026-12-05
     });
     void bgTasksStore.reconcile(); // 壳层挂载首轮对账 — 小欧-2026-12-05

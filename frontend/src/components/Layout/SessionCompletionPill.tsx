@@ -109,7 +109,7 @@ const SessionCompletionPill: React.FC<SessionCompletionPillProps> = ({
   const rows: PillCardRow[] = visible.map((i, idx) => ({
     group: idx === 0 ? `${items.length} 个会话` : undefined,
     label: STATE_LABEL[i.state] ?? '已结束',
-    // 行内主显摘要(与短 id 并列防同质摘要不可辨), 无摘要回退短 id; 长摘要走 foldable 折行展开
+    // 行内主显摘要(与短 id 并列防同质摘要不可辨), 无摘要回退短 id; 长摘要三行截断, 悬停看全文, 点击直接达会话
     value: i.summary
       ? `${i.summary} · ${shortId(i.session_id)}`
       : shortId(i.session_id),
