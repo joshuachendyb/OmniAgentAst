@@ -1,3 +1,28 @@
+1.19.0
+发布时间: 2026-12-22 18:18:33 - OmniAgent-2026-12-22
+
+## 1.19.0汇总 从上一个 tag v1.18.13(2026-12-22)以来全部 14 个 commit(feat 2 / fix 7 / refactor 1 / docs 2 / test 2); 本批主线: ①跨会话完成角标全链路: 别的会话任务结束顶栏角标、分层统一策略、权威对账(epoch毫秒真源/毫秒边界/分批拉尽)、配置mtime单调版本号消除同tick漏刷新、HITL常驻通知回收与已读防复活; ②通知系统复盘: [33]复盘与优化判定文档、[68]设计文档对照最新代码全量核对; ③工具层: edit_text_file before/after边界与mode单一真源整改; ④测试隔离: 隔离环境变量改用OMNI_CONFIG_PATH修复真配置污染; ⑤回归: 通知常规场景与MultiEdit/tool_search常规召回用例补充
+
+### 1.19.0.1 新增功能
+[feat] feat:SessionCompletionPill,sessionCompletionStore 别的会话任务结束顶栏角标(摘要行内主显/未知状态中性灰/入口自卫)+shortId收口公用 - 小欧-2026-12-22
+[feat] feat:sessions,storage,sessionCompletionStore,pushNotifications 跨会话完成角标权威对账与HITL通知回收(含已读防复活/端点脱敏/保存单飞) - 小欧-2026-12-22
+
+### 1.19.0.2 缺陷修复
+[fix] fix:ChatPage,pushSubscribe,sw 通知抑制按会话判定并修复挂载期 clear 抵消 publish - 小欧-2026-12-22
+[fix] fix:webpush_sink,PillCard,PillTrigger,SessionCompletionPill 会审整改(终态不误报/键盘开合统一/快照恢复/分区行点击/严重度单源/去重) - 小欧-2026-12-22
+[fix] fix:sessions,storage,sessionCompletionStore,session.api M3完成角标对账时间统一epoch毫秒真源(修复ISO/秒截断误判) - 小欧-2026-12-22
+[fix] fix:config,config_helpers 配置mtime单调版本号消除同tick连续写漏刷新 - 小欧-2026-12-22
+[fix] fix:sessions,storage,sessionCompletionStore,session.api,PillTrigger 完成角标对账毫秒边界与分批拉尽整改 - 小欧-2026-12-22
+[fix] fix:isolated-env,vite.isolated.config,vitest.config 隔离后端环境变量改用OMNI_CONFIG_PATH修复真配置污染 - 小欧-2026-12-22
+[fix] fix:edit_text_file,file_schema,file_register,tool_constants,FUNCTIONS.md 整改before/after边界与mode单一真源 - 小欧-2026-12-22
+
+### 1.19.0.3 重构与文档
+[refactor] refactor:SessionCompletionPill,PillCard,sw 完成角标统一策略整改(分层/Popover逐项/持久化/密度/HITL紧迫优先) - 小欧-2026-12-22
+[docs] docs:[33]通知系统反复修改复盘与优化方案 补充复盘与优化判定文档 - 小欧-2026-12-22
+[docs] docs:[68][33] 通知设计与复盘文档对照本地最新代码全量核对对齐 - 小欧-2026-12-22
+[test] test:test_e2e_97_daily_notification_normal 通知对账/订阅幂等/三级开关常规场景回归 - 小欧-2026-12-22
+[test] test:test_e2e_98_recent_features_normal MultiEdit参数归一与tool_search常规召回回归 - 小欧-2026-12-22
+
 1.18.13
 发布时间: 2026-12-22 07:50:00 - OmniAgent-2026-12-22
 
